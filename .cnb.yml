@@ -1,0 +1,22 @@
+main:
+  push:
+    - name: build-windows-x64
+      runner:
+        namespace: group
+        tags:
+          - windows
+      stages:
+        - name: init submodules
+          script:
+            - git submodule update --init --recursive
+        - name: build yundesk windows x64
+          script:
+            - xmake f -p windows -a x64 -m release --CROSSDESK_VERSION=2.0.7 --CROSSDESK_UPDATE_PUBLIC_KEY= -y
+            - xmake b -y crossdesk
+            - powershell -ExecutionPolicy Bypass -File apps/desktop/scripts/windows/pkg_x64.ps1 -Version 2.0.7
+        - name: upload windows installer
+          type: git:release
+          options:
+            tag: v2.0.7
+            attachments:
+              - "apps/desktop/scripts/windows/*.exe"
