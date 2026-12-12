@@ -1,0 +1,290 @@
+import { ScrollView, LineEdit } from "std-widgets.slint";
+import { UiRadius } from "ui_radius.slint";
+import { FlatSurface, UiSurface } from "ui_surface.slint";
+import { PrimaryButton, SecondaryButton, ToggleSwitch } from "common.slint";
+
+export struct SessionChatEntry {
+    id: string,
+    outgoing: bool,
+    kind: string,       // "text" | "image" | "file" | "video"
+    text: string,
+    file-name: string,
+    file-size-text: string,
+    local-path: string,
+    timestamp: string,
+    ready: bool,
+}
+
+component ActionPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> accent: false;
+    in property <bool> danger: false;
+    callback clicked;
+    height: 24px;
+    width: txt.preferred-width + 14px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: root.danger ? #f04438 : root.accent ? #1a73e8 : #d0d5dd;
+    background: root.danger ? (ta.pressed ? #b42318 : ta.has-hover ? #f04438 : #d92d20)
+              : root.accent ? (ta.pressed ? #1558b0 : ta.has-hover ? #1967d2 : #1a73e8)
+              : (ta.pressed ? #e4e7ec : ta.has-hover ? #f2f4f7 : #ffffff);
+    txt := Text {
+        text: root.label;
+        font-size: 11px;
+        color: (root.danger || root.accent) ? #ffffff : #344054;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SessionChatWindow inherits Window {
+    title: "会话传输助手 · " + root.peer-name;
+    preferred-width: 420px;
+    preferred-height: 580px;
+    min-width: 360px;
+    min-height: 440px;
+    background: #f5f7fa;
+
+    in property <string> remote-id;
+    in property <string> peer-name: "远端设备";
+    in property <[SessionChatEntry]> items;
+    in property <bool> recording: false;
+    in property <int> recording-seconds: 0;
+    in-out property <bool> auto-paste-remote: false;
+    in-out property <string> draft-text;
+    in property <string> status-hint;
+
+    callback send-text(string, bool);
+    callback send-clipboard(bool);
+    callback pick-and-send-file(bool);
+    callback toggle-recording(bool);
+    callback copy-item(string);
+    callback paste-item-remote(string);
+    callback open-item(string);
+    callback reveal-item(string);
+
+    VerticalLayout {
+        padding: 0px;
+        spacing: 0px;
+
+        // Header
+        Rectangle {
+            height: 50px;
+            background: #ffffff;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 8px;
+                alignment: space-between;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+                    Text {
+                        text: root.peer-name;
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: #101828;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.status-hint != "" ? root.status-hint : "支持文字 / 图片 / 文件 / 录屏双向直传，也可直接拖入窗口";
+                        font-size: 11px;
+                        color: #667085;
+                        overflow: elide;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text {
+                        text: "直贴对方框";
+                        font-size: 11px;
+                        color: #475467;
+                        vertical-alignment: center;
+                    }
+                    ToggleSwitch {
+                        checked <=> root.auto-paste-remote;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: #eaecf0;
+            }
+        }
+
+        // Message list
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 10px;
+                alignment: start;
+
+                if root.items.length == 0: Rectangle {
+                    height: 140px;
+                    Text {
+                        text: "暂无消息\n\n· 输入文字、粘贴图片、拖入文件或点击「录制视频」\n· 开启右上角「直贴对方框」可直接贴进对方微信/飞书/AI对话框";
+                        font-size: 12px;
+                        color: #98a2b3;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        width: parent.width - 24px;
+                    }
+                }
+
+                for item in root.items: HorizontalLayout {
+                    alignment: item.outgoing ? end : start;
+                    Rectangle {
+                        max-width: 340px;
+                        min-width: 140px;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: item.outgoing ? #c2dcff : #e4e7ec;
+                        background: item.outgoing ? #e8f2ff : #ffffff;
+
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 6px;
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: space-between;
+                                Text {
+                                    text: item.kind == "image" ? "🖼️ 图片"
+                                        : item.kind == "video" ? "🎬 录屏视频"
+                                        : item.kind == "file" ? "📄 文件"
+                                        : "💬 文本";
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: item.outgoing ? #175cd3 : #344054;
+                                }
+                                Text {
+                                    text: item.timestamp;
+                                    font-size: 10px;
+                                    color: #98a2b3;
+                                }
+                            }
+
+                            if item.kind == "text": Text {
+                                text: item.text;
+                                font-size: 13px;
+                                color: #101828;
+                                wrap: word-wrap;
+                            }
+
+                            if item.kind != "text": VerticalLayout {
+                                spacing: 2px;
+                                Text {
+                                    text: item.file-name;
+                                    font-size: 13px;
+                                    font-weight: 500;
+                                    color: #101828;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: item.ready
+                                        ? (item.file-size-text != "" ? item.file-size-text + " · 已就绪" : "已就绪")
+                                        : "正在接收…";
+                                    font-size: 11px;
+                                    color: item.ready ? #027a48 : #b54708;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                if item.ready: ActionPill {
+                                    label: item.kind == "text" ? "复制文字"
+                                         : item.kind == "image" ? "复制图片" : "复制文件";
+                                    clicked => { root.copy-item(item.id); }
+                                }
+                                if item.ready: ActionPill {
+                                    label: "贴进对方框";
+                                    clicked => { root.paste-item-remote(item.id); }
+                                }
+                                if item.ready && item.kind != "text" && item.local-path != "": ActionPill {
+                                    label: item.kind == "video" ? "播放" : "打开";
+                                    clicked => { root.open-item(item.local-path); }
+                                }
+                                if item.ready && item.kind != "text" && item.local-path != "": ActionPill {
+                                    label: "位置";
+                                    clicked => { root.reveal-item(item.local-path); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Toolbar + Composer
+        Rectangle {
+            background: #ffffff;
+            height: 98px;
+            Rectangle {
+                y: 0px;
+                width: parent.width;
+                height: 1px;
+                background: #eaecf0;
+            }
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    ActionPill {
+                        label: "📋 发剪贴板";
+                        clicked => { root.send-clipboard(root.auto-paste-remote); }
+                    }
+                    ActionPill {
+                        label: "📎 选文件/图片";
+                        clicked => { root.pick-and-send-file(root.auto-paste-remote); }
+                    }
+                    ActionPill {
+                        label: root.recording
+                            ? ("⏹ 停止并发送 (" + root.recording-seconds + "s)")
+                            : "⏺ 录制视频";
+                        danger: root.recording;
+                        clicked => { root.toggle-recording(root.auto-paste-remote); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    input := LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.draft-text;
+                        placeholder-text: "输入文字按 Enter 发送，或直接拖入文件/图片/视频...";
+                        accepted(t) => {
+                            if t != "" {
+                                root.send-text(t, root.auto-paste-remote);
+                                root.draft-text = "";
+                            }
+                        }
+                    }
+                    PrimaryButton {
+                        text: "发送";
+                        width: 64px;
+                        clicked => {
+                            if root.draft-text != "" {
+                                root.send-text(root.draft-text, root.auto-paste-remote);
+                                root.draft-text = "";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
