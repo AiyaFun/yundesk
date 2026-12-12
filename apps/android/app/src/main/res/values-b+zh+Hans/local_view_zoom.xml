@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_view_zoom">本地画面缩放</string>
+    <string name="local_view_zoom_out">缩小</string>
+    <string name="local_view_zoom_fit">适应屏幕</string>
+    <string name="local_view_zoom_in">放大</string>
+</resources>

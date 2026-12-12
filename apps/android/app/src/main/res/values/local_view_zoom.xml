@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_view_zoom">Local zoom</string>
+    <string name="local_view_zoom_out">Zoom out</string>
+    <string name="local_view_zoom_fit">Fit</string>
+    <string name="local_view_zoom_in">Zoom in</string>
+</resources>

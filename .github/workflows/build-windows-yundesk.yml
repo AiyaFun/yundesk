@@ -1,0 +1,112 @@
+name: Build YunDesk Windows (x64 & ARM64)
+
+on:
+  push:
+    branches: ['release/2.4.7']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number'
+        required: false
+        default: '2.4.7'
+      arch:
+        description: 'Target Windows architecture (x64 or arm64)'
+        required: false
+        default: 'x64'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2022
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION_NUM: ${{ inputs.version || '2.4.7' }}
+      TARGET_ARCH: ${{ matrix.arch }}
+      XMAKE_MIN_VERSION: "3.1.1"
+      XMAKE_GLOBALDIR: D:\xmake_global
+    steps:
+      - name: Prepare xmake global dir
+        shell: pwsh
+        run: |
+          if (!(Test-Path "D:\")) {
+            echo "XMAKE_GLOBALDIR=C:\xmake_global" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      - name: Cache xmake dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.XMAKE_GLOBALDIR }}\.xmake\packages
+          key: windows-xmake-deps-${{ env.TARGET_ARCH }}-nocuda-v1
+          restore-keys: |
+            windows-xmake-deps-${{ env.TARGET_ARCH }}-nocuda-
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Initialize submodules
+        run: |
+          git submodule update --init --recursive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C deps/submodules/minirtc apply ../minirtc-patches/52491b-relay-upgrade-window.patch
+
+      - name: Ensure minimum Xmake version
+        uses: ./.github/actions/ensure-xmake
+        with:
+          minimum-version: ${{ env.XMAKE_MIN_VERSION }}
+
+      - name: Ensure NSIS (for ARM64 runner if missing)
+        shell: pwsh
+        run: |
+          if (!(Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            echo "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Build and package Windows installer + portable zip
+        shell: pwsh
+        run: |
+          xmake f -v -p windows -a $env:TARGET_ARCH -m release --CROSSDESK_VERSION=$env:VERSION_NUM --CROSSDESK_PORTABLE=false --USE_CUDA=false -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy crossdesk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./apps/desktop/scripts/windows/pkg.ps1 -Version "v$($env:VERSION_NUM)" -Arch $env:TARGET_ARCH
+          $releaseDir = "build\windows\$($env:TARGET_ARCH)\release"
+          $portableStage = Join-Path $env:TEMP "yundesk-portable-$($env:TARGET_ARCH)"
+          if (Test-Path $portableStage) { Remove-Item -Recurse -Force $portableStage }
+          Copy-Item -Recurse -Path $releaseDir -Destination $portableStage
+          if (Test-Path (Join-Path $portableStage "crossdesk.exe")) {
+            Move-Item -Force (Join-Path $portableStage "crossdesk.exe") (Join-Path $portableStage "YunDesk.exe")
+          }
+          Compress-Archive -Path "$portableStage\*" -DestinationPath "apps\desktop\scripts\windows\yundesk-win-$($env:TARGET_ARCH)-portable-v$($env:VERSION_NUM).zip" -Force
+
+      - name: Upload Windows installer and portable archive
+        uses: actions/upload-artifact@v6
+        with:
+          name: yundesk-win-${{ env.TARGET_ARCH }}-${{ env.VERSION_NUM }}
+          path: |
+            ${{ github.workspace }}/apps/desktop/scripts/windows/*.exe
+            ${{ github.workspace }}/apps/desktop/scripts/windows/*.zip
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Publish to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v$($env:VERSION_NUM)"
+          $files = Get-ChildItem -Path "apps\desktop\scripts\windows" -Include *.exe,*.zip -File | ForEach-Object { $_.FullName }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "YunDesk $tag (Self-Hosted)" --notes "Self-hosted YunDesk $tag release (no hardcoded private server)."
+          }
+          gh release upload $tag @files --clobber
