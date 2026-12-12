@@ -1,0 +1,14 @@
+{
+  "zh-CN": [
+    "全平台双向剪贴板与多格式文件直传：支持 Mac ↔ Windows 双向图片剪贴板（JPG/PNG/WebP/GIF）及 ZIP、视频、MD、PDF 等任意文件直接粘贴到微信、飞书、AGY 与浏览器对话框。",
+    "优化拖拽直入 Electron / AI / 浏览器对话框：macOS 与 Windows 双格式剪贴板写入（FileURL/CF_HDROP + PNG/DIB），自动激活窗口、聚焦输入框并完成粘贴。",
+    "新增主动端与被控端双向「会话传输助手」对话框及内置 H.264 MP4 录屏直传，支持 iOS 与 Android 多选任意格式文件发送并直贴对方框。",
+    "修复跨平台远控误报升级提示及 macOS 安装包版本号解析问题。"
+  ],
+  "en-US": [
+    "Full bidirectional clipboard and multi-format transfer: Mac ↔ Windows image clipboard (JPG/PNG/WebP/GIF) plus direct paste of ZIP, video, MD, PDF, and arbitrary files into WeChat, Feishu, AGY, and browser dialogs.",
+    "Improved drag-and-drop into Electron/AI/browser dialogs with dual FileURL/CF_HDROP + PNG/DIB clipboard publishing, window activation, and focus-paste.",
+    "Added bidirectional Session Transfer Assistant dialog and built-in H.264 MP4 screen recording, with multi-file selection and remote auto-paste on iOS and Android.",
+    "Fixed cross-platform false remote update prompts and macOS PackageKit numeric version parsing."
+  ]
+}

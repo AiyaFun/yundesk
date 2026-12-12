@@ -1,0 +1,218 @@
+diff --git a/src/ice/ice_agent.cpp b/src/ice/ice_agent.cpp
+index 01f30e39eb5daa26d2df6d4cb7fbc883d960994a..9671c67bdd7e660a2170eeea92740a480f008511 100644
+--- a/src/ice/ice_agent.cpp
++++ b/src/ice/ice_agent.cpp
+@@ -91,6 +91,12 @@ bool AddTurnRelay(NiceAgent* agent, guint stream_id, const std::string& address,
+   return false;
+ }
+
++GParamSpecUInt* RelayUpgradeTimeoutProperty(NiceAgent* agent) {
++  auto* property = g_object_class_find_property(G_OBJECT_GET_CLASS(agent),
++                                                "relay-upgrade-timeout");
++  return G_IS_PARAM_SPEC_UINT(property) ? G_PARAM_SPEC_UINT(property) : nullptr;
++}
++
+ }  // namespace
+
+ auto log_openssl_errors = []() {
+@@ -658,10 +664,14 @@ std::string IceAgent::GenerateLocalSdp() {
+     local_sdp_ += data_stream_sdp_;
+   }
+
+-  if (!use_reliable_ice_ && !MiniRtcIsRelayOnly(turn_mode_) &&
+-      g_object_class_find_property(G_OBJECT_GET_CLASS(agent_.load()),
+-                                   "relay-upgrade-timeout") != nullptr) {
++  const auto* upgrade_property = RelayUpgradeTimeoutProperty(agent_.load());
++  if (!direct_policy_.enabled() && !use_reliable_ice_ &&
++      !MiniRtcIsRelayOnly(turn_mode_) && upgrade_property &&
++      upgrade_property->maximum >= kRelayUpgradeWindowMs) {
+     local_sdp_ += std::string(kRelayUpgradeAttribute) + "\r\n";
++    if (upgrade_property->maximum >= kExtendedRelayUpgradeWindowMs) {
++      local_sdp_ += std::string(kExtendedRelayUpgradeAttribute) + "\r\n";
++    }
+     if (g_object_class_find_property(G_OBJECT_GET_CLASS(agent_.load()),
+                                      "stun-servers") != nullptr) {
+       local_sdp_ += std::string(kP2pEnhancementAttribute) + "\r\n";
+@@ -717,7 +727,8 @@ std::string IceAgent::GetLocalStreamSdp(uint32_t stream_id) {
+   return local_sdp_;
+ }
+
+-int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
++int IceAgent::SetRemoteSdp(const std::string& remote_sdp,
++                           unsigned peer_upgrade_window_ms) {
+   if (!nice_inited_) {
+     LOG_ERROR("Nice agent has not been initialized");
+     return -1;
+@@ -757,20 +768,21 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
+   // Only the standard media fingerprint requests SRTP. The punch fingerprint
+   // authenticates DTLS independently and preserves legacy RTP fallback.
+   if (fingerprints->fingerprint.empty()) enable_srtp_ = false;
+-  // Both peers must agree to keep checking after the first regular nomination.
+-  // An unmodified peer continues to use the standard libnice behavior.
+-  const bool has_upgrade_extension =
+-      g_object_class_find_property(G_OBJECT_GET_CLASS(agent_.load()),
+-                                   "relay-upgrade-timeout") != nullptr;
+-  const bool upgrade = !direct_policy_.enabled() && has_upgrade_extension &&
+-                       !use_reliable_ice_ && SupportsRelayUpgrade(remote_sdp) &&
+-                       !MiniRtcIsRelayOnly(turn_mode_);
++  // Select a window supported by both peers and the local libnice build.
++  const auto* upgrade_property = RelayUpgradeTimeoutProperty(agent_.load());
++  const bool upgrade_allowed = upgrade_property && !direct_policy_.enabled() &&
++                               !use_reliable_ice_ && !MiniRtcIsRelayOnly(turn_mode_);
++  const unsigned upgrade_window_ms =
++      upgrade_allowed ? NegotiateRelayUpgradeWindowMs(upgrade_property->maximum,
++                                                     peer_upgrade_window_ms)
++                      : 0;
++  const bool upgrade = upgrade_window_ms != 0;
+   p2p_enhancement_enabled_.store(
+       upgrade && SupportsP2pEnhancement(remote_sdp) &&
+       g_object_class_find_property(G_OBJECT_GET_CLASS(agent_.load()),
+                                    "stun-servers"));
+-  if (has_upgrade_extension) {
+-    g_object_set(agent_.load(), "relay-upgrade-timeout", upgrade ? 30000u : 0u,
++  if (upgrade_property) {
++    g_object_set(agent_.load(), "relay-upgrade-timeout", upgrade_window_ms,
+                  nullptr);
+   }
+   // Hash the ordered ICE generation so both peers can correlate diagnostics.
+@@ -795,8 +807,8 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
+       "ICE punch session={:016x} event=negotiated sdp_role={} "
+       "upgrade_window_ms={} peer_upgrade={} forced_relay={} reliable={} "
+       "local_support={} peer_support={} enabled={} retry={} stable_pair={}",
+-      log_id, punch_offer_peer_ ? "offer" : "answer", upgrade ? 30000 : 0,
+-      SupportsRelayUpgrade(remote_sdp), MiniRtcIsRelayOnly(turn_mode_),
++      log_id, punch_offer_peer_ ? "offer" : "answer", upgrade_window_ms,
++      peer_upgrade_window_ms != 0, MiniRtcIsRelayOnly(turn_mode_),
+       use_reliable_ice_, local_punch, peer_punch,
+       punch_remote_supported_.load(), punch_retry_supported_.load(),
+       punch_stable_pair_supported_.load());
+diff --git a/src/ice/ice_agent.h b/src/ice/ice_agent.h
+index 140c0078c7501d0cc13c75fde869680344e2081d..6bea8dddea49862e1072ee7fa1d56a5ce1aba646 100644
+--- a/src/ice/ice_agent.h
++++ b/src/ice/ice_agent.h
+@@ -97,7 +97,7 @@ class IceAgent {
+   std::string GenerateLocalSdp();
+   std::string AppendFingerprintLine(const std::string& sdp);
+   std::string GetLocalStreamSdp(uint32_t stream_id);
+-  int SetRemoteSdp(const std::string& remote_sdp);
++  int SetRemoteSdp(const std::string& remote_sdp, unsigned peer_upgrade_window_ms);
+   int AddRemoteCandidate(const std::string& candidate_sdp);
+   int SetRemoteCandidateGatheringDone();
+   int GatherCandidates();
+diff --git a/src/ice/ice_utils.h b/src/ice/ice_utils.h
+index 4875a4cd5571b87d08bbb0dd07abcc9fe8276bc3..b97cac201775aeb5f0fc01f02b47293a38af20f8 100644
+--- a/src/ice/ice_utils.h
++++ b/src/ice/ice_utils.h
+@@ -18,6 +18,10 @@
+ namespace minirtc {
+
+ inline constexpr char kRelayUpgradeAttribute[] = "a=x-minirtc-relay-upgrade:1";
++inline constexpr char kExtendedRelayUpgradeAttribute[] =
++    "a=x-minirtc-relay-upgrade-extended:1";
++inline constexpr unsigned kRelayUpgradeWindowMs = 30000;
++inline constexpr unsigned kExtendedRelayUpgradeWindowMs = 60000;
+ inline constexpr char kP2pEnhancementAttribute[] =
+     "a=x-minirtc-p2p-enhancement:1";
+ // Advertise rfc5764 support; legacy or an absent attribute uses the old layout.
+@@ -129,8 +133,21 @@ inline bool HasIceAttribute(const std::string& sdp,
+   return false;
+ }
+
+-inline bool SupportsRelayUpgrade(const std::string& sdp) {
+-  return HasIceAttribute(sdp, kRelayUpgradeAttribute);
++inline unsigned PeerRelayUpgradeWindowMs(const std::string& sdp) {
++  if (!HasIceAttribute(sdp, kRelayUpgradeAttribute)) return 0;
++  return SupportsUniqueIceAttribute(sdp, "a=x-minirtc-relay-upgrade-extended:",
++                                    kExtendedRelayUpgradeAttribute)
++             ? kExtendedRelayUpgradeWindowMs
++             : kRelayUpgradeWindowMs;
++}
++
++inline unsigned NegotiateRelayUpgradeWindowMs(unsigned backend_max_ms,
++                                               unsigned peer_window_ms) {
++  const auto shared_window_ms = std::min(backend_max_ms, peer_window_ms);
++  if (shared_window_ms >= kExtendedRelayUpgradeWindowMs)
++    return kExtendedRelayUpgradeWindowMs;
++  if (shared_window_ms >= kRelayUpgradeWindowMs) return kRelayUpgradeWindowMs;
++  return 0;
+ }
+
+ inline bool SupportsP2pEnhancement(const std::string& sdp) {
+diff --git a/src/transport/ice_transport.cpp b/src/transport/ice_transport.cpp
+index 57aae9979640ce1504fb7365bc7d4c1375b41a48..a84fc323ce538b705d1477b258ceb7798156c76e 100644
+--- a/src/transport/ice_transport.cpp
++++ b/src/transport/ice_transport.cpp
+@@ -1026,12 +1026,8 @@ int IceTransport::SetRemoteSdp(const std::string& remote_sdp) {
+     return -1;
+   }
+
+-  // Capability extraction keeps only the video section, while the extension
+-  // can occur in any section of the full offer/answer.
+-  if (SupportsRelayUpgrade(remote_sdp) &&
+-      !SupportsRelayUpgrade(media_stream_sdp)) {
+-    media_stream_sdp += "\r\n" + std::string(kRelayUpgradeAttribute) + "\r\n";
+-  }
++  // Capabilities can appear in sections omitted from the ICE agent's SDP.
++  const unsigned peer_upgrade_window_ms = PeerRelayUpgradeWindowMs(remote_sdp);
+   if (SupportsP2pEnhancement(remote_sdp) &&
+       !SupportsP2pEnhancement(media_stream_sdp)) {
+     media_stream_sdp += "\r\n" + std::string(kP2pEnhancementAttribute) + "\r\n";
+@@ -1041,7 +1037,7 @@ int IceTransport::SetRemoteSdp(const std::string& remote_sdp) {
+     media_stream_sdp += "\r\n" + std::string(kSrtpKeyLayoutAttribute) + "\r\n";
+   }
+   media_stream_sdp = PreserveUdpPunchCapability(remote_sdp, media_stream_sdp);
+-  if (ice_agent_->SetRemoteSdp(media_stream_sdp.c_str()) != 0) {
++  if (ice_agent_->SetRemoteSdp(media_stream_sdp, peer_upgrade_window_ms) != 0) {
+     return -1;
+   }
+   remote_sdp_ = remote_sdp;
+diff --git a/tests/ice/turn_policy_test.cpp b/tests/ice/turn_policy_test.cpp
+index 685fe41c97b4483d58494d236de5395170b3b8a8..b56de55df6935ec70a0e9c4699a49a3d7222bd00 100644
+--- a/tests/ice/turn_policy_test.cpp
++++ b/tests/ice/turn_policy_test.cpp
+@@ -1,4 +1,5 @@
+ #include "ice_server_config.h"
++#include "ice_utils.h"
+
+ #include <iostream>
+ #include <stdexcept>
+@@ -71,6 +72,29 @@ void CheckCandidatePolicy()
+     Require(MiniRtcIsValidTurnMode(MiniRtcTurnForceUdpTcp), "New relay policy rejected");
+     Require(std::string(MiniRtcTurnModeName(MiniRtcTurnForceUdpTcp)) == "force_udp_tcp", "Wrong mode diagnostic");
+ }
++void CheckRelayUpgradeWindow()
++{
++    const std::string base = "v=0\r\nm=video 9 UDP 96\r\n";
++    const std::string legacy = base + kRelayUpgradeAttribute + "\r\n";
++    const std::string extended = legacy + "m=data 9 UDP 0\r\n" + kExtendedRelayUpgradeAttribute + "\r\n";
++
++    Require(NegotiateRelayUpgradeWindowMs(60000, PeerRelayUpgradeWindowMs(base)) == 0,
++            "Peer without the extension enabled post-relay checks");
++    Require(NegotiateRelayUpgradeWindowMs(60000, PeerRelayUpgradeWindowMs(legacy)) == 30000,
++            "Mixed versions did not keep the original upgrade window");
++    Require(NegotiateRelayUpgradeWindowMs(60000, PeerRelayUpgradeWindowMs(extended)) == 60000,
++            "New capability in a separate media section did not extend the window");
++    Require(NegotiateRelayUpgradeWindowMs(30000, PeerRelayUpgradeWindowMs(extended)) == 30000,
++            "Upgrade window exceeded the backend limit");
++    Require(NegotiateRelayUpgradeWindowMs(0, PeerRelayUpgradeWindowMs(extended)) == 0,
++            "Missing libnice extension enabled post-relay checks");
++    Require(PeerRelayUpgradeWindowMs(base + kExtendedRelayUpgradeAttribute + "\r\n") == 0,
++            "Extended capability without the original extension was accepted");
++    Require(PeerRelayUpgradeWindowMs(extended + "a=x-minirtc-relay-upgrade-extended:2\r\n") == 30000,
++            "Conflicting extended declarations did not fall back to the original window");
++    Require(PeerRelayUpgradeWindowMs(extended + kExtendedRelayUpgradeAttribute + "\r\n") == 30000,
++            "Duplicate extended declarations did not fall back to the original window");
++}
+ } // namespace
+
+ int main()
+@@ -79,7 +103,8 @@ int main()
+         CheckServerTransports();
+         CheckLegacyTransportPolicies();
+         CheckCandidatePolicy();
+-        std::cout << "PASS: server UDP/TCP matrix, relay-only and explicit legacy policies\n";
++        CheckRelayUpgradeWindow();
++        std::cout << "PASS: TURN policy and relay-upgrade negotiation\n";
+     } catch (const std::exception &error) {
+         std::cerr << "FAIL: " << error.what() << '\n';
+         return 1;
