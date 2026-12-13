@@ -5716,12 +5716,14 @@ void GuiApplication::SyncStreamWindows() {
       CloseSplitDisplay(it->second);
       SyncDisplayWindows(it->second);
     }
-    auto retired_window = std::make_shared<slint::ComponentHandle<ui::StreamWindow>>(it->second.window);
     it->second.SaveSize(*config_center_);
-    it = ui_->streams.erase(it);
-    // Defer destroying the Slint StreamWindow (and its internal Timers) out of
-    // TimerList::activate_expired to avoid Slint 1.19.1's batch-timer UAF.
-    slint::invoke_from_event_loop([retired_window]() mutable { retired_window.reset(); });
+    it->second.window->hide();
+    // Extract the map node without moving or destroying StreamView so both
+    // StreamView (referenced as `&view` by Slint callbacks) and its StreamWindow
+    // stay alive together until after TimerList::activate_expired returns.
+    auto retired_node = std::make_shared<decltype(ui_->streams)::node_type>(
+        ui_->streams.extract(it++));
+    slint::invoke_from_event_loop([retired_node]() mutable { retired_node.reset(); });
   }
   std::vector<std::string> auto_reconnect_ids;
   for (const auto& [id, session] : open) {
