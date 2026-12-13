@@ -3,9 +3,10 @@
   <p><strong>轻量、开源、100% 自建的跨平台远程桌面</strong></p>
   <p>支持 Windows · macOS · Linux · iOS · Android · 浏览器 · 终端 CLI · MCP</p>
   <p>
+    <a href="#近期更新">🚀 近期更新</a> ·
     <a href="#独家特色">✨ 独家特色</a> ·
     <a href="#对比常见远控">📊 功能对比</a> ·
-    <a href="#界面截图">🖼️ 界面截图</a> ·
+    <a href="#界面截图">🖼️ 真实截图</a> ·
     <a href="#ai-一键部署服务端">🤖 AI 一键部署</a> ·
     <a href="#全平台下载与构建">📦 下载与构建</a>
   </p>
@@ -19,6 +20,21 @@
 ---
 
 > **开源声明**：本仓库及 GitHub Releases 中的所有构建产物均**不含任何作者私有服务器地址或私有更新公钥**，开箱即面向**局域网直连**与**自建服务端**场景，所有连接与数据完全掌握在你自己手中。
+
+---
+
+<a id="近期更新"></a>
+
+## 🚀 近期核心更新（v2.4 → v3.1.2）
+
+近两日围绕**极速连接、无感传输、免桌面直连终端、跨平台稳定性与全架构构建**完成了一轮集中升级：
+
+- **💻 免进远控画面 · 直连远程终端（v3.1.0）**：桌面端与移动端首页/最近设备支持一键直连端到端加密 Shell / PowerShell 终端，零视频编码与隐私屏负载，支持目录保持、流式输出、快捷运维指令与 `Ctrl+C` 进程组中断。
+- **🍎 macOS 27 稳定性、崩溃防护与全屏修复（v3.1.0 – v3.1.2）**：修复 Slint 定时器悬空回调导致的 `SIGBUS` 意外退出；改用 AppKit 原生全屏过渡与标准展示选项，彻底解决点击全屏闪回原画面与连接后跳回主窗口；消除系统音频采集隐藏 60fps 视频负载，守护拉起提速至 0.4s。
+- **⚡ ICE / DTLS 秒连提速（v3.1.1）**：DTLS/SRTP 握手完成且已有可用候选对时立即进入就绪态，消除不可达局域网候选超时导致的约 1.6~2.0s 连接停顿。
+- **🎯 双向文件/截图直拖与剪贴板全链路加固（v2.4 – v3.1.0）**：支持光标直拖入微信/飞书/浏览器/AI 对话框自动粘贴、被控端文件拖出窗口即传输、解除体积上限、顶部 4px 细线进度条 + 双向暂停/继续/取消、5 秒防重传去重，以及 macOS/Windows 全格式图片剪贴板互通。
+- **📱 移动端操控与 UI 动效全面升级（v2.6 – v3.1.1）**：统一桌面与移动端卡片与矢量图标体系，新增满铺圆角矩形（Squircle）呼吸光晕动效；移动端 6×2 零滚动快捷操作栏、竖屏防遮挡抬升，并恢复 Android 虚拟鼠标悬浮拖动手柄，修复控制 Windows 时虚拟鼠标无法移动。
+- **🛡️ 无人值守守护、增量 OTA 与全架构 CI（v2.7 – v3.1.1）**：新增 4 层看门狗与信令自愈；Ed25519 + `YDLT1` 增量升级引擎，修复 Windows 在线升级权限与 WOW64 注册表检测卡死转圈；新增 **Windows ARM64** 与 **Linux amd64 / ARM64** 全架构自动构建，以及 `server/deploy.sh` 一键自建服务端部署脚本。
 
 ---
 
@@ -81,30 +97,48 @@ flowchart LR
 
 <a id="界面截图"></a>
 
-## 🖼️ 产品界面与独家能力预览
+## 🖼️ 产品真实界面截图
 
-### 1. YunDesk 桌面端主界面 & 顶部极简传输控制栏
-<p align="center">
-  <img src="docs/images/yundesk-hero-desktop.jpg" width="880" alt="YunDesk 桌面端主界面与顶部传输暂停取消控制栏" /><br />
-  <sub><b>纯 YunDesk 桌面体验</b>：统一设备卡片、局域网直连切换，以及远控窗口顶部 4px 细线进度条 + 实色「暂停 / 取消」控制</sub>
-</p>
+> 以下均为 YunDesk 真实编译运行界面截图（演示设备 ID / 内网地址已脱敏）。
 
-### 2. 双向「光标直拖入对话框」& 拖出窗口即传输
-<p align="center">
-  <img src="docs/images/yundesk-drag-transfer.jpg" width="880" alt="YunDesk Mac 与 Windows 双向光标直拖入对话框传输" /><br />
-  <sub><b>双向无感直传</b>：图片、ZIP、视频、文档直接拖入对方聊天框/AI 对话框自动粘贴；被控端文件拖出窗口边缘即落入主控端</sub>
-</p>
-
-### 3. 移动端两行快捷导航 & 一键断开 + YDLT1 增量 OTA
+### 1. 桌面端主界面 & 局域网 IP 直连模式
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/yundesk-mobile-dock.jpg" alt="YunDesk 移动端两行快捷导航与一键断开" /><br />
-      <sub><b>移动端快捷操作栏</b>：两行防遮挡布局、醒目红色「断开」直达、多格式文件直发与 96% 省流量增量更新</sub>
+      <img src="docs/images/desktop-main-zh.png" alt="YunDesk 桌面端主界面" /><br />
+      <sub><b>桌面端主界面</b>：本机 ID/密码一键复制、在线状态实时显示、主控/被控近期设备卡片</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/yundesk-deskhub.jpg" alt="YunDesk DeskHub 多设备监控墙" /><br />
-      <sub><b>DeskHub 多设备监控墙</b>：macOS / Windows / Linux 多机实时预览、分组管理、群控输入与批量分发</sub>
+      <img src="docs/images/desktop-lan-zh.png" alt="YunDesk 局域网 IP 直连模式" /><br />
+      <sub><b>局域网 IP 直连模式</b>：无需公网服务端，输入 IP:端口 与 6 位密码零配置直连</sub>
+    </td>
+  </tr>
+</table>
+
+### 2. 远控桌面窗口（画面 / 帧率 / 横竖屏 / 语音直传设置）& 双栏文件传输
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/desktop-stream-video-settings-zh.png" alt="YunDesk 远控窗口与画面参数设置" /><br />
+      <sub><b>远控窗口与实时控制栏</b>：多屏切换、分辨率/高帧率/画质偏好、远程横竖屏、语音/文本直传与灵敏度调节</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/desktop-files-zh.png" alt="YunDesk 双栏文件传输管理器" /><br />
+      <sub><b>双栏文件传输管理器</b>：本机与远端双栏目录浏览、名称筛选、批量双向收发与传输任务管理</sub>
+    </td>
+  </tr>
+</table>
+
+### 3. DeskHub 多设备监控墙 & 网络/编码设置
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/desktop-deskhub-zh.png" alt="YunDesk DeskHub 多设备监控墙" /><br />
+      <sub><b>DeskHub 多设备监控墙</b>：多台设备实时缩略图预览、分组管理、全屏聚焦与批量文件分发</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/desktop-settings-network-zh.png" alt="YunDesk 设置与网络编码选项" /><br />
+      <sub><b>设置中心</b>：Slint 渲染器切换、服务器中继开关、视频编码格式（H.264/H.265/AV1）与全局语音直传快捷键</sub>
     </td>
   </tr>
 </table>
