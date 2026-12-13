@@ -113,18 +113,21 @@ bool SupportedInstallation(const fs::path& application) {
   };
   const std::wstring normalized_app = Normalized(application);
   for (const wchar_t* key : keys) {
-    wchar_t directory[32768];
-    DWORD bytes = sizeof(directory);
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"InstallLocation",
-                     RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY, nullptr,
-                     directory, &bytes) != ERROR_SUCCESS) {
-      continue;
-    }
-    const fs::path dir(directory);
-    if ((Normalized(dir / L"YunDesk.exe") == normalized_app ||
-         Normalized(dir / L"CrossDesk.exe") == normalized_app) &&
-        fs::is_regular_file(HelperPath(application))) {
-      return true;
+    for (DWORD view : {static_cast<DWORD>(RRF_SUBKEY_WOW6432KEY),
+                       static_cast<DWORD>(RRF_SUBKEY_WOW6464KEY)}) {
+      wchar_t directory[32768];
+      DWORD bytes = sizeof(directory);
+      if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"InstallLocation",
+                       RRF_RT_REG_SZ | view, nullptr,
+                       directory, &bytes) != ERROR_SUCCESS) {
+        continue;
+      }
+      const fs::path dir(directory);
+      if ((Normalized(dir / L"YunDesk.exe") == normalized_app ||
+           Normalized(dir / L"CrossDesk.exe") == normalized_app) &&
+          fs::is_regular_file(HelperPath(application))) {
+        return true;
+      }
     }
   }
   return false;
@@ -179,21 +182,41 @@ fs::path PrivateDirectory() {
 bool OwnedJobDirectory(const fs::path& job) {
   if (!IsPrivileged()) return true;
   // Elevated coordinators only write to a directory owned by Administrators,
-  // never a caller-controlled directory with reparse points or writable ACLs.
+  // LocalSystem, or the current elevated token user (some Windows Admin tokens
+  // stamp the user SID as default owner on CreateDirectoryW), never a directory
+  // with writable ACEs for unrelated/non-admin users.
+  PSID current_user_sid = nullptr;
+  std::vector<unsigned char> token_user_buf;
+  HANDLE token = nullptr;
+  if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    DWORD bytes = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &bytes);
+    if (bytes > 0) {
+      token_user_buf.resize(bytes);
+      if (GetTokenInformation(token, TokenUser, token_user_buf.data(), bytes, &bytes)) {
+        current_user_sid = reinterpret_cast<TOKEN_USER*>(token_user_buf.data())->User.Sid;
+      }
+    }
+    CloseHandle(token);
+  }
+  const auto is_trusted_sid = [&](PSID sid) {
+    return sid && (IsWellKnownSid(sid, WinBuiltinAdministratorsSid) ||
+                   IsWellKnownSid(sid, WinLocalSystemSid) ||
+                   (current_user_sid && EqualSid(sid, current_user_sid)));
+  };
   PSID owner = nullptr;
   PACL acl = nullptr;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   if (GetNamedSecurityInfoW(job.c_str(), SE_FILE_OBJECT,
       OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
       &owner, nullptr, &acl, nullptr, &descriptor) != ERROR_SUCCESS) return false;
-  bool safe = owner && IsWellKnownSid(owner, WinBuiltinAdministratorsSid) && acl;
+  bool safe = is_trusted_sid(owner) && acl;
   for (DWORD i = 0; safe && i < acl->AceCount; ++i) {
     void* raw = nullptr;
     if (!GetAce(acl, i, &raw)) { safe = false; break; }
     const auto ace = static_cast<ACCESS_ALLOWED_ACE*>(raw);
     if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE ||
-        (!IsWellKnownSid(&ace->SidStart, WinBuiltinAdministratorsSid) &&
-         !IsWellKnownSid(&ace->SidStart, WinLocalSystemSid))) safe = false;
+        !is_trusted_sid(&ace->SidStart)) safe = false;
   }
   LocalFree(descriptor);
   return safe;

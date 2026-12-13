@@ -198,11 +198,7 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
 - (void)recordActivation:(NSNotification*)notification {
   static std::uint64_t sequence = 0;
   _activationOrder = ++sequence;
-  NSWindow* window = notification.object;
-  if (!_closing && !_transitioning && _holdsFullscreenPresentation &&
-      (window.styleMask & NSWindowStyleMaskFullScreen) && self.immersiveFullscreen) {
-    SetPresentationOptions(StreamPresentationOptions(BasePresentation()));
-  }
+  (void)notification;
 }
 
 - (BOOL)immersiveFullscreen { return _immersiveForEntry.value_or(false); }
@@ -253,104 +249,14 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
   if ([self.backendDelegate respondsToSelector:_cmd])
     options = [self.backendDelegate window:window willUseFullScreenPresentationOptions:options];
   if (_closing) return options;
-  return [self immersiveForFullscreenEntry] ? StreamPresentationOptions(options) : options;
-}
-
-- (NSArray<NSWindow*>*)customWindowsToEnterFullScreenForWindow:(NSWindow*)window
-                                                      onScreen:(NSScreen*)screen {
-  return @[window];
-}
-
-- (NSImageView*)showTitleInContent:(NSView*)content
-                           exiting:(BOOL)exiting
-                          duration:(NSTimeInterval)duration {
-  if (!_windowedTitle || duration <= 0) return nil;
-  NSImageView* header = [NSImageView imageViewWithImage:_windowedTitle];
-  header.imageScaling = NSImageScaleAxesIndependently;
-  header.wantsLayer = YES;
-  header.layer.masksToBounds = YES;
-  header.layer.maskedCorners = kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
-  header.layer.cornerRadius = _titleHeight * 0.5;
-  header.layer.cornerCurve = kCACornerCurveContinuous;
-  header.translatesAutoresizingMaskIntoConstraints = NO;
-  header.alphaValue = exiting ? 0 : 1;
-  [content addSubview:header];
-  [NSLayoutConstraint activateConstraints:@[
-      [header.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
-      [header.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
-      [header.topAnchor constraintEqualToAnchor:content.topAnchor],
-      [header.heightAnchor constraintEqualToConstant:_titleHeight],
-  ]];
-  [content layoutSubtreeIfNeeded];
-  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-    context.duration = duration * (exiting ? 1 : 0.4);
-    header.animator.alphaValue = exiting ? 1 : 0;
-  } completionHandler:^{
-    if (!exiting) [header removeFromSuperview];
-  }];
-  return header;
-}
-
-- (void)window:(NSWindow*)window
-    startCustomAnimationToEnterFullScreenOnScreen:(NSScreen*)screen
-                                     withDuration:(NSTimeInterval)duration {
-  const NSRect start = window.frame;
-  _windowedFrame = start;
-  _windowedScreenFrame = window.screen.frame;
-  duration = StreamWindowAnimationDuration(duration);
-  NSView* content = window.contentView;
-  NSView* frame = content.superview;
-  NSRect titleRect = frame.bounds;
-  const CGFloat contentTop = NSMaxY([content convertRect:content.bounds toView:frame]);
-  titleRect.size.height = NSMaxY(titleRect) - contentTop;
-  titleRect.origin.y = contentTop;
-  NSImage* title = nil;
-  if (duration > 0 && !NSIsEmptyRect(titleRect)) {
-    NSBitmapImageRep* rep = [frame bitmapImageRepForCachingDisplayInRect:titleRect];
-    if (rep) {
-      [frame cacheDisplayInRect:titleRect toBitmapImageRep:rep];
-      title = [[NSImage alloc] initWithSize:titleRect.size];
-      [title addRepresentation:rep];
-      // Stretch only the empty fill so the title and traffic lights keep their shape.
-      const CGFloat right = NSHeight(titleRect);
-      if (NSWidth(titleRect) > right + 1) {
-        title.capInsets = NSEdgeInsetsMake(0, NSWidth(titleRect) - right - 1, 0, right);
-        title.resizingMode = NSImageResizingModeStretch;
-      }
-    }
+  if ([self immersiveForFullscreenEntry]) {
+    // Use AppKit's documented fullscreen presentation options so macOS 27+
+    // never rejects the fullscreen Space transition.
+    return NSApplicationPresentationFullScreen |
+           NSApplicationPresentationAutoHideDock |
+           NSApplicationPresentationAutoHideMenuBar;
   }
-
-  // AppKit's default moving snapshot has a bright one-pixel rim over black
-  // video. Animate the actual fullscreen window. Applying the style first
-  // lets AppKit choose the destination frame, including the camera housing.
-  window.styleMask |= NSWindowStyleMaskFullScreen;
-  const NSRect target = window.frame;
-  _fullscreenFrame = target;
-  _titleHeight = std::max<CGFloat>(0, NSHeight(titleRect));
-  _windowedTitle = title;
-  _animatingVideo = duration > 0 && !NSEqualRects(start, target);
-  if (_animatingVideo) [self showTitleInContent:content exiting:NO duration:duration];
-  AnimateStreamWindowFrame(window, start, target, duration, _deferredOverlay == nil);
-}
-
-- (NSArray<NSWindow*>*)customWindowsToExitFullScreenForWindow:(NSWindow*)window {
-  // Let AppKit choose the restore frame if the display configuration changed.
-  if (NSIsEmptyRect(_windowedFrame) || !NSEqualRects(_windowedScreenFrame, window.screen.frame)) {
-    return nil;
-  }
-  return @[window];
-}
-
-- (void)window:(NSWindow*)window
-    startCustomAnimationToExitFullScreenWithDuration:(NSTimeInterval)duration {
-  // Keep fullscreen geometry until the window has shrunk. Otherwise AppKit
-  // can constrain an intermediate frame to the desktop's menu bar or Dock.
-  const NSRect start = window.frame;
-  duration = StreamWindowAnimationDuration(duration);
-  _animatingVideo = duration > 0 && !NSEqualRects(start, _windowedFrame);
-  if (_animatingVideo)
-    _exitingHeader = [self showTitleInContent:window.contentView exiting:YES duration:duration];
-  AnimateStreamWindowFrame(window, start, _windowedFrame, duration, _deferredOverlay == nil);
+  return options;
 }
 
 - (void)willToggleFullscreen:(NSNotification*)notification {
@@ -362,10 +268,10 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
       [notification.name isEqualToString:NSWindowWillEnterFullScreenNotification]) {
     _holdsFullscreenPresentation = YES;
     ++fullscreen_streams;
-    // Apply before AppKit switches Spaces so the menu bar's rollover area is
-    // disabled as well as its drawing.
-    const auto base = BasePresentation();
-    if ([self immersiveForFullscreenEntry]) SetPresentationOptions(StreamPresentationOptions(base));
+    // Capture the baseline options here; window:willUseFullScreenPresentationOptions:
+    // supplies the Space's presentation options during the transition so we do not
+    // conflict with AppKit's Space switch on macOS 27+.
+    BasePresentation();
   }
   if (self.transitionChanged(true)) {
     // Metal follows the window through native constraints. Winit only needs
@@ -418,7 +324,12 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
 - (void)didToggleFullscreen:(NSNotification*)notification {
   NSWindow* window = notification.object;
   [self finishTransition:window];
-  if ([notification.name isEqualToString:NSWindowDidExitFullScreenNotification]) {
+  if ([notification.name isEqualToString:NSWindowDidEnterFullScreenNotification]) {
+    if (!_closing && (window.styleMask & NSWindowStyleMaskFullScreen)) {
+      [NSApp activateIgnoringOtherApps:YES];
+      [window makeKeyAndOrderFront:nil];
+    }
+  } else if ([notification.name isEqualToString:NSWindowDidExitFullScreenNotification]) {
     _windowedFrame = NSZeroRect;
     _windowedTitle = nil;
     [self releaseFullscreenPresentation:window];

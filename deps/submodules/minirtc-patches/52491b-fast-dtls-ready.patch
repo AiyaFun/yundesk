@@ -1,0 +1,29 @@
+diff --git a/src/transport/ice_transport.cpp b/src/transport/ice_transport.cpp
+index 57aae99..ae8f106 100644
+--- a/src/transport/ice_transport.cpp
++++ b/src/transport/ice_transport.cpp
+@@ -465,6 +465,10 @@ void IceTransport::OnIceStateChange(NiceAgent* agent, guint stream_id,
+                nice_component_state_to_string(state));
+     }
+ 
++    if (state == NICE_COMPONENT_STATE_READY && secure_ready_reported_.load()) {
++      // Already promoted to connected after DTLS completed on a usable pair.
++      return;
++    }
+     on_ice_status_change_(nice_component_state_to_string(state),
+                           remote_user_id_);
+   }
+@@ -670,6 +674,13 @@ void IceTransport::OnDtlsHandshakeDone(gpointer user_ptr) {
+         } else if (!secure_ready_reported_.exchange(true)) {
+           on_ice_status_change_("secure_ready", remote_user_id_);
+         }
++      } else if (ice_transport_controller_->IsSrtpActive() &&
++                 component_state_tracker_.IsUsable() &&
++                 !secure_ready_reported_.exchange(true)) {
++        // ICE already has a nominated usable pair and DTLS/SRTP is active;
++        // promote immediately instead of stalling 1.5-2s for unreachable LAN
++        // host candidate checks to time out before NICE_COMPONENT_STATE_READY.
++        on_ice_status_change_("secure_ready", remote_user_id_);
+       }
+     }
+   }

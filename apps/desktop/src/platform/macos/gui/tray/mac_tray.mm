@@ -337,7 +337,8 @@ bool MacActivateWindow(void *appkit_view) {
   }
   [NSApp activateIgnoringOtherApps:YES];
   [window makeKeyAndOrderFront:nil];
-  return [window isVisible] && ![window isMiniaturized];
+  [window orderFrontRegardless];
+  return [window isVisible] && ![window isMiniaturized] && [window isKeyWindow];
 }
 
 bool MacTray::MinimizeToTray() { return impl_->MinimizeToTray(); }

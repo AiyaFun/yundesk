@@ -1222,6 +1222,7 @@ struct GuiApplication::StreamView {
 #endif
 #if defined(__APPLE__)
   int chrome_attempts = 30;
+  int mac_activation_attempts = 0;
   std::vector<slint::SharedString> titlebar_labels;
   std::vector<slint::SharedString> titlebar_full_names;
   slint::SharedString titlebar_open_label;
@@ -3740,6 +3741,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   stream->on_toggle_fullscreen([this, &view] {
 #if defined(__APPLE__)
     if (IsStreamWindowFullscreenTransitioning(view.window->window().appkit_view())) return;
+    ui_->mac_main_activation_attempts = 0;
 #endif
     EndSensitivityCapture(view);
     view.sensitivity_capture = StreamView::SensitivityCapture::Ready;
@@ -3750,6 +3752,9 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     stream->set_fullscreen_enabled(enter_fullscreen);
 #endif
     auto& window = stream->window();
+#if defined(__APPLE__)
+    if (enter_fullscreen) MacActivateWindow(window.appkit_view());
+#endif
     window.request_redraw();
 #if defined(_WIN32)
     if (!enter_fullscreen)
@@ -5266,6 +5271,14 @@ void GuiApplication::SyncConnectionDialog() {
       ? FindRemoteSession(gallery_dialog ? ui_->gallery_auth_id : connection_dialog_target_)
       : nullptr;
   if (!props || props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+    if (props && !gallery_dialog && props->stream_window_open_) {
+      const auto* view = FindStreamView(props->remote_id_);
+      if (!view || view->position_attempts > 0) {
+        // Keep the connecting dialog visible until the stream window is shown
+        // so macOS does not flash back to the main page before the stream appears.
+        return;
+      }
+    }
     if (props) ui_->gallery_auth_id.clear();
     show_connection_status_window_ = false;
     for (const auto& window : {ui_->main, ui_->wall}) {
@@ -5703,8 +5716,12 @@ void GuiApplication::SyncStreamWindows() {
       CloseSplitDisplay(it->second);
       SyncDisplayWindows(it->second);
     }
+    auto retired_window = std::make_shared<slint::ComponentHandle<ui::StreamWindow>>(it->second.window);
     it->second.SaveSize(*config_center_);
     it = ui_->streams.erase(it);
+    // Defer destroying the Slint StreamWindow (and its internal Timers) out of
+    // TimerList::activate_expired to avoid Slint 1.19.1's batch-timer UAF.
+    slint::invoke_from_event_loop([retired_window]() mutable { retired_window.reset(); });
   }
   std::vector<std::string> auto_reconnect_ids;
   for (const auto& [id, session] : open) {
@@ -6088,8 +6105,25 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       --view.position_attempts;
     else
       view.position_attempts = 0;
-    if (view.position_attempts == 0) stream->show();
+    if (view.position_attempts == 0) {
+      stream->show();
+#if defined(__APPLE__)
+      // Cancel any pending MainWindow activation retries and bring the newly
+      // opened control window to the foreground so macOS never jumps back.
+      ui_->mac_main_activation_attempts = 0;
+      view.mac_activation_attempts =
+          MacActivateWindow(stream->window().appkit_view()) ? 0 : 15;
+#endif
+    }
   }
+#if defined(__APPLE__)
+  if (view.mac_activation_attempts > 0) {
+    --view.mac_activation_attempts;
+    ui_->mac_main_activation_attempts = 0;
+    if (MacActivateWindow(stream->window().appkit_view()))
+      view.mac_activation_attempts = 0;
+  }
+#endif
   const bool visible = view.Visible();
   const bool became_visible = visible && !view.was_visible;
   if (became_visible) view.presenter.Invalidate();
@@ -8022,7 +8056,9 @@ void GuiApplication::ShowStreamWindow(const std::shared_ptr<RemoteSession>& sess
     window.set_minimized(false);
     view->window->show();
 #if defined(__APPLE__)
-    MacActivateWindow(window.appkit_view());
+    ui_->mac_main_activation_attempts = 0;
+    view->mac_activation_attempts =
+        MacActivateWindow(window.appkit_view()) ? 0 : 15;
 #elif defined(_WIN32)
     SetForegroundWindow(window.win32_hwnd());
 #elif defined(__linux__) && !defined(__OHOS__)

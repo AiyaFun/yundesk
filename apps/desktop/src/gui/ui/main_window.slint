@@ -996,6 +996,20 @@ export component MainWindow inherits Window {
     in-out property <bool> privacy-local-unlock-allowed: true;
     in property <bool> auto-virtual-display-available: false;
     in-out property <bool> auto-virtual-display: true;
+    private property <float> conn-pulse: 0;
+    private property <float> upd-pulse: 0;
+    // Keep pulse timers at root scope so closing conditional modals never
+    // destroys a Timer inside Slint 1.19.1's TimerList::activate_expired batch.
+    Timer {
+        interval: 40ms;
+        running: (root.connection-dialog-open || root.lan-open) && (root.prompt-pending || root.prompt-validating);
+        triggered => { root.conn-pulse = mod(root.conn-pulse + 0.05, 1.0); }
+    }
+    Timer {
+        interval: 45ms;
+        running: root.update-dialog-visible;
+        triggered => { root.upd-pulse = mod(root.upd-pulse + (root.update-install-busy ? 0.055 : 0.03), 1.0); }
+    }
     in property <bool> immersive-fullscreen-available: false;
     in-out property <bool> immersive-fullscreen: true;
     in property <bool> swap-macos-ctrl-cmd-available: false;
@@ -3294,14 +3308,8 @@ export component MainWindow inherits Window {
 
     // Connection feedback follows the workbench spacing and action hierarchy.
     if root.connection-dialog-open || root.lan-open: Rectangle {
-        private property <float> conn-pulse: 0;
         background: #0f172a59;
         z: 48;
-        Timer {
-            interval: 40ms;
-            running: root.prompt-pending || root.prompt-validating;
-            triggered => { parent.conn-pulse = mod(parent.conn-pulse + 0.05, 1.0); }
-        }
         TouchArea { clicked => { if !root.lan-open { focus-sink.focus(); } } }
         WorkbenchCard {
             x: (parent.width - self.width) / 2;
@@ -3310,7 +3318,7 @@ export component MainWindow inherits Window {
             height: (root.prompt-password-required && !root.prompt-validating ? 292px : 228px)
                 + max(0px, connection-prompt-text.preferred-height - 46px);
             conn-logo-orb := Rectangle {
-                private property <bool> pulse-grow: conn-pulse < 0.5;
+                private property <bool> pulse-grow: root.conn-pulse < 0.5;
                 x: (parent.width - 64px) / 2;
                 y: 16px;
                 width: 64px;
@@ -3319,10 +3327,10 @@ export component MainWindow inherits Window {
                 Rectangle {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
-                    width: (root.prompt-pending || root.prompt-validating) ? (46px + conn-pulse * 18px) : 52px;
+                    width: (root.prompt-pending || root.prompt-validating) ? (46px + root.conn-pulse * 18px) : 52px;
                     height: self.width;
                     border-radius: self.width * 0.25;
-                    background: #2563eb.with-alpha((root.prompt-pending || root.prompt-validating) ? (0.22 * (1.0 - conn-pulse)) : 0.10);
+                    background: #2563eb.with-alpha((root.prompt-pending || root.prompt-validating) ? (0.22 * (1.0 - root.conn-pulse)) : 0.10);
                 }
                 Rectangle {
                     x: (parent.width - self.width) / 2;
@@ -3348,15 +3356,15 @@ export component MainWindow inherits Window {
                     alignment: center;
                     Rectangle {
                         width: 5px; height: 5px; border-radius: 2.5px;
-                        background: #2563eb.with-alpha(conn-pulse < 0.34 ? 0.95 : 0.28);
+                        background: #2563eb.with-alpha(root.conn-pulse < 0.34 ? 0.95 : 0.28);
                     }
                     Rectangle {
                         width: 5px; height: 5px; border-radius: 2.5px;
-                        background: #2563eb.with-alpha(conn-pulse >= 0.34 && conn-pulse < 0.67 ? 0.95 : 0.28);
+                        background: #2563eb.with-alpha(root.conn-pulse >= 0.34 && root.conn-pulse < 0.67 ? 0.95 : 0.28);
                     }
                     Rectangle {
                         width: 5px; height: 5px; border-radius: 2.5px;
-                        background: #2563eb.with-alpha(conn-pulse >= 0.67 ? 0.95 : 0.28);
+                        background: #2563eb.with-alpha(root.conn-pulse >= 0.67 ? 0.95 : 0.28);
                     }
                 }
                 conn-logo-ta := TouchArea {
@@ -4328,15 +4336,9 @@ export component MainWindow inherits Window {
 
     // Update notification modal (Unified YunDesk One-Click Update Card with Interactive Logo Orb).
     if root.update-dialog-visible: Rectangle {
-        private property <float> upd-pulse: 0;
         private property <int> logo-badge-mode: 0;
         background: #0f172a59;
         z: 47;
-        Timer {
-            interval: 45ms;
-            running: root.update-dialog-visible;
-            triggered => { parent.upd-pulse = mod(parent.upd-pulse + (root.update-install-busy ? 0.055 : 0.03), 1.0); }
-        }
         TouchArea { clicked => { focus-sink.focus(); } }
         DialogSurface {
             x: (parent.width - self.width) / 2;
@@ -4359,10 +4361,10 @@ export component MainWindow inherits Window {
                         Rectangle {
                             x: (parent.width - self.width) / 2;
                             y: (parent.height - self.height) / 2;
-                            width: 44px + upd-pulse * 16px;
+                            width: 44px + root.upd-pulse * 16px;
                             height: self.width;
                             border-radius: self.width * 0.25;
-                            background: #2563eb.with-alpha(0.20 * (1.0 - upd-pulse));
+                            background: #2563eb.with-alpha(0.20 * (1.0 - root.upd-pulse));
                         }
                         Rectangle {
                             x: (parent.width - self.width) / 2;

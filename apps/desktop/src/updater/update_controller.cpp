@@ -150,9 +150,14 @@ bool Controller::Poll() {
     if (state_ == State::Downloading && pending_.valid() &&
         pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
       job_ = pending_.get();
-      // POSIX readiness includes the system authorization dialog and staging
-      // the verified package; keep the GUI available while the user approves.
+      // On Windows, the coordinator verifies the package and publishes "ready"
+      // immediately (before UAC/exit). On POSIX, readiness waits for the user
+      // to approve the system authorization dialog.
+#ifdef _WIN32
+      deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+#else
       deadline_ = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+#endif
       state_ = State::Preparing;
     }
     if (state_ != State::Preparing) return false;

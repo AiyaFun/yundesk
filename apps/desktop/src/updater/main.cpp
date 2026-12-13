@@ -224,7 +224,17 @@ int main(int argc, char** argv) {
     const auto job = fs::u8path(args[2]);
     if (!job.is_absolute() || fs::is_symlink(job) || !fs::is_directory(job)) return 2;
     if (args[1] == "--install") return Install(job);
-    if (args[1] == "--coordinate" && OwnedJobDirectory(job)) return Coordinate(job);
+    if (args[1] == "--coordinate") {
+      if (!OwnedJobDirectory(job)) {
+        try {
+          WriteText(job / "result.json", nlohmann::json{
+              {"success", false},
+              {"error", "Update directory ownership/permission check failed"}}.dump(2));
+        } catch (const std::exception&) {}
+        return 2;
+      }
+      return Coordinate(job);
+    }
   } catch (const std::exception& error) { std::cerr << error.what() << '\n'; }
   return 2;
 }

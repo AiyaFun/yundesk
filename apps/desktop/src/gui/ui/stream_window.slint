@@ -601,6 +601,38 @@ export component StreamWindow inherits Window {
     changed service-warning => {
         if root.service-warning == "" { root.service-warning-expired = false; }
     }
+    Timer {
+        running: root.warning-text != "" && !root.modal-visible
+            && root.service-warning != "" && !root.service-warning-expired;
+        interval: 3s;
+        triggered => { root.service-warning-expired = true; }
+    }
+    private property <bool> game-mode-hint-visible: false;
+    changed game-mode-enabled => {
+        root.game-mode-hint-visible = root.game-mode-enabled;
+        if root.game-mode-enabled { game-mode-hint-timer.restart(); }
+    }
+    game-mode-hint-timer := Timer {
+        interval: 3s;
+        running: root.game-mode-enabled && root.game-mode-hint-visible;
+        triggered => {
+            self.running = false;
+            root.game-mode-hint-visible = false;
+        }
+    }
+    private property <bool> fps-hovered: false;
+    private property <bool> fps-tip-ready: false;
+    private property <bool> fps-tip-want: root.stats-visible && root.fps-hovered && root.window-active
+        && !root.control-menu-open && !root.modal-visible;
+    changed fps-tip-want => {
+        if !root.fps-tip-want { root.fps-tip-ready = false; }
+        else { fps-tip-timer.restart(); }
+    }
+    fps-tip-timer := Timer {
+        interval: 450ms;
+        running: root.fps-tip-want && !root.fps-tip-ready;
+        triggered => { root.fps-tip-ready = true; }
+    }
     in property <bool> remote-update-visible: false;
     in property <bool> session-unlock-prompt;
     in property <string> session-unlock-confirm-account;
@@ -2496,17 +2528,13 @@ export component StreamWindow inherits Window {
                     fps-hover := TouchArea {
                         x: 8px; y: stats-table.details-y;
                         width: stats-table.details-left-width; height: 20px;
+                        changed has-hover => { root.fps-hovered = self.has-hover && !self.pressed; }
+                        changed pressed => { root.fps-hovered = self.has-hover && !self.pressed; }
                         clicked => { root.close-control-menus(); }
                     }
                 }
-                if fps-hover.has-hover && !fps-hover.pressed && root.window-active
-                    && !root.control-menu-open && !root.modal-visible: fps-tip := DetailPopup {
-                    private property <bool> ready: false;
-                    visible: self.ready;
-                    Timer {
-                        interval: 450ms; running: !fps-tip.ready;
-                        triggered => { fps-tip.ready = true; }
-                    }
+                if root.fps-tip-want: fps-tip := DetailPopup {
+                    visible: root.fps-tip-ready;
                     private property <length> pointer-x: fps-hover.absolute-position.x - video.absolute-position.x + fps-hover.mouse-x;
                     private property <length> pointer-y: fps-hover.absolute-position.y - video.absolute-position.y + fps-hover.mouse-y;
                     x: clamp(self.pointer-x + 12px + self.width <= video.width - 4px
@@ -2737,7 +2765,7 @@ export component StreamWindow inherits Window {
 
             if root.game-mode-enabled: StreamNotice {
                 visible: self.opacity > 0 && root.window-active && !root.modal-visible;
-                opacity: game-mode-hint-timer.running ? 1 : 0;
+                opacity: root.game-mode-hint-visible ? 1 : 0;
                 animate opacity { duration: 300ms; easing: ease-out; }
                 x: (parent.width - self.width) / 2;
                 y: clamp(parent.height * 0.14, 64px, 112px);
@@ -2745,10 +2773,6 @@ export component StreamWindow inherits Window {
                 text: StreamStrings.game-mode-exit-hint;
                 text-size: 22px;
                 z: 11;
-                game-mode-hint-timer := Timer {
-                    interval: 3s;
-                    triggered => { self.running = false; }
-                }
             }
 
             if root.modal-visible: Rectangle {
@@ -2766,11 +2790,6 @@ export component StreamWindow inherits Window {
                 width: min(600px, parent.width - 32px);
                 text: root.warning-text;
                 z: 12;
-                Timer {
-                    running: root.service-warning != "" && !root.service-warning-expired;
-                    interval: 3s;
-                    triggered => { root.service-warning-expired = true; }
-                }
             }
             if root.session-unlock-prompt || root.session-unlock-notice != "": DialogSurface {
                 x: (parent.width - self.width) / 2; y: max(8px, (parent.height - self.height) / 2);

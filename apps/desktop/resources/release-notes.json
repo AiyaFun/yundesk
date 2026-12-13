@@ -1,14 +1,14 @@
 {
   "zh-CN": [
-    "新增免进远控画面 · 直连远程终端（v3.1.0）：无需打开远控桌面画面（零视频编码与隐私屏负载），即可在桌面端与移动端首页/最近设备一键直连加密 Shell / PowerShell 终端，支持目录保持、实时流式输出、快捷运维指令与 Ctrl+C 进程组中断。",
-    "截图与剪贴板双向传输全链路加固：彻底修复截图/文件传输中途因输入法或焦点切换导致的「已取消文件接收」问题；双端同时写入 FileURL/CF_HDROP + PNG + TIFF/DIB 全格式，微信、飞书、浏览器与会话传输助手均支持 ⌘V / Ctrl+V 一键直贴截图。",
-    "macOS 稳定性、崩溃防护与守护重启深度优化：消除系统音频采集的隐藏 60fps 视频流负载与 XPC 报错风暴，加固 ScreenCaptureKit 异步安全释放，改用原生异步文件选择器杜绝主线程阻塞被守护进程误杀，并将故障自愈拉起提速至 0.4 秒。",
-    "全圆角无白框品牌动效与全平台安装包齐发：重构连接、重连与升级弹窗的满铺圆角矩形（Squircle）呼吸光晕与律动三点指示器（彻底告别白框与圆圈撕裂感），同步提供 macOS、Android、Windows x64/ARM64 及 Linux amd64/ARM64 全架构构建包。"
+    "彻底修复 macOS 27 全屏闪回与连接后跳回主页面（v3.1.2）：改用 AppKit 原生全屏过渡与标准全屏展示选项，解决点击全屏后被系统弹回原画面的问题；连接成功时等待远控窗口就绪并持续置前激活，消除连接弹窗消失后闪回主页面。",
+    "修复 macOS 远控闪退（SIGBUS）：修复 Slint 定时器销毁时的悬空回调崩溃并延迟远控窗口安全析构。",
+    "远控连接速度大幅提速：DTLS/SRTP 握手完成后立即就绪，消除不可达局域网候选超时导致的约 1.6~2.0 秒连接停顿。",
+    "修复 Windows 一键在线升级卡死转圈与手机端控制 Windows 虚拟鼠标无法移动。"
   ],
   "en-US": [
-    "Headless Direct Remote Terminal (v3.1.0): Connect directly to an E2E-encrypted Shell / PowerShell console from Home or Recent Devices without opening the remote screen stream (zero video encoding overhead), featuring persistent working directories, live streaming output, quick ops chips, and Ctrl+C process-group interrupt.",
-    "End-to-End Screenshot & Clipboard Transfer Hardening: Eliminated mid-transfer file cancellation caused by IME pasteboard restores or focus shifts; simultaneously publishes FileURL/CF_HDROP + PNG + TIFF/DIB formats so Cmd+V / Ctrl+V pastes screenshots into any chat dialog.",
-    "Deep macOS Stability, Teardown Crash Protection & Fast Watchdog Recovery: Eliminated hidden 60fps video overhead on system audio SCStream, hardened async SCStream teardown, switched to non-blocking native Cocoa file/folder pickers, and accelerated auto-restart to 400ms.",
-    "Seamless Full-Bleed Squircle Motion & Full-Platform Packages: Unified full-bleed squircle breathing aura and rhythmic 3-dot wave indicators (zero white frames or circular ring clash), shipping macOS, Android, Windows x64/ARM64, and Linux amd64/ARM64 builds."
+    "Fix macOS 27 Fullscreen Bounce-Back & Focus Jump-Back (v3.1.2): Switched to native AppKit fullscreen transitions and standard fullscreen presentation options, and kept the connecting overlay until the stream window is shown and active as key window.",
+    "Fix macOS Remote Control SIGBUS Crash: Hoisted Slint timers and deferred StreamWindow teardown out of TimerList::activate_expired.",
+    "Faster Remote Connection Establishment: Immediately promote ICE+DTLS to ready once a usable pair completes DTLS/SRTP.",
+    "Fix Windows OTA Upgrade Infinite Spin & Android Virtual Mouse Dragging on Windows."
   ]
 }

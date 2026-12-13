@@ -365,20 +365,6 @@ final class SessionControls extends FrameLayout {
             View rowGap = new View(getContext());
             quickDock.addView(rowGap, new LinearLayout.LayoutParams(1, ui.dp(5)));
             quickDock.addView(row2, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, -2));
-
-            if (mouseBar != null && mouseVisible && (gameSession == null || !gameSession.isViewOnly())) {
-                View sep = new View(getContext());
-                sep.setBackgroundColor(0x180F172A);
-                LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Math.max(1, ui.dp(0.75f)));
-                sepLp.topMargin = ui.dp(6);
-                quickDock.addView(sep, sepLp);
-                if (mouseBar.getParent() instanceof ViewGroup) {
-                    ((ViewGroup) mouseBar.getParent()).removeView(mouseBar);
-                }
-                mouseBar.setDocked(true);
-                mouseBar.setVisibility(VISIBLE);
-                quickDock.addView(mouseBar, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(40)));
-            }
         }
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         int fallbackW = Math.max(ui.dp(320), Math.min(dm.widthPixels, dm.heightPixels));
@@ -536,7 +522,13 @@ final class SessionControls extends FrameLayout {
     }
     void attachMouseBar(FrameLayout safeArea, int controlsIndex, VirtualMouseBar bar) {
         mouseBar = bar;
-        mouseBar.setDocked(true);
+        mouseBar.setDocked(false);
+        // Keep the bar above the video for split touch, and below the orb and menu.
+        safeArea.addView(bar, controlsIndex, new FrameLayout.LayoutParams(
+                ui.dp(VirtualMouseBar.WIDTH_DP), ui.dp(VirtualMouseBar.HEIGHT_DP),
+                Gravity.TOP | Gravity.LEFT));
+        drag(bar.dragHandle, bar, null);
+        bar.setVisibility(GONE);
         installQuickDock();
     }
     void cancelMouseInput(){if(gameVideo!=null)gameVideo.releaseMouse();if(mouseBar!=null)mouseBar.cancelInput(); if(gameActive)gamePad.release();}
@@ -554,16 +546,21 @@ final class SessionControls extends FrameLayout {
         positionMouse();
     }
     private void positionMouse(){
-        if(mouseBar==null)return;
+        if(mouseBar==null||gameVideo==null)return;
         boolean visible = gameSession != null && !gameSession.isViewOnly() &&
                 VirtualMousePreference.shown(mouseVisible, gameActive, pictureInPicture, waiting.getVisibility() != GONE);
         if (!visible) {
             if (mouseBar.getVisibility() == VISIBLE) cancelMouseInput();
             mouseBar.setVisibility(GONE);
-        } else {
-            mouseBar.setVisibility(VISIBLE);
+            gameVideo.positionMouseBar(null, 0, 0);
+            return;
         }
-        if (gameVideo != null) gameVideo.positionMouseBar(null, 0, 0);
+        float height = ui.dp(VirtualMouseBar.HEIGHT_DP);
+        float dockReserve = (quickDock != null && quickDock.getVisibility() == VISIBLE && !quickDockCollapsed && quickDockY > 0.65f)
+                ? quickDock.getHeight() + ui.dp(14) : 0f;
+        float maxY = Math.max(0f, getHeight() - height - ui.dp(8) - dockReserve);
+        gameVideo.positionMouseBar(mouseBar, getWidth() - ui.dp(VirtualMouseBar.WIDTH_DP + 8), maxY);
+        mouseBar.setVisibility(VISIBLE);
     }
     void setMuted(boolean value){muted=value;if(menu!=null&&menuPage.equals("controls"))openMenu("controls");}
     boolean acceptsTouchpadScroll() { return menu == null && waiting.getVisibility() == GONE; }
@@ -1001,6 +998,7 @@ final class SessionControls extends FrameLayout {
                     if (width > 0) quickDockX = bound(originX + dx / width, 0f, 1f);
                     if (height > 0) quickDockY = bound(originY + dy / height, 0f, 1f);
                     positionQuickDock();
+                    positionMouse();
                 } else {
                     if (!moved && distance <= ui.dp(4)) return;
                     gameVideo.dragMouseGrip(dx, dy);
