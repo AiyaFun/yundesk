@@ -128,7 +128,13 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
     }
 
     void dragMouseGrip(float dx, float dy) {
-        if (virtualMouse == null || (dx == 0 && dy == 0)) return;
+        if (dx == 0 && dy == 0) return;
+        if (virtualMouse == null) {
+            // When docked inside the bottom quick bar, dragging the grip moves
+            // the remote pointer directly without detaching the bar.
+            moveRelative(dx, dy);
+            return;
+        }
         if (mouseBarFollowsPointer) {
             moveMouseBar(dx, dy);
         } else {

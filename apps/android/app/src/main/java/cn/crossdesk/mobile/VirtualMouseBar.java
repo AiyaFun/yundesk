@@ -59,7 +59,7 @@ final class VirtualMouseBar extends LinearLayout {
     }
 
     void setDocked(boolean docked) {
-        dragHandle.setVisibility(docked ? GONE : VISIBLE);
+        dragHandle.setVisibility(VISIBLE);
         if (docked) {
             setBackground(null);
             setElevation(0);
