@@ -1,0 +1,61 @@
+import { UiRadius } from "ui_radius.slint";
+import { IconButton, FontAwesomeIcons } from "common.slint";
+import { GalleryStrings } from "device_strings.slint";
+
+export global DeviceCardStyle {
+    out property <length> toolbar-width: 108px;
+    out property <color> offline-preview: #475569;
+    out property <color> offline-background: #f1f5f9;
+    out property <color> offline-border: #cbd5e1;
+    out property <color> offline-text: #64748b;
+    out property <color> offline-placeholder: #f1f5f9;
+}
+
+component CardAction inherits IconButton {
+    width: 27px; height: 24px;
+    border-radius: UiRadius.control;
+    icon-size: 12px; icon-color: white;
+    hover-background: #ffffff26;
+    pressed-background: #2563eb8c;
+    tooltip-above: true;
+}
+
+// Shared by recent connections and DeskHub; callers supply only behavior.
+export component DeviceCardActions inherits Rectangle {
+    in property <string> remove-label;
+    in property <bool> connected: false;
+    callback edit-alias();
+    callback edit-groups();
+    callback remove-device();
+    callback connect-device();
+    callback disconnect-device();
+    width: DeviceCardStyle.toolbar-width; height: 24px;
+    background: #0f172ad9; border-radius: UiRadius.control;
+    HorizontalLayout {
+        spacing: 0px;
+        CardAction {
+            icon: FontAwesomeIcons.pen;
+            tooltip: GalleryStrings.texts[35];
+            clicked => { root.edit-alias(); }
+        }
+        CardAction {
+            icon: FontAwesomeIcons.tags;
+            tooltip: GalleryStrings.texts[30];
+            clicked => { root.edit-groups(); }
+        }
+        CardAction {
+            icon: FontAwesomeIcons.trash-can;
+            tooltip: root.remove-label;
+            clicked => { root.remove-device(); }
+        }
+        CardAction {
+            icon: root.connected ? FontAwesomeIcons.xmark : FontAwesomeIcons.arrow-right-long;
+            icon-size: 13px;
+            tooltip: root.connected ? GalleryStrings.texts[36] : GalleryStrings.texts[37];
+            clicked => {
+                if root.connected { root.disconnect-device(); }
+                else { root.connect-device(); }
+            }
+        }
+    }
+}

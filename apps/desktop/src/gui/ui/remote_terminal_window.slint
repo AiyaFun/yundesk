@@ -1,0 +1,364 @@
+import { ScrollView } from "std-widgets.slint";
+import { RoundedLineEdit } from "rounded_line_edit.slint";
+import { FontAwesomeIcons, PrimaryButton, SecondaryButton } from "common.slint";
+
+export struct TerminalLogLine {
+    kind: string,   // "cmd" | "out" | "err" | "sys"
+    text: string,
+}
+
+component TermChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> danger: false;
+    in property <bool> accent: false;
+    callback clicked;
+    height: 25px;
+    width: txt.preferred-width + 20px;
+    border-radius: 12.5px;
+    border-width: 1px;
+    border-color: root.danger ? #7f1d1d : root.accent ? #2563eb : #1e293b;
+    background: root.danger ? (ta.pressed ? #7f1d1d : ta.has-hover ? #991b1b : #450a0a)
+              : root.accent ? (ta.pressed ? #1d4ed8 : ta.has-hover ? #2563eb : #1e40af)
+              : (ta.pressed ? #334155 : ta.has-hover ? #1e293b : #131c2e);
+    animate background, border-color { duration: 120ms; }
+    txt := Text {
+        text: root.label;
+        font-size: 11px;
+        font-weight: 500;
+        color: root.danger ? #fecaca : root.accent ? #ffffff : (ta.has-hover ? #60a5fa : #cbd5e1);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component RemoteTerminalWindow inherits Window {
+    title: "YunDesk 远程终端 · " + root.peer-name;
+    preferred-width: 720px;
+    preferred-height: 520px;
+    min-width: 520px;
+    min-height: 380px;
+    background: #0b1120;
+
+    in property <string> remote-id;
+    in property <string> peer-name: "远端设备";
+    in property <bool> connected: false;
+    in property <bool> terminal-ready: false;
+    in property <bool> command-running: false;
+    in property <bool> needs-password: false;
+    in property <string> password-error: "";
+    in property <string> status-text: "正在建立加密终端连接…";
+    in property <string> host-summary: "";
+    in property <string> current-cwd: "~";
+    in property <string> remote-os: "";
+    in property <[TerminalLogLine]> lines;
+    in-out property <string> command-input: "";
+    in-out property <string> password-input: "";
+
+    callback run-command(string);
+    callback send-interrupt();
+    callback clear-terminal();
+    callback copy-all-output();
+    callback open-remote-desktop();
+    callback submit-password(string);
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // Top Header Bar
+        Rectangle {
+            height: 52px;
+            background: #0f172a;
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: space-between;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        Rectangle {
+                            width: 30px;
+                            height: 30px;
+                            border-radius: 8px;
+                            background: #1e293b;
+                            border-width: 1px;
+                            border-color: #334155;
+                            Text {
+                                text: ">_";
+                                font-family: "Menlo";
+                                font-size: 13px;
+                                font-weight: 700;
+                                color: #38bdf8;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 2px;
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: root.peer-name + " (" + root.remote-id + ")";
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: #f8fafc;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    height: 18px;
+                                    width: badge-txt.preferred-width + 14px;
+                                    border-radius: 9px;
+                                    background: root.terminal-ready ? #064e3b : #1e293b;
+                                    border-width: 1px;
+                                    border-color: root.terminal-ready ? #059669 : #334155;
+                                    badge-txt := Text {
+                                        text: root.terminal-ready ? "● 终端在线 · 免画面直连" : root.status-text;
+                                        font-size: 10.5px;
+                                        font-weight: 500;
+                                        color: root.terminal-ready ? #6ee7b7 : #93c5fd;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            Text {
+                                text: root.host-summary != "" ? (root.host-summary + "  ·  " + root.current-cwd)
+                                                              : "端到端加密控制通道 · 零视频编码负载";
+                                font-size: 11px;
+                                color: #94a3b8;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        TermChip {
+                            label: "复制输出";
+                            clicked => { root.copy-all-output(); }
+                        }
+                        TermChip {
+                            label: "清屏";
+                            clicked => { root.clear-terminal(); }
+                        }
+                        TermChip {
+                            label: "进入桌面画面";
+                            accent: true;
+                            clicked => { root.open-remote-desktop(); }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: #1e293b;
+            }
+        }
+
+        // Inline Password Prompt Bar (when connecting to an unsaved device directly via Terminal)
+        if root.needs-password: Rectangle {
+            height: 48px;
+            background: #172554;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 10px;
+                alignment: center;
+                Text {
+                    text: root.password-error != "" ? root.password-error : "请输入该设备的访问密码以直连终端：";
+                    font-size: 12px;
+                    color: root.password-error != "" ? #fca5a5 : #bfdbfe;
+                    vertical-alignment: center;
+                }
+                RoundedLineEdit {
+                    width: 160px;
+                    height: 30px;
+                    input-type: InputType.password;
+                    text <=> root.password-input;
+                    placeholder-text: "6 位连接密码";
+                    accepted => {
+                        if root.password-input != "" {
+                            root.submit-password(root.password-input);
+                        }
+                    }
+                }
+                PrimaryButton {
+                    text: "验证并连接";
+                    width: 90px;
+                    height: 30px;
+                    clicked => {
+                        if root.password-input != "" {
+                            root.submit-password(root.password-input);
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: #1e3a8a;
+            }
+        }
+
+        // Quick Action Chips Bar
+        Rectangle {
+            height: 38px;
+            background: #0d1424;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 6px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        TermChip {
+                            label: "系统概览";
+                            clicked => {
+                                root.run-command(root.remote-os == "Windows"
+                                    ? "systeminfo | Select-Object -First 18"
+                                    : "uname -a && uptime");
+                            }
+                        }
+                        TermChip {
+                            label: "目录文件";
+                            clicked => {
+                                root.run-command(root.remote-os == "Windows" ? "Get-ChildItem -Force" : "ls -la");
+                            }
+                        }
+                        TermChip {
+                            label: "磁盘空间";
+                            clicked => {
+                                root.run-command(root.remote-os == "Windows" ? "Get-PSDrive -PSProvider FileSystem" : "df -h");
+                            }
+                        }
+                        TermChip {
+                            label: "网络 / IP";
+                            clicked => {
+                                root.run-command(root.remote-os == "Windows"
+                                    ? "ipconfig"
+                                    : (root.remote-os == "macOS" ? "ifconfig | grep -E 'inet |flags='" : "ip -br addr || ifconfig"));
+                            }
+                        }
+                        TermChip {
+                            label: "高占用进程";
+                            clicked => {
+                                root.run-command(root.remote-os == "Windows"
+                                    ? "Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name,Id,CPU,WS"
+                                    : (root.remote-os == "macOS" ? "ps aux -r | head -n 16" : "ps aux --sort=-%cpu | head -n 16"));
+                            }
+                        }
+                        if root.command-running: TermChip {
+                            label: "中断 Ctrl+C";
+                            danger: true;
+                            clicked => { root.send-interrupt(); }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: #1e293b;
+            }
+        }
+
+        // Monospace Terminal Output Area
+        out-box := Rectangle {
+            vertical-stretch: 1;
+            background: #0b1120;
+            property <length> line-width: max(200px, self.width - 28px);
+            ScrollView {
+                width: parent.width;
+                height: parent.height;
+                content-width: out-box.line-width;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 3px;
+                    alignment: start;
+                    width: out-box.line-width;
+                    for entry in root.lines: Text {
+                        width: out-box.line-width - 4px;
+                        text: entry.text;
+                        font-family: "Menlo";
+                        font-size: 12px;
+                        color: entry.kind == "cmd" ? #38bdf8
+                             : entry.kind == "err" ? #f87171
+                             : entry.kind == "sys" ? #34d399
+                             : #e2e8f0;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        // Command Input Footer
+        Rectangle {
+            height: 52px;
+            background: #0f172a;
+            Rectangle {
+                y: 0px;
+                width: parent.width;
+                height: 1px;
+                background: #1e293b;
+            }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 9px;
+                padding-bottom: 9px;
+                spacing: 8px;
+                Text {
+                    text: root.current-cwd + " %";
+                    font-family: "Menlo";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: #38bdf8;
+                    vertical-alignment: center;
+                }
+                RoundedLineEdit {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    text <=> root.command-input;
+                    placeholder-text: "输入 Shell / PowerShell 命令按 Enter 执行（支持 cd 保持目录）...";
+                    accepted => {
+                        if root.command-input != "" {
+                            root.run-command(root.command-input);
+                            root.command-input = "";
+                        }
+                    }
+                }
+                if root.command-running: SecondaryButton {
+                    text: "中断";
+                    width: 64px;
+                    height: 34px;
+                    clicked => { root.send-interrupt(); }
+                }
+                PrimaryButton {
+                    text: "执行";
+                    width: 68px;
+                    height: 34px;
+                    clicked => {
+                        if root.command-input != "" {
+                            root.run-command(root.command-input);
+                            root.command-input = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

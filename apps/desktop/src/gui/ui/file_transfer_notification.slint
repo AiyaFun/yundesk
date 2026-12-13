@@ -1,0 +1,138 @@
+import { SurfaceSeparator, UiSurface } from "ui_surface.slint";
+import { FileTransferEntry } from "stream_window.slint";
+import { DialogSurface, FontAwesomeIcons, IconButton, ImGuiFontStyle } from "common.slint";
+import { WorkbenchStyle, WorkbenchButton } from "workbench_controls.slint";
+
+export component FileTransferNotification inherits Window {
+    title: "YunDesk";
+    icon: @image-url("../../../resources/linux/crossdesk_256x256.png");
+    preferred-width: 360px;
+    preferred-height: 128px;
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-size: ImGuiFontStyle.base;
+    in property <FileTransferEntry> entry;
+    in property <string> heading;
+    in property <string> remote-id;
+    in property <bool> completed;
+    in property <bool> failed;
+    in property <bool> transferring;
+    in property <bool> cancelled;
+    in property <bool> can-cancel;
+    in property <string> cancel-text;
+    in property <bool> can-open;
+    callback open-requested;
+    callback dismissed;
+    callback cancel-requested;
+    private property <color> tone: root.failed ? #ef4444 : root.completed ? WorkbenchStyle.success
+        : root.cancelled ? WorkbenchStyle.muted : WorkbenchStyle.accent;
+
+    DialogSurface {
+        width: parent.width; height: parent.height;
+        background: WorkbenchStyle.surface;
+        outline-color: UiSurface.edge;
+        if root.can-open: TouchArea {
+            width: parent.width; height: parent.height;
+            mouse-cursor: pointer;
+            clicked => { root.open-requested(); }
+        }
+        Rectangle {
+            x: 14px; y: 14px; width: 36px; height: 36px;
+            border-radius: 11px;
+            border-width: 1px;
+            border-color: root.failed ? #fecaca : root.completed ? #a7f3d0 : #bfdbfe;
+            background: root.failed ? #fef2f2 : root.completed ? #ecfdf5 : #eff6ff;
+            Text {
+                text: root.failed ? FontAwesomeIcons.triangle-exclamation
+                    : root.completed ? FontAwesomeIcons.check
+                    : FontAwesomeIcons.folder-open;
+                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 15px;
+                color: root.tone;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+        }
+        Text {
+            x: 60px; y: 14px;
+            width: parent.width - 104px - (root.remote-id == "" ? 0px : 92px);
+            height: 19px;
+            text: root.heading; color: WorkbenchStyle.text;
+            font-size: 13.5px; font-weight: 600;
+            vertical-alignment: center; overflow: elide;
+        }
+        if root.remote-id != "": Rectangle {
+            x: parent.width - 134px; y: 14px;
+            width: min(86px, id-lbl.preferred-width + 14px); height: 20px;
+            border-radius: 10px;
+            background: #f1f5f9;
+            border-width: 1px; border-color: #e2e8f0;
+            id-lbl := Text {
+                x: 6px; width: parent.width - 12px; height: parent.height;
+                text: root.remote-id;
+                color: WorkbenchStyle.muted;
+                font-size: 10.5px; font-weight: 500;
+                horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+            }
+        }
+        Text {
+            x: 60px; y: 34px; width: parent.width - 100px; height: 17px;
+            text: root.entry.name; color: #334155;
+            font-size: 12px; font-weight: 500; vertical-alignment: center; overflow: elide;
+        }
+        IconButton {
+            x: parent.width - 38px; y: 10px; width: 26px; height: 26px;
+            icon: FontAwesomeIcons.xmark; icon-size: 12px;
+            icon-color: WorkbenchStyle.muted;
+            hover-background: WorkbenchStyle.hover-surface;
+            pressed-background: WorkbenchStyle.pressed-surface;
+            clicked => { root.dismissed(); }
+        }
+        Rectangle {
+            x: 16px; y: 64px; width: parent.width - 32px; height: 5px;
+            background: #e2e8f0; border-radius: 2.5px;
+            Rectangle {
+                x: 0px; y: 0px;
+                width: parent.width * max(0, min(1, root.entry.progress)); height: parent.height;
+                background: root.tone;
+                border-radius: 2.5px;
+                animate width { duration: 120ms; }
+            }
+        }
+        HorizontalLayout {
+            x: 16px; y: 76px; width: parent.width - 32px; height: 16px; spacing: 8px;
+            Text {
+                text: root.entry.status + (root.entry.size != "" ? " · " + root.entry.size : "");
+                color: root.failed ? #dc2626 : WorkbenchStyle.muted;
+                font-size: 11px; vertical-alignment: center; overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: root.transferring ? round(root.entry.progress * 100) + "%" + (root.entry.speed != "" ? " · " + root.entry.speed : "")
+                    : root.completed ? "100%" : "";
+                color: root.tone; font-size: 11px; font-weight: 600;
+                horizontal-alignment: right; vertical-alignment: center;
+            }
+        }
+        if root.can-open || root.can-cancel: HorizontalLayout {
+            x: 16px; y: 96px; width: parent.width - 32px; height: 24px; spacing: 8px;
+            alignment: end;
+            if root.can-open: IconButton {
+                width: 28px; height: 24px;
+                icon: FontAwesomeIcons.arrow-up-right-from-square; icon-size: 12px;
+                icon-color: WorkbenchStyle.accent;
+                normal-background: #eff6ff;
+                hover-background: #dbeafe;
+                tooltip: root.heading; tooltip-above: true;
+                clicked => { root.open-requested(); }
+            }
+            if root.can-cancel: WorkbenchButton {
+                width: 68px; height: 24px;
+                text: root.cancel-text;
+                text-size: 11.5px;
+                text-color: WorkbenchStyle.muted;
+                normal-outline-color: UiSurface.edge;
+                clicked => { root.cancel-requested(); }
+            }
+        }
+    }
+}
