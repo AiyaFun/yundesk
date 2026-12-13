@@ -640,3 +640,211 @@ export component DialogSurface inherits FlatSurface {
     outline-color: UiSurface.edge;
     border-radius: UiRadius.surface;
 }
+
+// Logo-native YunDesk connecting animation: two overlapping translucent
+// squircle screens (local cyan + remote cobalt) gliding and locking together
+// with continuous sinusoidal ripples, dual-tone halo, and wave-breathing dots.
+export component YunDeskConnectLogo inherits Rectangle {
+    in property <float> phase: 0;
+    in property <bool> active: true;
+    in property <bool> hovered: false;
+    in property <bool> pressed: false;
+    in property <length> tile-size: 64px;
+    in property <bool> show-dots: true;
+
+    background: transparent;
+    preferred-width: root.tile-size;
+    preferred-height: root.tile-size + (root.show-dots ? root.tile-size * 0.36 : 0px);
+    min-width: root.tile-size;
+    min-height: self.preferred-height;
+
+    private property <float> mix: root.active ? 1.0 : 0.0;
+    animate mix { duration: 420ms; easing: ease-in-out; }
+
+    private property <float> tactile: root.pressed ? 0.95 : (root.hovered ? 1.04 : 1.0);
+    animate tactile { duration: 150ms; easing: ease-out; }
+
+    // Seamless 0..1..0 diagonal handshake wave (no snap-back at wrap)
+    private property <float> wave: 0.5 - 0.5 * cos(root.phase * 360deg);
+    private property <float> sep: root.mix * root.wave;
+    private property <float> lock-base: 1.0 - root.wave;
+    private property <float> lock: root.mix * root.lock-base * root.lock-base * root.lock-base;
+
+    private property <length> ts: root.tile-size * root.tactile;
+    private property <length> u: root.ts / 64;
+    private property <length> tile-x: (root.width - root.ts) / 2;
+    private property <length> tile-y: (root.tile-size - root.ts) / 2;
+    private property <length> glide: root.sep * 1.6 * root.u;
+
+    private property <float> p1: root.phase;
+    private property <float> p2: mod(root.phase + 0.5, 1.0);
+
+    // Staggered squircle ripples with smooth sin(p * 180deg) fade-in & fade-out
+    Rectangle {
+        width: root.ts * (1.0 + 0.38 * root.p1);
+        height: self.width;
+        x: root.tile-x + (root.ts - self.width) / 2;
+        y: root.tile-y + (root.ts - self.width) / 2;
+        border-radius: self.width * 0.24;
+        border-width: 1.5px;
+        border-color: #22aef5;
+        background: transparent;
+        opacity: root.mix * 0.45 * sin(root.p1 * 180deg);
+    }
+    Rectangle {
+        width: root.ts * (1.0 + 0.38 * root.p2);
+        height: self.width;
+        x: root.tile-x + (root.ts - self.width) / 2;
+        y: root.tile-y + (root.ts - self.width) / 2;
+        border-radius: self.width * 0.24;
+        border-width: 1.5px;
+        border-color: #2b6cf6;
+        background: transparent;
+        opacity: root.mix * 0.38 * sin(root.p2 * 180deg);
+    }
+
+    // Dual-tone cyan + cobalt ambient halo blooming on lock
+    Rectangle {
+        width: root.ts * 1.24;
+        height: self.width;
+        x: root.tile-x - root.ts * 0.22;
+        y: root.tile-y - root.ts * 0.22;
+        border-radius: self.width / 2;
+        background: @radial-gradient(circle, #5be0ff88 0%, #5be0ff00 70%);
+        opacity: 0.14 * root.mix + 0.72 * root.lock;
+    }
+    Rectangle {
+        width: root.ts * 1.24;
+        height: self.width;
+        x: root.tile-x - root.ts * 0.02;
+        y: root.tile-y - root.ts * 0.02;
+        border-radius: self.width / 2;
+        background: @radial-gradient(circle, #2b6cf677 0%, #2b6cf600 70%);
+        opacity: 0.14 * root.mix + 0.72 * root.lock;
+    }
+
+    // Frosted squircle app tile
+    tile := Rectangle {
+        x: root.tile-x;
+        y: root.tile-y;
+        width: root.ts;
+        height: root.ts;
+        border-radius: root.ts * 0.24;
+        background: @linear-gradient(160deg, #ffffff 0%, #eef4fb 100%);
+        border-width: 1px;
+        border-color: #dbe7f5;
+        drop-shadow-blur: 12px * root.tactile;
+        drop-shadow-offset-y: root.pressed ? 1px : 3px;
+        drop-shadow-color: #1d4ed826;
+
+        // Back-right deep cobalt remote screen
+        back := Rectangle {
+            x: 24 * root.u + root.glide;
+            y: 24 * root.u + root.glide;
+            width: 30 * root.u;
+            height: 30 * root.u;
+            border-radius: 8 * root.u;
+            background: @linear-gradient(135deg, #2b6cf6 0%, #1d4ed8 55%, #1638b8 100%);
+            drop-shadow-blur: 6 * root.u;
+            drop-shadow-offset-y: 2 * root.u;
+            drop-shadow-color: #1d4ed866;
+        }
+
+        // Front-left translucent cyan local screen
+        front := Rectangle {
+            x: 11 * root.u - root.glide;
+            y: 11 * root.u - root.glide;
+            width: 30 * root.u;
+            height: 30 * root.u;
+            border-radius: 8 * root.u;
+            clip: true;
+            opacity: 0.88;
+            background: @linear-gradient(135deg, #5be0ff 0%, #22aef5 50%, #0c7be8 100%);
+
+            // Glass overlap seam
+            Rectangle {
+                x: back.x - front.x;
+                y: back.y - front.y;
+                width: back.width;
+                height: back.height;
+                border-radius: back.border-radius;
+                background: @linear-gradient(135deg, #1d4ed8cc 0%, #1638b8aa 100%);
+                border-width: 1px;
+                border-color: #ffffff55;
+            }
+            // Subtle lock flash across the overlap seam
+            Rectangle {
+                x: back.x - front.x;
+                y: back.y - front.y;
+                width: back.width;
+                height: back.height;
+                border-radius: back.border-radius;
+                background: #bfefff;
+                opacity: 0.35 * root.lock;
+            }
+            // Top glass sheen
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height * 0.45;
+                background: @linear-gradient(180deg, #ffffff44 0%, #ffffff00 100%);
+            }
+        }
+        // Crisp glass rim outside clip
+        Rectangle {
+            x: front.x;
+            y: front.y;
+            width: front.width;
+            height: front.height;
+            border-radius: front.border-radius;
+            border-width: 1px;
+            border-color: #ffffffa0;
+            background: transparent;
+        }
+
+        // Live beacon halo + signature top-left white dot
+        Rectangle {
+            private property <float> b: 0.5 + 0.5 * sin(root.phase * 720deg);
+            width: 6 * root.u * (1.0 + 1.35 * root.mix * self.b);
+            height: self.width;
+            x: front.x + 8 * root.u - self.width / 2;
+            y: front.y + 8 * root.u - self.width / 2;
+            border-radius: self.width / 2;
+            background: #ffffff;
+            opacity: root.mix * 0.48 * (1.0 - self.b);
+        }
+        Rectangle {
+            width: 6 * root.u * (1.0 + 0.12 * root.mix * sin(root.phase * 720deg));
+            height: self.width;
+            x: front.x + 8 * root.u - self.width / 2;
+            y: front.y + 8 * root.u - self.width / 2;
+            border-radius: self.width / 2;
+            background: #ffffff;
+            drop-shadow-blur: 3 * root.u * (1.0 + root.mix);
+            drop-shadow-color: #ffffffcc;
+        }
+    }
+
+    // Silky wave-breathing progress dots
+    if root.show-dots: Rectangle {
+        private property <length> d: max(5px, root.tile-size * 0.082);
+        private property <length> gap: self.d * 1.45;
+        x: 0px;
+        y: root.tile-size + root.tile-size * 0.14;
+        width: root.width;
+        height: root.tile-size * 0.22;
+        opacity: root.mix;
+
+        for i in 3: Rectangle {
+            private property <float> o: 0.5 + 0.5 * sin((root.phase * 2.0 - i * 0.18) * 360deg);
+            width: parent.d;
+            height: parent.d;
+            border-radius: parent.d / 2;
+            x: (parent.width - 3 * parent.d - 2 * parent.gap) / 2 + i * (parent.d + parent.gap);
+            y: (parent.height - parent.d) / 2 - 2.5px * self.o;
+            background: i == 1 ? #22aef5 : (i == 0 ? #5be0ff : #2b6cf6);
+            opacity: 0.28 + 0.72 * self.o;
+        }
+    }
+}

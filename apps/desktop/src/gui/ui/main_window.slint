@@ -20,7 +20,7 @@ import { GroupFilter } from "group_filter.slint";
 import { ScrollView } from "std-widgets.slint";
 import { RoundedLineEdit } from "rounded_line_edit.slint";
 import { AnnouncementItem, MessagePanel, MessageStrings } from "message_panel.slint";
-import { FontAwesomeIcons, IconButton, CompactComboBox, ImGuiCheckBox, CompactButton, PrimaryButton, SecondaryButton, ToggleSwitch, SectionTitle, DialogSurface, ImGuiFontStyle, ControlStyle } from "common.slint";
+import { FontAwesomeIcons, IconButton, CompactComboBox, ImGuiCheckBox, CompactButton, PrimaryButton, SecondaryButton, ToggleSwitch, SectionTitle, DialogSurface, ImGuiFontStyle, ControlStyle, YunDeskConnectLogo } from "common.slint";
 import "../assets/fonts/message_spacing.ttf";
 
 export struct RecentConnection {
@@ -1001,9 +1001,9 @@ export component MainWindow inherits Window {
     // Keep pulse timers at root scope so closing conditional modals never
     // destroys a Timer inside Slint 1.19.1's TimerList::activate_expired batch.
     Timer {
-        interval: 40ms;
+        interval: 16ms;
         running: (root.connection-dialog-open || root.lan-open) && (root.prompt-pending || root.prompt-validating);
-        triggered => { root.conn-pulse = mod(root.conn-pulse + 0.05, 1.0); }
+        triggered => { root.conn-pulse = mod(root.conn-pulse + 0.0067, 1.0); }
     }
     Timer {
         interval: 45ms;
@@ -3166,64 +3166,39 @@ export component MainWindow inherits Window {
 
     // Connection feedback follows the workbench spacing and action hierarchy.
     if root.connection-dialog-open || root.lan-open: Rectangle {
-        background: #0f172a59;
+        background: #0b122066;
         z: 48;
         TouchArea { clicked => { if !root.lan-open { focus-sink.focus(); } } }
-        WorkbenchCard {
+        Rectangle {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: 356px;
-            height: (root.prompt-password-required && !root.prompt-validating ? 292px : 228px)
-                + max(0px, connection-prompt-text.preferred-height - 46px);
+            width: 364px;
+            height: (root.prompt-password-required && !root.prompt-validating ? 312px : 248px)
+                + max(0px, connection-prompt-text.preferred-height - 44px);
+            border-radius: 20px;
+            background: @linear-gradient(180deg, #ffffff 0%, #f6f9ff 100%);
+            border-width: 1px;
+            border-color: #d8e6f8;
+            drop-shadow-blur: 28px;
+            drop-shadow-offset-y: 10px;
+            drop-shadow-color: #0f172a2e;
+
             conn-logo-orb := Rectangle {
-                private property <bool> pulse-grow: root.conn-pulse < 0.5;
-                x: (parent.width - 64px) / 2;
-                y: 16px;
-                width: 64px;
-                height: 64px;
-                // Matching squircle soft ambient glow (no circle, no white frame!)
-                Rectangle {
+                x: (parent.width - 84px) / 2;
+                y: 22px;
+                width: 84px;
+                height: 86px;
+                background: transparent;
+
+                YunDeskConnectLogo {
                     x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    width: (root.prompt-pending || root.prompt-validating) ? (46px + root.conn-pulse * 18px) : 52px;
-                    height: self.width;
-                    border-radius: self.width * 0.25;
-                    background: #2563eb.with-alpha((root.prompt-pending || root.prompt-validating) ? (0.22 * (1.0 - root.conn-pulse)) : 0.10);
-                }
-                Rectangle {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    width: conn-logo-ta.pressed ? 42px : conn-logo-ta.has-hover ? 48px : 46px;
-                    height: self.width;
-                    border-radius: self.width * 0.23;
-                    clip: true;
-                    animate width { duration: 130ms; }
-                    Image {
-                        x: 0px; y: 0px;
-                        width: parent.width; height: parent.height;
-                        source: @image-url("../../../resources/linux/crossdesk_256x256.png");
-                        image-fit: cover;
-                    }
-                }
-                if (root.prompt-pending || root.prompt-validating): HorizontalLayout {
-                    x: (parent.width - 26px) / 2;
-                    y: 58px;
-                    width: 26px;
-                    height: 6px;
-                    spacing: 5px;
-                    alignment: center;
-                    Rectangle {
-                        width: 5px; height: 5px; border-radius: 2.5px;
-                        background: #2563eb.with-alpha(root.conn-pulse < 0.34 ? 0.95 : 0.28);
-                    }
-                    Rectangle {
-                        width: 5px; height: 5px; border-radius: 2.5px;
-                        background: #2563eb.with-alpha(root.conn-pulse >= 0.34 && root.conn-pulse < 0.67 ? 0.95 : 0.28);
-                    }
-                    Rectangle {
-                        width: 5px; height: 5px; border-radius: 2.5px;
-                        background: #2563eb.with-alpha(root.conn-pulse >= 0.67 ? 0.95 : 0.28);
-                    }
+                    y: 0px;
+                    tile-size: 62px;
+                    phase: root.conn-pulse;
+                    active: root.prompt-pending || root.prompt-validating;
+                    hovered: conn-logo-ta.has-hover;
+                    pressed: conn-logo-ta.pressed;
+                    show-dots: root.prompt-pending || root.prompt-validating;
                 }
                 conn-logo-ta := TouchArea {
                     mouse-cursor: pointer;
@@ -3235,10 +3210,10 @@ export component MainWindow inherits Window {
                 }
             }
             connection-prompt-text := Text {
-                x: 24px; y: 80px; width: parent.width - 48px; height: max(46px, self.preferred-height);
+                x: 28px; y: 112px; width: parent.width - 56px; height: max(44px, self.preferred-height);
                 text: root.gallery-mode && root.lan-open
                     ? root.lan-prompt-endpoint + "\n" + root.prompt-status-text : root.prompt-status-text;
-                color: WorkbenchStyle.text; font-size: 14px; font-weight: 500;
+                color: #0f172a; font-size: 14px; font-weight: 600;
                 wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center;
             }
             if !root.lan-open && root.connection-password-required && !root.connection-validating: PasswordInput {

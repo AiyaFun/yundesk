@@ -5,7 +5,7 @@ import { ScrollView, Slider, CheckBox } from "std-widgets.slint";
 import { SettingsSelect } from "settings_controls.slint";
 import { RemoteCursor, AdjustedPointer } from "remote_cursor.slint";
 import { DetailPopup, DetailPopupRow, EndpointPopup } from "detail_popup.slint";
-import { FontAwesomeIcons, IconButton, PrimaryButton, SecondaryButton, DialogSurface, ImGuiFontStyle, ControlStyle, ButtonStyle, ScrollingText, HoverTooltip, ToggleSwitch } from "common.slint";
+import { FontAwesomeIcons, IconButton, PrimaryButton, SecondaryButton, DialogSurface, ImGuiFontStyle, ControlStyle, ButtonStyle, ScrollingText, HoverTooltip, ToggleSwitch, YunDeskConnectLogo } from "common.slint";
 
 export struct QuickSwitchDevice {
     id: string,
@@ -959,6 +959,13 @@ export component StreamWindow inherits Window {
     private property <length> video-menu-x: min(max(4px, control.x + video-button.x), video.width - root.video-menu-width - 4px);
     private property <length> video-menu-y: root.control-panel-y(root.video-menu-height);
     private property <bool> disconnect-menu-open: false;
+    private property <float> wait-pulse: 0;
+    private property <bool> wait-card-visible: !root.has-frame && (root.receiving-text != "" || root.status-text != "");
+    Timer {
+        interval: 16ms;
+        running: root.wait-card-visible;
+        triggered => { root.wait-pulse = mod(root.wait-pulse + 0.0067, 1.0); }
+    }
     private property <length> disconnect-menu-width: min(268px, video.width - 8px);
     private property <length> disconnect-menu-height:
         disconnect-actions.y + disconnect-actions.height + 12px;
@@ -1578,51 +1585,36 @@ export component StreamWindow inherits Window {
                 visible: root.has-frame && !root.native-video-enabled;
             }
 
-            // Unified YunDesk Interactive Logo Waiting / Reconnecting Card
+            // Unified YunDesk Logo-Native Waiting / Reconnecting Card
             Rectangle {
-                private property <float> wait-pulse: 0;
-                visible: !root.has-frame && (root.receiving-text != "" || root.status-text != "");
+                visible: root.wait-card-visible;
                 x: (root.picture-width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
-                width: 248px;
-                height: 158px;
-                border-radius: 20px;
-                background: #fffffff2;
+                width: 268px;
+                height: 186px;
+                border-radius: 22px;
+                background: @linear-gradient(180deg, #fffffffa 0%, #f4f8fffa 100%);
                 border-width: 1px;
-                border-color: #bfdbfe;
+                border-color: #d8e6f8;
+                drop-shadow-blur: 28px;
+                drop-shadow-offset-y: 10px;
+                drop-shadow-color: #0f172a28;
                 z: 4;
-                Timer {
-                    interval: 45ms;
-                    running: parent.visible;
-                    triggered => { parent.wait-pulse = mod(parent.wait-pulse + 0.045, 1.0); }
-                }
                 Rectangle {
-                    x: (parent.width - 58px) / 2;
-                    y: 16px;
-                    width: 58px;
-                    height: 58px;
-                    Rectangle {
+                    x: (parent.width - 78px) / 2;
+                    y: 20px;
+                    width: 78px;
+                    height: 82px;
+                    background: transparent;
+                    YunDeskConnectLogo {
                         x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        width: 44px + wait-pulse * 18px;
-                        height: self.width;
-                        border-radius: self.width * 0.25;
-                        background: #2563eb.with-alpha(0.22 * (1.0 - wait-pulse));
-                    }
-                    Rectangle {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        width: stream-wait-logo-ta.pressed ? 42px : stream-wait-logo-ta.has-hover ? 48px : 45px;
-                        height: self.width;
-                        border-radius: self.width * 0.23;
-                        clip: true;
-                        animate width { duration: 120ms; }
-                        Image {
-                            x: 0px; y: 0px;
-                            width: parent.width; height: parent.height;
-                            source: @image-url("../../../resources/linux/crossdesk_256x256.png");
-                            image-fit: cover;
-                        }
+                        y: 0px;
+                        tile-size: 58px;
+                        phase: root.wait-pulse;
+                        active: root.wait-card-visible;
+                        hovered: stream-wait-logo-ta.has-hover;
+                        pressed: stream-wait-logo-ta.pressed;
+                        show-dots: true;
                     }
                     stream-wait-logo-ta := TouchArea {
                         mouse-cursor: MouseCursor.pointer;
@@ -1630,9 +1622,9 @@ export component StreamWindow inherits Window {
                     }
                 }
                 Text {
-                    x: 16px;
-                    y: 82px;
-                    width: parent.width - 32px;
+                    x: 18px;
+                    y: 108px;
+                    width: parent.width - 36px;
                     height: 22px;
                     text: root.receiving-text != "" ? root.receiving-text : root.status-text;
                     color: #0f172a;
@@ -1644,17 +1636,19 @@ export component StreamWindow inherits Window {
                 }
                 Rectangle {
                     x: (parent.width - self.width) / 2;
-                    y: 112px;
-                    width: wait-reconnect-lbl.preferred-width + 24px;
-                    height: 28px;
-                    border-radius: 14px;
-                    background: wait-reconnect-ta.pressed ? #dbeafe : wait-reconnect-ta.has-hover ? #eff6ff : #f8fafc;
+                    y: 140px;
+                    width: wait-reconnect-lbl.preferred-width + 28px;
+                    height: 30px;
+                    border-radius: 15px;
+                    background: wait-reconnect-ta.pressed ? #dbeafe : wait-reconnect-ta.has-hover ? #e8f1ff : #f1f6ff;
                     border-width: 1px;
-                    border-color: #bfdbfe;
+                    border-color: wait-reconnect-ta.has-hover ? #93c5fd : #cfe0f8;
+                    animate background { duration: 140ms; }
+                    animate border-color { duration: 140ms; }
                     wait-reconnect-lbl := Text {
                         text: StreamStrings.reconnect;
-                        color: #2563eb;
-                        font-size: 11.5px;
+                        color: #1d4ed8;
+                        font-size: 12px;
                         font-weight: 600;
                         horizontal-alignment: center;
                         vertical-alignment: center;
