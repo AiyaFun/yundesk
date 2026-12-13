@@ -930,6 +930,10 @@ function setup_targets()
             -- description when there is no application bundle on disk.
             add_ldflags("-Wl,-sectcreate,__TEXT,__info_plist," ..
                 path.join(os.projectdir(), "apps/desktop/resources/macos/microphone_usage.plist"), {force = true})
+            -- Slint is linked as @rpath/libslint_cpp.dylib. Search beside the
+            -- executable for xmake run and in Contents/Frameworks for the app.
+            add_ldflags("-Wl,-rpath,@executable_path",
+                "-Wl,-rpath,@executable_path/../Frameworks", {force = true})
         elseif is_os("linux") then
             add_files("apps/desktop/src/platform/linux/headless/headless_session.cpp")
         end

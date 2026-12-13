@@ -1,14 +1,14 @@
 {
   "zh-CN": [
-    "连接速度与延迟全面优化（v3.1.4）：修复 ICE/DTLS 快速放行竞态，提升首帧初始发送码率（300kbps → 4~8Mbps），收紧桌面发送队列上限并启用 VideoToolbox 零帧延迟，显著降低滑动与操作延迟。",
-    "崩溃强制重启与永久在线模式：macOS LaunchAgent 启用无条件 KeepAlive 自动托管，macOS/Windows 守护进程缩短至 20s 心跳强杀与 180s 信令假死自愈重启。",
-    "彻底修复麦克风点击卡死与剪贴板长文/截图同步：录音与虚拟麦克风全面移出主线程与信令回调线程；默认开启 16KB 分片支持超长代码与高清截图传输，并消除远端截图回环。",
+    "连接速度与延迟全面优化（v3.2.0）：修复 ICE/DTLS 快速放行竞态，提升首帧初始发送码率（300kbps → 4~8Mbps），收紧桌面发送队列上限并启用 VideoToolbox 零帧延迟，显著降低滑动与操作延迟。",
+    "全新 Logo 60fps 矢量连接动效与视觉升级：重塑双屏握手呼吸动效与磨砂弹窗质感，并修复 macOS 主程序动态库搜索路径（@executable_path/../Frameworks）确保稳定加载 libslint_cpp.dylib。",
+    "崩溃强制重启与永久在线模式 + 麦克风/剪贴板彻底修复：macOS LaunchAgent 启用无条件 KeepAlive 自动托管；录音与虚拟麦克风全面移出主线程与信令回调线程；默认开启 16KB 分片支持超长代码与高清截图传输并消除回环。",
     "修复 Windows 中文目录无法安装/升级与静默 OTA 直接升级失败：NSIS 切换原生 Unicode 并补充防火墙直连放行、静默弹窗保护与占用进程/DLL 无缝覆盖；移除桌面端冗余消息页面。"
   ],
   "en-US": [
-    "Faster Connect & Lower Latency (v3.1.4): Fixed ICE/DTLS fast-promote race, raised initial pacer bitrate (300kbps → 4–8Mbps), tightened desktop admission queue limits, and enabled zero-frame VideoToolbox encode delay.",
-    "Always-Online Crash Watchdog: Unconditional macOS LaunchAgent KeepAlive with auto-bootstrap, faster 20s hang recovery on macOS/Windows, and 180s signaling-stall self-restart.",
-    "Fixed Local Microphone Freeze & Clipboard/Screenshot Sync: Moved CoreAudio/SDL open & teardown off GUI and signaling threads; enabled chunked long-text & high-res screenshot transfer with anti-loop remote tagging.",
+    "Faster Connect & Lower Latency (v3.2.0): Fixed ICE/DTLS fast-promote race, raised initial pacer bitrate (300kbps → 4–8Mbps), tightened desktop admission queue limits, and enabled zero-frame VideoToolbox encode delay.",
+    "New 60fps Logo-Native Connecting Motion & macOS RPATH Fix: Added vector dual-screen handshake animation and frosted modal polish, and fixed macOS @executable_path/../Frameworks rpath for libslint_cpp.dylib.",
+    "Always-Online Crash Watchdog & Async Mic/Clipboard Fix: Unconditional macOS LaunchAgent KeepAlive, off-thread CoreAudio/SDL open & teardown, and chunked long-text & screenshot sync with anti-loop tagging.",
     "Fixed Windows Direct OTA Upgrade & Unicode/Chinese Directory Support: Switched NSIS installer to Unicode True, added P2P firewall rules, silent MessageBox defaults, locked DLL rename-on-overwrite, and removed unused desktop Messages UI."
   ]
 }
