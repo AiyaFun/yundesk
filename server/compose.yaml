@@ -1,0 +1,75 @@
+services:
+  yundesk-signal:
+    image: "${YUNDESK_SERVER_IMAGE:-crossdesk/crossdesk-server:latest}"
+    container_name: yundesk_signal
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      EXTERNAL_IP: "${EXTERNAL_IP:?Set EXTERNAL_IP in .env}"
+      CROSSDESK_SERVER_PORT: "${YUNDESK_SIGNAL_PORT:-9099}"
+      COTURN_PUBLIC_HOST: "${COTURN_PUBLIC_HOST:-}"
+      COTURN_PORT: "${COTURN_PORT:-3478}"
+      COTURN_AUTH_SECRET: "${COTURN_AUTH_SECRET:?Set COTURN_AUTH_SECRET in .env}"
+      COTURN_CREDENTIAL_TTL_SECONDS: "${COTURN_CREDENTIAL_TTL_SECONDS:-3600}"
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      CROSSDESK_GEOIP_LOOKUP: "0"
+    volumes:
+      - "${YUNDESK_DATA_DIR:-/opt/yundesk-server/data}:/var/lib/crossdesk"
+      - "${YUNDESK_LOG_DIR:-/opt/yundesk-server/logs}:/var/log/crossdesk"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - test -s /var/lib/crossdesk/certs/api.crossdesk.cn.key && test -s /var/lib/crossdesk/certs/api.crossdesk.cn_bundle.crt
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  yundesk-coturn:
+    image: "${COTURN_IMAGE:-coturn/coturn:4.17.2-r0-debian@sha256:aa68aab64a3b929d57fc2924c98ea447bf996cf8dade2508e7b71eaf23f1f14e}"
+    container_name: yundesk_coturn
+    network_mode: host
+    restart: unless-stopped
+    user: "0:0"
+    entrypoint:
+      - turnserver
+    depends_on:
+      yundesk-signal:
+        condition: service_healthy
+    volumes:
+      - "${YUNDESK_DATA_DIR:-/opt/yundesk-server/data}/certs:/certs:ro"
+    command:
+      - -n
+      - "--listening-port=${COTURN_PORT:-3478}"
+      - "--listening-ip=${INTERNAL_IP:?Set INTERNAL_IP in .env}"
+      - "--relay-ip=${INTERNAL_IP:?Set INTERNAL_IP in .env}"
+      - "--external-ip=${EXTERNAL_IP:?Set EXTERNAL_IP in .env}/${INTERNAL_IP:?Set INTERNAL_IP in .env}"
+      - "--min-port=${MIN_PORT:-50000}"
+      - "--max-port=${MAX_PORT:-60000}"
+      - --fingerprint
+      - --use-auth-secret
+      - --dtls
+      - "--static-auth-secret=${COTURN_AUTH_SECRET:?Set COTURN_AUTH_SECRET in .env}"
+      - "--realm=${COTURN_REALM:-yundesk}"
+      - "--stateless-nonce-secret=${COTURN_STATELESS_NONCE_SECRET:?Set COTURN_STATELESS_NONCE_SECRET in .env}"
+      - --cert=/certs/api.crossdesk.cn_bundle.crt
+      - --pkey=/certs/api.crossdesk.cn.key
+      - --log-file=stdout
+      - "--log-min-level=${COTURN_LOG_LEVEL:-warning}"
+      - --new-log-timestamp
+      - --cli=false
+      - --no-multicast-peers
+      - --proc-user=nobody
+      - --proc-group=nogroup
+    mem_limit: "${COTURN_MEMORY_LIMIT:-512m}"
+    pids_limit: 256
+    ulimits:
+      nofile:
+        soft: 524288
+        hard: 524288

@@ -1,0 +1,14 @@
+{
+  "zh-CN": [
+    "YunDesk v3.0.1 品牌 Logo 动态交互与全平台弹性动效升级：升级弹窗、下载进度环、正在连接与断线重连卡片全面引入呼吸光环 + 轨道脉冲交互 Logo（轻点 Logo 可检视签名引擎状态或发送加速握手重连脉冲），移动端全按钮/卡片接入触感回弹与震动反馈。",
+    "一键升级全链路焕新与应急兜底：彻底修复升级框空白问题；双端统一品牌 Logo 动效、v旧版 → v新版胶囊、实时圆环+横向双进度条，并全程提供「浏览器手动下载 ↗」应急兜底。",
+    "全平台页面、功能卡片与矢量图标深度统一：统一桌面端与移动端的文件分享页、剪贴板双向同步页（新增一键直贴电脑输入框）、会话传输助手、双向文件传输页及单色双窗通知栏徽标。",
+    "异地无人值守看门狗四重自愈与 Windows ARM64 原生支持：内置指数退避守护重启、35 秒死锁强杀兜底、信令断网自愈、OTA Ed25519 验签、前向安全 HPKE 自动解锁，并补齐 Windows x64 / ARM64 全架构支持。"
+  ],
+  "en-US": [
+    "YunDesk v3.0.1 Interactive Brand Logo & Tactile Motion System: update modals, circular download rings, connecting modals, and reconnect overlays now feature interactive breathing halo & orbital radar Logo animations with spring-bounce haptics across Mobile and Desktop.",
+    "Redesigned One-Click Update & Emergency Fallback: fixed blank release notes; unified interactive Logo hero, version transition capsule, live dual progress indicators, and always-accessible manual browser download fallback.",
+    "Deep Cross-Platform UI, Card & Vector Icon Unification: unified Received File Share card, Clipboard Sync (with 1-tap direct paste to remote input), Session Transfer Assistant, Remote File Browser, and monochrome dual-pane status bar emblem.",
+    "4-Layer Unattended Watchdog, E2E Security & Native Windows ARM64: exponential-backoff auto-restart, 35s deadlock recovery, signaling auto-heal, Ed25519 OTA verification, forward-secret HPKE auto-unlock, plus full Windows x64 & ARM64 support."
+  ]
+}

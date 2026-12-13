@@ -1,0 +1,97 @@
+import { DialogSurface, FontAwesomeIcons, IconButton } from "common.slint";
+import { WorkbenchStyle } from "workbench_controls.slint";
+import { UiSurface } from "ui_surface.slint";
+
+// One quiet, receiving-side card for the whole clipboard selection.
+export component ClipboardFileNotification inherits Window {
+    title: "YunDesk";
+    icon: @image-url("../../../resources/linux/crossdesk_256x256.png");
+    preferred-width: 356px;
+    preferred-height: 114px;
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    in property <string> heading;
+    in property <string> detail;
+    in property <string> summary;
+    in property <string> action-label;
+    in property <float> progress;
+    in property <bool> active;
+    in property <bool> completed;
+    in property <bool> failed;
+    in property <bool> unavailable;
+    callback action-requested;
+    private property <color> tone: root.failed ? #ef4444 : root.completed
+        ? WorkbenchStyle.success : root.active ? WorkbenchStyle.accent : WorkbenchStyle.muted;
+
+    DialogSurface {
+        width: parent.width; height: parent.height;
+        background: WorkbenchStyle.surface;
+        outline-color: UiSurface.edge;
+        Rectangle {
+            x: 14px; y: 14px; width: 36px; height: 36px;
+            border-radius: 11px;
+            border-width: 1px;
+            border-color: root.failed ? #fecaca : root.completed ? #a7f3d0 : #bfdbfe;
+            background: root.failed ? #fef2f2 : root.completed ? #ecfdf5 : #eff6ff;
+            Text {
+                text: root.failed ? FontAwesomeIcons.triangle-exclamation
+                    : root.completed ? FontAwesomeIcons.check
+                    : FontAwesomeIcons.copy;
+                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 15px;
+                color: root.tone;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+        }
+        Text {
+            x: 60px; y: 14px; width: parent.width - 102px; height: 19px;
+            text: root.heading; color: WorkbenchStyle.text;
+            font-size: 13.5px; font-weight: 600; overflow: elide; vertical-alignment: center;
+        }
+        Text {
+            x: root.unavailable ? 16px : 60px;
+            y: root.unavailable ? 50px : 34px;
+            width: parent.width - (root.unavailable ? 32px : 78px);
+            height: root.unavailable ? 30px : 17px;
+            text: root.detail; color: #334155;
+            font-size: 11.5px; overflow: elide; vertical-alignment: center;
+            wrap: root.unavailable ? word-wrap : no-wrap;
+        }
+        IconButton {
+            x: parent.width - 38px; y: 10px; width: 26px; height: 26px;
+            icon: FontAwesomeIcons.xmark; icon-size: 12px;
+            tooltip: root.action-label;
+            icon-color: WorkbenchStyle.muted;
+            hover-background: WorkbenchStyle.hover-surface;
+            pressed-background: WorkbenchStyle.pressed-surface;
+            accessible-role: button;
+            accessible-label: root.action-label;
+            accessible-action-default => { root.action-requested(); }
+            clicked => { root.action-requested(); }
+        }
+        Rectangle {
+            visible: !root.unavailable;
+            x: 16px; y: 65px; width: parent.width - 32px; height: 5px;
+            border-radius: 2.5px; background: #e2e8f0;
+            Rectangle {
+                x: 0px; y: 0px;
+                width: parent.width * max(0, min(1, root.progress)); height: parent.height;
+                border-radius: 2.5px; background: root.tone;
+                animate width { duration: 120ms; }
+            }
+        }
+        Text {
+            x: 16px; y: 80px; width: parent.width - (root.unavailable ? 32px : 82px);
+            height: root.unavailable ? 28px : 16px;
+            text: root.summary; color: WorkbenchStyle.muted;
+            font-size: 11px; overflow: elide; vertical-alignment: center;
+            wrap: root.unavailable ? word-wrap : no-wrap;
+        }
+        Text {
+            x: parent.width - 64px; y: 80px; width: 48px; height: 16px;
+            text: root.active || root.completed ? round(root.progress * 100) + "%" : "";
+            color: root.tone; font-size: 11px; font-weight: 600;
+            horizontal-alignment: right; vertical-alignment: center;
+        }
+    }
+}
