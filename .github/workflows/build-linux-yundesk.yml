@@ -1,0 +1,147 @@
+name: Build YunDesk Linux (amd64 & ARM64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number'
+        required: false
+        default: '3.1.0'
+      arch:
+        description: 'Target Linux architecture (all, amd64, or arm64)'
+        required: false
+        default: 'all'
+      private_ota:
+        description: 'Inject private OTA/signal secrets for private artifact only'
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  build-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.arch == 'amd64' && '[{"arch":"amd64","xmake_arch":"x86_64","runner":"ubuntu-24.04"}]' || inputs.arch == 'arm64' && '[{"arch":"arm64","xmake_arch":"arm64","runner":"ubuntu-24.04-arm"}]' || '[{"arch":"amd64","xmake_arch":"x86_64","runner":"ubuntu-24.04"},{"arch":"arm64","xmake_arch":"arm64","runner":"ubuntu-24.04-arm"}]') }}
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.0.9-rust1.92.0
+      options: --user root
+    env:
+      VERSION_NUM: ${{ inputs.version || '3.1.0' }}
+      TARGET_ARCH: ${{ matrix.arch }}
+      XMAKE_ARCH: ${{ matrix.xmake_arch }}
+      PRIVATE_OTA: ${{ inputs.private_ota && 'true' || 'false' }}
+      XMAKE_MIN_VERSION: "3.1.1"
+      CUDA_PATH: /usr/local/cuda
+      XMAKE_GLOBALDIR: /data
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Initialize submodules and patches
+        shell: bash
+        run: |
+          git config --global --add safe.directory '*'
+          git submodule update --init --recursive
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-relay-upgrade-window.patch 2>/dev/null || true
+
+      - name: Ensure minimum Xmake version
+        uses: ./.github/actions/ensure-xmake
+        with:
+          minimum-version: ${{ env.XMAKE_MIN_VERSION }}
+          cache-key: linux-yundesk-${{ matrix.arch }}
+
+      - name: Ensure Linux desktop build dependencies
+        shell: bash
+        run: |
+          if ! pkg-config --exists dbus-1 'libsystemd >= 245' fribidi libdrm fuse fuse3; then
+            apt-get update
+            apt-get install -y --no-install-recommends \
+              libdbus-1-dev libsystemd-dev libfribidi-dev libdrm-dev libfuse-dev libfuse3-dev python3
+            rm -rf /var/lib/apt/lists/*
+          fi
+          if [[ ! -f /opt/crossdesk-pipewire-sdk/include/pipewire-0.3/pipewire/pipewire.h ||
+                ! -f /opt/crossdesk-pipewire-sdk/include/spa-0.2/spa/param/video/format-utils.h ]]; then
+            install-crossdesk-pipewire-sdk
+          fi
+
+      - name: Configure private endpoints (secrets only)
+        if: ${{ env.PRIVATE_OTA == 'true' }}
+        shell: bash
+        env:
+          PRIVATE_SIGNAL_HOST: ${{ secrets.PRIVATE_SIGNAL_HOST }}
+          PRIVATE_OTA_URL: ${{ secrets.PRIVATE_OTA_URL }}
+          PRIVATE_OTA_PUBKEY: ${{ secrets.PRIVATE_OTA_PUBKEY }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          host = os.environ['PRIVATE_SIGNAL_HOST']
+          ota = os.environ['PRIVATE_OTA_URL']
+          key = os.environ['PRIVATE_OTA_PUBKEY']
+          edits = {
+              'apps/desktop/xmake/options.lua': [('set_default("")', f'set_default("{key}")')],
+              'apps/desktop/src/config_center/config_center.h': [('signal_server_host_default_ = "";', f'signal_server_host_default_ = "{host}";')],
+              'apps/desktop/src/gui/runtime/runtime_state.h': [('char signal_server_ip_[256] = "";', f'char signal_server_ip_[256] = "{host}";')],
+              'apps/desktop/src/version_checker/version_checker.h': [('kUpdateServerHost[] = "";', f'kUpdateServerHost[] = "{host}";')],
+              'apps/desktop/src/gui/application/gui_application.cpp': [('https://github.com/AiyaFun/yundesk/releases', ota)],
+              'apps/desktop/src/gui/ui/about_panel.slint': [('https://github.com/AiyaFun/yundesk', ota)],
+              'apps/desktop/src/updater/update_core.cpp': [('https://github.com/AiyaFun/yundesk/releases', ota)],
+              'apps/desktop/src/version_checker/linux_update_download.cpp': [('https://github.com/AiyaFun/yundesk/releases', ota)],
+              'apps/desktop/src/version_checker/version_checker.cpp': [('https://github.com/AiyaFun/yundesk/releases', ota)],
+          }
+          for path_str, pairs in edits.items():
+              p = pathlib.Path(path_str)
+              if p.exists():
+                  s = p.read_text(encoding='utf-8')
+                  for old, new in pairs:
+                      s = s.replace(old, new)
+                  p.write_text(s, encoding='utf-8')
+          PY
+
+      - name: Build and package Linux deb + portable tar.gz
+        shell: bash
+        env:
+          PRIVATE_OTA_PUBKEY: ${{ secrets.PRIVATE_OTA_PUBKEY }}
+        run: |
+          EXTRA_ARGS=()
+          if [[ "${PRIVATE_OTA}" == "true" && -n "${PRIVATE_OTA_PUBKEY}" ]]; then
+            EXTRA_ARGS+=("--CROSSDESK_UPDATE_PUBLIC_KEY=${PRIVATE_OTA_PUBKEY}")
+          fi
+          xmake f -v -m release --CROSSDESK_VERSION="${VERSION_NUM}" --USE_CUDA=true --USE_WAYLAND=true \
+            --cc=gcc-10 --cxx=g++-10 "${EXTRA_ARGS[@]}" --root -y
+          xmake b -vy --root crossdesk crossdesk_updater
+
+          chmod +x ./apps/desktop/scripts/linux/package_deb.sh
+          ./apps/desktop/scripts/linux/package_deb.sh "${TARGET_ARCH}" "${XMAKE_ARCH}" "v${VERSION_NUM}"
+
+          mkdir -p linux-out
+          mv yundesk-linux-"${TARGET_ARCH}"-v"${VERSION_NUM}".deb linux-out/
+          mv yundesk-virtual-desktop-xfce-linux-"${TARGET_ARCH}"-v"${VERSION_NUM}".deb linux-out/
+
+          PORTABLE_DIR="/tmp/yundesk-linux-${TARGET_ARCH}-v${VERSION_NUM}"
+          rm -rf "${PORTABLE_DIR}"
+          mkdir -p "${PORTABLE_DIR}"
+          cp -a "build/linux/${XMAKE_ARCH}/release/crossdesk" "${PORTABLE_DIR}/yundesk-bin"
+          cp -a "build/linux/${XMAKE_ARCH}/release/crossdesk_updater" "${PORTABLE_DIR}/crossdesk_updater"
+          cp -a "build/linux/${XMAKE_ARCH}/release"/libslint_cpp* "${PORTABLE_DIR}/" 2>/dev/null || true
+          cat > "${PORTABLE_DIR}/yundesk" <<'LAUNCHER'
+          #!/bin/sh
+          DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+          export LD_LIBRARY_PATH="${DIR}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          exec "${DIR}/yundesk-bin" "$@"
+          LAUNCHER
+          chmod +x "${PORTABLE_DIR}/yundesk" "${PORTABLE_DIR}/yundesk-bin"
+          tar -C /tmp -czf "linux-out/yundesk-linux-${TARGET_ARCH}-portable-v${VERSION_NUM}.tar.gz" "yundesk-linux-${TARGET_ARCH}-v${VERSION_NUM}"
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v6
+        with:
+          name: yundesk-linux-${{ env.TARGET_ARCH }}-${{ env.PRIVATE_OTA == 'true' && 'private-' || '' }}${{ env.VERSION_NUM }}
+          path: |
+            ${{ github.workspace }}/linux-out/*.deb
+            ${{ github.workspace }}/linux-out/*.tar.gz
+          retention-days: ${{ env.PRIVATE_OTA == 'true' && 1 || 3 }}
+          if-no-files-found: error

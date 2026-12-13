@@ -1,0 +1,42 @@
+diff --git a/thirdparty/dav1d/xmake.lua b/thirdparty/dav1d/xmake.lua
+index 1111111..2222222 100644
+--- a/thirdparty/dav1d/xmake.lua
++++ b/thirdparty/dav1d/xmake.lua
+@@ -23,6 +23,12 @@ package("dav1d")
+     on_install("!wasm", function (package)
+         import("package.tools.meson")
+ 
++        if package:is_plat("windows") and os.isfile("include/compat/msvc/stdatomic.h") then
++            io.replace("include/compat/msvc/stdatomic.h",
++                "#if defined(__clang__) && __has_include_next(<stdatomic.h>)",
++                "#if 0", {plain = true})
++        end
++
+         local configs = {"-Denable_tests=false"}
+         table.insert(configs, "-Ddefault_library=" .. (package:config("shared") and "shared" or "static"))
+         table.insert(configs, "-Denable_tools=" .. (package:config("tools") and "true" or "false"))
+diff --git a/thirdparty/svt-av1/xmake.lua b/thirdparty/svt-av1/xmake.lua
+index 1111111..2222222 100644
+--- a/thirdparty/svt-av1/xmake.lua
++++ b/thirdparty/svt-av1/xmake.lua
+@@ -19,7 +19,7 @@ package("svt-av1")
+         -- Mobile AArch64 uses SVT-AV1's own runtime CPU detection: sysctl on
+         -- iOS and getauxval on Android. Keep NEON and optional instruction
+         -- dispatch without adding the separate cpuinfo cross-build dependency.
+-        if not package:is_plat("iphoneos", "android", "harmony") then
++        if not (package:is_plat("iphoneos", "android", "harmony") or (package:is_plat("windows") and package:is_arch("arm.*"))) then
+             package:add("deps", "cpuinfo")
+         end
+     end)
+@@ -38,7 +38,10 @@ package("svt-av1")
+             "-DEXCLUDE_HASH=ON"
+         }
+ 
+-        if package:is_plat("iphoneos", "android", "harmony") then
++        if package:is_plat("windows") and package:is_arch("arm.*") then
++            table.insert(configs, "-DUSE_CPUINFO=OFF")
++            table.insert(configs, "-DCOMPILE_C_ONLY=ON")
++        elseif package:is_plat("iphoneos", "android", "harmony") then
+             table.insert(configs, "-DUSE_CPUINFO=OFF")
+         else
+             table.insert(configs, "-DUSE_CPUINFO=SYSTEM")

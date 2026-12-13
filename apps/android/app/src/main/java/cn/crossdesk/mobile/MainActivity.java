@@ -1,0 +1,3638 @@
+package cn.crossdesk.mobile;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.ClipData;
+import android.content.Intent;
+import android.content.ClipboardManager;
+import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.hardware.input.InputManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.*;
+import android.text.method.PasswordTransformationMethod;
+import android.view.*;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+
+import static cn.crossdesk.mobile.MobileUi.*;
+
+public final class MainActivity extends Activity implements NativeSession.Listener {
+    private MobileUi ui;
+    private PageHost pageHost;
+    private AboutPages aboutPages;
+    private AppUpdateChecker appUpdates;
+    private View settingsUpdateDot, aboutUpdateDot, settingsUpdateButton, aboutUpdateRow;
+    private TextView aboutUpdateLabel;
+    private boolean navigatingBack;
+    private FrameLayout canvas, safeArea;
+    private LinearLayout root;
+    private EditText remote;
+    private TextView status, signalBadge, identitySummary;
+    private AnnouncementInbox announcementInbox;
+    private AnnouncementView announcementView;
+    private TextView announcementBadge;
+    private View announcementRefresh;
+    private String announcementServer="";
+    private static final String MOUSE_BAR_FOLLOWS_POINTER = "mouseBarFollowsPointer";
+    private static final String FIXED_PICTURE = "fixedPicture";
+    private static final String RIGHT_CTRL_AS_WIN = "rightCtrlAsWin", ALT_CAPS_AS_ALT_TAB = "altCapsAsAltTab";
+    private SharedPreferences preferences;
+    private RecentConnections history;
+    private final RecentConnectionPresence recentPresence=new RecentConnectionPresence();
+    private LinearLayout recentGrid;
+    private TextView recentCount, recentFilterButton;
+    private String recentFilter, recentFilterServer;
+    private int recentColumns=2;
+    private final Runnable presenceTick=new Runnable(){public void run(){
+        if(!recentPresence.isConnected())return;
+        recentPresence.maintain(android.os.SystemClock.elapsedRealtime());
+        mainHandler.postDelayed(this,1000);
+    }};
+    private RemotePreviewStore previews;
+    private RemotePreviewStore.Capture previewCapture;
+    private boolean previewCopying,updatingPreviewSwitch;
+    private int previewAttempts;
+    private Switch previewSwitch;
+    private TextView clearPreviewsButton,previewCleanupError;
+    private AlertDialog previewDialog;
+    private final java.util.List<Runnable> previewCards=new java.util.ArrayList<>();
+    private final Runnable previewChanged=this::renderPreviews;
+    private NativeSession session, signaling;
+    private final android.net.ConnectivityManager.NetworkCallback signalingNetwork =
+        new android.net.ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(android.net.Network network) {
+                runOnUiThread(() -> verifySignaling());
+            }
+        };
+    private void verifySignaling() {
+        if ((signaling == null && session == null) || !hasNetworkConsent()) return;
+        boolean canResume = foreground && resumed && !isInPictureInPictureMode() &&
+                getSystemService(android.net.ConnectivityManager.class).getActiveNetwork() != null;
+        if (signaling != null) signaling.verifySignaling(canResume);
+        if (session != null && session != signaling) session.verifySignaling(canResume);
+    }
+    private void markSignalingBackgrounded() {
+        if (signaling != null) signaling.markBackgrounded();
+        if (session != null && session != signaling) session.markBackgrounded();
+    }
+    private String signalingServer="", localIdentity="", signalError="";
+    private int signalState=-1;
+    private boolean foreground, resumed;
+    private boolean keyboardCaptureRequested;
+    private boolean pictureInPictureUi;
+    private boolean enteredPictureInPicture;
+    private BackgroundSession backgroundSession;
+    private int videoWidth,videoHeight;
+    private final RemotePictureInPicture pictureInPicture=new RemotePictureInPicture();
+    private RemoteVideoView video;
+    private SessionControls controls;
+    private Dialog passwordDialog, progressDialog, privacyDialog;
+    private AlertDialog disconnectDialog;
+    private AlertDialog connectionDialog;
+    private String pendingConnectionMessage="";
+    private AlertDialog remoteUpdateDialog;
+    private AlertDialog privacyUnlockDialog;
+    private RemoteVersionCheck remoteVersionCheck;
+    private String host, connectedRemote="", hostPlatform="", remoteClipboard="", pendingPassword="", page="home";
+    private int port,selectedDisplay;
+    private JSONArray displays=new JSONArray();
+    private boolean muted,ready,rememberPassword;
+    private boolean remoteServiceAvailable;
+    private static final int PICK_FILE=41,SAVE_FILE=42;
+    private NativeSession documentSession;
+    private java.io.File receivedFile,documentToSave;
+    private final Runnable documentTimeout=()->{if(documentSession!=null&&!foreground)end(L10n.tr("文件选择已超时，会话已结束"));};
+    private RemoteVideoSettings videoSettings=new RemoteVideoSettings(1);
+    private SharedPreferences sessionDefaults;
+    private final android.os.Handler mainHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable videoSettingsTimeout;
+    private RemoteDisplayResolutions displayResolutions=new RemoteDisplayResolutions();
+    private Runnable displayResolutionTimeout;
+    private final RemotePhysicalKeyboard physicalKeyboard = new RemotePhysicalKeyboard((code, down) -> {
+        if (session != null) session.key(code, down);
+    });
+    private final InputManager.InputDeviceListener inputDevices = new InputManager.InputDeviceListener() {
+        @Override public void onInputDeviceAdded(int id) {}
+        @Override public void onInputDeviceChanged(int id) {}
+        @Override public void onInputDeviceRemoved(int id) {
+            physicalKeyboard.releaseDevice(id);
+            if (video != null) video.inputDeviceRemoved(id);
+        }
+    };
+    private Runnable backAction;
+
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);
+        getSystemService(InputManager.class).registerInputDeviceListener(inputDevices, null);
+        getSystemService(android.net.ConnectivityManager.class).registerDefaultNetworkCallback(signalingNetwork);
+        ui=new MobileUi(this);history=new RecentConnections(this);
+        pageHost=new PageHost(this);setContentView(pageHost);
+        // Session menus, editors and view-only mode can change within the
+        // same window. Observe the activity tree once across reconnections.
+        if (Build.VERSION.SDK_INT >= 36 && Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
+            pageHost.getViewTreeObserver().addOnGlobalLayoutListener(this::syncKeyboardCapture);
+            pageHost.getViewTreeObserver().addOnGlobalFocusChangeListener((old, next) -> syncKeyboardCapture());
+        }
+        preferences=getSharedPreferences("settings",MODE_PRIVATE);if(!preferences.getBoolean("networkConsent",false))preferences.edit().putBoolean("networkConsent",true).apply();host=preferences.getString("host","signal.example.com");port=preferences.getInt("port",9099);
+        physicalKeyboard.setRightCtrlAsWin(preferences.getBoolean(RIGHT_CTRL_AS_WIN, false));
+        physicalKeyboard.setAltCapsAsAltTab(preferences.getBoolean(ALT_CAPS_AS_ALT_TAB, false));
+        recentPresence.sender=ids->{if(signaling!=null&&!signaling.isClosed())signaling.presenceRequest(ids);};
+        recentPresence.changed=this::renderRecentConnections;
+        sessionDefaults = preferences;
+        remoteVersionCheck=new RemoteVersionCheck(this::showRemoteUpdate);
+        appUpdates=new AppUpdateChecker(applicationVersion(),this::renderAppUpdates);
+        previews=RemotePreviewStore.get(this);previews.addListener(previewChanged);previews.enforceConsent();
+        announcementInbox=new AnnouncementInbox(new java.io.File(getNoBackupFilesDir(),"AnnouncementReads"));
+        announcementInbox.sender=(request,id)->{if(signaling!=null&&!signaling.isClosed())signaling.announcementRequest(request,id);else announcementInbox.failed(id);};
+        announcementInbox.changed=this::renderAnnouncements;
+        home("");
+    }
+    private int dp(float value){return ui.dp(value);}
+    private LinearLayout column(){return ui.column();}
+    private LinearLayout row(){return ui.row();}
+    private TextView text(String title,int size,boolean bold){return ui.text(title,size,bold);}
+    private String serverKey(){return host+":"+port;}
+    private void toast(String value){Toast.makeText(this,value,Toast.LENGTH_SHORT).show();}
+    private void hideKeyboard(){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);root.clearFocus();}
+    // Legacy inset handling also includes the IME on non-session pages. The
+    // decor-fitting call below is restricted to Android 11–14.
+    @SuppressWarnings("deprecation")
+    private void installRoot(String nextPage,boolean dark){
+        PageHost.Motion motion=PageHost.Motion.NONE;
+        if(canvas!=null&&foreground&&!page.equals(nextPage)){
+            if(nextPage.equals("session"))motion=PageHost.Motion.SESSION_IN;
+            else if(page.equals("session"))motion=PageHost.Motion.SESSION_OUT;
+            else motion=navigatingBack||nextPage.equals("home")?PageHost.Motion.POP:PageHost.Motion.PUSH;
+        }
+        if(root!=null)hideKeyboard();page=nextPage;
+        syncKeyboardCapture();
+        // Remote controls own the IME inset. Android 11–14 otherwise also resize
+        // the content, unlike Android 15's enforced edge-to-edge layout.
+        if(android.os.Build.VERSION.SDK_INT>=30&&android.os.Build.VERSION.SDK_INT<35)getWindow().setDecorFitsSystemWindows(!dark);
+        signalBadge=null;identitySummary=null;announcementBadge=null;announcementView=null;announcementRefresh=null;
+        settingsUpdateDot=null;aboutUpdateDot=null;settingsUpdateButton=null;aboutUpdateRow=null;aboutUpdateLabel=null;
+        previewSwitch=null;clearPreviewsButton=null;previewCleanupError=null;previewCards.clear();recentGrid=null;
+        canvas=new FrameLayout(this);canvas.setBackgroundColor(dark?Color.BLACK:BACKGROUND);
+        safeArea=new FrameLayout(this);canvas.addView(safeArea,new FrameLayout.LayoutParams(-1,-1));
+        root=ui.pageColumn(dark?0:nextPage.equals("home")?1200:720);
+        safeArea.addView(root,new FrameLayout.LayoutParams(-1,-1,Gravity.TOP|Gravity.CENTER_HORIZONTAL));
+        safeArea.setOnApplyWindowInsetsListener((view,insets)->{
+            if(dark&&(pictureInPictureUi||isInPictureInPictureMode())){view.setPadding(0,0,0,0);return insets;}
+            if(dark&&android.os.Build.VERSION.SDK_INT>=30){
+                android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                view.setPadding(bars.left,bars.top,bars.right,bars.bottom);
+                if(controls!=null)controls.keyboardInsets(Math.max(0,insets.getInsets(WindowInsets.Type.ime()).bottom-bars.bottom),insets.isVisible(WindowInsets.Type.ime()),bars.bottom);
+            }else view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;
+        });
+        root.setFocusableInTouchMode(true);pageHost.show(canvas,motion);
+        applySystemBars();
+    }
+    // Android 8–10 require system UI flags instead of WindowInsetsController.
+    @SuppressWarnings("deprecation")
+    private void applySystemBars() {
+        boolean sessionPage = "session".equals(page);
+        boolean immersive = sessionPage && !isInMultiWindowMode();
+        if (video != null) {
+            video.setSessionGestureExclusion(immersive && !isInPictureInPictureMode());
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller == null) return;
+            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            controller.setSystemBarsAppearance(sessionPage ? 0 : light, light);
+            int bars = WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars();
+            if (immersive) {
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(bars);
+            } else {
+                controller.show(bars);
+            }
+        } else {
+            int flags = sessionPage ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            if (immersive) flags |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION;
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
+    }
+    private EditText field(String hint,int type){
+        EditText v=new EditText(this);v.setHint(hint);v.setContentDescription(hint);v.setInputType(type);v.setSingleLine(true);v.setTextSize(17);v.setTextColor(INK);v.setHintTextColor(SECONDARY);
+        v.setPadding(dp(14),0,dp(14),0);v.setBackground(ui.background(BACKGROUND,12));v.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);return v;
+    }
+    private LinearLayout navigation(String title,Runnable back){
+        LinearLayout bar=row();bar.setPadding(dp(12),0,dp(12),0);root.addView(bar,ui.size(-1,56));
+        bar.addView(ui.iconButton("back",L10n.tr("返回"),this::navigateBack),ui.size(44,44));
+        TextView label=text(title,17,true);label.setGravity(Gravity.CENTER);label.setSingleLine();label.setEllipsize(TextUtils.TruncateAt.END);bar.addView(label,new LinearLayout.LayoutParams(0,-1,1));
+        bar.addView(new View(this),ui.size(44,44));backAction=back;return bar;
+    }
+    LinearLayout formPage(String name,String title,Runnable back){
+        installRoot(name,false);navigation(title,back);ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout content=column();content.setPadding(dp(20),dp(16),dp(20),dp(28));scroll.addView(content);return content;
+    }
+    LinearLayout section(LinearLayout content,String title){
+        return section(content,title,12);
+    }
+    private LinearLayout section(LinearLayout content,String title,int radius){
+        return section(content,title,radius,null);
+    }
+    private LinearLayout section(LinearLayout content,String title,int radius,String help){
+        if(!title.isEmpty()){
+            TextView label=text(title,13,false);label.setTextColor(SECONDARY);label.setPadding(dp(16),dp(12),0,dp(8));
+            if(help!=null)label.setTooltipText(help);
+            content.addView(label);
+        }
+        LinearLayout card=column();ui.card(card,radius);content.addView(card);return card;
+    }
+    void footer(LinearLayout content,String title){TextView v=text(title,12,false);v.setTextColor(SECONDARY);v.setLineSpacing(dp(3),1);v.setPadding(dp(16),dp(8),dp(16),dp(16));content.addView(v);}
+    LinearLayout link(LinearLayout parent,String title,String detail,Runnable action){
+        LinearLayout item=linkRow(parent,title,detail);
+        item.setOnClickListener(v->action.run());
+        return item;
+    }
+    private LinearLayout linkRow(LinearLayout parent,String title,String detail){
+        LinearLayout item=row();item.setPadding(dp(16),dp(14),dp(12),dp(14));item.setMinimumHeight(dp(48));
+        item.addView(text(title,16,false),new LinearLayout.LayoutParams(0,-2,1));TextView value=text(detail,15,false);value.setTextColor(SECONDARY);item.addView(value);
+        TextView chevron=text(" ›",23,false);chevron.setTextColor(0xFFB7B7BD);item.addView(chevron);item.setContentDescription(title+(detail.isEmpty()?"":"，"+detail));item.setClickable(true);item.setFocusable(true);parent.addView(item);
+        return item;
+    }
+    private boolean isTablet(){
+        boolean tablet=getResources().getConfiguration().smallestScreenWidthDp>=600;
+        if(android.os.Build.VERSION.SDK_INT>=30){
+            android.graphics.Rect bounds=getWindowManager().getMaximumWindowMetrics().getBounds();
+            tablet|=Math.min(bounds.width(),bounds.height())>=dp(600);
+        }
+        return tablet;
+    }
+    @android.annotation.SuppressLint("SourceLockedOrientationActivity") // Phones keep the portrait home; tablets and multi-window follow user rotation settings.
+    private void updateHomeOrientation(){
+        int orientation=isTablet()||isInMultiWindowMode()?ActivityInfo.SCREEN_ORIENTATION_FULL_USER:ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        if(getRequestedOrientation()!=orientation)setRequestedOrientation(orientation);
+    }
+    private void home(String message){
+        backAction=null;updateHomeOrientation();installRoot("home",false);
+        LinearLayout toolbar=row();toolbar.setPadding(dp(20),dp(8),dp(20),dp(6));root.addView(toolbar,ui.size(-1,62));
+        MobileUi.InteractiveLogoOrb brandOrb=ui.interactiveLogo(40,false,()->{
+            if(appUpdates.updateAvailable())showAppUpdateDialog(false);
+            else toast("YunDesk v"+applicationVersion()+" · "+(signalState==1?L10n.tr("信令在线"):L10n.tr("轻点状态可重连")));
+        });
+        toolbar.addView(brandOrb,ui.size(40,40));
+        TextView brandTitle=text("YunDesk",21,true);brandTitle.setPadding(dp(8),0,dp(10),0);toolbar.addView(brandTitle);
+        signalBadge=text("",11,true);signalBadge.setGravity(Gravity.CENTER);signalBadge.setPadding(dp(10),0,dp(10),0);signalBadge.setSingleLine(true);
+        ui.attachSpringTouch(signalBadge);
+        signalBadge.setOnClickListener(v->{
+            brandOrb.triggerBurst();
+            if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);
+            else if(signalState==1)toast(L10n.tr("已连接 ")+serverKey());
+            else {stopSignaling();ensureSignaling();}
+        });renderSignaling();toolbar.addView(signalBadge,ui.size(-2,26));toolbar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        announcementBadge=null;
+        TextView checkUpdateBtn=text(L10n.tr("检查更新"),12,true);checkUpdateBtn.setTextColor(BLUE);
+        checkUpdateBtn.setGravity(Gravity.CENTER);checkUpdateBtn.setPadding(dp(12),0,dp(12),0);
+        GradientDrawable cuBg=ui.background(MobileUi.BLUE_SOFT,12);
+        cuBg.setStroke(Math.max(1,dp(.5f)),MobileUi.BLUE_BORDER);
+        checkUpdateBtn.setBackground(cuBg);
+        checkUpdateBtn.setClickable(true);checkUpdateBtn.setFocusable(true);
+        ui.attachSpringTouch(checkUpdateBtn);
+        checkUpdateBtn.setOnClickListener(v->checkAppUpdatesInteractive());
+        LinearLayout.LayoutParams cup=ui.size(-2,36);cup.rightMargin=dp(8);
+        toolbar.addView(checkUpdateBtn,cup);
+        FrameLayout settingsButton=(FrameLayout)ui.iconButton("settings",L10n.tr("设置"),this::settings);settingsButton.setClipChildren(false);settingsUpdateButton=settingsButton;
+        TextView updateBadge=text("!",10,true);updateBadge.setTextColor(Color.WHITE);updateBadge.setGravity(Gravity.CENTER);updateBadge.setIncludeFontPadding(false);updateBadge.setBackground(ui.background(RED,8));updateBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);settingsUpdateDot=updateBadge;
+        FrameLayout.LayoutParams updatePosition=new FrameLayout.LayoutParams(dp(16),dp(16),Gravity.TOP|Gravity.END);updatePosition.topMargin=-dp(3);updatePosition.setMarginEnd(-dp(5));settingsButton.addView(settingsUpdateDot,updatePosition);
+        toolbar.addView(settingsButton,ui.size(40,40));renderAppUpdates();
+        HomeLayout layout=new HomeLayout(ui);root.addView(layout,new LinearLayout.LayoutParams(-1,0,1));LinearLayout content=layout.panels;
+        LinearLayout connection=column();connection.setPadding(dp(20),dp(18),dp(20),dp(20));content.addView(ui.shadowCard(connection,22));
+        TextView eyebrow=text(L10n.tr("快速连接"),11,true);eyebrow.setTextColor(BLUE);eyebrow.setLetterSpacing(0.06f);connection.addView(eyebrow);ui.gap(connection,3);
+        connection.addView(text(L10n.tr("远程桌面"),20,true));ui.gap(connection,14);
+        LinearLayout entry=row();connection.addView(entry,ui.size(-1,54));
+        remote=field(L10n.tr("输入 9 位设备 ID"), InputType.TYPE_CLASS_NUMBER);
+        remote.setTextSize(21);remote.setLetterSpacing(0.05f);remote.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        GradientDrawable idleField=ui.background(MobileUi.SURFACE_SUBTLE,14);
+        idleField.setStroke(dp(1),LINE);
+        remote.setBackground(idleField);
+        remote.setOnFocusChangeListener((view,focused)->{GradientDrawable shape=ui.background(focused?Color.WHITE:MobileUi.SURFACE_SUBTLE,14);shape.setStroke(dp(focused?2:1),focused?BLUE:LINE);remote.setBackground(shape);});
+        remote.setText(formatId(preferences.getString("lastRemote","")));
+        entry.addView(remote,new LinearLayout.LayoutParams(0,-1,1));
+        TextView connect=ui.primary(L10n.tr("连接"),()->promptConnection(id()));connect.setContentDescription(L10n.tr("连接"));LinearLayout.LayoutParams buttonParams=ui.size(92,54);buttonParams.leftMargin=dp(10);entry.addView(connect,buttonParams);
+        ui.gap(connection,10);
+        LinearLayout termBar=row();termBar.setGravity(Gravity.CENTER);termBar.setPadding(dp(12),dp(9),dp(12),dp(9));
+        GradientDrawable termBg=ui.background(MobileUi.BLUE_SOFT,12);
+        termBg.setStroke(Math.max(1,dp(0.75f)),MobileUi.BLUE_BORDER);
+        termBar.setBackground(termBg);termBar.setClickable(true);termBar.setFocusable(true);
+        ui.attachSpringTouch(termBar);
+        termBar.addView(ui.icon("terminal",BLUE),ui.size(16,16));
+        TextView termBtnTxt=text(L10n.tr("  免进远控画面 · 直连远程终端"),13,true);
+        termBtnTxt.setTextColor(BLUE);
+        termBar.addView(termBtnTxt);
+        termBar.setOnClickListener(v->promptTerminalConnection(id()));
+        connection.addView(termBar,ui.size(-1,38));
+        Runnable update=()->{boolean ok=!id().isEmpty();connect.setEnabled(ok);connect.setAlpha(ok?1f:.45f);termBar.setEnabled(ok);termBar.setAlpha(ok?1f:.5f);};update.run();
+        remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String formatted=formatId(value.toString());if(!formatted.equals(value.toString())){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
+        LinearLayout recent=column();recent.setPadding(dp(2),dp(6),dp(2),0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(18);content.addView(recent,p);
+        JSONArray records=history.list(serverKey());recentPresence.watch(records,android.os.SystemClock.elapsedRealtime());LinearLayout heading=row();heading.setPadding(dp(2),0,dp(2),0);heading.addView(text(L10n.tr("最近设备"),17,true),new LinearLayout.LayoutParams(0,-2,1));
+        if(!serverKey().equals(recentFilterServer)){recentFilter=null;recentFilterServer=serverKey();}
+        if(records.length()>0){
+            recentCount=text("",11,true);recentCount.setTextColor(SECONDARY);recentCount.setPadding(dp(8),dp(4),dp(8),dp(4));recentCount.setBackground(ui.background(0xFFE8EEF7,10));heading.addView(recentCount);
+            recentFilterButton=text("",12,true);recentFilterButton.setTextColor(BLUE);
+            recentFilterButton.setSingleLine();recentFilterButton.setEllipsize(TextUtils.TruncateAt.END);
+            recentFilterButton.setMaxWidth(dp(120));recentFilterButton.setPadding(dp(10),dp(5),dp(10),dp(5));
+            recentFilterButton.setBackground(ui.background(0xFFEFF6FF,10));
+            recentFilterButton.setGravity(Gravity.CENTER);recentFilterButton.setOnClickListener(v->showRecentFilter());
+            LinearLayout.LayoutParams fp=ui.size(-2,-2);fp.leftMargin=dp(8);
+            heading.addView(recentFilterButton,fp);
+        }
+        recent.addView(heading);
+        if(records.length()==0){
+            LinearLayout empty=column();empty.setGravity(Gravity.CENTER);empty.setPadding(dp(24),dp(36),dp(24),dp(36));
+            empty.addView(ui.icon("history",0xFF94A3B8),ui.size(34,34));ui.gap(empty,12);
+            TextView emptyTitle=text(L10n.tr("还没有连接记录"),16,true);emptyTitle.setGravity(Gravity.CENTER);empty.addView(emptyTitle);ui.gap(empty,6);
+            TextView hint=text(L10n.tr("输入 9 位设备 ID 连接后，设备将固定在这里。"),13,false);hint.setTextColor(SECONDARY);hint.setGravity(Gravity.CENTER);empty.addView(hint);
+            FrameLayout emptyCard=ui.shadowCard(empty,20);LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(-1,-2);ep.topMargin=dp(12);recent.addView(emptyCard,ep);
+        }else{
+            ui.gap(recent,12);ScrollView scroll=new ScrollView(this);scroll.setClipToPadding(false);scroll.setPadding(0,0,0,dp(16));recent.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));recentGrid=column();scroll.addView(recentGrid);
+            recentGrid.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
+                int width=right-left;if(width<=0)return;
+                int columns=width<dp(300)?1:Math.max(2,Math.min(4,(width+dp(12))/dp(192)));
+                if(columns!=recentColumns){recentColumns=columns;view.post(()->{if(view==recentGrid)renderRecentConnections();});}
+            });renderRecentConnections();
+        }
+        if(!message.isEmpty())pendingConnectionMessage=message;
+        showConnectionMessage();
+    }
+    private void showConnectionMessage(){
+        if(pendingConnectionMessage.isEmpty()||!foreground||isFinishing()||isDestroyed())return;
+        if(connectionDialog!=null)connectionDialog.dismiss();
+        if(activeShareDialog!=null){try{activeShareDialog.dismiss();}catch(Exception ignored){}activeShareDialog=null;}
+        String msg=pendingConnectionMessage;
+        pendingConnectionMessage="";
+        connectionDialog=ui.showConfirmCard(this,"warning",false,
+            L10n.tr("连接提示"),msg,null,null,null,null,L10n.tr("确定"),null);
+        connectionDialog.setOnDismissListener(dialog->connectionDialog=null);
+    }
+    private String id(){return remote.getText().toString().replaceAll("[^0-9]","");}
+    static String formatId(String value) {
+        String digits = value == null ? "" : value.replaceAll("[^0-9]", "");
+        if (digits.length() > 9) digits = digits.substring(0, 9);
+        return digits.replaceAll("(.{3})(?=.)", "$1 ");
+    }
+    private void renderRecentConnections(){
+        if(recentGrid==null)return;
+        JSONArray all = history.list(serverKey());
+        if (recentFilter != null && !recentFilter.isEmpty() && !RecentConnections.availableGroups(all).contains(recentFilter)) {
+            recentFilter = null;
+        }
+        JSONArray records = recentPresence.ordered(all, android.os.SystemClock.elapsedRealtime());
+        if (recentFilter != null) {
+            JSONArray filtered = new JSONArray();
+            for (int i = 0; i < records.length(); i++) {
+                JSONObject item = records.optJSONObject(i);
+                Set<String> groups = RecentConnections.groups(item);
+                if (recentFilter.isEmpty() ? groups.isEmpty() : groups.contains(recentFilter)) filtered.put(item);
+            }
+            records = filtered;
+        }
+        recentCount.setText(L10n.format("{0} 台设备",records.length()));
+        recentFilterButton.setText(recentGroupLabel(recentFilter)+" ▾");
+        recentFilterButton.setContentDescription(L10n.tr("分组")+" · "+recentGroupLabel(recentFilter));
+        recentGrid.removeAllViews();previewCards.clear();
+        if(records.length()==0){
+            TextView empty=text(L10n.tr("该分组暂无近期连接"),14,false);
+            empty.setGravity(Gravity.CENTER);empty.setTextColor(SECONDARY);recentGrid.addView(empty,ui.size(-1,72));
+        }
+        for(int i=0;i<records.length();i+=recentColumns){LinearLayout line=row();line.setGravity(Gravity.TOP);recentGrid.addView(line);for(int j=i;j<i+recentColumns;j++){View card=j<records.length()?recentCard(records.optJSONObject(j)):new View(this);LinearLayout.LayoutParams cell=new LinearLayout.LayoutParams(0,-2,1);if(j>i)cell.setMarginStart(dp(12));line.addView(card,cell);}ui.gap(recentGrid,12);}
+    }
+    private String recentGroupLabel(String filter) {
+        if (filter == null) return L10n.tr("全部设备");
+        return filter.isEmpty() ? L10n.tr("未分组") : filter;
+    }
+    private void showRecentFilter() {
+        String server = serverKey();
+        List<String> filters = new ArrayList<>();
+        filters.add(null);
+        filters.add("");
+        String[] groups = RecentConnections.availableGroups(history.list(server)).toArray(new String[0]);
+        java.util.Collections.addAll(filters, groups);
+        List<String> labelList = new ArrayList<>();
+        for (String f : filters) labelList.add(recentGroupLabel(f));
+        boolean[] dangerFlags = null;
+        if (groups.length > 0) {
+            labelList.add(L10n.tr("删除分组…"));
+            dangerFlags = new boolean[labelList.size()];
+            dangerFlags[labelList.size() - 1] = true;
+        }
+        ui.showChoiceCard(this, "folder", L10n.tr("分组"), L10n.tr("按分组筛选近期设备"),
+            labelList.toArray(new String[0]), filters.indexOf(recentFilter), dangerFlags, index -> {
+                if (!server.equals(serverKey())) return;
+                if (groups.length > 0 && index == labelList.size() - 1) {
+                    boolean[] delDanger = new boolean[groups.length];
+                    java.util.Arrays.fill(delDanger, true);
+                    ui.showChoiceCard(this, "close", L10n.tr("删除分组"), L10n.tr("选择要移除的分组标签"),
+                        groups, -1, delDanger, gIdx -> confirmDeleteGroup(server, groups[gIdx]));
+                    return;
+                }
+                recentFilter = filters.get(index);
+                renderRecentConnections();
+            });
+    }
+    private void confirmDeleteGroup(String server, String group) {
+        ui.showConfirmCard(this, "close", true, group, L10n.tr("组内设备和连接记录将保留。"),
+            null, null, L10n.tr("取消"), null, L10n.tr("删除分组"), () -> {
+                if (!server.equals(serverKey())) return;
+                if (!history.deleteGroup(server, group)) toast(L10n.tr("保存失败，请重试"));
+                renderRecentConnections();
+            });
+    }
+    private View recentCard(JSONObject item){
+        if(item==null)return new View(this);String id=item.optString("id"),platform=item.optString("platform");
+        LinearLayout card=column();FrameLayout preview=new FrameLayout(this){@Override protected void onMeasure(int w,int h){super.onMeasure(w,MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w)*9/16,MeasureSpec.EXACTLY));}};
+        int[] gradColors=platform.equals("windows")?new int[]{0xFF1D4ED8,0xFF3B82F6}:platform.equals("macos")?new int[]{0xFF0F172A,0xFF334155}:platform.equals("linux")?new int[]{0xFF1E293B,0xFF475569}:new int[]{0xFF1E3A8A,0xFF2563EB};
+        preview.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,gradColors));
+        TextView label=text(platform.equals("windows")?"Windows":platform.equals("macos")?"macOS":platform.equals("linux")?"Linux":L10n.tr("远程电脑"),17,true);label.setGravity(Gravity.CENTER);label.setTextColor(0xF0FFFFFF);preview.addView(label,new FrameLayout.LayoutParams(-1,-1));card.addView(preview,ui.size(-1,88));
+        ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);image.setVisibility(View.GONE);image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);preview.addView(image,new FrameLayout.LayoutParams(-1,-1));
+        String server=serverKey();Runnable load=()->{if(!image.isAttachedToWindow())return;Object binding=new Object();image.setTag(binding);image.setImageDrawable(null);image.setVisibility(View.GONE);label.setVisibility(View.VISIBLE);
+            previews.load(server,id,bitmap->{if(image.getTag()!=binding||!image.isAttachedToWindow()){if(bitmap!=null)bitmap.recycle();return;}if(bitmap!=null){image.setImageBitmap(bitmap);image.setVisibility(View.VISIBLE);label.setVisibility(View.GONE);}});};previewCards.add(load);image.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){public void onViewAttachedToWindow(View view){load.run();}public void onViewDetachedFromWindow(View view){image.setTag(null);}});if(image.isAttachedToWindow())load.run();
+        boolean online=recentPresence.isOnline(id,android.os.SystemClock.elapsedRealtime());String availability=online?L10n.tr("在线"):L10n.tr("离线");
+        TextView statusPill=text((online?"● ":"")+availability,10,true);statusPill.setTextColor(online?0xFF6EE7B7:0xFFE2E8F0);
+        GradientDrawable statusBg=ui.background(online?0xD90F172A:0xAD334155,11);
+        statusBg.setStroke(Math.max(1,dp(.5f)),0x26FFFFFF);
+        statusPill.setPadding(dp(9),dp(3),dp(9),dp(3));statusPill.setBackground(statusBg);
+        FrameLayout.LayoutParams sp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START);sp.leftMargin=dp(8);sp.topMargin=dp(8);
+        preview.addView(statusPill,sp);
+        Runnable actions=()->showRecentActions(server,item);
+        GradientDrawable capsule = ui.background(0xCCFFFFFF, 10);
+        ImageButton more = new ImageButton(this);
+        more.setImageResource(R.drawable.ic_more_horizontal);
+        more.setScaleType(ImageView.ScaleType.CENTER);
+        more.setBackground(new InsetDrawable(capsule, dp(8), dp(12), dp(8), dp(12)));
+        more.setPadding(0, 0, 0, 0);
+        more.setColorFilter(INK);
+        more.setContentDescription(L10n.tr("更多操作"));
+        more.setOnClickListener(v -> actions.run());
+        preview.addView(more, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP | Gravity.END));
+        String title=RecentConnections.displayName(item);
+        LinearLayout caption=column();caption.setPadding(dp(12),dp(10),dp(12),dp(12));TextView name=text(title,14,true);name.setSingleLine();name.setEllipsize(TextUtils.TruncateAt.END);caption.addView(name);ui.gap(caption,4);
+        Set<String> groups=RecentConnections.groups(item);
+        if(!groups.isEmpty()){
+            TextView groupNames=text(TextUtils.join(" · ",groups),10,false);groupNames.setTextColor(BLUE);
+            groupNames.setSingleLine();groupNames.setEllipsize(TextUtils.TruncateAt.END);caption.addView(groupNames);ui.gap(caption,2);
+        }
+        LinearLayout details=row();details.setGravity(Gravity.CENTER_VERTICAL);TextView detail=text(formatId(id),11,false);detail.setTypeface(Typeface.MONOSPACE);detail.setTextColor(SECONDARY);detail.setSingleLine();detail.setEllipsize(TextUtils.TruncateAt.END);details.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
+        if(item.optBoolean("remember")){View key=ui.icon("key",BLUE);key.setContentDescription(L10n.tr("已保存密码"));LinearLayout.LayoutParams keySize=ui.size(11,11);keySize.leftMargin=dp(4);details.addView(key,keySize);}
+        TextView termQuick=text(">_ "+L10n.tr("终端"),10,true);termQuick.setTextColor(BLUE);
+        termQuick.setPadding(dp(7),dp(2),dp(7),dp(2));
+        GradientDrawable tqBg=ui.background(MobileUi.BLUE_SOFT,8);
+        tqBg.setStroke(Math.max(1,dp(0.5f)),MobileUi.BLUE_BORDER);
+        termQuick.setBackground(tqBg);
+        termQuick.setClickable(true);termQuick.setFocusable(true);
+        termQuick.setOnClickListener(v->promptTerminalConnection(id));
+        LinearLayout.LayoutParams tqLp=ui.size(-2,-2);tqLp.leftMargin=dp(6);
+        details.addView(termQuick,tqLp);
+        caption.addView(details);card.addView(caption);
+        FrameLayout wrapped=ui.shadowCard(card,20);
+        card.setContentDescription(L10n.tr("连接 ")+title+"，ID "+id+(item.optBoolean("remember")?L10n.tr("，已保存密码"):"")+"，"+availability);card.setClickable(true);card.setFocusable(true);ui.attachSpringTouch(card);card.setOnClickListener(v->promptConnection(id));
+        card.setOnLongClickListener(v->{actions.run();return true;});return wrapped;
+    }
+    private void showRecentActions(String server, JSONObject item) {
+        String id = item.optString("id");
+        String[] actions = {L10n.tr("连接远程桌面"), L10n.tr("直连远程终端（免进画面）"), L10n.tr("修改名称"), L10n.tr("修改分组"), L10n.tr("删除记录")};
+        boolean[] danger = {false, false, false, false, true};
+        ui.showChoiceCard(this, "desktop", RecentConnections.displayName(item), "ID " + formatId(id),
+            actions, -1, danger, index -> {
+                switch (index) {
+                    case 0: promptConnection(id); break;
+                    case 1: promptTerminalConnection(id); break;
+                    case 2: editRecentDevice(server, item, false); break;
+                    case 3: editRecentDevice(server, item, true); break;
+                    case 4: history.delete(server, id); home(""); break;
+                }
+            });
+    }
+    private void editRecentDevice(String server, JSONObject item, boolean editGroups) {
+        String id = item.optString("id");
+        String title = RecentConnections.displayName(item);
+        LinearLayout card = ui.dialogCard();
+        final AlertDialog[] ref = new AlertDialog[1];
+        card.addView(ui.dialogHeader(
+            ui.iconBadge(editGroups ? "folder" : "desktop", 38, 12, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, BLUE),
+            38, editGroups ? L10n.tr("修改分组") : L10n.tr("修改名称"),
+            editGroups ? title + " · ID " + formatId(id) : "ID " + formatId(id),
+            () -> { if (ref[0] != null) ref[0].dismiss(); }));
+        ui.gap(card, 12);
+        LinearLayout fields = column();
+        EditText input = field(editGroups ? L10n.tr("新建分组（可选）") : item.optString("name", id), InputType.TYPE_CLASS_TEXT);
+        Set<String> selected = RecentConnections.groups(item);
+        if (editGroups) {
+            addGroupChoices(fields, input, selected, RecentConnections.availableGroups(history.list(server)));
+            ui.gap(fields, 8);
+        } else {
+            input.setText(title);
+            input.setSelectAllOnFocus(true);
+        }
+        fields.addView(input, ui.size(-1, 46));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(fields);
+        card.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+        ui.gap(card, 16);
+        LinearLayout btns = row();
+        btns.addView(ui.secondaryButton(L10n.tr("取消"), INK, () -> { if (ref[0] != null) ref[0].dismiss(); }),
+            new LinearLayout.LayoutParams(0, dp(44), 1));
+        btns.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
+        TextView saveBtn = ui.primary(L10n.tr("保存"), () -> {
+            String value = input.getText().toString().trim();
+            if (editGroups) {
+                if (!value.isEmpty()) selected.add(value);
+                history.edit(server, id, null, selected);
+            } else {
+                history.edit(server, id, value, null);
+            }
+            if (ref[0] != null) ref[0].dismiss();
+            renderRecentConnections();
+        });
+        saveBtn.setMinHeight(dp(44));
+        btns.addView(saveBtn, new LinearLayout.LayoutParams(0, dp(44), 1.15f));
+        card.addView(btns);
+        ref[0] = ui.showCardDialog(this, card, true);
+    }
+    private void addGroupChoices(LinearLayout fields, EditText input, Set<String> selected, Set<String> groups) {
+        CheckBox ungrouped = new CheckBox(this);
+        ungrouped.setText(L10n.tr("未分组"));
+        fields.addView(ungrouped);
+        Runnable updateUngrouped = () -> ungrouped.setChecked(selected.isEmpty() && input.getText().toString().trim().isEmpty());
+        List<CheckBox> choices = new ArrayList<>();
+        for (String group : groups) {
+            CheckBox choice = new CheckBox(this);
+            choice.setText(group);
+            choice.setChecked(selected.contains(group));
+            choice.setOnClickListener(v -> {
+                if (choice.isChecked()) selected.add(group);
+                else selected.remove(group);
+                updateUngrouped.run();
+            });
+            fields.addView(choice);
+            choices.add(choice);
+        }
+        ungrouped.setOnClickListener(v -> {
+            selected.clear();
+            for (CheckBox choice : choices) choice.setChecked(false);
+            input.setText("");
+            updateUngrouped.run();
+        });
+        input.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) { updateUngrouped.run(); }
+            public void afterTextChanged(Editable s) {}
+        });
+        updateUngrouped.run();
+    }
+    private void promptConnection(String id){
+        if (session != null || (passwordDialog != null && passwordDialog.isShowing()) ||
+                (privacyDialog != null && privacyDialog.isShowing())) return;
+        hideKeyboard();
+        final String target = id == null ? "" : id.replaceAll("[^0-9]", "");
+        if (!target.matches("[0-9]{9}")) { remote.setError(L10n.tr("请输入 9 位设备 ID")); remote.requestFocus(); return; }
+        if (!target.equals(id())) remote.setText(formatId(target));
+        if(!preferences.getBoolean("networkConsent",false)){consent(()->connectOrPrompt(target));return;}connectOrPrompt(target);
+    }
+    private void connectOrPrompt(String id){
+        expectedHostKey=history.fingerprint(serverKey(),id);
+        String stored;
+        try{stored=history.password(serverKey(),id);}catch(Exception error){passwordSheet(id,L10n.tr("已保存密码无法读取，请重新输入"),true);return;}
+        if(!stored.isEmpty()){rememberPassword=true;begin(id,stored,true);return;}
+        boolean remember=history.remembersPassword(serverKey(),id);
+        passwordSheet(id,remember?L10n.tr("已保存的密码未能保留，请重新输入一次"):"",remember);
+    }
+    private void consent(Runnable accepted){
+        if(privacyDialog!=null&&privacyDialog.isShowing())return;
+        Dialog dialog=new PrivacyConsentDialog(this,ui,()->{
+            preferences.edit().putBoolean("networkConsent",true).apply();appUpdates.setEnabled(foreground);renderSignaling();ensureSignaling();accepted.run();
+        });
+        privacyDialog=dialog;dialog.setOnDismissListener(d->{if(privacyDialog==dialog)privacyDialog=null;});dialog.show();
+    }
+    private void passwordSheet(String id,String error,boolean rememberDefault){
+        Dialog dialog=new Dialog(this);passwordDialog=dialog;LinearLayout sheet=column();sheet.setPadding(dp(22),dp(12),dp(22),dp(22));sheet.setBackground(ui.background(BACKGROUND,24));
+        View handle=new View(this);handle.setBackground(ui.background(0xFFC6C6CB,3));LinearLayout.LayoutParams hp=ui.size(36,5);hp.gravity=Gravity.CENTER;sheet.addView(handle,hp);ui.gap(sheet,18);
+        LinearLayout header=row(),titles=column();titles.addView(text(L10n.tr("连接远程桌面"),21,true));ui.gap(titles,4);TextView subtitle=text(L10n.format("对端 ID  {0}",formatId(id)),14,false);subtitle.setTextColor(SECONDARY);titles.addView(subtitle);header.addView(titles,new LinearLayout.LayoutParams(0,-2,1));header.addView(ui.iconButton("close",L10n.tr("关闭"),dialog::dismiss),ui.size(36,36));sheet.addView(header);ui.gap(sheet,16);
+        LinearLayout passwordRow=row();ui.card(passwordRow,12);
+        EditText password=field(L10n.tr("输入访问密码"),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setBackgroundColor(Color.TRANSPARENT);
+        password.setFocusable(true);password.setFocusableInTouchMode(true);
+        password.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        passwordRow.addView(password,new LinearLayout.LayoutParams(0,dp(52),1));
+        View eye=ui.iconButton("eye",L10n.tr("显示密码"),()->{boolean hidden=password.getTransformationMethod()!=null;password.setTransformationMethod(hidden?null:PasswordTransformationMethod.getInstance());password.setSelection(password.length());});passwordRow.addView(eye,ui.size(44,44));sheet.addView(passwordRow);ui.gap(sheet,16);
+        LinearLayout save=row(),saveText=column();saveText.addView(text(L10n.tr("保存密码"),15,true));ui.gap(saveText,3);TextView security=text(L10n.tr("密码将加密保存在本机 Android Keystore 中"),11,false);security.setTextColor(SECONDARY);saveText.addView(security);save.addView(saveText,new LinearLayout.LayoutParams(0,-2,1));Switch remember=new Switch(this);remember.setContentDescription(L10n.tr("保存密码"));save.addView(remember);sheet.addView(save);
+        remember.setChecked(rememberDefault);
+        Runnable submit=()->{
+            if (!dialog.isShowing() || session != null) return;
+            String secret=password.getText().toString();
+            if(secret.isEmpty()||secret.length()>128||secret.contains("@")){password.setError(L10n.tr("请输入有效访问密码"));password.requestFocus();return;}
+            rememberPassword=remember.isChecked();password.setText("");dialog.dismiss();begin(id,secret);
+        };
+        password.setOnEditorActionListener((v,actionId,event)->{
+            if(actionId==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){submit.run();return true;}
+            return false;
+        });
+        ui.gap(sheet,16);TextView connect=ui.primary(L10n.tr("连接"),submit);connect.setContentDescription(L10n.tr("确认连接"));sheet.addView(connect,ui.size(-1,50));
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(sheet);
+        // Ensure the dialog window accepts IME focus and opens the soft keyboard reliably.
+        @SuppressWarnings("deprecation") int resizeMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+        dialog.setContentView(scroll);
+        Window window=dialog.getWindow();
+        if(window!=null){
+            window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.setSoftInputMode(resizeMode|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            window.setDimAmount(.25f);
+        }
+        dialog.show();sizePasswordDialog();
+        password.postDelayed(()->{
+            if(!dialog.isShowing())return;
+            password.requestFocus();
+            InputMethodManager imm=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+            if(imm!=null)imm.showSoftInput(password,InputMethodManager.SHOW_IMPLICIT);
+            if(!error.isEmpty())password.setError(error);
+        },80);
+        dialog.setOnDismissListener(d->{password.setText("");if(passwordDialog==dialog)passwordDialog=null;});
+    }
+    private void sizePasswordDialog(){
+        if(passwordDialog==null||passwordDialog.getWindow()==null)return;
+        int width=getResources().getConfiguration().screenWidthDp;
+        Window window=passwordDialog.getWindow();window.setLayout(width>=600?dp(Math.min(520,width-48)):-1,-2);
+        window.setGravity(width>=600?Gravity.CENTER:Gravity.BOTTOM);
+    }
+    private String expectedHostKey = "";
+    private String lastSessionSecret = "";
+    private boolean lastSessionSaved = false;
+    private long lastLiveFrameMs = 0;
+    private boolean sessionBackgrounded = false;
+    private Runnable resumeWatchdog;
+
+    private void begin(String id,String secret){begin(id,secret,false);}
+    private void begin(String id,String secret,boolean saved){
+        if (session != null) return;
+        lastSessionSecret = secret == null ? "" : secret;
+        lastSessionSaved = saved;
+        lastLiveFrameMs = android.os.SystemClock.elapsedRealtime();
+        sessionBackgrounded = false;
+        videoWidth=videoHeight=0;enteredPictureInPicture=false;
+        pictureInPicture.disconnect();updatePictureInPicture();
+        remoteServiceAvailable=false;receivedFile=null;
+        resetRemoteVersionCheck();
+        sessionDefaults = defaultsForDevice(id);
+        resetVideoSettings();
+        previewCapture=previews.begin(serverKey(),id);previewCopying=false;previewAttempts=0;
+        connectedRemote=id;pendingPassword=rememberPassword?secret:"";ready=false;muted=false;selectedDisplay=0;hostPlatform="";remoteClipboard="";displays=new JSONArray();preferences.edit().putString("lastRemote",id).apply();
+        if (!id.contains(":")) {
+            ensureSignaling();
+            if(signaling==null){pendingPassword="";toast(L10n.tr("请先完成联网授权"));return;}
+        }
+        session=new NativeSession(this,host,port,id,secret,this);
+        session.expectedKey=expectedHostKey;session.savedCredential=saved;
+        showProgress();
+        session.start();
+        if(signalState==1)session.connectAs(localIdentity);
+    }
+    private void reconnectActiveAttempt() {
+        final String targetId = connectedRemote;
+        final String secret = lastSessionSecret;
+        final boolean saved = lastSessionSaved;
+        if (targetId == null || targetId.isEmpty() || secret.isEmpty()) {
+            ensureSignaling();
+            return;
+        }
+        end("");
+        mainHandler.postDelayed(() -> {
+            if (resumed && session == null) begin(targetId, secret, saved);
+        }, 120);
+    }
+    private void showProgress(){
+        Dialog dialog=new Dialog(this);progressDialog=dialog;
+        LinearLayout card=ui.dialogCard();
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(dp(22),dp(22),dp(22),dp(18));
+
+        final TextView pulseHint=text(L10n.tr("轻点 Logo 可加速握手重连"),11,false);
+        pulseHint.setTextColor(SECONDARY);
+        pulseHint.setGravity(Gravity.CENTER);
+
+        MobileUi.InteractiveLogoOrb connectOrb=ui.interactiveLogo(74,true,()->{
+            pulseHint.setText(L10n.tr("⚡ 已发送加速握手脉冲…"));
+            pulseHint.setTextColor(BLUE);
+            if(!connectedRemote.contains(":")&&signalState!=1){
+                stopSignaling();
+                ensureSignaling();
+            }else if(signalState==1&&session!=null&&!ready&&!localIdentity.isEmpty()){
+                session.connectAs(localIdentity);
+            }
+        });
+        card.addView(connectOrb,ui.size(74,74));
+        ui.gap(card,4);
+        card.addView(ui.loadingDots(),ui.size(48,14));
+        ui.gap(card,8);
+
+        if(!connectedRemote.isEmpty()){
+            TextView idBadge=text(connectedRemote.contains(":")?connectedRemote:("ID  "+formatId(connectedRemote)),11,true);
+            idBadge.setTextColor(BLUE);
+            idBadge.setPadding(dp(11),dp(4),dp(11),dp(4));
+            GradientDrawable idBg=ui.background(MobileUi.BLUE_SOFT,99);
+            idBg.setStroke(Math.max(1,dp(0.75f)),MobileUi.BLUE_BORDER);
+            idBadge.setBackground(idBg);
+            card.addView(idBadge,new LinearLayout.LayoutParams(-2,-2));
+            ui.gap(card,8);
+        }
+
+        TextView title=text(L10n.tr("正在建立连接"),18,true);
+        title.setGravity(Gravity.CENTER);
+        card.addView(title);
+        ui.gap(card,5);
+
+        status=text(L10n.tr(connectedRemote.contains(":") ? "正在建立安全连接…" : "正在连接信令服务器…"),13,false);
+        status.setGravity(Gravity.CENTER);
+        status.setTextColor(SECONDARY);
+        status.setMinHeight(dp(22));
+        card.addView(status);
+        ui.gap(card,4);
+        card.addView(pulseHint);
+        ui.gap(card,16);
+
+        LinearLayout actionsRow=row();
+        TextView cancelBtn=ui.dangerButton(L10n.tr("取消连接"),false,()->end(""));
+        cancelBtn.setMinHeight(dp(42));
+        cancelBtn.setTextSize(13);
+        actionsRow.addView(cancelBtn,new LinearLayout.LayoutParams(0,dp(42),1f));
+        actionsRow.addView(new View(this),new LinearLayout.LayoutParams(dp(10),1));
+
+        TextView retryBtn=ui.secondaryButton(L10n.tr("重新连接"),BLUE,this::reconnectActiveAttempt);
+        retryBtn.setMinHeight(dp(42));
+        retryBtn.setTextSize(13);
+        actionsRow.addView(retryBtn,new LinearLayout.LayoutParams(0,dp(42),1.05f));
+        card.addView(actionsRow,new LinearLayout.LayoutParams(-1,-2));
+
+        dialog.setContentView(card);
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.setOnCancelListener(d->end(""));
+        Window w=dialog.getWindow();
+        if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setDimAmount(.22f);}
+        dialog.show();
+        if(w!=null)w.setLayout(dp(324),-2);
+        ui.animateCardIn(card);
+    }
+    private long lastRemoteTapMs = 0;
+    private void maybeAutoOpenKeyboard() {
+        if (session == null || session.isViewOnly() || controls == null || !ready) return;
+        if (session.cursorShape == 7) {
+            controls.openSystemKeyboard();
+        }
+    }
+    /** Tablets, multi-window and picture-in-picture follow the system orientation. */
+    private boolean sessionOrientationControllable() {
+        return !isInMultiWindowMode() && !isInPictureInPictureMode();
+    }
+    private void applySessionOrientation() {
+        RemoteOrientation.apply(this, RemoteOrientation.mode(sessionDefaults, preferences),
+                sessionOrientationControllable());
+    }
+
+    private void sessionScreen(){
+        installRoot("session",true);
+        applySessionOrientation();
+        video=new RemoteVideoView(this,session);
+        video.setOnDragListener(this::handleSessionFileDrop);
+        updateCursorDesktopSize();
+        video.setCursor(session.cursorShape, session.cursorBitmap);
+        video.setSessionGestureExclusion(!isInMultiWindowMode() && !isInPictureInPictureMode());
+        video.setRelative(sessionDefaults.getBoolean("relativeMouse",true));
+        video.setMouseBarFollowsPointer(sessionDefaults.getBoolean(MOUSE_BAR_FOLLOWS_POINTER, false));
+        video.setFixedPicture(sessionDefaults.getBoolean(FIXED_PICTURE, false));
+        VirtualMousePreference virtualMousePreference = new VirtualMousePreference(sessionDefaults);
+        // Video, cursor and touch input must share the area inside system bars
+        // and display cutouts; fitting to the outer canvas hides image edges.
+        safeArea.addView(video,0,new FrameLayout.LayoutParams(-1,-1));
+        controls=new SessionControls(this,ui,video::setKeyboardInset,new SessionControls.Actions(){
+            public void disconnect(){confirmDisconnect();}public void display(){selectDisplay();}public void clipboard(){MainActivity.this.clipboard();}public void sessionChat(){MainActivity.this.sessionChat();}public void remoteTerminal(){openInSessionTerminal();}
+            public void unlockPassword(){sendOrEditUnlockPassword(false);}
+            public void editUnlockPassword(){sendOrEditUnlockPassword(true);}
+            public boolean remotePortrait(){return remoteMacPortrait;}
+            public void toggleRemotePortrait(){toggleRemoteMacPortrait();}
+            public void toggleTransferPause(){MainActivity.this.toggleTransferPause();}
+            public void cancelTransfer(){MainActivity.this.cancelActiveTransfer();}
+            public void showRemoteDesktop(){MainActivity.this.showRemoteDesktop();}
+            public void reshareLastFile(){MainActivity.this.reshareLastReceivedFile();}
+            public void pickFiles(){pickLocalFilesToUpload();}
+            public void sendFile(){chooseFile();}public void saveFile(){saveReceivedFile();}public void secureAttention(){MainActivity.this.secureAttention();}
+            public void releasePhysicalKeys(){ releaseKeys(); }
+            public void togglePrivacy(){if(ready&&session!=null)session.togglePrivacy();}
+            public void key(int code){sendKeyChord(code);}
+            public boolean textEdit(int count,String value){return sendTextEdit(count,value);}
+            public void chord(int code,int[] modifiers){sendKeyChord(code,modifiers);}public void shortcut(int code){MainActivity.this.shortcut(code);}public void text(String value){sendText(value);}
+            public void mute(){muted=!muted;if(session!=null)session.control(2,muted?0:1);controls.setMuted(muted);}
+            public void mouse(){boolean relative=!sessionDefaults.getBoolean("relativeMouse",true);sessionDefaults.edit().putBoolean("relativeMouse",relative).apply();video.setRelative(relative);controls.setRelative(relative);}
+            public void virtualMouse(){controls.setVirtualMouseVisible(virtualMousePreference.toggle());}
+            public int orientationMode() { return RemoteOrientation.mode(sessionDefaults, preferences); }
+            public void setOrientationMode(int mode) {
+                sessionDefaults.edit().putInt(RemoteOrientation.MODE, mode).apply();
+                applySessionOrientation();
+            }
+            public boolean orientationAvailable() { return sessionOrientationControllable(); }
+            public void displayResolution(RemoteDisplayResolutions.Mode mode){updateDisplayResolution(mode);}
+            public void videoSettings(int field, int value) {
+                RemoteVideoSettings.Values old = MainActivity.this.videoSettings.selection;
+                RemoteVideoSettings.Values requested = new RemoteVideoSettings.Values(
+                        field == 0 ? value : old.quality, field == 1 ? value : old.frameRate,
+                        field == 2 ? value : old.preference);
+                int saveFields = field == 0 ? RemoteVideoSettings.SAVE_QUALITY
+                        : field == 1 ? RemoteVideoSettings.SAVE_FRAME_RATE : RemoteVideoSettings.SAVE_PREFERENCE;
+                updateVideoSettings(requested, saveFields);
+            }
+            public void retryVideoSettings() {
+                if (videoSettings.failed) updateVideoSettings(videoSettings.lastRequested, videoSettings.lastSaveFields);
+            }
+        });controls.setHostPlatform(hostPlatform);controls.setRelative(sessionDefaults.getBoolean("relativeMouse",true));controls.setMuted(muted);controls.videoSettings(videoSettings);controls.displayResolutions(displayResolutions,selectedDisplay);root.addView(controls,new LinearLayout.LayoutParams(-1,-1));getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        controls.setVirtualMouseVisible(virtualMousePreference.visible());
+        controls.attachGamePad(session,video,sessionDefaults);
+        video.videoBottomChanged = controls::videoBottomChanged;
+        controls.attachMouseBar(safeArea,safeArea.indexOfChild(root),new VirtualMouseBar(ui,video.mouseInput));
+        privacyChanged();
+        video.remoteFocusChanged=()->{
+            if(controls!=null)controls.resetKeyboardContext();
+            lastRemoteTapMs=android.os.SystemClock.elapsedRealtime();
+            maybeAutoOpenKeyboard();
+            mainHandler.postDelayed(this::maybeAutoOpenKeyboard, 220);
+        };
+        controls.requestApplyInsets();
+        video.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
+            if(!pictureInPictureUi&&!isInPictureInPictureMode())updatePictureInPicture();
+        });
+        pictureInPicture.connected();updatePictureInPicture();
+        syncKeyboardCapture();
+    }
+    private boolean remoteMacPortrait;
+    private Boolean remoteFramePortrait;
+    private int videoDisplayId = -1;
+
+    private void toggleRemoteMacPortrait() {
+        if (!ready || session == null || session.isViewOnly()) return;
+        session.toggleRemoteDisplayOrientation(selectedDisplay);
+    }
+
+    private void setRemoteMacPortrait(boolean portrait) {
+        if (remoteMacPortrait == portrait) return;
+        remoteMacPortrait = portrait;
+        if (controls != null) controls.refreshQuickDock();
+    }
+
+    private void syncRemoteOrientationFromDisplay() {
+        if (remoteFramePortrait != null) return;
+        RemoteDisplayResolutions.Display display = displayResolutions.display(selectedDisplay);
+        if (display != null) {
+            setRemoteMacPortrait(display.current.height > display.current.width);
+            return;
+        }
+        JSONObject geometry = displays.optJSONObject(selectedDisplay);
+        if (geometry != null) {
+            int width = geometry.optInt("right") - geometry.optInt("left");
+            int height = geometry.optInt("bottom") - geometry.optInt("top");
+            if (width > 0 && height > 0) setRemoteMacPortrait(height > width);
+        }
+    }
+
+    private void receiveRemoteOrientation(JSONObject message) {
+        if (!ready || session == null || session.isViewOnly() ||
+                !Integer.valueOf(selectedDisplay).equals(message.opt("display_id")) ||
+                !(message.opt("orientation") instanceof Integer) ||
+                !(message.opt("accepted") instanceof Boolean)) return;
+        int orientation = message.optInt("orientation", -1);
+        if (orientation != 0 && orientation != 90 && orientation != 180 && orientation != 270) return;
+        if (message.optBoolean("accepted")) {
+            setRemoteMacPortrait(orientation == 90 || orientation == 270);
+        } else {
+            toast(L10n.tr("指令发送失败，请重试"));
+        }
+    }
+    private String unlockKey() {
+        return "unlock:" + serverKey() + ":" + connectedRemote;
+    }
+    private void sendUnlockText(String pwd) {
+        if (!ready || session == null || pwd == null || pwd.isEmpty()) return;
+        sendText(pwd);
+        mainHandler.postDelayed(() -> {
+            if (ready && session != null) sendKeyChord(13);
+        }, 120);
+        toast("已一键输入开机密码");
+    }
+    private void sendOrEditUnlockPassword(boolean forceEdit) {
+        if (!ready || session == null || connectedRemote.isEmpty()) return;
+        String saved = "";
+        try { saved = new SecretStore(this).get(unlockKey()); } catch (Exception ignored) { }
+        if (!forceEdit && saved != null && !saved.isEmpty()) {
+            sendUnlockText(saved);
+            return;
+        }
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setHint("输入远端 Mac / Win 开机或锁屏密码");
+        LinearLayout card = ui.dialogCard();
+        final AlertDialog[] ref = new AlertDialog[1];
+        card.addView(ui.dialogHeader(
+                ui.iconBadge("key", 40, 13, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, BLUE),
+                40, L10n.tr("记住开机 / 锁屏密码"),
+                L10n.tr("点底部「解锁」一键输入，长按可随时修改"),
+                () -> { if (ref[0] != null) ref[0].dismiss(); }));
+        ui.gap(card, 12);
+        input.setTextColor(INK);
+        input.setHintTextColor(0xFF94A3B8);
+        input.setTextSize(15f);
+        input.setPadding(dp(14), dp(11), dp(14), dp(11));
+        GradientDrawable inputBg = ui.background(MobileUi.SURFACE_SUBTLE, 14);
+        inputBg.setStroke(Math.max(1, dp(0.75f)), LINE);
+        input.setBackground(inputBg);
+        if (saved != null && !saved.isEmpty()) input.setText(saved);
+        input.setSelection(input.getText().length());
+        card.addView(input, new LinearLayout.LayoutParams(-1, dp(46)));
+        if (saved != null && !saved.isEmpty()) {
+            ui.gap(card, 10);
+            TextView clearBtn = ui.dangerButton(L10n.tr("清除已保存的密码"), false, () -> {
+                try { new SecretStore(this).put(unlockKey(), ""); } catch (Exception ignored) { }
+                if (ref[0] != null) ref[0].dismiss();
+                toast(L10n.tr("已清除已保存的开机密码"));
+            });
+            clearBtn.setMinHeight(dp(38));
+            card.addView(clearBtn, new LinearLayout.LayoutParams(-1, dp(38)));
+        }
+        ui.gap(card, 14);
+        LinearLayout btns = row();
+        btns.addView(ui.secondaryButton(L10n.tr("取消"), INK, () -> { if (ref[0] != null) ref[0].dismiss(); }),
+                new LinearLayout.LayoutParams(0, dp(44), 1));
+        btns.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
+        TextView okBtn = ui.primary(L10n.tr("保存并一键输入"), () -> {
+            String pwd = input.getText().toString();
+            if (pwd.isEmpty()) return;
+            try { new SecretStore(this).put(unlockKey(), pwd); } catch (Exception ignored) { }
+            if (ref[0] != null) ref[0].dismiss();
+            sendUnlockText(pwd);
+        });
+        okBtn.setMinHeight(dp(44));
+        btns.addView(okBtn, new LinearLayout.LayoutParams(0, dp(44), 1.3f));
+        card.addView(btns);
+        AlertDialog dlg = ui.showCardDialog(this, card, true);
+        ref[0] = dlg;
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        }
+        input.postDelayed(() -> {
+            input.requestFocus();
+            android.view.inputmethod.InputMethodManager imm = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (imm != null) imm.showSoftInput(input, 0);
+        }, 120);
+    }
+
+    private void confirmDisconnect(){
+        disconnectDialog=ui.showConfirmCard(this,"close",true,
+            L10n.tr("断开远程连接？"),L10n.tr("断开后将返回首页"),
+            null,null,L10n.tr("取消"),null,L10n.tr("断开连接"),()->end(""));
+    }
+    private void end(String reason){
+        transferPaused = false;
+        transferActiveName = "";
+        transferLastProgress = 0;
+        remoteMacPortrait = false;
+        remoteFramePortrait = null;
+        videoDisplayId = -1;
+        releaseKeys();
+        dismissPrivacyUnlockDialog();
+        if(backgroundSession!=null){BackgroundSession retained=backgroundSession;backgroundSession=null;retained.detach(this);retained.finish(reason);}
+        boolean closeWindow=isInPictureInPictureMode();
+        pictureInPicture.disconnect();updatePictureInPicture();
+        if(controls!=null)controls.cancelMouseInput();if(video!=null)video.releaseMouse();
+        mainHandler.removeCallbacks(documentTimeout);documentSession=null;documentToSave=null;receivedFile=null;remoteServiceAvailable=false;
+        resetRemoteVersionCheck();
+        sessionDefaults = preferences;
+        resetVideoSettings();
+        previewCapture=null;previewCopying=false;
+        if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
+        if(session!=null){session.close();session=null;}
+        if(!foreground)stopSignaling();
+        pendingPassword="";remoteClipboard="";hostPlatform="";displays=new JSONArray();ready=false;video=null;controls=null;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(closeWindow){finish();return;}
+        home(reason);
+        appUpdates.checkNow();
+    }
+    private SharedPreferences defaultsForDevice(String id) {
+        SharedPreferences profile = history.deviceProfile(serverKey(), id);
+        return profile.getBoolean("enabled", false) ? profile : preferences;
+    }
+
+    private void showProfileSelector(LinearLayout content, JSONObject device) {
+        JSONArray recent = history.list(serverKey());
+        if (recent.length() == 0) return;
+        LinearLayout section = section(content, L10n.tr("会话设置"));
+        String global = L10n.tr("全局默认设置");
+        String label = device == null ? global : RecentConnections.displayName(device);
+        section.addView(ui.action(label, BLUE, () -> {
+            List<String> labels = new ArrayList<>();
+            List<JSONObject> devices = new ArrayList<>();
+            labels.add(global);
+            devices.add(null);
+            for (int index = 0; index < recent.length(); index++) {
+                JSONObject item = recent.optJSONObject(index);
+                if (item == null || item.optString("id").isEmpty()) continue;
+                String id = item.optString("id"), name = RecentConnections.displayName(item);
+                labels.add(name.equals(id) ? id : name + " · " + id);
+                devices.add(item);
+            }
+            int currentIdx = 0;
+            for (int i = 1; i < devices.size(); i++) {
+                if (device != null && device.optString("id").equals(devices.get(i).optString("id"))) currentIdx = i;
+            }
+            ui.showChoiceCard(this, "sliders", L10n.tr("会话设置"), L10n.tr("选择全局或单台设备配置"),
+                    labels.toArray(new String[0]), currentIdx, null, index -> {
+                        if (index == 0) settings(); else deviceSettings(devices.get(index));
+                    });
+        }));
+    }
+
+    private void deviceSettings(JSONObject device) {
+        LinearLayout content = formPage("device-settings", L10n.tr("会话设置"), this::settings);
+        showProfileSelector(content, device);
+        SharedPreferences profile = history.deviceProfile(serverKey(), device.optString("id"));
+        Switch custom = new Switch(this);
+        custom.setText(L10n.tr("使用设备专属设置"));
+        custom.setChecked(profile.getBoolean("enabled", false));
+        section(content, "").addView(custom);
+        if (custom.isChecked()) sessionSettings(content, profile);
+        custom.setOnCheckedChangeListener((button, enabled) -> {
+            SharedPreferences.Editor edit = profile.edit().clear();
+            if (enabled) {
+                edit.putBoolean("enabled", true);
+                edit.putInt(RemoteOrientation.MODE, RemoteOrientation.mode(preferences, preferences));
+                for (String key : new String[]{"relativeMouse", VirtualMousePreference.KEY, MOUSE_BAR_FOLLOWS_POINTER,
+                        "gameMode", "nativeTouch", FIXED_PICTURE}) {
+                    if (preferences.contains(key)) edit.putBoolean(key, preferences.getBoolean(key, false));
+                }
+                for (String key : new String[]{"videoPreference", RemoteVideoSettings.DEFAULT_QUALITY,
+                        RemoteVideoSettings.DEFAULT_FRAME_RATE}) {
+                    if (preferences.contains(key)) edit.putInt(key, preferences.getInt(key, 0));
+                }
+            }
+            edit.apply();
+            deviceSettings(device);
+        });
+    }
+
+    private void addModeSwitch(LinearLayout section, String label, SharedPreferences defaults, String key, boolean defaultValue) {
+        Switch toggle = new Switch(this);
+        toggle.setText(label);
+        toggle.setChecked(defaults.getBoolean(key, defaultValue));
+        toggle.setOnCheckedChangeListener((button, checked) -> defaults.edit().putBoolean(key, checked).apply());
+        section.addView(toggle, ui.size(-1, 44));
+    }
+
+    private void sessionSettings(LinearLayout content, SharedPreferences defaults) {
+        VirtualMousePreference virtualMousePreference = new VirtualMousePreference(defaults);
+        LinearLayout list = section(content, "", MobileUi.SETTINGS_CARD_RADIUS);
+        list.setPadding(dp(14), dp(6), dp(14), dp(10));
+
+        ui.gap(list, 8);
+        list.addView(text(L10n.tr("屏幕方向"), 14, false));
+        ui.gap(list, 6);
+        String[] orientations = {RemoteOrientation.label(RemoteOrientation.AUTO),
+                RemoteOrientation.label(RemoteOrientation.LANDSCAPE), RemoteOrientation.label(RemoteOrientation.PORTRAIT)};
+        list.addView(segments(orientations, RemoteOrientation.mode(defaults, preferences), true,
+                index -> defaults.edit().putInt(RemoteOrientation.MODE, index).apply()));
+        ui.gap(list, 10);
+        ui.divider(list);
+
+        addModeSwitch(list, L10n.tr("相对鼠标模式"), defaults, "relativeMouse", true);
+        ui.divider(list);
+
+        Switch vMouse = new Switch(this);
+        vMouse.setText(L10n.tr("显示虚拟鼠标"));
+        vMouse.setChecked(virtualMousePreference.visible());
+        vMouse.setOnCheckedChangeListener((button, checked) -> virtualMousePreference.setVisible(checked));
+        list.addView(vMouse, ui.size(-1, 46));
+        ui.divider(list);
+
+        addModeSwitch(list, L10n.tr("原生触控"), defaults, "nativeTouch", false);
+        ui.divider(list);
+
+        ui.gap(list, 8);
+        list.addView(text(L10n.tr("画面质量"), 14, false));
+        ui.gap(list, 6);
+        RemoteVideoSettings videoDefaults = loadVideoDefaults(defaults);
+        String[] qualities = {L10n.tr("低"), L10n.tr("中"), L10n.tr("高")};
+        list.addView(segments(qualities, videoDefaults.selection.quality, true,
+                index -> defaults.edit().putInt(RemoteVideoSettings.DEFAULT_QUALITY, index).apply()));
+        ui.gap(list, 10);
+        ui.divider(list);
+
+        ui.gap(list, 8);
+        list.addView(text(L10n.tr("采集帧率"), 14, false));
+        ui.gap(list, 6);
+        List<Integer> rates = Arrays.asList(30, 60, 120, 144);
+        list.addView(segments(new String[]{"30", "60", "120", "144"},
+                rates.indexOf(videoDefaults.selection.frameRate), true,
+                index -> defaults.edit().putInt(RemoteVideoSettings.DEFAULT_FRAME_RATE, rates.get(index)).apply()));
+        ui.gap(list, 6);
+    }
+
+    private void settings(){
+        LinearLayout content=formPage("settings",L10n.tr("设置"),()->home(""));
+        sessionSettings(content, preferences);
+        ui.gap(content, 12);
+        serverSettings(content);
+        ui.gap(content, 12);
+        LinearLayout trust=section(content,"",MobileUi.SETTINGS_CARD_RADIUS);
+        link(trust,L10n.tr("本机配对指纹"),"",this::showPairingInfo);
+        ui.divider(trust);
+        String appVer = "";
+        try { appVer = "v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) {}
+        link(trust,L10n.tr("当前版本"),appVer,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/AiyaFun/yundesk/releases")));}catch(Exception ignored){}});
+        identitySummary=text("",12,false);identitySummary.setTextColor(SECONDARY);identitySummary.setGravity(Gravity.CENTER);identitySummary.setPadding(dp(16),dp(12),dp(16),dp(12));identitySummary.setTextIsSelectable(true);content.addView(identitySummary);renderSignaling();
+    }
+    private EditText serverField(LinearLayout parent, String title, String hint, int inputType) {
+        TextView label = text(title, 14, false);
+        parent.addView(label);
+        ui.gap(parent, 6);
+        EditText input = field(hint, inputType);
+        input.setId(View.generateViewId());
+        label.setLabelFor(input.getId());
+        input.setContentDescription(title);
+        input.setPaddingRelative(dp(14), dp(8), dp(14), dp(8));
+        input.setMinHeight(dp(48));
+        parent.addView(input, ui.size(-1, -2));
+        return input;
+    }
+
+    private void serverSettings(LinearLayout content) {
+        boolean custom = !host.equals("signal.example.com") || port != 9099;
+        LinearLayout card = section(content, "", MobileUi.SETTINGS_CARD_RADIUS);
+        String title = L10n.tr("服务器");
+        LinearLayout header = linkRow(card, title, custom ? L10n.tr("自定义") : L10n.tr("默认"));
+        TextView detail = (TextView) header.getChildAt(1);
+        TextView arrow = (TextView) header.getChildAt(2);
+        arrow.setText("›");
+        arrow.setGravity(Gravity.CENTER);
+        arrow.setMinWidth(dp(16));
+
+        LinearLayout fields = column();
+        fields.setVisibility(View.GONE);
+        card.addView(fields);
+        ui.divider(fields);
+        LinearLayout form = column();
+        form.setPaddingRelative(dp(16), 0, dp(16), dp(12));
+        fields.addView(form);
+        Switch toggle = new Switch(this);
+        toggle.setText(L10n.tr("使用自定义服务器"));
+        toggle.setTextSize(16);
+        toggle.setTextColor(INK);
+        toggle.setSwitchPadding(dp(12));
+        toggle.setMinimumHeight(dp(48));
+        toggle.setChecked(custom);
+        form.addView(toggle, ui.size(-1, -2));
+
+        LinearLayout endpoint = column();
+        form.addView(endpoint);
+        int addressType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
+        EditText address = serverField(endpoint, L10n.tr("服务器地址"), "server.example.com", addressType);
+        address.setText(custom ? host : "");
+        ui.gap(endpoint, 12);
+        EditText number = serverField(endpoint, L10n.tr("服务器端口"), "9099", InputType.TYPE_CLASS_NUMBER);
+        number.setText(custom ? String.valueOf(port) : "");
+        ui.gap(endpoint, 12);
+        endpoint.setVisibility(custom ? View.VISIBLE : View.GONE);
+        toggle.setOnCheckedChangeListener((button, checked) -> {
+            endpoint.setVisibility(checked ? View.VISIBLE : View.GONE);
+            String value = checked ? L10n.tr("自定义") : L10n.tr("默认");
+            detail.setText(value);
+            header.setContentDescription(title + "，" + value);
+        });
+
+        EditText proxy = serverField(form, L10n.tr("HTTP 代理"), "proxy:8080", addressType);
+        proxy.setText(preferences.getString(NativeSession.PROXY_PREFERENCE, ""));
+        ui.gap(form, 6);
+        TextView hint = text(L10n.tr("留空时直接连接。"), 13, false);
+        hint.setTextColor(SECONDARY);
+        form.addView(hint);
+
+        Runnable saveAndCollapse = () -> {
+            if (!saveNetworkSettings(toggle.isChecked(), address, number, proxy)) return;
+            hideKeyboard();
+            fields.setVisibility(View.GONE);
+            arrow.setRotation(0);
+            boolean savedCustom = !host.equals("signal.example.com") || port != 9099;
+            toggle.setChecked(savedCustom);
+            address.setText(savedCustom ? host : "");
+            number.setText(savedCustom ? String.valueOf(port) : "");
+            proxy.setText(preferences.getString(NativeSession.PROXY_PREFERENCE, ""));
+        };
+        ui.divider(fields);
+        fields.addView(ui.action(L10n.tr("完成"), BLUE, saveAndCollapse));
+        header.setOnClickListener(v -> {
+            if (fields.getVisibility() == View.VISIBLE) saveAndCollapse.run();
+            else {
+                fields.setVisibility(View.VISIBLE);
+                arrow.setRotation(90);
+            }
+        });
+        backAction = () -> {
+            if (fields.getVisibility() != View.VISIBLE || saveNetworkSettings(toggle.isChecked(), address, number, proxy)) {
+                hideKeyboard();
+                home("");
+            }
+        };
+    }
+    private void hardwareKeySwitch(LinearLayout card, String label, String preference, java.util.function.Consumer<Boolean> update) {
+        LinearLayout item = row();
+        item.setGravity(Gravity.CENTER_VERTICAL);
+        item.setPadding(dp(16), dp(10), dp(16), dp(10));
+        item.addView(text(label, 16, false), new LinearLayout.LayoutParams(0, -2, 1));
+        Switch toggle = new Switch(this);
+        toggle.setContentDescription(label);
+        toggle.setChecked(preferences.getBoolean(preference, false));
+        toggle.setOnCheckedChangeListener((button, checked) -> {
+            preferences.edit().putBoolean(preference, checked).apply();
+            update.accept(checked);
+        });
+        item.addView(toggle);
+        card.addView(item);
+    }
+    private void showPairingInfo(){
+        NativeSession.pairingInfo(this,localIdentity,info->{
+            if(isFinishing()||isDestroyed()||!page.equals("settings"))return;
+            if(info==null){toast(L10n.tr("安全存储不可用，请解锁设备后重试"));return;}
+            String fpText = info.optString("fingerprint").replaceAll("(.{4})(?!$)", "$1 ");
+            ui.showConfirmCard(this, "key", false, L10n.tr("本机配对信息"),
+                L10n.tr("将配对信息添加到被控端的可信设备列表，并核对指纹。") + "\n\n" + fpText,
+                null, null, L10n.tr("取消"), null, L10n.tr("复制配对信息"), () -> {
+                    try{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("YunDesk",info.getString("pairing")));toast(L10n.tr("配对信息已复制。"));}
+                    catch(Exception error){toast(L10n.tr("无法复制配对信息，请重试。"));}
+                });
+        });
+    }
+    private void confirmPreviewSaving(){
+        previewDialog=ui.showConfirmCard(this,"image",false,L10n.tr("保存远程画面预览？"),
+            L10n.tr("预览可能包含远程电脑上的个人或工作信息。开启后，每次连接会自动将一张画面保存在本机并显示在最近连接中。你可以随时关闭并清除。"),
+            null,null,L10n.tr("取消"),null,L10n.tr("开启保存"),()->previews.setEnabled(true));
+        previewDialog.setOnDismissListener(d->{previewDialog=null;renderPreviews();});
+    }
+    private void confirmClearPreviews(){
+        previewDialog=ui.showConfirmCard(this,"close",true,L10n.tr("清除预览图？"),
+            L10n.tr("将删除本机保存的所有远程预览图，保留连接记录和密码。")+(previews.enabled()?L10n.tr("后续连接仍会保存新的预览图。"):""),
+            null,null,L10n.tr("取消"),null,L10n.tr("清除"),()->previews.clear());
+        previewDialog.setOnDismissListener(d->previewDialog=null);
+    }
+    private void renderPreviews(){
+        if(previews==null)return;
+        if(!previews.enabled()||previews.cleaning)previewCapture=null;
+        if(previewSwitch!=null){updatingPreviewSwitch=true;previewSwitch.setChecked(previews.enabled());previewSwitch.setEnabled(preferences.getBoolean("networkConsent",false)&&!previews.cleaning);updatingPreviewSwitch=false;}
+        if(clearPreviewsButton!=null){clearPreviewsButton.setText(previews.cleaning?L10n.tr("正在清除…"):L10n.tr("清除预览图"));clearPreviewsButton.setEnabled(!previews.cleaning);}
+        if(previewCleanupError!=null){previewCleanupError.setText(previews.cleanupError);previewCleanupError.setVisibility(previews.cleanupError.isEmpty()?View.GONE:View.VISIBLE);}
+        for(Runnable card:previewCards)card.run();
+    }
+    private void capturePreviewIfNeeded(){
+        if(!ready||video==null||previewCapture==null||previewCopying||!previews.current(previewCapture))return;
+        if(!history.contains(serverKey(),connectedRemote)){previewCapture=null;return;}
+        RemotePreviewStore.Capture capture=previewCapture;NativeSession source=session;previewCopying=true;
+        video.capturePreview(bitmap->{
+            if(session!=source||previewCapture!=capture||!previews.current(capture)){if(bitmap!=null)bitmap.recycle();return;}
+            previewCopying=false;
+            if(bitmap!=null){previewCapture=null;previews.save(capture,bitmap);}
+            else if(++previewAttempts>=3)previewCapture=null;
+        });
+    }
+    private SegmentedControl segments(String[] titles,int selected,boolean enabled,java.util.function.IntConsumer changed){
+        return new SegmentedControl(ui,titles,selected,enabled,changed);
+    }
+    private boolean saveNetworkSettings(boolean custom, EditText address, EditText number, EditText proxy) {
+        String name = "signal.example.com";
+        int value = 9099;
+        if (custom) {
+            name = address.getText().toString().trim();
+            if (name.length() > 253 || !name.matches("[A-Za-z0-9.-]+") || name.startsWith(".") || name.endsWith(".")) {
+                address.setError(L10n.tr("填写主机名或 IPv4 地址，不含协议和路径"));
+                return false;
+            }
+            try { value = Integer.parseInt(number.getText().toString()); }
+            catch (NumberFormatException e) { number.setError(L10n.tr("请输入 1–65535 范围内的端口")); return false; }
+            if (value < 1 || value > 65535) { number.setError(L10n.tr("端口范围为 1–65535")); return false; }
+        }
+        String normalized = NativeSession.normalizeProxy(proxy.getText().toString());
+        if (normalized == null) {
+            proxy.setError(L10n.tr("代理地址无效。请输入网络管理员提供的 HTTP 代理，例如 proxy.example:8080。"));
+            return false;
+        }
+        host = name;
+        port = value;
+        preferences.edit().putString("host", host).putInt("port", port)
+                .putString(NativeSession.PROXY_PREFERENCE, normalized).apply();
+        ensureSignaling();
+        return true;
+    }
+    private void announcements(){
+        installRoot("announcements",false);LinearLayout bar=navigation(L10n.tr("通知公告"),()->home(""));
+        bar.removeViewAt(bar.getChildCount()-1);announcementRefresh=ui.iconButton("refresh",L10n.tr("刷新公告"),announcementInbox::refresh);bar.addView(announcementRefresh,ui.size(44,44));
+        announcementView=new AnnouncementView(ui,announcementInbox,null,this::announcementDetail,this::connectAnnouncements);
+        root.addView(announcementView,new LinearLayout.LayoutParams(-1,0,1));announcementInbox.refresh();renderAnnouncements();
+    }
+    private void announcementDetail(AnnouncementInbox.Item item){
+        installRoot("announcement-detail",false);navigation(L10n.tr("公告详情"),this::announcements);
+        announcementView=new AnnouncementView(ui,announcementInbox,item,this::announcementDetail,this::connectAnnouncements);
+        root.addView(announcementView,new LinearLayout.LayoutParams(-1,0,1));announcementInbox.markRead(item);
+    }
+    private void connectAnnouncements(){
+        if(!preferences.getBoolean("networkConsent",false))consent(()->{ensureSignaling();renderAnnouncements();});
+        else{stopSignaling();ensureSignaling();}
+    }
+    private void renderAnnouncements(){
+        if(announcementBadge!=null){int unread=announcementInbox.unread;announcementBadge.setText(unread>99?"99+":String.valueOf(unread));announcementBadge.setVisibility(unread>0?View.VISIBLE:View.GONE);
+            if(android.os.Build.VERSION.SDK_INT>=30)((View)announcementBadge.getParent()).setStateDescription(unread>0?L10n.format("{0} 条未读",unread):L10n.tr("无未读公告"));}
+        if(announcementRefresh!=null){boolean enabled=announcementInbox.isConnected()&&!announcementInbox.loading;announcementRefresh.setEnabled(enabled);announcementRefresh.setAlpha(enabled?1:.4f);}
+        if(announcementView!=null)announcementView.render();
+    }
+    @Override public void announcement(JSONObject message){
+        if(!preferences.getBoolean("networkConsent",false)||signalState!=1)return;
+        if("announcements_changed".equals(message.optString("type")))announcementInbox.catalogChanged(message.optBoolean("reset_pages"));else announcementInbox.receive(message);
+    }
+    @Override public void announcementFailed(String requestId){announcementInbox.failed(requestId);}
+    private void privacyPage(){
+        LinearLayout content=formPage("privacy",L10n.tr("隐私与授权"),this::settings);LinearLayout card=section(content,"");boolean consent=preferences.getBoolean("networkConsent",false);link(card,L10n.tr("授权状态"),consent?L10n.tr("已授权"):L10n.tr("未授权"),()->{});ui.divider(card);link(card,L10n.tr("隐私政策"),"",this::privacyPolicyPage);
+        footer(content,L10n.tr("设备身份及选择保存的访问密码使用 Android Keystore 加密。连接记录仅保存在本机，不纳入设备备份。剪贴板内容在结束会话时清除。离开应用后通过画中画或连接通知保持会话，可在应用或通知中断开。"));
+        if(consent)content.addView(ui.action(L10n.tr("撤回联网授权"),RED,()->ui.showConfirmCard(this,"warning",true,L10n.tr("撤回联网授权？"),L10n.tr("撤回后将停止远程连接、关闭画面预览保存并清除已有预览。连接记录和密码会保留，重新连接前需再次授权。"),null,null,L10n.tr("取消"),null,L10n.tr("撤回"),()->{preferences.edit().putBoolean("networkConsent",false).apply();appUpdates.setEnabled(false);previews.setEnabled(false);stopSignaling();announcementInbox.reset();privacyPage();})));else content.addView(ui.primary(L10n.tr("阅读并授权"),()->consent(this::privacyPage)));
+    }
+    private void privacyPolicyPage(){
+        installRoot("privacy-policy",false);navigation(L10n.tr("隐私政策"),this::privacyPage);
+        root.addView(new PrivacyPolicyDocument(this).view(ui),new LinearLayout.LayoutParams(-1,0,1));
+    }
+    String applicationVersion(){
+        try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(android.content.pm.PackageManager.NameNotFoundException error){return "";}
+    }
+    View updateDot(){View dot=new View(this);dot.setBackground(ui.background(RED,4));dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);return dot;}
+    boolean hasNetworkConsent(){return preferences.getBoolean("networkConsent",false);}
+    void checkAppUpdates(){
+        if(hasNetworkConsent())appUpdates.checkNow();
+        else consent(appUpdates::checkNow);
+    }
+    void checkAppUpdatesInteractive(){
+        if(!hasNetworkConsent()){
+            consent(this::manualCheckAppUpdates);
+            return;
+        }
+        if(appUpdates.updateAvailable()){
+            showAppUpdateDialog(false);
+            return;
+        }
+        manualCheckAppUpdates();
+    }
+    private String promptedAppUpdateVersion="";
+    private boolean manualUpdateCheckPending=false;
+    private AlertDialog activeUpdatePromptDialog;
+    private void manualCheckAppUpdates(){
+        manualUpdateCheckPending=true;
+        promptedAppUpdateVersion="";
+        toast(L10n.tr("正在检查更新..."));
+        appUpdates.setEnabled(true);
+        appUpdates.checkNow();
+    }
+    private void openManualUpdateBrowser(String targetUrl){
+        String fallback=(targetUrl!=null&&!targetUrl.isEmpty())?targetUrl:appUpdates.downloadUrl;
+        if(fallback==null||fallback.isEmpty())return;
+        try{
+            startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(fallback)));
+        }catch(Exception ignored){
+            toast(L10n.tr("无法打开浏览器，请检查系统浏览器设置"));
+        }
+    }
+    void showAppUpdateDialog(boolean autoPrompt){
+        if(!appUpdates.updateAvailable()||isFinishing()||isDestroyed())return;
+        if(activeUpdatePromptDialog!=null&&activeUpdatePromptDialog.isShowing()){
+            if(autoPrompt)return;
+            try{activeUpdatePromptDialog.dismiss();}catch(Exception ignored){}
+        }
+        final String curVer=applicationVersion().replaceFirst("^v","");
+        final String newVer=appUpdates.availableVersion.replaceFirst("^v","");
+        final String fromVer=appUpdates.deltaFromVersion==null?"":appUpdates.deltaFromVersion.replaceFirst("^v","");
+        final boolean hasDelta=!appUpdates.deltaUrl.isEmpty()&&appUpdates.deltaSize>0&&curVer.equals(fromVer);
+        final long displayBytes=hasDelta?appUpdates.deltaSize:appUpdates.downloadSize;
+
+        LinearLayout card=ui.dialogCard();
+        final AlertDialog[] ref=new AlertDialog[1];
+
+        // Top close row + centered Interactive YunDesk Logo Hero
+        FrameLayout topHero=new FrameLayout(this);
+        View closeBtn=ui.iconButton("close",L10n.tr("关闭"),()->{if(ref[0]!=null)ref[0].dismiss();});
+        topHero.addView(closeBtn,new FrameLayout.LayoutParams(dp(32),dp(32),Gravity.TOP|Gravity.END));
+
+        LinearLayout heroCol=column();
+        heroCol.setGravity(Gravity.CENTER_HORIZONTAL);
+        final TextView logoInteractiveTag=text(L10n.tr("✨ 轻点 Logo 预览安全签名与引擎状态"),11,true);
+        logoInteractiveTag.setTextColor(BLUE);
+        logoInteractiveTag.setGravity(Gravity.CENTER);
+        final String[] logoBadges={
+                L10n.tr("🔒 Ed25519 官方数字签名已核验"),
+                hasDelta ? L10n.tr("⚡ YDLT1 增量差分极速引擎已就绪") : L10n.tr("⚡ 完整签名包极速覆盖升级"),
+                L10n.format("✨ YunDesk v{0} 全平台视觉与交互升级", newVer)
+        };
+        final int[] badgeCursor={0};
+        MobileUi.InteractiveLogoOrb updateOrb=ui.interactiveLogo(76,false,()->{
+            String nextText=logoBadges[badgeCursor[0]%logoBadges.length];
+            badgeCursor[0]++;
+            logoInteractiveTag.animate().alpha(0.2f).setDuration(80).withEndAction(()->{
+                logoInteractiveTag.setText(nextText);
+                logoInteractiveTag.animate().alpha(1f).setDuration(150).start();
+            }).start();
+        });
+        heroCol.addView(updateOrb,ui.size(76,76));
+        ui.gap(heroCol,8);
+        TextView heroTitle=text(L10n.tr("发现新版本"),19,true);
+        heroTitle.setGravity(Gravity.CENTER);
+        heroCol.addView(heroTitle);
+        ui.gap(heroCol,4);
+        heroCol.addView(logoInteractiveTag);
+        topHero.addView(heroCol,new FrameLayout.LayoutParams(-1,-2));
+        card.addView(topHero,new LinearLayout.LayoutParams(-1,-2));
+        ui.gap(card,10);
+
+        // Centered version transition capsule + package size badge
+        LinearLayout pillRow=row();
+        pillRow.setGravity(Gravity.CENTER);
+        TextView verPill=text("v"+curVer+"  →  v"+newVer,12,true);
+        verPill.setTextColor(BLUE);
+        verPill.setPadding(dp(11),dp(5),dp(11),dp(5));
+        GradientDrawable verBg=ui.background(MobileUi.BLUE_SOFT,99);
+        verBg.setStroke(Math.max(1,dp(0.75f)),MobileUi.BLUE_BORDER);
+        verPill.setBackground(verBg);
+        pillRow.addView(verPill,new LinearLayout.LayoutParams(-2,-2));
+
+        if(displayBytes>0){
+            TextView sizePill=text((hasDelta?L10n.tr("增量 "):L10n.tr("完整包 "))+formatBytesHuman(displayBytes),11,true);
+            sizePill.setTextColor(hasDelta?0xFF059669:SECONDARY);
+            sizePill.setPadding(dp(10),dp(5),dp(10),dp(5));
+            GradientDrawable sizeBg=ui.background(hasDelta?MobileUi.GREEN_SOFT:MobileUi.SURFACE_SUBTLE,99);
+            sizeBg.setStroke(Math.max(1,dp(0.75f)),hasDelta?MobileUi.GREEN_BORDER:LINE);
+            sizePill.setBackground(sizeBg);
+            LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(-2,-2);
+            slp.leftMargin=dp(8);
+            pillRow.addView(sizePill,slp);
+        }
+        card.addView(pillRow,new LinearLayout.LayoutParams(-1,-2));
+        ui.gap(card,12);
+
+        // Non-blank scrollable release notes surface
+        String rawNotes=appUpdates.releaseNotes==null?"":appUpdates.releaseNotes.trim();
+        String notesText=rawNotes.isEmpty()
+                ? ("• " + L10n.format("全新 YunDesk v{0} 版本体验与稳定性升级", newVer)
+                   + "\n• " + L10n.tr("全平台 UI 视觉、分享卡片、剪贴板与传输体验统一")
+                   + "\n• " + L10n.tr("支持增量校验极速升级，保留全部设备记录与配置"))
+                : rawNotes;
+        ScrollView notesScroll=new ScrollView(this){
+            @Override protected void onMeasure(int wSpec,int hSpec){
+                int maxH=dp(200);
+                if(MeasureSpec.getMode(hSpec)!=MeasureSpec.EXACTLY)
+                    hSpec=MeasureSpec.makeMeasureSpec(maxH,MeasureSpec.AT_MOST);
+                super.onMeasure(wSpec,hSpec);
+            }
+        };
+        GradientDrawable notesBg=ui.background(MobileUi.SURFACE_CARD_ALT,14);
+        notesBg.setStroke(Math.max(1,dp(0.75f)),LINE);
+        notesScroll.setBackground(notesBg);
+        LinearLayout notesCol=column();
+        notesCol.setPadding(dp(14),dp(12),dp(14),dp(12));
+        TextView notesHeader=text(L10n.tr("本次更新内容"),12,true);
+        notesHeader.setTextColor(INK);
+        notesCol.addView(notesHeader);
+        ui.gap(notesCol,6);
+        TextView notesBody=text(notesText,13,false);
+        notesBody.setTextColor(0xFF334155);
+        notesBody.setLineSpacing(0,1.32f);
+        notesCol.addView(notesBody);
+        notesScroll.addView(notesCol);
+        card.addView(notesScroll,new LinearLayout.LayoutParams(-1,-2));
+        ui.gap(card,14);
+
+        // Primary one-click upgrade button
+        TextView upgradeBtn=ui.primary(L10n.tr("立即一键升级"),()->{
+            if(ref[0]!=null)ref[0].dismiss();
+            startAppUpdateInstall();
+        });
+        upgradeBtn.setMinHeight(dp(46));
+        upgradeBtn.setTextSize(15);
+        card.addView(upgradeBtn,new LinearLayout.LayoutParams(-1,dp(46)));
+        ui.gap(card,9);
+
+        // Secondary row: [稍后] + [手动下载 ↗] fallback for "遇到万一"
+        LinearLayout secRow=row();
+        TextView laterBtn=ui.secondaryButton(L10n.tr("稍后提醒"),SECONDARY,()->{
+            if(ref[0]!=null)ref[0].dismiss();
+        });
+        laterBtn.setMinHeight(dp(40));
+        secRow.addView(laterBtn,new LinearLayout.LayoutParams(0,dp(40),1f));
+        secRow.addView(new View(this),new LinearLayout.LayoutParams(dp(8),1));
+        TextView manualBtn=ui.secondaryButton(L10n.tr("浏览器手动下载 ↗"),BLUE,()->{
+            openManualUpdateBrowser(appUpdates.downloadUrl);
+        });
+        manualBtn.setMinHeight(dp(40));
+        secRow.addView(manualBtn,new LinearLayout.LayoutParams(0,dp(40),1.3f));
+        card.addView(secRow,new LinearLayout.LayoutParams(-1,-2));
+
+        AlertDialog dlg=ui.showCardDialog(this,card,true);
+        ref[0]=dlg;
+        activeUpdatePromptDialog=dlg;
+        dlg.setOnDismissListener(d->{if(activeUpdatePromptDialog==dlg)activeUpdatePromptDialog=null;});
+    }
+    private void renderAppUpdates(){
+        boolean available=appUpdates.updateAvailable();
+        if(settingsUpdateDot!=null)settingsUpdateDot.setVisibility(available?View.VISIBLE:View.GONE);
+        if(aboutUpdateDot!=null)aboutUpdateDot.setVisibility(available?View.VISIBLE:View.GONE);
+        if(aboutUpdateLabel!=null)aboutUpdateLabel.setVisibility(available?View.VISIBLE:View.GONE);
+        if(settingsUpdateButton!=null)settingsUpdateButton.setContentDescription(available?L10n.tr("设置，有新版本"):L10n.tr("设置"));
+        if(aboutUpdateRow!=null)aboutUpdateRow.setContentDescription(available?L10n.tr("关于，有新版本"):L10n.tr("关于"));
+        if(aboutPages!=null&&page.equals("about"))aboutPages.renderUpdates();
+        if(available&&foreground&&!isFinishing()&&!isDestroyed()&&session==null
+                &&!appUpdates.availableVersion.equals(promptedAppUpdateVersion)){
+            manualUpdateCheckPending=false;
+            promptedAppUpdateVersion=appUpdates.availableVersion;
+            showAppUpdateDialog(true);
+        } else if (manualUpdateCheckPending && appUpdates.status == AppUpdateChecker.Status.UP_TO_DATE) {
+            manualUpdateCheckPending = false;
+            toast(L10n.format("当前已是最新版本 v{0}", applicationVersion()));
+        } else if (manualUpdateCheckPending && appUpdates.status == AppUpdateChecker.Status.FAILED) {
+            manualUpdateCheckPending = false;
+            toast(L10n.tr("检查更新失败，请稍后重试"));
+        }
+    }
+    private boolean appUpdateDownloading = false;
+    void startAppUpdateInstall() {
+        if (appUpdateDownloading) return;
+        final String fullUrl = appUpdates.downloadUrl;
+        final String fullSha = appUpdates.downloadSha256;
+        final long fullSize = appUpdates.downloadSize;
+        final String dFromVer = appUpdates.deltaFromVersion;
+        final String dFromSha = appUpdates.deltaFromSha256;
+        final String dUrl = appUpdates.deltaUrl;
+        final String dSha = appUpdates.deltaSha256;
+        final long dSize = appUpdates.deltaSize;
+        if (fullUrl == null || fullUrl.isEmpty()) return;
+        appUpdateDownloading = true;
+        final String targetVer = appUpdates.availableVersion;
+
+        // Unified 22dp Live Update Progress Card with circular Logo progress ring + animated bar + fallback
+        LinearLayout pCard = ui.dialogCard();
+        pCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        final MobileUi.InteractiveLogoOrb dlOrb = ui.interactiveLogo(72, true, null);
+        dlOrb.setProgress(0.03f);
+        pCard.addView(dlOrb, ui.size(72, 72));
+        ui.gap(pCard, 10);
+        TextView pTitle = text(L10n.format("正在升级至 v{0}", targetVer), 17, true);
+        pTitle.setGravity(Gravity.CENTER);
+        pCard.addView(pTitle);
+        ui.gap(pCard, 3);
+        TextView pSub = text(L10n.tr("Ed25519 签名校验通过后将自动拉起安装器"), 11, false);
+        pSub.setTextColor(SECONDARY);
+        pSub.setGravity(Gravity.CENTER);
+        pCard.addView(pSub);
+        ui.gap(pCard, 14);
+
+        LinearLayout stageRow = row();
+        final TextView stageText = text(L10n.tr("正在准备更新…"), 13, true);
+        stageText.setTextColor(INK);
+        stageRow.addView(stageText, new LinearLayout.LayoutParams(0, -2, 1f));
+        final TextView pctText = text("0%", 13, true);
+        pctText.setTextColor(BLUE);
+        pctText.setFontFeatureSettings("tnum");
+        stageRow.addView(pctText, new LinearLayout.LayoutParams(-2, -2));
+        pCard.addView(stageRow, new LinearLayout.LayoutParams(-1, -2));
+        ui.gap(pCard, 8);
+
+        final FrameLayout barTrack = new FrameLayout(this);
+        barTrack.setBackground(ui.background(LINE, 4));
+        final View barFill = new View(this);
+        barFill.setBackground(ui.background(BLUE, 4));
+        barTrack.addView(barFill, new FrameLayout.LayoutParams(dp(10), dp(7)));
+        pCard.addView(barTrack, new LinearLayout.LayoutParams(-1, dp(7)));
+        ui.gap(pCard, 14);
+
+        // Always-available "遇到万一" browser fallback button
+        TextView fallbackBtn = ui.secondaryButton(L10n.tr("遇到异常？浏览器手动下载安装包 ↗"), BLUE, () -> {
+            openManualUpdateBrowser(fullUrl);
+        });
+        fallbackBtn.setMinHeight(dp(40));
+        fallbackBtn.setTextSize(12);
+        pCard.addView(fallbackBtn, new LinearLayout.LayoutParams(-1, dp(40)));
+
+        final AlertDialog progressDialog = ui.showCardDialog(this, pCard, false);
+        final java.util.function.BiConsumer<String, Integer> updateProgressUi = (label, pctVal) -> runOnUiThread(() -> {
+            int clamped = Math.max(2, Math.min(100, pctVal));
+            stageText.setText(label);
+            pctText.setText(pctVal + "%");
+            dlOrb.setProgress(clamped / 100f);
+            if (clamped >= 100) dlOrb.triggerBurst();
+            int trackW = barTrack.getWidth();
+            if (trackW > 0) {
+                ViewGroup.LayoutParams lp = barFill.getLayoutParams();
+                lp.width = Math.max(dp(10), Math.round(trackW * (clamped / 100f)));
+                barFill.setLayoutParams(lp);
+            }
+        });
+
+        new Thread(() -> {
+            java.io.File outApk = UpdateApkProvider.apkFile(this, targetVer);
+            UpdateApkProvider.cleanOldApks(this, null);
+            java.io.File patchFile = new java.io.File(outApk.getParentFile(), "update.ydlt");
+            try {
+                boolean patched = false;
+                String curVer = applicationVersion().replaceFirst("^v", "");
+                String fromVer = dFromVer == null ? "" : dFromVer.replaceFirst("^v", "");
+                if (!dUrl.isEmpty() && !dFromSha.isEmpty() && !dSha.isEmpty() && curVer.equals(fromVer)) {
+                    try {
+                        java.io.File installedApk = new java.io.File(getApplicationInfo().sourceDir);
+                        if (installedApk.isFile() && DeltaPatcher.sha256(installedApk).equalsIgnoreCase(dFromSha)) {
+                            updateProgressUi.accept(L10n.tr("正在下载增量补丁…"), 0);
+                            DeltaPatcher.downloadToFile(dUrl, patchFile, dSize, dSha,
+                                    pct -> updateProgressUi.accept(L10n.tr("正在下载增量补丁…"), pct));
+                            updateProgressUi.accept(L10n.tr("正在合成并校验安装包…"), 96);
+                            DeltaPatcher.applyYdlt1(installedApk, patchFile, outApk);
+                            if (fullSha.isEmpty() || DeltaPatcher.sha256(outApk).equalsIgnoreCase(fullSha)) {
+                                patched = true;
+                            }
+                        }
+                    } catch (Exception ignored) {
+                        if (outApk.exists()) outApk.delete();
+                    } finally {
+                        if (patchFile.exists()) patchFile.delete();
+                    }
+                }
+                if (!patched) {
+                    updateProgressUi.accept(L10n.tr("正在下载完整安装包…"), 0);
+                    DeltaPatcher.downloadToFile(fullUrl, outApk, fullSize, fullSha,
+                            pct -> updateProgressUi.accept(L10n.tr("正在下载完整安装包…"), pct));
+                }
+                updateProgressUi.accept(L10n.tr("下载校验完成，正在启动安装…"), 100);
+                runOnUiThread(() -> {
+                    appUpdateDownloading = false;
+                    if (!isFinishing() && !isDestroyed()) progressDialog.dismiss();
+                    try {
+                        Intent install = new Intent(Intent.ACTION_VIEW);
+                        install.setDataAndType(UpdateApkProvider.contentUri(this, targetVer),
+                                "application/vnd.android.package-archive");
+                        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(install);
+                    } catch (Exception e) {
+                        openManualUpdateBrowser(fullUrl);
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    appUpdateDownloading = false;
+                    if (!isFinishing() && !isDestroyed()) progressDialog.dismiss();
+                    ui.showConfirmCard(this, "warning", false,
+                            L10n.tr("自动升级未能完成"),
+                            L10n.tr("网络波动或安装包校验异常。可点击「重试一键升级」，或使用浏览器手动下载覆盖安装。"),
+                            L10n.tr("浏览器手动下载 ↗"), () -> openManualUpdateBrowser(fullUrl),
+                            L10n.tr("关闭"), null,
+                            L10n.tr("重试一键升级"), this::startAppUpdateInstall);
+                });
+            }
+        }, "yundesk-ota").start();
+    }
+    private void about(){
+        if(aboutPages==null)aboutPages=new AboutPages(this,ui,this::settings,appUpdates);aboutPages.show();
+    }
+    private void sendText(String value){sendTextEdit(0,value);}
+    private boolean sendTextEdit(int count,String value){
+        if(session==null)return false;
+        if(session.textEdit(count,value))return true;
+        toast(L10n.tr("当前远端不支持直接输入此文本，请使用支持文本输入的被控端版本，或通过剪贴板发送"));return false;
+    }
+    private void sendKeyChord(int code, int... modifiers) {
+        if (!ready || session == null) return;
+        // Capture ownership on the input thread before queuing the chord on RTC.
+        int[] addedModifiers = Arrays.stream(RemoteShortcuts.normalize(modifiers))
+                .filter(modifier -> !physicalKeyboard.isHeld(modifier)).toArray();
+        session.chord(code, addedModifiers, !physicalKeyboard.isHeld(code));
+    }
+    private void shortcut(int code){sendKeyChord(code, hostPlatform.equals("macos") ? 0x5B : 0x11);}
+    private void updateCursorDesktopSize() {
+        if (video == null) return;
+        JSONObject display = displays.optJSONObject(selectedDisplay);
+        long width = display == null ? 0 : (long)display.optInt("right") - display.optInt("left");
+        long height = display == null ? 0 : (long)display.optInt("bottom") - display.optInt("top");
+        video.setCursorDesktopSize(width, height);
+    }
+
+    private void selectDisplay(){
+        if(!ready)return;int count=Math.min(displays.length(),8);if(count==0){toast(L10n.tr("等待远端屏幕信息"));return;}
+        if(count==1){toast(L10n.tr("当前远端仅检测到 1 块屏幕"));return;}
+        if(count==2&&session!=null){
+            int next=(selectedDisplay+1)%2;
+            switchRemoteDisplay(next);
+            toast(L10n.format("已切换至屏幕 {0}",next+1));
+            return;
+        }
+        String[] labels=new String[count];for(int i=0;i<count;i++){JSONObject display=displays.optJSONObject(i);labels[i]=(i+1)+" · "+(display==null?L10n.tr("显示器"):display.optString("name",L10n.tr("显示器")));}
+        ui.showChoiceCard(this,"display",L10n.tr("显示器"),L10n.tr("切换当前控制的远端屏幕"),labels,selectedDisplay,null,this::switchRemoteDisplay);
+    }
+
+    private void switchRemoteDisplay(int displayId) {
+        if (session == null) return;
+        if (displayId != selectedDisplay) {
+            if (video != null) video.resetViewport();
+            selectedDisplay = displayId;
+            remoteFramePortrait = null;
+            syncRemoteOrientationFromDisplay();
+        }
+        updateCursorDesktopSize();
+        session.control(4, displayId);
+        if (controls != null) {
+            controls.displayResolutions(displayResolutions, selectedDisplay);
+            controls.resetVideoStatistics();
+        }
+    }
+    private void secureAttention(){
+        if(!ready||session==null||!hostPlatform.equals("windows"))return;
+        if(!remoteServiceAvailable){controlFeedback(L10n.tr("请在远端启用 CrossDesk 系统服务后重试"));return;}
+        session.secureAttention();
+    }
+    private int remoteBrowserReqId = 1;
+    private String remoteBrowserPath = "";
+    private String remoteBrowserParent = "";
+    private AlertDialog remoteBrowserDialog;
+    private TextView remoteBrowserPathView;
+    private LinearLayout remoteBrowserList;
+    private void chooseFile(){
+        if(!ready||session==null||session.isClosed()||session.isViewOnly())return;
+        openRemoteFileBrowser();
+    }
+    private boolean handleSessionFileDrop(View source, DragEvent event) {
+        NativeSession target = session;
+        if (source != video || target == null || !ready || target.isClosed() || target.isViewOnly()
+                || pictureInPictureUi || isInPictureInPictureMode()) return false;
+        if (event.getAction() != DragEvent.ACTION_DROP) {
+            // Android exposes the actual ClipData only once the user drops it.
+            return event.getAction() != DragEvent.ACTION_DRAG_STARTED || event.getClipDescription() != null;
+        }
+        ClipData clip = event.getClipData();
+        if (clip == null) return false;
+        List<Uri> files = new ArrayList<>();
+        for (int index = 0; index < clip.getItemCount(); index++) {
+            Uri uri = clip.getItemAt(index).getUri();
+            if (uri != null && "content".equals(uri.getScheme())) files.add(uri);
+        }
+        if (files.isEmpty()) return false;
+
+        DragAndDropPermissions permissions;
+        try {
+            permissions = requestDragAndDropPermissions(event);
+        } catch (SecurityException denied) {
+            permissions = null;
+        }
+        if (permissions == null) {
+            fileTransfer(L10n.tr("所选文件（无法读取或空间不足）"), -1, true, null);
+            return false;
+        }
+        target.sendFiles(files, permissions);
+        if (sessionChatAutoPaste) {
+            for (Uri u : files) {
+                String fname = queryUriDisplayName(u);
+                long fsize = queryUriSize(u);
+                target.sendSessionChat("drop_paste", "", fname, fsize, true);
+            }
+        }
+        return true;
+    }
+    private void pickLocalFilesToUpload(){
+        if(!ready||session==null||session.isClosed()||session.isViewOnly())return;
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+        openDocument(intent,PICK_FILE);
+    }
+    private void openRemoteFileBrowser(){
+        if(!ready||session==null)return;
+        LinearLayout card=ui.dialogCard();
+        final AlertDialog[] ref=new AlertDialog[1];
+        card.addView(ui.dialogHeader(
+                ui.iconBadge("folder",40,13,MobileUi.BLUE_SOFT,MobileUi.BLUE_BORDER,BLUE),
+                40,L10n.tr("双向文件传输"),L10n.tr("浏览下载电脑文件，或从手机上传"),
+                ()->{if(ref[0]!=null)ref[0].dismiss();}));
+        ui.gap(card,12);
+
+        LinearLayout topRow=ui.row();
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView upBtn=ui.pillChip(L10n.tr("↑ 上一级"),null,BLUE,MobileUi.BLUE_SOFT,MobileUi.BLUE_BORDER,()->{
+            if(session==null)return;
+            String target=remoteBrowserParent.isEmpty()?"@roots":remoteBrowserParent;
+            requestRemoteDir(target);
+        });
+        topRow.addView(upBtn,new LinearLayout.LayoutParams(-2,-2));
+
+        TextView rootsBtn=ui.pillChip(L10n.tr("磁盘 / 目录"),null,INK,MobileUi.SURFACE_SUBTLE,LINE,()->requestRemoteDir("@roots"));
+        LinearLayout.LayoutParams rlp=new LinearLayout.LayoutParams(-2,-2);
+        rlp.leftMargin=dp(6);
+        topRow.addView(rootsBtn,rlp);
+
+        View spacer=new View(this);
+        topRow.addView(spacer,new LinearLayout.LayoutParams(0,1,1f));
+
+        TextView uploadBtn=ui.pillChip(L10n.tr("上传文件"),null,Color.WHITE,BLUE,BLUE,()->{
+            if(remoteBrowserDialog!=null)remoteBrowserDialog.dismiss();
+            pickLocalFilesToUpload();
+        });
+        topRow.addView(uploadBtn,new LinearLayout.LayoutParams(-2,-2));
+        card.addView(topRow,new LinearLayout.LayoutParams(-1,-2));
+        ui.gap(card,8);
+
+        remoteBrowserPathView=ui.text(L10n.tr("正在加载远端目录…"),11,false);
+        remoteBrowserPathView.setTextColor(SECONDARY);
+        remoteBrowserPathView.setSingleLine(true);
+        remoteBrowserPathView.setEllipsize(TextUtils.TruncateAt.START);
+        remoteBrowserPathView.setPadding(ui.dp(10),ui.dp(7),ui.dp(10),ui.dp(7));
+        GradientDrawable pathBg=ui.background(MobileUi.SURFACE_SUBTLE,10);
+        pathBg.setStroke(Math.max(1,dp(0.5f)),LINE);
+        remoteBrowserPathView.setBackground(pathBg);
+        card.addView(remoteBrowserPathView,new LinearLayout.LayoutParams(-1,-2));
+        ui.gap(card,8);
+
+        ScrollView scroll=new ScrollView(this);
+        GradientDrawable listBg=ui.background(MobileUi.SURFACE_CARD_ALT,14);
+        listBg.setStroke(Math.max(1,dp(0.75f)),LINE);
+        scroll.setBackground(listBg);
+        remoteBrowserList=ui.column();
+        remoteBrowserList.setPadding(dp(6),dp(6),dp(6),dp(6));
+        scroll.addView(remoteBrowserList,new ScrollView.LayoutParams(-1,-2));
+        card.addView(scroll,new LinearLayout.LayoutParams(-1,ui.dp(320)));
+
+        remoteBrowserDialog=ui.showCardDialog(this,card,true);
+        ref[0]=remoteBrowserDialog;
+        remoteBrowserDialog.setOnDismissListener(d->{
+            remoteBrowserDialog=null;remoteBrowserList=null;remoteBrowserPathView=null;
+        });
+        requestRemoteDir(remoteBrowserPath);
+    }
+    private void requestRemoteDir(String path){
+        if(!ready||session==null)return;
+        if(remoteBrowserPathView!=null)remoteBrowserPathView.setText("加载中: "+(path.isEmpty()?"主目录":path));
+        session.fileBrowserList(++remoteBrowserReqId,path);
+    }
+    private static String formatFileBytes(long bytes){
+        if(bytes<1024)return bytes+" B";
+        if(bytes<1024*1024)return String.format(java.util.Locale.US,"%.1f KB",bytes/1024.0);
+        if(bytes<1024L*1024*1024)return String.format(java.util.Locale.US,"%.1f MB",bytes/(1024.0*1024.0));
+        return String.format(java.util.Locale.US,"%.2f GB",bytes/(1024.0*1024.0*1024.0));
+    }
+    @Override public void remoteFiles(JSONObject msg){
+        if(remoteBrowserDialog==null||remoteBrowserList==null)return;
+        if(!msg.optBoolean("ok",false)){
+            String err=msg.optString("message","无法读取远端目录");
+            if(remoteBrowserPathView!=null)remoteBrowserPathView.setText("读取失败: "+err);
+            return;
+        }
+        if(!msg.has("entries"))return;
+        remoteBrowserPath=msg.optString("path","");
+        remoteBrowserParent=msg.optString("parent","");
+        if(remoteBrowserPathView!=null)remoteBrowserPathView.setText(remoteBrowserPath.isEmpty()?"/":remoteBrowserPath);
+        remoteBrowserList.removeAllViews();
+        JSONArray entries=msg.optJSONArray("entries");
+        if(entries==null||entries.length()==0){
+            TextView empty=ui.text("（空目录）",13,false);
+            empty.setPadding(ui.dp(8),ui.dp(16),ui.dp(8),ui.dp(16));
+            remoteBrowserList.addView(empty);
+            return;
+        }
+        for(int i=0;i<entries.length();i++){
+            JSONObject item=entries.optJSONObject(i);
+            if(item==null)continue;
+            String name=item.optString("name","");
+            boolean isDir=item.optBoolean("directory",false);
+            long size=item.optLong("size",0);
+            String explicitPath=item.optString("path","");
+            String fullPath;
+            if(!explicitPath.isEmpty()){
+                fullPath=explicitPath;
+            }else if(remoteBrowserPath.endsWith("/")||remoteBrowserPath.endsWith("\\")){
+                fullPath=remoteBrowserPath+name;
+            }else{
+                String sep=remoteBrowserPath.contains("\\")?"\\":"/";
+                fullPath=remoteBrowserPath.isEmpty()?name:(remoteBrowserPath+sep+name);
+            }
+            LinearLayout itemRow=ui.row();
+            itemRow.setPadding(ui.dp(10),ui.dp(10),ui.dp(10),ui.dp(10));
+            String iconKind=isDir?"folder":fileVectorIcon(name);
+            itemRow.addView(ui.iconBadge(iconKind,30,9,
+                    isDir?MobileUi.BLUE_SOFT:Color.WHITE,
+                    isDir?MobileUi.BLUE_BORDER:LINE,
+                    isDir?BLUE:0xFF475569),ui.size(30,30));
+            LinearLayout textCol=ui.column();
+            LinearLayout.LayoutParams tclp=new LinearLayout.LayoutParams(0,-2,1f);
+            tclp.leftMargin=ui.dp(10);
+            tclp.rightMargin=ui.dp(8);
+            TextView nameView=ui.text(name,13,isDir);
+            nameView.setSingleLine(true);
+            nameView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            textCol.addView(nameView);
+            if(!isDir){
+                TextView sizeView=ui.text(formatFileBytes(size),11,false);
+                sizeView.setTextColor(SECONDARY);
+                textCol.addView(sizeView);
+            }
+            itemRow.addView(textCol,tclp);
+            if(isDir){
+                TextView chev=ui.text("›",18,false);
+                chev.setTextColor(0xFF94A3B8);
+                itemRow.addView(chev);
+            }else{
+                itemRow.addView(ui.icon("download",BLUE),ui.size(17,17));
+            }
+            itemRow.setClickable(true);itemRow.setFocusable(true);
+            itemRow.setOnClickListener(v->{
+                if(isDir){
+                    requestRemoteDir(fullPath);
+                }else if(session!=null){
+                    session.fileBrowserDownload(++remoteBrowserReqId,fullPath);
+                    toast("正在从远端获取: "+name);
+                    if(remoteBrowserDialog!=null)remoteBrowserDialog.dismiss();
+                }
+            });
+            remoteBrowserList.addView(itemRow,new LinearLayout.LayoutParams(-1,-2));
+            if(i+1<entries.length())ui.divider(remoteBrowserList);
+        }
+    }
+    private void saveReceivedFile(){
+        if(!ready||session==null||receivedFile==null)return;
+        documentToSave=receivedFile;
+        openDocument(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,receivedFile.getName()),SAVE_FILE);
+    }
+    private void openDocument(Intent intent,int request){
+        if(documentSession!=null)return;
+        documentSession=session;releaseKeys();
+        pictureInPicture.choosingDocument(true);updatePictureInPicture();
+        try{startActivityForResult(intent,request);mainHandler.postDelayed(documentTimeout,5*60*1000);}
+        catch(android.content.ActivityNotFoundException error){documentSession=null;documentToSave=null;pictureInPicture.choosingDocument(false);updatePictureInPicture();controlFeedback(L10n.tr("此设备没有可用的文件选择器"));}
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=PICK_FILE&&request!=SAVE_FILE)return;
+        NativeSession source=documentSession;java.io.File saved=documentToSave;
+        documentSession=null;documentToSave=null;mainHandler.removeCallbacks(documentTimeout);
+        pictureInPicture.choosingDocument(false);updatePictureInPicture();
+        if(source==null||source!=session||!ready||result!=RESULT_OK||data==null)return;
+        if(request==PICK_FILE){
+            if(source.isClosed()||source.isViewOnly())return;
+            java.util.ArrayList<android.net.Uri> uris=new java.util.ArrayList<>();
+            ClipData clip=data.getClipData();
+            if(clip!=null&&clip.getItemCount()>0){
+                for(int i=0;i<clip.getItemCount();i++){
+                    android.net.Uri u=clip.getItemAt(i).getUri();
+                    if(u!=null)uris.add(u);
+                }
+            }else if(data.getData()!=null){
+                uris.add(data.getData());
+            }
+            if(!uris.isEmpty()){
+                source.sendFiles(uris);
+                boolean fromChat = sessionChatPickingFile;
+                sessionChatPickingFile=false;
+                if(fromChat || sessionChatAutoPaste){
+                    for(android.net.Uri u:uris){
+                        String fname=queryUriDisplayName(u);
+                        long fsize=queryUriSize(u);
+                        String kind=fromChat ? detectChatKind(fname) : "drop_paste";
+                        source.sendSessionChat(kind,"",fname,fsize,sessionChatAutoPaste);
+                        if(fromChat){
+                            sessionChatLines.add("我: ["+detectChatKind(fname)+"] "+fname);
+                            if(sessionChatLines.size()>80)sessionChatLines.remove(0);
+                        }
+                    }
+                }
+            } else {
+                sessionChatPickingFile=false;
+            }
+        }else if(saved!=null&&data.getData()!=null){
+            source.saveFile(saved,data.getData());
+        }
+    }
+    private boolean transferPaused;
+    private long transferStartMs;
+    private String transferActiveName = "";
+    private double transferLastProgress = 0;
+
+    private void toggleTransferPause() {
+        NativeSession target = session;
+        if (!ready || target == null) return;
+        transferPaused = !transferPaused;
+        target.sendSessionChat("transfer_pause", transferPaused ? "1" : "0", "", 0, false);
+        if (controls != null && !transferActiveName.isEmpty()) {
+            String prefix = transferPaused ? L10n.tr("已暂停 · ") : "";
+            controls.updateTransferBar(true, transferLastProgress,
+                    prefix + transferActiveName + " · " + (int) (transferLastProgress * 100) + "%",
+                    transferPaused, false);
+        }
+    }
+
+    private void cancelActiveTransfer() {
+        NativeSession target = session;
+        if (ready && target != null) {
+            target.sendSessionChat("transfer_cancel", "1", "", 0, false);
+        }
+        transferPaused = false;
+        transferActiveName = "";
+        transferLastProgress = 0;
+        if (controls != null) controls.updateTransferBar(false, 0, "", false, false);
+        toast(L10n.tr("已取消文件传输"));
+    }
+
+    private static String formatBytesHuman(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0);
+        if (bytes < 1024L * 1024L * 1024L) return String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
+        return String.format(java.util.Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0));
+    }
+
+    @Override public void fileTransfer(String name,double progress,boolean sending,java.io.File received){
+        if(!ready)return;
+        if(received!=null)receivedFile=received;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (!name.equals(transferActiveName) || progress <= 0.01) {
+            transferActiveName = name;
+            transferStartMs = now;
+            transferPaused = false;
+        }
+        transferLastProgress = Math.max(0, Math.min(1, progress));
+        String rateSuffix = "";
+        if (received != null && received.length() > 0 && progress > 0.02) {
+            double sec = Math.max(0.2, (now - transferStartMs) / 1000.0);
+            long bps = (long) (received.length() / sec);
+            rateSuffix = " · " + formatBytesHuman(received.length()) + " · " + formatBytesHuman(bps) + "/s";
+        } else if (progress > 0.02 && progress < 1.0) {
+            double sec = Math.max(0.2, (now - transferStartMs) / 1000.0);
+            int pctPerSec = (int) Math.round((progress * 100.0) / sec);
+            if (pctPerSec > 0) rateSuffix = " · ~" + pctPerSec + "%/s";
+        }
+        String prefix = transferPaused ? L10n.tr("已暂停 · ") : (sending ? L10n.tr("发送 ") : L10n.tr("接收 "));
+        String barText = progress < 0 ? L10n.format("{0} 传输失败", name)
+                : prefix + name + (progress >= 1 ? L10n.tr(" · 已完成") : " · " + (int)(progress * 100) + "%" + rateSuffix);
+        if(controls!=null){
+            controls.fileStatus(barText, receivedFile!=null);
+            controls.updateTransferBar(true, progress < 0 ? 1.0 : progress, barText, transferPaused, progress < 0);
+            if (progress < 0 || progress >= 1.0) {
+                transferPaused = false;
+                mainHandler.postDelayed(() -> {
+                    if (controls != null && (transferLastProgress >= 1.0 || transferActiveName.isEmpty())) {
+                        controls.updateTransferBar(false, 0, "", false, false);
+                    }
+                }, 2200);
+            }
+        }
+        if(!sending && received!=null && progress>=1){
+            onReceivedFileReady(name, received);
+        }
+    }
+
+    private static String fileVectorIcon(String name) {
+        String lower = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".heic") || lower.endsWith(".bmp")) return "image";
+        if (lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".mkv") || lower.endsWith(".webm") || lower.endsWith(".avi")) return "video";
+        if (lower.endsWith(".zip") || lower.endsWith(".rar") || lower.endsWith(".7z") || lower.endsWith(".tar") || lower.endsWith(".gz") || lower.endsWith(".apk") || lower.endsWith(".pkg") || lower.endsWith(".dmg")) return "archive";
+        return "file";
+    }
+
+    private static final String RECEIVED_FILE_CHANNEL = "yundesk_received_files";
+    private int receivedFileNotifySeq = 4100;
+    private String lastReceivedFileName = "";
+    private java.io.File lastReceivedFileObj;
+    private AlertDialog activeShareDialog;
+
+    private void showRemoteDesktop() {
+        if (!ready || session == null || session.isViewOnly()) return;
+        // First exit any fullscreen video/player via Esc, then trigger OS Show Desktop.
+        sendKeyChord(27);
+        mainHandler.postDelayed(() -> {
+            if (!ready || session == null || session.isViewOnly()) return;
+            if ("macos".equals(hostPlatform)) {
+                sendKeyChord(122); // F11 Show Desktop on macOS
+            } else {
+                sendKeyChord(68, 0x5B); // Win+D Show Desktop on Windows/Linux
+            }
+        }, 90);
+        toast(L10n.tr("已发送退出全屏 / 显示电脑桌面"));
+    }
+
+    private void reshareLastReceivedFile() {
+        if (lastReceivedFileObj != null && lastReceivedFileObj.isFile()) {
+            onReceivedFileReady(lastReceivedFileName, lastReceivedFileObj);
+        } else {
+            toast(L10n.tr("暂无最近收到的文件"));
+        }
+    }
+
+    private void onReceivedFileReady(String name, java.io.File received){
+        try {
+            lastReceivedFileName = name;
+            lastReceivedFileObj = received;
+            android.net.Uri uri = UpdateApkProvider.stageReceivedFile(this, received, name);
+            String mime = UpdateApkProvider.mimeForName(name);
+            ClipboardManager cm = getSystemService(ClipboardManager.class);
+            if (cm != null) {
+                try {
+                    cm.setPrimaryClip(ClipData.newUri(getContentResolver(), name, uri));
+                } catch (Exception ignored) {}
+            }
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType(mime);
+            share.putExtra(Intent.EXTRA_STREAM, uri);
+            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(share, L10n.tr("分享到任意应用"));
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (foreground && !isFinishing() && !isDestroyed()) {
+                if (activeShareDialog != null && activeShareDialog.isShowing()) {
+                    try { activeShareDialog.dismiss(); } catch (Exception ignored) {}
+                }
+                LinearLayout card = ui.dialogCard();
+                final AlertDialog[] ref = new AlertDialog[1];
+                card.addView(ui.dialogHeader(
+                        ui.iconBadge(fileVectorIcon(name), 44, 14, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, BLUE),
+                        44, L10n.tr("已收到桌面文件"),
+                        formatBytesHuman(received.length()) + " · " + L10n.tr("已复制 URI，可多次分享到不同应用"),
+                        () -> { if (ref[0] != null) ref[0].dismiss(); }));
+                ui.gap(card, 12);
+
+                // Filename preview box
+                LinearLayout fileBox = ui.row();
+                fileBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+                GradientDrawable fileBoxBg = ui.background(MobileUi.SURFACE_CARD_ALT, 13);
+                fileBoxBg.setStroke(Math.max(1, dp(0.75f)), LINE);
+                fileBox.setBackground(fileBoxBg);
+                TextView fileNameView = ui.text(name, 13, true);
+                fileNameView.setTextColor(INK);
+                fileNameView.setMaxLines(2);
+                fileNameView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                fileBox.addView(fileNameView, new LinearLayout.LayoutParams(0, -2, 1f));
+                card.addView(fileBox, new LinearLayout.LayoutParams(-1, -2));
+                ui.gap(card, 14);
+
+                // Primary gradient share button with vector icon
+                LinearLayout shareBtnWrap = ui.row();
+                shareBtnWrap.setGravity(Gravity.CENTER);
+                GradientDrawable shareGrad = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                        new int[]{0xFF3B82F6, 0xFF2563EB, 0xFF1D4ED8});
+                shareGrad.setCornerRadius(dp(14));
+                shareGrad.setStroke(Math.max(1, dp(0.5f)), 0x33FFFFFF);
+                shareBtnWrap.setBackground(shareGrad);
+                shareBtnWrap.addView(ui.icon("share", Color.WHITE), ui.size(18, 18));
+                TextView shareLbl = ui.text(L10n.tr("分享到微信 / 小红书 / 飞书 / 任意应用"), 14, true);
+                shareLbl.setTextColor(Color.WHITE);
+                LinearLayout.LayoutParams sllp = new LinearLayout.LayoutParams(-2, -2);
+                sllp.leftMargin = dp(8);
+                shareBtnWrap.addView(shareLbl, sllp);
+                shareBtnWrap.setClickable(true);
+                shareBtnWrap.setFocusable(true);
+                card.addView(shareBtnWrap, new LinearLayout.LayoutParams(-1, dp(46)));
+                ui.gap(card, 10);
+
+                LinearLayout secRow = ui.row();
+                TextView saveBtn = ui.secondaryButton(L10n.tr("保存到本地"), INK, () -> {
+                    if (ref[0] != null) ref[0].dismiss();
+                    saveReceivedFile();
+                });
+                saveBtn.setMinHeight(dp(42));
+                secRow.addView(saveBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+                secRow.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
+
+                TextView laterBtn = ui.secondaryButton(L10n.tr("完成"), SECONDARY, () -> {
+                    if (ref[0] != null) ref[0].dismiss();
+                });
+                laterBtn.setMinHeight(dp(42));
+                secRow.addView(laterBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+                card.addView(secRow, new LinearLayout.LayoutParams(-1, -2));
+
+                // Keep card open after sharing so user can come back and share to another app without re-transferring!
+                shareBtnWrap.setOnClickListener(v -> {
+                    try { startActivity(chooser); } catch (Exception ignored) {}
+                });
+                AlertDialog dlg = ui.showCardDialog(this, card, true);
+                ref[0] = dlg;
+                activeShareDialog = dlg;
+                dlg.setOnDismissListener(d -> { if (activeShareDialog == dlg) activeShareDialog = null; });
+            } else {
+                postReceivedFileNotification(name, chooser);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void postReceivedFileNotification(String name, Intent chooser) {
+        try {
+            android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
+            if (nm == null) return;
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                        RECEIVED_FILE_CHANNEL,
+                        L10n.tr("收到桌面文件"),
+                        android.app.NotificationManager.IMPORTANCE_HIGH);
+                ch.setDescription(L10n.tr("后台收到桌面端发来的文件时弹出快捷分享通知"));
+                nm.createNotificationChannel(ch);
+            }
+            int id = ++receivedFileNotifySeq;
+            int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                    | (android.os.Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0);
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, id, chooser, flags);
+            android.app.Notification.Builder b = android.os.Build.VERSION.SDK_INT >= 26
+                    ? new android.app.Notification.Builder(this, RECEIVED_FILE_CHANNEL)
+                    : new android.app.Notification.Builder(this);
+            b.setSmallIcon(R.drawable.ic_remote_session)
+                    .setColor(BLUE)
+                    .setLargeIcon(android.graphics.BitmapFactory.decodeResource(getResources(), R.drawable.mobile_brand))
+                    .setContentTitle(L10n.tr("收到桌面文件"))
+                    .setContentText(L10n.format("{0} · 点击分享到微信/飞书等任意应用", name))
+                    .setAutoCancel(true)
+                    .setContentIntent(pi);
+            if (android.os.Build.VERSION.SDK_INT < 26) {
+                b.setPriority(android.app.Notification.PRIORITY_HIGH);
+            }
+            nm.notify(id, b.build());
+        } catch (Exception ignored) {}
+    }
+    @Override public void controlFeedback(String message){
+        toast(message);
+    }
+    private final java.util.ArrayList<String> sessionChatLines = new java.util.ArrayList<>();
+    private boolean sessionChatAutoPaste = true;
+    private boolean sessionChatPickingFile = false;
+    private String queryUriDisplayName(android.net.Uri uri) {
+        try (android.database.Cursor c = getContentResolver().query(
+                uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                if (n != null && !n.isEmpty()) return n;
+            }
+        } catch (Exception ignored) { }
+        String seg = uri.getLastPathSegment();
+        return (seg != null && !seg.isEmpty()) ? seg : "file";
+    }
+    private long queryUriSize(android.net.Uri uri) {
+        try (android.database.Cursor c = getContentResolver().query(
+                uri, new String[]{android.provider.OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getLong(0);
+        } catch (Exception ignored) { }
+        return 0L;
+    }
+    private static String detectChatKind(String name) {
+        String lower = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+                || lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".bmp")
+                || lower.endsWith(".heic")) return "image";
+        if (lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".mkv")
+                || lower.endsWith(".webm") || lower.endsWith(".avi") || lower.endsWith(".m4v")) return "video";
+        return "file";
+    }
+    private void sessionChat() {
+        NativeSession target = session;
+        if (!ready || target == null) return;
+
+        LinearLayout card = ui.dialogCard();
+        card.setPadding(0, 0, 0, 0);
+        final AlertDialog[] ref = new AlertDialog[1];
+
+        // 1. Unified Header bar: vector badge + Title + Auto-paste capsule + Close button
+        LinearLayout header = ui.row();
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(16), dp(14), dp(14), dp(12));
+        FrameLayout chatBadge = ui.iconBadge("chat", 38, 12, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, BLUE);
+        LinearLayout.LayoutParams cbLp = ui.size(38, 38);
+        cbLp.rightMargin = dp(10);
+        header.addView(chatBadge, cbLp);
+
+        LinearLayout titleCol = ui.column();
+        TextView title = ui.text(L10n.tr("会话传输助手"), 16, true);
+        title.setTextColor(INK);
+        TextView sub = ui.text(L10n.tr("点气泡可复制 · 开启自动直贴直入电脑框"), 11, false);
+        sub.setTextColor(SECONDARY);
+        titleCol.addView(title);
+        ui.gap(titleCol, 2);
+        titleCol.addView(sub);
+        header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView pasteChip = ui.text("", 11, true);
+        pasteChip.setGravity(Gravity.CENTER);
+        pasteChip.setPadding(dp(10), dp(6), dp(10), dp(6));
+        Runnable styleChip = () -> {
+            pasteChip.setText(sessionChatAutoPaste ? L10n.tr("✓ 自动直贴") : L10n.tr("自动直贴"));
+            pasteChip.setTextColor(sessionChatAutoPaste ? BLUE : SECONDARY);
+            GradientDrawable cBg = ui.background(sessionChatAutoPaste ? MobileUi.BLUE_SOFT : MobileUi.SURFACE_SUBTLE, 12);
+            cBg.setStroke(Math.max(1, dp(0.75f)), sessionChatAutoPaste ? MobileUi.BLUE_BORDER : LINE);
+            pasteChip.setBackground(cBg);
+        };
+        styleChip.run();
+        pasteChip.setOnClickListener(v -> {
+            sessionChatAutoPaste = !sessionChatAutoPaste;
+            styleChip.run();
+        });
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-2, -2);
+        chipLp.rightMargin = dp(8);
+        header.addView(pasteChip, chipLp);
+
+        View closeBtn = ui.iconButton("close", L10n.tr("关闭"), () -> { if (ref[0] != null) ref[0].dismiss(); });
+        header.addView(closeBtn, ui.size(30, 30));
+        card.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        View dividerTop = new View(this);
+        dividerTop.setBackgroundColor(LINE);
+        card.addView(dividerTop, new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.75f))));
+
+        // 2. Chat bubble stream (matching Desktop SessionChatWindow colors 1:1)
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setBackgroundColor(MobileUi.BACKGROUND);
+        scroll.setFillViewport(true);
+        LinearLayout list = ui.column();
+        list.setPadding(dp(14), dp(12), dp(14), dp(12));
+        scroll.addView(list, new FrameLayout.LayoutParams(-1, -2));
+        card.addView(scroll, new LinearLayout.LayoutParams(-1, dp(250)));
+
+        Runnable renderBubbles = () -> {
+            list.removeAllViews();
+            if (sessionChatLines.isEmpty()) {
+                TextView empty = ui.text(L10n.tr("暂无消息\n\n· 下方一键发手机剪贴板、选文件/图片或浏览电脑文件\n· 开启「自动直贴」可直接贴进电脑微信 / 飞书 / AI 对话框"), 12, false);
+                empty.setTextColor(0xFF94A3B8);
+                empty.setLineSpacing(0, 1.3f);
+                empty.setGravity(Gravity.CENTER);
+                empty.setPadding(dp(14), dp(52), dp(14), dp(52));
+                list.addView(empty, new LinearLayout.LayoutParams(-1, -2));
+                return;
+            }
+            for (String raw : sessionChatLines) {
+                boolean mine = raw.startsWith("我:") || raw.startsWith("我：");
+                String body = raw.replaceFirst("^(我|对方)[:：]\\s*", "");
+                LinearLayout row = ui.row();
+                row.setGravity(mine ? Gravity.END : Gravity.START);
+                TextView bubble = ui.text(body, 13, false);
+                bubble.setTextColor(INK);
+                bubble.setLineSpacing(0, 1.2f);
+                bubble.setPadding(dp(13), dp(9), dp(13), dp(9));
+                GradientDrawable bBg = ui.background(mine ? MobileUi.BLUE_SOFT : Color.WHITE, 15);
+                bBg.setStroke(Math.max(1, dp(0.75f)), mine ? MobileUi.BLUE_BORDER : LINE);
+                bubble.setBackground(bBg);
+                bubble.setMaxWidth(dp(258));
+                bubble.setOnClickListener(v -> {
+                    ClipboardManager cm = getSystemService(ClipboardManager.class);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("YunDesk", body));
+                        toast(L10n.tr("已复制到剪贴板"));
+                    }
+                });
+                row.addView(bubble, new LinearLayout.LayoutParams(-2, -2));
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                rlp.bottomMargin = dp(8);
+                list.addView(row, rlp);
+            }
+            scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        };
+        renderBubbles.run();
+
+        View dividerBottom = new View(this);
+        dividerBottom.setBackgroundColor(LINE);
+        card.addView(dividerBottom, new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.75f))));
+
+        // 3. Quick-action pill toolbar (1:1 functional parity with Desktop SessionChatWindow!)
+        LinearLayout quickStrip = ui.row();
+        quickStrip.setPadding(dp(12), dp(10), dp(12), dp(4));
+        TextView sendClipPill = ui.pillChip(L10n.tr("发剪贴板"), "clipboard", INK, MobileUi.SURFACE_CARD_ALT, LINE, () -> {
+            ClipboardManager cm = getSystemService(ClipboardManager.class);
+            String clipTxt = "";
+            try {
+                ClipData cd = cm != null ? cm.getPrimaryClip() : null;
+                if (cd != null && cd.getItemCount() > 0 && cd.getItemAt(0).getText() != null) {
+                    clipTxt = cd.getItemAt(0).getText().toString().trim();
+                }
+            } catch (Exception ignored) {}
+            if (clipTxt.isEmpty()) {
+                toast(L10n.tr("手机剪贴板暂无文本"));
+                return;
+            }
+            target.sendSessionChat("text", clipTxt, "", 0, sessionChatAutoPaste);
+            sessionChatLines.add("我: " + clipTxt);
+            if (sessionChatLines.size() > 80) sessionChatLines.remove(0);
+            renderBubbles.run();
+            toast(sessionChatAutoPaste ? L10n.tr("已发送并直贴电脑对话框") : L10n.tr("已发送剪贴板文本"));
+        });
+        quickStrip.addView(sendClipPill, new LinearLayout.LayoutParams(-2, -2));
+
+        TextView pickMediaPill = ui.pillChip(L10n.tr("选文件/图片"), "upload", INK, MobileUi.SURFACE_CARD_ALT, LINE, () -> {
+            if (ref[0] != null) ref[0].dismiss();
+            sessionChatPickingFile = true;
+            pickLocalFilesToUpload();
+        });
+        LinearLayout.LayoutParams pmpLp = new LinearLayout.LayoutParams(-2, -2);
+        pmpLp.leftMargin = dp(6);
+        quickStrip.addView(pickMediaPill, pmpLp);
+
+        TextView remoteDirPill = ui.pillChip(L10n.tr("远端文件"), "folder", BLUE, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, () -> {
+            if (ref[0] != null) ref[0].dismiss();
+            openRemoteFileBrowser();
+        });
+        LinearLayout.LayoutParams rdpLp = new LinearLayout.LayoutParams(-2, -2);
+        rdpLp.leftMargin = dp(6);
+        quickStrip.addView(remoteDirPill, rdpLp);
+        card.addView(quickStrip, new LinearLayout.LayoutParams(-1, -2));
+
+        // 4. Bottom composer bar: [upload icon] [Rounded Input] [Gradient 发送]
+        LinearLayout composer = ui.row();
+        composer.setGravity(Gravity.CENTER_VERTICAL);
+        composer.setPadding(dp(12), dp(6), dp(12), dp(12));
+
+        View attachBtn = ui.iconButton("upload", L10n.tr("发送文件或图片"), () -> {
+            if (ref[0] != null) ref[0].dismiss();
+            sessionChatPickingFile = true;
+            pickLocalFilesToUpload();
+        });
+        LinearLayout.LayoutParams attachLp = ui.size(38, 38);
+        attachLp.rightMargin = dp(8);
+        composer.addView(attachBtn, attachLp);
+
+        EditText input = new EditText(this);
+        input.setHint(L10n.tr("输入文字或粘贴链接…"));
+        input.setHintTextColor(0xFF94A3B8);
+        input.setTextColor(INK);
+        input.setTextSize(14f);
+        input.setMaxLines(3);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setPadding(dp(13), dp(9), dp(13), dp(9));
+        GradientDrawable inBg = ui.background(MobileUi.SURFACE_SUBTLE, 14);
+        inBg.setStroke(Math.max(1, dp(0.75f)), LINE);
+        input.setBackground(inBg);
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        inputLp.rightMargin = dp(8);
+        composer.addView(input, inputLp);
+
+        TextView sendBtn = ui.primary(L10n.tr("发送"), () -> {
+            String text = input.getText().toString().trim();
+            if (text.isEmpty()) return;
+            target.sendSessionChat("text", text, "", 0, sessionChatAutoPaste);
+            sessionChatLines.add("我: " + text);
+            if (sessionChatLines.size() > 80) sessionChatLines.remove(0);
+            input.setText("");
+            renderBubbles.run();
+        });
+        sendBtn.setMinHeight(dp(38));
+        sendBtn.setTextSize(13);
+        sendBtn.setPadding(dp(15), 0, dp(15), 0);
+        composer.addView(sendBtn, new LinearLayout.LayoutParams(-2, dp(38)));
+        card.addView(composer, new LinearLayout.LayoutParams(-1, -2));
+
+        ref[0] = ui.showCardDialog(this, card, true);
+    }
+    private void clipboard() {
+        NativeSession target = session;
+        if (!ready || target == null) return;
+
+        LinearLayout card = ui.dialogCard();
+        final AlertDialog[] ref = new AlertDialog[1];
+
+        // 1. Unified Header with vector clipboard badge
+        card.addView(ui.dialogHeader(
+                ui.iconBadge("clipboard", 40, 13, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, BLUE),
+                40, L10n.tr("剪贴板双向同步"),
+                L10n.tr("手机 ↔ 电脑同步文本，支持一键直贴电脑输入框"),
+                () -> { if (ref[0] != null) ref[0].dismiss(); }));
+        ui.gap(card, 14);
+
+        // 2. Remote clipboard preview card
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        LinearLayout remoteCard = ui.row();
+        remoteCard.setGravity(Gravity.CENTER_VERTICAL);
+        remoteCard.setPadding(dp(13), dp(11), dp(11), dp(11));
+        GradientDrawable remoteBg = ui.background(MobileUi.SURFACE_CARD_ALT, 14);
+        remoteBg.setStroke(Math.max(1, dp(0.75f)), LINE);
+        remoteCard.setBackground(remoteBg);
+
+        LinearLayout remoteTextCol = ui.column();
+        TextView remoteLabel = ui.text(L10n.tr("电脑端当前剪贴板"), 11, true);
+        remoteLabel.setTextColor(SECONDARY);
+        ui.gap(remoteTextCol, 3);
+        TextView remotePreview = ui.text(
+                remoteClipboard.isEmpty() ? L10n.tr("暂无远端文本，在电脑上复制后将自动同步至此处") : remoteClipboard,
+                13, false);
+        remotePreview.setTextColor(remoteClipboard.isEmpty() ? 0xFF94A3B8 : INK);
+        remotePreview.setMaxLines(3);
+        remotePreview.setEllipsize(TextUtils.TruncateAt.END);
+        remoteTextCol.addView(remoteLabel, 0);
+        remoteTextCol.addView(remotePreview);
+        remoteCard.addView(remoteTextCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView copyRemoteBtn = ui.pillChip(L10n.tr("复制"), null,
+                remoteClipboard.isEmpty() ? 0xFF94A3B8 : BLUE,
+                remoteClipboard.isEmpty() ? MobileUi.SURFACE_SUBTLE : MobileUi.BLUE_SOFT,
+                remoteClipboard.isEmpty() ? LINE : MobileUi.BLUE_BORDER, () -> {
+                    if (!remoteClipboard.isEmpty() && clipboard != null) {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("YunDesk", remoteClipboard));
+                        toast(L10n.tr("已复制电脑端文本"));
+                    }
+                });
+        copyRemoteBtn.setEnabled(!remoteClipboard.isEmpty());
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(-2, -2);
+        copyLp.leftMargin = dp(8);
+        remoteCard.addView(copyRemoteBtn, copyLp);
+        card.addView(remoteCard, new LinearLayout.LayoutParams(-1, -2));
+        ui.gap(card, 14);
+
+        // 3. Local -> Remote input box
+        TextView localLabel = ui.text(L10n.tr("发送手机文本到电脑"), 12, true);
+        localLabel.setTextColor(0xFF334155);
+        card.addView(localLabel);
+        ui.gap(card, 6);
+
+        EditText input = new EditText(this);
+        input.setHint(L10n.tr("输入或粘贴要发给电脑的文本 / 链接…"));
+        input.setHintTextColor(0xFF94A3B8);
+        input.setTextColor(INK);
+        input.setTextSize(14f);
+        input.setSingleLine(false);
+        input.setMinLines(3);
+        input.setMaxLines(6);
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setPadding(dp(13), dp(10), dp(13), dp(10));
+        GradientDrawable editBg = ui.background(MobileUi.SURFACE_SUBTLE, 14);
+        editBg.setStroke(Math.max(1, dp(0.75f)), LINE);
+        input.setBackground(editBg);
+        try {
+            ClipData clip = clipboard != null ? clipboard.getPrimaryClip() : null;
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    CharSequence text = clip.getItemAt(i).getText();
+                    if (!TextUtils.isEmpty(text)) {
+                        input.setText(text.toString());
+                        break;
+                    }
+                }
+            }
+        } catch (SecurityException denied) {
+            input.setError(L10n.tr("无法访问剪贴板，请重试。"));
+        }
+        card.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        ui.gap(card, 14);
+
+        // 4. Unified Dual Actions: [仅同步剪贴板] + [发送并直贴电脑框]
+        final java.util.function.Consumer<Boolean> submitClipboard = (autoPaste) -> {
+            String text = input.getText().toString();
+            if (text.isEmpty()) {
+                input.setError(L10n.tr("请输入要发送的文本"));
+                return;
+            }
+            byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (bytes.length > NativeSession.MAX_CLIPBOARD_BYTES) {
+                input.setError(L10n.tr("文本超过 128 KB"));
+                return;
+            }
+            if (text.indexOf('\0') >= 0 || !ready || session != target || target.isClosed()) {
+                input.setError(L10n.tr("指令发送失败，请重试"));
+                return;
+            }
+            target.sendClipboard(bytes);
+            if (autoPaste) {
+                target.sendSessionChat("text", text, "", 0, true);
+                sessionChatLines.add("我: " + text);
+                if (sessionChatLines.size() > 80) sessionChatLines.remove(0);
+                toast(L10n.tr("已同步剪贴板并直贴电脑输入框"));
+            } else {
+                toast(L10n.tr("已同步到电脑剪贴板"));
+            }
+            if (ref[0] != null) ref[0].dismiss();
+        };
+
+        LinearLayout actionRow = ui.row();
+        TextView syncOnlyBtn = ui.secondaryButton(L10n.tr("仅同步剪贴板"), INK, () -> submitClipboard.accept(false));
+        syncOnlyBtn.setMinHeight(dp(44));
+        syncOnlyBtn.setTextSize(13);
+        actionRow.addView(syncOnlyBtn, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        actionRow.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
+
+        TextView pasteDirectBtn = ui.primary(L10n.tr("发送并直贴电脑框"), () -> submitClipboard.accept(true));
+        pasteDirectBtn.setMinHeight(dp(44));
+        pasteDirectBtn.setTextSize(13);
+        actionRow.addView(pasteDirectBtn, new LinearLayout.LayoutParams(0, dp(44), 1.3f));
+        card.addView(actionRow, new LinearLayout.LayoutParams(-1, -2));
+
+        ref[0] = ui.showCardDialog(this, card, true);
+    }
+    void licenseDocument(String title,String value,Runnable back){
+        installRoot("document:"+title,false);navigation(title,back);
+        // Bound each selectable accessibility node while keeping every character of long notices.
+        java.util.List<String> chunks=new java.util.ArrayList<>();
+        for(int start=0;start<value.length();){int end=Math.min(start+4000,value.length());if(end<value.length()){int newline=value.lastIndexOf('\n',end-1);if(newline>start)end=newline+1;else if(Character.isHighSurrogate(value.charAt(end-1)))end--;}chunks.add(value.substring(start,end));start=end;}
+        ListView paragraphs=new ListView(this);paragraphs.setBackgroundColor(Color.WHITE);paragraphs.setDivider(null);paragraphs.setClipToPadding(false);paragraphs.setPadding(0,dp(8),0,dp(8));
+        paragraphs.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,chunks){
+            @Override public View getView(int position,View reuse,ViewGroup parent){
+                TextView item=(TextView)super.getView(position,reuse,parent);item.setTextColor(INK);item.setTextSize(16);item.setAutoLinkMask(android.text.util.Linkify.WEB_URLS);item.setText(getItem(position));item.setTextIsSelectable(true);item.setLinksClickable(true);item.setLinkTextColor(BLUE);item.setPadding(dp(16),dp(8),dp(16),dp(8));return item;
+            }
+        });root.addView(paragraphs,new LinearLayout.LayoutParams(-1,0,1));
+    }
+    private void ensureSignaling(){
+        if(!foreground||!preferences.getBoolean("networkConsent",false))return;
+        if(signaling!=null&&!signaling.isClosed()&&signalingServer.equals(serverKey())
+                && signaling.signalingProxy.equals(preferences.getString(NativeSession.PROXY_PREFERENCE, ""))) return;
+        if(!announcementServer.equals(serverKey())){announcementInbox.reset();announcementServer=serverKey();}
+        stopSignaling();signalState=0;signalError="";signalingServer=serverKey();
+        signaling=new NativeSession(this,host,port,"","",this);
+        renderSignaling();signaling.start();
+    }
+    private void stopSignaling(){
+        mainHandler.removeCallbacks(presenceTick);recentPresence.setConnected(false,android.os.SystemClock.elapsedRealtime());
+        announcementInbox.setConnected(false);
+        if(signaling!=null)signaling.close();
+        signaling=null;signalingServer="";localIdentity="";signalState=-1;signalError="";renderSignaling();
+    }
+    private void renderSignaling(){
+        boolean consent=preferences.getBoolean("networkConsent",false);
+        boolean connected=consent&&signalError.isEmpty()&&signalState==1;
+        String label;int tint,background;
+        if(!consent){label=L10n.tr("等待隐私授权");tint=0xFFB76A00;background=0xFFFFEBD2;}
+        else if(!signalError.isEmpty()){label=signalError.contains("TLS")?L10n.tr("证书校验失败 · 点击重试"):L10n.tr("连接失败 · 点击重试");tint=RED;background=0xFFFFE8E6;}
+        else if(connected){label=L10n.tr("已连接服务器");tint=GREEN;background=0xFFE5F4E8;}
+        else{label=signalState==0?L10n.tr("正在连接服务器…"):signalState==4?L10n.tr("正在重连服务器…"):L10n.tr("未连接服务器 · 点击重试");tint=0xFFB76A00;background=0xFFFFEBD2;}
+        if(signalBadge!=null){
+            android.graphics.drawable.Drawable icon=connected?getDrawable(R.drawable.ic_check_circle):null;
+            if(icon!=null){int size=dp(14);icon.setBounds(0,0,size,size);}
+            signalBadge.setCompoundDrawablesRelative(icon,null,null,null);signalBadge.setCompoundDrawablePadding(dp(6));
+            signalBadge.setText(label);signalBadge.setTextColor(tint);signalBadge.setBackground(ui.background(background,20));signalBadge.setContentDescription(signalError.isEmpty()?label:signalError+L10n.tr("，点击重试"));
+        }
+        if(identitySummary!=null)identitySummary.setText(!consent?L10n.tr("完成隐私授权后登记本机身份"):!localIdentity.isEmpty()?L10n.format("本机 ID  {0}",localIdentity):!signalError.isEmpty()?signalError:L10n.tr("正在获取本机 ID…"));
+    }
+    @Override public void signaling(int state,String deviceId){
+        signalState=state;localIdentity=deviceId;signalError="";renderSignaling();
+        if(state==1&&session!=null&&!ready)session.connectAs(deviceId);
+        if(state==1&&headlessTerminalSession!=null)headlessTerminalSession.connectAs(deviceId);
+        long now=android.os.SystemClock.elapsedRealtime();recentPresence.watch(history.list(serverKey()),now);
+        recentPresence.setConnected(foreground&&preferences.getBoolean("networkConsent",false)&&state==1&&!deviceId.isEmpty(),now);
+        mainHandler.removeCallbacks(presenceTick);if(recentPresence.isConnected())mainHandler.postDelayed(presenceTick,1000);
+        if(preferences.getBoolean("networkConsent",false)){announcementInbox.configure(host,port,deviceId);announcementInbox.setConnected(state==1);}
+    }
+    @Override public void presence(JSONObject message){recentPresence.receive(message,android.os.SystemClock.elapsedRealtime());}
+    @Override public void status(String value){if(session!=null&&status!=null)status.setText(value);}
+    @Override public void connected(){
+        // Transport readiness can be reported again after ICE changes its selected path.
+        // The first success consumes pendingPassword; a duplicate must not save it again.
+        if(session==null||ready)return;ready=true;if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
+        try{history.save(serverKey(),connectedRemote,connectedRemote,hostPlatform,rememberPassword,pendingPassword,session.verifiedKey);}catch(Exception error){toast(L10n.tr("密码保存失败，本次连接仍可使用"));}pendingPassword="";sessionScreen();
+        if(!canUsePictureInPicture())prepareBackgroundSession(true);
+        if(videoSettings.supported&&videoSettings.requestId==0)updateVideoSettings(videoSettings.selection, 0);
+        if(foreground&&preferences.getBoolean("networkConsent",false))remoteVersionCheck.connected();
+        mainHandler.postDelayed(()->{
+            if(!ready||session==null||session.isViewOnly()||connectedRemote.isEmpty())return;
+            try{
+                String saved=new SecretStore(this).get(unlockKey());
+                if(saved!=null&&!saved.isEmpty())session.autoUnlock(saved);
+            }catch(Exception ignored){}
+        },700);
+    }
+    @Override public void ended(String reason){
+        if(session!=null){
+            if(!ready&&!connectedRemote.isEmpty()&&!connectedRemote.contains(":")){
+                long now=android.os.SystemClock.elapsedRealtime();
+                recentPresence.markOffline(connectedRemote,now);
+                recentPresence.refreshNow(now);
+            }
+            end(reason);
+        }
+    }
+    @Override public void signalingEnded(String reason){
+        stopSignaling();signalError=reason;renderSignaling();
+        if(session!=null&&!ready&&!connectedRemote.contains(":"))end(reason);
+    }
+    @Override public void hostKeyChanged(String oldKey,String newKey){
+        String id=connectedRemote;
+        end("");
+        if(!foreground || !newKey.matches("[0-9a-f]{64}"))return;
+        String keys=oldKey+"\n↓\n"+newKey;
+        ui.showConfirmCard(this,"warning",false,
+            L10n.tr("设备身份已变化"),
+            L10n.tr("设备身份已变化。核对以下公钥指纹后，重新输入密码。")+"\n\n"+keys,
+            L10n.tr("复制指纹"),()->{
+                getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("YunDesk",keys));
+                toast(L10n.tr("配对信息已复制。"));
+            },
+            L10n.tr("取消"),null,
+            L10n.tr("连接新设备"),()->{expectedHostKey=newKey;passwordSheet(id,"",true);});
+    }
+    @Override public void passwordRejected(){
+        if(session==null)return;
+        String id=connectedRemote;boolean remember=rememberPassword;
+        end("");
+        // Let the user replace an expired credential; never retry it automatically.
+        if(foreground)passwordSheet(id,L10n.tr("访问密码错误，请重新输入"),remember);
+    }
+    private void cancelVideoSettingsTimeout(){if(videoSettingsTimeout!=null)mainHandler.removeCallbacks(videoSettingsTimeout);videoSettingsTimeout=null;}
+    private void showRemoteUpdate(){
+        if(!ready||session==null||!foreground||pictureInPictureUi||isInPictureInPictureMode()||isFinishing()||!preferences.getBoolean("networkConsent",false))return;
+        remoteUpdateDialog=ui.showConfirmCard(this,"upgrade",false,
+            L10n.tr("升级提示"),L10n.tr(RemoteVersionCheck.NOTICE),
+            null,null,null,null,L10n.tr("知道了"),null);
+        remoteUpdateDialog.setOnDismissListener(dialog->remoteUpdateDialog=null);
+        remoteUpdateDialog.setCanceledOnTouchOutside(false);
+    }
+    private void resetRemoteVersionCheck(){
+        remoteVersionCheck.reset();
+        if(remoteUpdateDialog!=null){remoteUpdateDialog.dismiss();remoteUpdateDialog=null;}
+    }
+    private void cancelDisplayResolutionTimeout(){if(displayResolutionTimeout!=null)mainHandler.removeCallbacks(displayResolutionTimeout);displayResolutionTimeout=null;}
+    private void updateDisplayResolution(RemoteDisplayResolutions.Mode mode){
+        if(!ready||session==null||!hasNetworkConsent())return;
+        RemoteDisplayResolutions.Display display=displayResolutions.display(selectedDisplay);
+        if(!displayResolutions.pending&&display!=null&&display.supports(mode)&&display.current.same(mode)){
+            session.rememberDisplayResolution(display);return;
+        }
+        RemoteDisplayResolutions.Request request=displayResolutions.begin(selectedDisplay,mode);if(request==null)return;
+        cancelDisplayResolutionTimeout();session.displayResolution(request);
+        if(controls!=null)controls.displayResolutions(displayResolutions,selectedDisplay);
+        displayResolutionTimeout=()->{displayResolutions.expire(request.id);if(controls!=null)controls.displayResolutions(displayResolutions,selectedDisplay);};
+        mainHandler.postDelayed(displayResolutionTimeout,10000);
+    }
+    @Override public void displayResolutionFailed(long requestId){
+        displayResolutions.expire(requestId);
+        if(!displayResolutions.pending)cancelDisplayResolutionTimeout();
+        if(controls!=null)controls.displayResolutions(displayResolutions,selectedDisplay);
+    }
+    private RemoteVideoSettings loadVideoDefaults(SharedPreferences defaults) {
+        android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
+        return new RemoteVideoSettings(defaults, Math.max(metrics.widthPixels, metrics.heightPixels));
+    }
+    private void resetVideoSettings(){
+        cancelDisplayResolutionTimeout();displayResolutions=new RemoteDisplayResolutions();
+        cancelVideoSettingsTimeout();
+        videoSettings = loadVideoDefaults(sessionDefaults);
+    }
+    private void updateVideoSettings(RemoteVideoSettings.Values value, int saveFields){
+        if(!ready||session==null||!hasNetworkConsent())return;
+        long request=videoSettings.begin(value, saveFields);if(request<0)return;
+        cancelVideoSettingsTimeout();if(controls!=null)controls.videoSettings(videoSettings);session.videoSettings(value,request);
+        videoSettingsTimeout=()->{videoSettings.expire(request);if(controls!=null)controls.videoSettings(videoSettings);};mainHandler.postDelayed(videoSettingsTimeout,5000);
+    }
+    @Override public void cursorChanged(int shape, RemoteCursorBitmap bitmap) {
+        if (video != null) video.setCursor(shape, bitmap);
+        if (shape == 7 && android.os.SystemClock.elapsedRealtime() - lastRemoteTapMs <= 450) {
+            maybeAutoOpenKeyboard();
+        }
+    }
+    @Override public void data(JSONObject message){
+        if(session==null)return;
+        if ("yundesk_display_orientation_status".equals(message.opt("type"))) {
+            receiveRemoteOrientation(message);
+            return;
+        }
+        if(message.optInt("type",-1)==3||message.optInt("type",-1)==16){
+            RemoteDisplayResolutions.Display confirmed=displayResolutions.receive(message);
+            if(confirmed!=null&&session!=null)session.rememberDisplayResolution(confirmed);
+            if(!displayResolutions.pending)cancelDisplayResolutionTimeout();
+            if(controls!=null)controls.displayResolutions(displayResolutions,selectedDisplay);
+            if (message.optInt("type", -1) == 16) {
+                syncRemoteOrientationFromDisplay();
+                return;
+            }
+        }
+        if(message.optInt("type",-1)==22){
+            JSONObject chat=message.optJSONObject("session_chat");
+            if(chat!=null){
+                String kind=chat.optString("kind","text");
+                if(!"drop_paste".equals(kind)){
+                    String body="text".equals(kind)?chat.optString("text",""):("["+kind+"] "+chat.optString("file_name",""));
+                    sessionChatLines.add("对方: "+body);
+                    if(sessionChatLines.size()>80)sessionChatLines.remove(0);
+                    if(chat.optBoolean("auto_paste",false)&&"text".equals(kind)&&!body.isEmpty()){
+                        ClipboardManager cm=getSystemService(ClipboardManager.class);
+                        if(cm!=null)cm.setPrimaryClip(ClipData.newPlainText("YunDesk",body));
+                    }
+                    toast("收到消息: "+body);
+                }
+            }
+            return;
+        }
+        if(message.optInt("type",-1)==5){JSONObject service=message.optJSONObject("service_status");remoteServiceAvailable=service!=null&&service.optBoolean("available",false);return;}
+        if(message.optInt("type",-1)==12){if(!ready)return;videoSettings.receive(message);if(!videoSettings.pending)cancelVideoSettingsTimeout();if(controls!=null)controls.videoSettings(videoSettings);return;}
+        JSONObject info=message.optJSONObject("host_info");
+        if(info!=null){
+            hostPlatform=info.optString("platform","");JSONArray list=info.optJSONArray("displays");if(list!=null){displays=list;updateCursorDesktopSize();}history.metadata(serverKey(),connectedRemote,info.optString("host_name"),hostPlatform);
+            syncRemoteOrientationFromDisplay();
+            if(controls!=null)controls.setHostPlatform(hostPlatform);
+            syncKeyboardCapture();
+            if(video!=null)video.refreshCursorVisibility();
+            if(controls!=null)controls.refreshTouchCapability();
+            boolean wasSupported=videoSettings.supported;videoSettings.setSupported(info.optBoolean("supports_video_settings", false), info.optBoolean("supports_high_frame_rate", false));
+            if(!videoSettings.supported)cancelVideoSettingsTimeout();
+            if(controls!=null)controls.videoSettings(videoSettings);
+            if(videoSettings.supported&&!wasSupported)updateVideoSettings(videoSettings.selection, 0);
+            if(foreground&&preferences.getBoolean("networkConsent",false))remoteVersionCheck.hostInfo(info);
+        }
+    }
+    private TextView privacyUnlockBody;
+    private TextView privacyUnlockLockBtn;
+    private void dismissPrivacyUnlockDialog() {
+        if (privacyUnlockDialog != null) { privacyUnlockDialog.dismiss(); privacyUnlockDialog = null; }
+        privacyUnlockBody = null;
+        privacyUnlockLockBtn = null;
+    }
+    @Override public void privacyChanged() {
+        if (controls != null && session != null) controls.privacyScreen(session.privacyScreen);
+        if (!ready || session == null || !session.privacyScreen.unlockNotice) {
+            dismissPrivacyUnlockDialog(); return;
+        }
+        if (!foreground || pictureInPictureUi || isInPictureInPictureMode() || isFinishing()) return;
+        if (privacyUnlockDialog == null) {
+            releaseKeys();
+            if (controls != null) { controls.closeKeyboard(); controls.cancelMouseInput(); }
+            if (video != null) video.releaseMouse();
+            LinearLayout card = ui.dialogCard();
+            card.addView(ui.dialogHeader(
+                    ui.iconBadge("eye_off", 40, 13, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, BLUE),
+                    40, L10n.tr("隐私屏已被解锁"), null, null));
+            ui.gap(card, 12);
+            privacyUnlockBody = ui.text("", 14, false);
+            privacyUnlockBody.setTextColor(SECONDARY);
+            privacyUnlockBody.setLineSpacing(0, 1.25f);
+            card.addView(privacyUnlockBody);
+            ui.gap(card, 16);
+            LinearLayout btns = row();
+            TextView ackBtn = ui.secondaryButton(L10n.tr("确认"), INK, () -> {
+                if (session != null) session.privacyScreen.unlockNotice = false;
+                dismissPrivacyUnlockDialog();
+            });
+            btns.addView(ackBtn, new LinearLayout.LayoutParams(0, dp(44), 1));
+            btns.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
+            privacyUnlockLockBtn = ui.primary(L10n.tr("锁定"), () -> {
+                if (session != null) session.lockPrivacy();
+            });
+            privacyUnlockLockBtn.setMinHeight(dp(44));
+            btns.addView(privacyUnlockLockBtn, new LinearLayout.LayoutParams(0, dp(44), 1.15f));
+            card.addView(btns);
+            privacyUnlockDialog = ui.showCardDialog(this, card, false);
+        }
+        String feedback = session.privacyScreen.feedback(android.os.SystemClock.elapsedRealtime());
+        if (privacyUnlockBody != null) {
+            privacyUnlockBody.setText(L10n.tr("被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。")
+                    + (feedback.isEmpty() ? "" : "\n\n" + feedback));
+        }
+        if (privacyUnlockLockBtn != null) {
+            boolean canLock = !session.isViewOnly() && session.privacyScreen.canLock(android.os.SystemClock.elapsedRealtime());
+            privacyUnlockLockBtn.setEnabled(canLock);
+            privacyUnlockLockBtn.setAlpha(canLock ? 1f : 0.45f);
+        }
+    }
+    @Override public void videoSize(int width, int height, int displayId) {
+        if (displayId != selectedDisplay) return;
+        videoDisplayId = displayId;
+        if (width > 0 && height > 0) {
+            boolean portrait = height > width;
+            if (remoteFramePortrait == null || remoteFramePortrait != portrait) {
+                remoteFramePortrait = portrait;
+                setRemoteMacPortrait(portrait);
+            }
+        }
+        videoWidth = width;
+        videoHeight = height;
+        if (video != null) video.videoSize(width, height);
+        if (controls != null) controls.videoSize(width, height);
+        pictureInPicture.videoSize(width, height);
+        updatePictureInPicture();
+    }
+    @Override public void clipboard(String value){remoteClipboard=value;}
+    @Override public void statistics(RemoteNetworkStatistics.Snapshot value){
+        if(value.fps>0){
+            lastLiveFrameMs = android.os.SystemClock.elapsedRealtime();
+            capturePreviewIfNeeded();
+        }
+        if(controls!=null)controls.statistics(value);
+    }
+    @Override public boolean onGenericMotionEvent(MotionEvent event) {
+        // Position-class touchpad wheels follow keyboard focus. Give local controls first refusal.
+        if (resumed && "session".equals(page) && video != null && controls != null && controls.acceptsTouchpadScroll()
+                && video.forwardRawTouchpadScroll(event)) return true;
+        return super.onGenericMotionEvent(event);
+    }
+
+    private boolean acceptsRemoteKeys() {
+        return foreground && resumed && ready && session != null && !session.isClosed() &&
+                !session.isViewOnly() && "session".equals(page) && !pictureInPictureUi &&
+                !isInPictureInPictureMode() && privacyUnlockDialog == null && hasWindowFocus();
+    }
+
+    private void syncKeyboardCapture() {
+        if (Build.VERSION.SDK_INT < 36 || Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.BAKLAVA_1) return;
+        View focus = getCurrentFocus();
+        boolean capture = acceptsRemoteKeys() && "windows".equals(hostPlatform) &&
+                controls != null && !controls.menuOpen() &&
+                (!(focus instanceof EditText) || focus instanceof RemoteKeyboardInput);
+        if (keyboardCaptureRequested == capture) return;
+        keyboardCaptureRequested = capture;
+        if (!capture) releaseKeys();
+        Window window = getWindow();
+        WindowManager.LayoutParams attrs = window.getAttributes();
+        attrs.setKeyboardCaptureEnabled(capture);
+        window.setAttributes(attrs);
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        int keyCode = event.getKeyCode(), deviceId = event.getDeviceId();
+        if (event.getAction() == KeyEvent.ACTION_UP) {
+            // Release the original route even if the modifier state or focused view changed.
+            if (keyCode == KeyEvent.KEYCODE_BACK && !RemotePhysicalKeyboard.isEscBack(event) &&
+                    video != null && video.mouseInput.backButtonUp(deviceId)) return true;
+            return physicalKeyboard.up(deviceId, keyCode) || super.dispatchKeyEvent(event);
+        }
+        if (event.getAction() != KeyEvent.ACTION_DOWN || !acceptsRemoteKeys() ||
+                (controls != null && controls.menuOpen())) {
+            return super.dispatchKeyEvent(event);
+        }
+        InputDevice device = event.getDevice();
+        boolean hardware = device != null && !device.isVirtual() && (event.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) == 0
+                && event.isFromSource(InputDevice.SOURCE_KEYBOARD);
+        View focus = getCurrentFocus();
+        boolean remoteEditor = focus instanceof RemoteKeyboardInput;
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (controls == null || controls.menuOpen() || (focus instanceof EditText && !remoteEditor))
+                return super.dispatchKeyEvent(event);
+            if (video != null && controls.acceptsRemappedMouseButton() && RemoteMouseInput.isRightButtonBack(event)) {
+                video.mouseInput.backButtonDown(deviceId, event.getRepeatCount());
+                return true;
+            }
+            if (!RemotePhysicalKeyboard.isEscBack(event)) return super.dispatchKeyEvent(event);
+        }
+        boolean shortcut = event.isCtrlPressed() || event.isAltPressed() || event.isMetaPressed() ||
+                (hardware && physicalKeyboard.hasShortcutModifier());
+        boolean forwarded = physicalKeyboard.down(event, hardware, code -> {
+            if (!(focus instanceof EditText)) return true;
+            if (!remoteEditor) return false;
+            return !((RemoteKeyboardInput) focus).isAcceptingInput() || shortcut ||
+                    code == 17 || code == 18 || code == 91 || code == 27 || code == 9 ||
+                    (code >= 33 && code <= 40) || code == 45 || code == 46 || (code >= 112 && code <= 123);
+        });
+        if (!forwarded) return super.dispatchKeyEvent(event);
+        if (remoteEditor && controls != null) controls.resetKeyboardContext();
+        return true;
+    }
+
+    private void releaseKeys() { physicalKeyboard.releaseAll(); }
+    private void navigateBack(){if(backAction==null)return;navigatingBack=true;try{backAction.run();}finally{navigatingBack=false;}}
+    private void back() {
+        if (session != null && ready) {
+            if (controls != null) controls.dismissPanelOnBack();
+            return;
+        }
+        pageHost.finish();
+        if (session != null) end("");
+        else if (backAction != null) navigateBack();
+        else finish();
+    }
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        syncKeyboardCapture();
+        if (focus) {
+            applySystemBars();
+        } else {
+            releaseKeys();
+            if (video != null) video.releaseMouse();
+        }
+    }
+    @Override public void onMultiWindowModeChanged(boolean multiWindow, Configuration config) {
+        super.onMultiWindowModeChanged(multiWindow, config);
+        applySystemBars();
+        if(controls!=null)controls.refreshOrientationControl();
+    }
+    // The manifest keeps key dispatch enabled so hardware Back events retain their source.
+    @SuppressWarnings("deprecation")
+    @android.annotation.SuppressLint("GestureBackNavigation") @Override public void onBackPressed(){back();}
+    @Override public void onConfigurationChanged(Configuration config){
+        super.onConfigurationChanged(config);
+        releaseKeys();
+        if(!page.equals("session"))updateHomeOrientation();
+        else if(!isInPictureInPictureMode())applySessionOrientation();
+        sizePasswordDialog();
+        if(privacyDialog instanceof PrivacyConsentDialog)((PrivacyConsentDialog)privacyDialog).updateSize();
+        if(controls!=null&&!pictureInPictureUi)controls.post(controls::constrainPanels);
+        if(controls!=null)controls.refreshOrientationControl();
+        if(video!=null)video.post(this::updatePictureInPicture);
+    }
+    private boolean supportsPictureInPicture(){return getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE);}
+    private boolean canUsePictureInPicture(){
+        if(!supportsPictureInPicture())return false;
+        android.app.AppOpsManager ops=getSystemService(android.app.AppOpsManager.class);
+        int mode=ops.checkOpNoThrow(android.app.AppOpsManager.OPSTR_PICTURE_IN_PICTURE,android.os.Process.myUid(),getPackageName());
+        return mode==android.app.AppOpsManager.MODE_ALLOWED||mode==android.app.AppOpsManager.MODE_DEFAULT;
+    }
+    private void captureBackgroundSession(){
+        BackgroundSession retained=backgroundSession;if(retained==null)return;
+        retained.identity=localIdentity;retained.signalState=signalState;retained.platform=hostPlatform;retained.displays=displays;
+        retained.muted=muted;retained.selectedDisplay=selectedDisplay;retained.remoteServiceAvailable=remoteServiceAvailable;
+        retained.clipboard=remoteClipboard;retained.videoSettings=videoSettings;retained.displayResolutions=displayResolutions;retained.receivedFile=receivedFile;
+        retained.width=videoWidth;retained.height=videoHeight;retained.videoDisplayId=videoDisplayId;
+    }
+    private boolean prepareBackgroundSession(boolean inform){
+        if(!ready||session==null||session.isClosed()||isFinishing()||!hasNetworkConsent())return false;
+        if(backgroundSession!=null&&!backgroundSession.ended)return RemoteSessionService.current()==backgroundSession;
+        BackgroundSession retained=new BackgroundSession(this,session,host,port,connectedRemote);
+        backgroundSession=retained;captureBackgroundSession();retained.attach(this);session.setListener(retained);
+        if(!RemoteSessionService.retain(this,retained)){
+            session.setListener(this);retained.detach(this);backgroundSession=null;
+            if(inform)toast(L10n.tr("后台保活未能启动，请保持应用在前台"));return false;
+        }
+        if(inform){
+            toast(L10n.tr("已启用后台保活，可从连接通知返回或断开"));
+            requestBackgroundNotifications();
+        }
+        return true;
+    }
+    private void requestBackgroundNotifications(){
+        if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED&&!preferences.getBoolean("notificationPermissionAsked",false)){
+            preferences.edit().putBoolean("notificationPermissionAsked",true).apply();
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},43);
+        }
+    }
+    private boolean restoreBackgroundSession(){
+        BackgroundSession retained=backgroundSession!=null?backgroundSession:RemoteSessionService.current();
+        if(retained==null)return false;
+        if(retained.ended||retained.session.isClosed()||!hasNetworkConsent()||!host.equals(retained.host)||port!=retained.port){
+            retained.detach(this);retained.finish(L10n.tr("后台连接已结束，请重新连接"));backgroundSession=null;
+            if(session==retained.session)end(retained.endReason);return false;
+        }
+        boolean rebuild=session!=retained.session||video==null||!page.equals("session");
+        backgroundSession=retained;session=retained.session;
+        if(retained.signaling!=null){
+            signaling=retained.signaling;retained.signaling=null;signaling.setListener(this);
+            signalingServer=serverKey();localIdentity=retained.identity;signalState=retained.signalState;
+        }
+        connectedRemote=retained.remote;
+        sessionDefaults = defaultsForDevice(connectedRemote);
+        hostPlatform=retained.platform;displays=retained.displays;muted=retained.muted;selectedDisplay=retained.selectedDisplay;
+        remoteServiceAvailable=retained.remoteServiceAvailable;remoteClipboard=retained.clipboard;receivedFile=retained.receivedFile;
+        videoSettings=retained.videoSettings;displayResolutions=retained.displayResolutions;ready=true;retained.attach(this);
+        if (rebuild) {
+            remoteFramePortrait = null;
+            syncRemoteOrientationFromDisplay();
+            sessionScreen();
+        } else updateCursorDesktopSize();
+        if(videoSettings.supported && videoSettings.requestId == 0) updateVideoSettings(videoSettings.selection, 0);
+        if(retained.width>0&&retained.height>0)videoSize(retained.width,retained.height,retained.videoDisplayId);
+        if(controls!=null){controls.setHostPlatform(hostPlatform);controls.setMuted(muted);controls.videoSettings(videoSettings);controls.displayResolutions(displayResolutions,selectedDisplay);controls.fileStatus(retained.fileStatus,receivedFile!=null);}
+        retained.setBackground(false);signaling(signalState,localIdentity);
+        return true;
+    }
+    private android.app.PictureInPictureParams pictureInPictureParams(){
+        return pictureInPicture.parameters(video==null||pictureInPictureUi||isInPictureInPictureMode()?null:video.pictureInPictureBounds());
+    }
+    private void updatePictureInPicture(){
+        if(!supportsPictureInPicture()||isDestroyed())return;
+        try{setPictureInPictureParams(pictureInPictureParams());}
+        catch(IllegalArgumentException|IllegalStateException error){android.util.Log.w("CrossDesk","Picture in Picture parameters unavailable",error);}
+    }
+    private void enterRemotePictureInPicture(){
+        if(isInPictureInPictureMode())return;
+        if(!canUsePictureInPicture()){
+            prepareBackgroundSession(false);return;
+        }
+        if(!pictureInPicture.canEnter()||session==null||session.isClosed()||isFinishing())return;
+        android.app.PictureInPictureParams params=pictureInPictureParams();
+        setPictureInPictureUi(true);
+        boolean entered=false;
+        try{entered=enterPictureInPictureMode(params);}
+        catch(IllegalArgumentException|IllegalStateException error){android.util.Log.w("CrossDesk","Picture in Picture could not start",error);}
+        if(!entered){setPictureInPictureUi(false);prepareBackgroundSession(false);}
+    }
+    private void setPictureInPictureUi(boolean value){
+        pictureInPictureUi=value;
+        syncKeyboardCapture();
+        if(value){releaseKeys();hideKeyboard();pageHost.finish();if(disconnectDialog!=null)disconnectDialog.dismiss();if(remoteUpdateDialog!=null)remoteUpdateDialog.dismiss();}
+        if(controls!=null)controls.setPictureInPicture(value);
+        if(video!=null)video.setPictureInPicture(value);
+        if(safeArea!=null)safeArea.requestApplyInsets();
+    }
+    @Override protected void onUserLeaveHint(){
+        super.onUserLeaveHint();
+        if(documentSession!=null)return;
+        if(!canUsePictureInPicture()||!pictureInPicture.canEnter())prepareBackgroundSession(false);
+        else if(android.os.Build.VERSION.SDK_INT<31)enterRemotePictureInPicture();
+    }
+    @Override public void onPictureInPictureModeChanged(boolean active,Configuration config){
+        super.onPictureInPictureModeChanged(active,config);
+        if(active){enteredPictureInPicture=true;markSignalingBackgrounded();}
+        else if(resumed)verifySignaling();
+        setPictureInPictureUi(active);
+        if(!active&&video!=null)video.post(this::updatePictureInPicture);
+    }
+    @android.annotation.TargetApi(31)
+    @Override public void onPictureInPictureUiStateChanged(android.app.PictureInPictureUiState state){
+        super.onPictureInPictureUiStateChanged(state);
+        if(android.os.Build.VERSION.SDK_INT>=35&&state.isTransitioningToPip())setPictureInPictureUi(true);
+    }
+    private void scheduleResumeHealthCheck() {
+        if (resumeWatchdog != null) {
+            mainHandler.removeCallbacks(resumeWatchdog);
+            resumeWatchdog = null;
+        }
+        if (!sessionBackgrounded || !ready || session == null || connectedRemote.isEmpty()) return;
+        sessionBackgrounded = false;
+        if (controls != null) controls.cancelMouseInput();
+        if (video != null) video.releaseMouse();
+        final NativeSession checkedSession = session;
+        final String targetRemote = connectedRemote;
+        final String targetSecret = lastSessionSecret;
+        final boolean targetSaved = lastSessionSaved;
+        final long beforeLiveMs = lastLiveFrameMs;
+        resumeWatchdog = () -> {
+            resumeWatchdog = null;
+            if (!resumed || !ready || session != checkedSession || !targetRemote.equals(connectedRemote)) return;
+            if (lastLiveFrameMs <= beforeLiveMs && !targetSecret.isEmpty()) {
+                toast(L10n.tr("检测到后台连接休眠，正在自动重连…"));
+                end("");
+                mainHandler.postDelayed(() -> {
+                    if (resumed && session == null) {
+                        begin(targetRemote, targetSecret, targetSaved);
+                    }
+                }, 250);
+            }
+        };
+        mainHandler.postDelayed(resumeWatchdog, 2500);
+    }
+
+    @Override protected void onResume(){super.onResume();resumed=true;verifySignaling();recentPresence.refreshNow(android.os.SystemClock.elapsedRealtime());privacyChanged();if(!isInPictureInPictureMode())enteredPictureInPicture=false;setPictureInPictureUi(isInPictureInPictureMode());updatePictureInPicture();if(ready&&!canUsePictureInPicture())prepareBackgroundSession(true);if(backgroundSession!=null)requestBackgroundNotifications();scheduleResumeHealthCheck();}
+    // onStart marks a new visit; focus/resume callbacks must not reopen a refused notice.
+    @Override protected void onPause(){resumed=false;if(resumeWatchdog!=null){mainHandler.removeCallbacks(resumeWatchdog);resumeWatchdog=null;}if(ready&&session!=null)sessionBackgrounded=true;syncKeyboardCapture();releaseKeys();if(controls!=null)controls.cancelMouseInput();if(video!=null)video.releaseMouse();super.onPause();}
+    @Override protected void onStart(){super.onStart();foreground=true;restoreBackgroundSession();appUpdates.setEnabled(preferences.getBoolean("networkConsent",false));if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);ensureSignaling();showConnectionMessage();}
+    @Override protected void onStop(){dismissPrivacyUnlockDialog();if(controls!=null)controls.closeKeyboard();foreground=false;appUpdates.setEnabled(false);if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
+        markSignalingBackgrounded();
+        if(connectionDialog!=null)connectionDialog.dismiss();
+        if(activeShareDialog!=null){try{activeShareDialog.dismiss();}catch(Exception ignored){}activeShareDialog=null;}
+        // Closing native PiP is an explicit end, not a request for invisible
+        // fallback. An unavailable/failed PiP can hand its live session off.
+        if(!isFinishing()&&!enteredPictureInPicture&&ready&&(backgroundSession!=null||documentSession==null)&&prepareBackgroundSession(false)){
+            captureBackgroundSession();backgroundSession.detach(this);backgroundSession.setBackground(true);
+            backgroundSession.signaling=signaling;
+            if(signaling!=null){signaling.setListener(backgroundSession);signaling=null;}
+            mainHandler.removeCallbacks(presenceTick);recentPresence.setConnected(false,android.os.SystemClock.elapsedRealtime());announcementInbox.setConnected(false);
+            cancelDisplayResolutionTimeout();if(displayResolutions.pending)displayResolutions.expire(displayResolutions.requested.id);
+            cancelVideoSettingsTimeout();if(videoSettings.pending)videoSettings.expire(videoSettings.requestId);
+            resetRemoteVersionCheck();if(disconnectDialog!=null)disconnectDialog.dismiss();
+        }else if(documentSession==null||documentSession!=session||isFinishing()){if(session!=null)end(isFinishing()?"":L10n.tr("远程窗口已关闭，或后台保活未能启动，会话已结束"));stopSignaling();}
+        super.onStop();}
+    @Override protected void onDestroy(){
+        releaseKeys();
+        getSystemService(InputManager.class).unregisterInputDeviceListener(inputDevices);
+        getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(signalingNetwork);dismissPrivacyUnlockDialog();mainHandler.removeCallbacks(documentTimeout);documentSession=null;documentToSave=null;appUpdates.setEnabled(false);pageHost.finish();resetRemoteVersionCheck();cancelVideoSettingsTimeout();cancelDisplayResolutionTimeout();previews.removeListener(previewChanged);if(privacyDialog!=null)privacyDialog.dismiss();if(previewDialog!=null)previewDialog.dismiss();announcementInbox.close();if(disconnectDialog!=null)disconnectDialog.dismiss();if(passwordDialog!=null)passwordDialog.dismiss();if(progressDialog!=null)progressDialog.dismiss();
+        if(connectionDialog!=null)connectionDialog.dismiss();
+        if(activeShareDialog!=null){try{activeShareDialog.dismiss();}catch(Exception ignored){}activeShareDialog=null;}
+        boolean retained=!isFinishing()&&backgroundSession!=null&&!backgroundSession.ended&&RemoteSessionService.current()==backgroundSession;
+        if(backgroundSession!=null){
+            backgroundSession.detach(this);
+            if(!retained)backgroundSession.finish("");
+        }
+        if(!retained){if(session!=null)session.close();stopSignaling();}else{mainHandler.removeCallbacks(presenceTick);session=signaling=null;}
+        closeHeadlessTerminalSession();
+        super.onDestroy();}
+
+    // ===== Headless & In-Session Remote Terminal =====
+    private NativeSession headlessTerminalSession;
+    private AlertDialog activeTerminalDialog;
+    private java.util.function.Consumer<JSONObject> activeTerminalReceiver;
+
+    private void closeHeadlessTerminalSession() {
+        activeTerminalReceiver = null;
+        if (headlessTerminalSession != null) {
+            try { headlessTerminalSession.close(); } catch (Exception ignored) {}
+            headlessTerminalSession = null;
+        }
+        if (activeTerminalDialog != null) {
+            AlertDialog d = activeTerminalDialog;
+            activeTerminalDialog = null;
+            try { if (d.isShowing()) d.dismiss(); } catch (Exception ignored) {}
+        }
+    }
+
+    @Override public void remoteTerminal(JSONObject message) {
+        if (activeTerminalReceiver != null && message != null) {
+            activeTerminalReceiver.accept(message);
+        }
+    }
+
+    private void openInSessionTerminal() {
+        if (!ready || session == null) return;
+        showRemoteTerminalDialog(connectedRemote, session, false);
+    }
+
+    private void promptTerminalConnection(String rawId) {
+        if (session != null && ready) {
+            openInSessionTerminal();
+            return;
+        }
+        hideKeyboard();
+        final String target = rawId == null ? "" : rawId.replaceAll("[^0-9]", "");
+        if (!target.matches("[0-9]{9}")) {
+            if (remote != null) { remote.setError(L10n.tr("请输入 9 位设备 ID")); remote.requestFocus(); }
+            else toast(L10n.tr("请输入 9 位设备 ID"));
+            return;
+        }
+        if (remote != null && !target.equals(id())) remote.setText(formatId(target));
+        if (!preferences.getBoolean("networkConsent", false)) {
+            consent(() -> startOrPromptHeadlessTerminal(target));
+            return;
+        }
+        startOrPromptHeadlessTerminal(target);
+    }
+
+    private void startOrPromptHeadlessTerminal(String targetId) {
+        String stored = "";
+        try { stored = history.password(serverKey(), targetId); } catch (Exception ignored) {}
+        if (stored != null && !stored.isEmpty()) {
+            launchHeadlessTerminal(targetId, stored, true);
+            return;
+        }
+        promptHeadlessTerminalPassword(targetId, "");
+    }
+
+    private void promptHeadlessTerminalPassword(String targetId, String errMsg) {
+        LinearLayout card = ui.dialogCard();
+        final AlertDialog[] ref = new AlertDialog[1];
+        card.addView(ui.dialogHeader(
+            ui.iconBadge("terminal", 38, 12, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, BLUE),
+            38, L10n.tr("直连远程终端"), "ID " + formatId(targetId) + " · " + L10n.tr("免进远控桌面"),
+            () -> { if (ref[0] != null) ref[0].dismiss(); }));
+        if (errMsg != null && !errMsg.isEmpty()) {
+            ui.gap(card, 8);
+            TextView errTv = text(errMsg, 12, true);
+            errTv.setTextColor(RED);
+            card.addView(errTv);
+        }
+        ui.gap(card, 12);
+        EditText pwd = field(L10n.tr("输入设备访问密码"), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        card.addView(pwd, ui.size(-1, 48));
+        ui.gap(card, 14);
+        LinearLayout btns = row();
+        btns.addView(ui.secondaryButton(L10n.tr("取消"), INK, () -> { if (ref[0] != null) ref[0].dismiss(); }),
+            new LinearLayout.LayoutParams(0, dp(44), 1));
+        btns.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
+        btns.addView(ui.primary(L10n.tr("进入终端"), () -> {
+            String s = pwd.getText().toString().trim();
+            if (s.isEmpty()) { pwd.setError(L10n.tr("请输入访问密码")); return; }
+            if (ref[0] != null) ref[0].dismiss();
+            launchHeadlessTerminal(targetId, s, true);
+        }), new LinearLayout.LayoutParams(0, dp(44), 1));
+        card.addView(btns);
+        ref[0] = ui.showCardDialog(this, card, true);
+    }
+
+    private void launchHeadlessTerminal(String targetId, String secret, boolean remember) {
+        closeHeadlessTerminalSession();
+        preferences.edit().putString("lastRemote", targetId).apply();
+        ensureSignaling();
+        if (signaling == null) {
+            toast(L10n.tr("请先完成联网授权"));
+            return;
+        }
+        final String[] statusHolder = {L10n.tr("正在建立加密终端通道…")};
+        final Runnable[] uiSyncRef = new Runnable[1];
+        final boolean[] readyRef = {false};
+
+        NativeSession.Listener listener = new NativeSession.Listener() {
+            @Override public void status(String message) {
+                statusHolder[0] = message;
+                if (uiSyncRef[0] != null) uiSyncRef[0].run();
+            }
+            @Override public void connected() {
+                if (headlessTerminalSession == null || readyRef[0]) return;
+                readyRef[0] = true;
+                try {
+                    history.save(serverKey(), targetId, targetId, "", remember, remember ? secret : "", headlessTerminalSession.verifiedKey);
+                } catch (Exception ignored) {}
+                headlessTerminalSession.pauseMediaForHeadless();
+                try {
+                    JSONObject openReq = new JSONObject();
+                    openReq.put("type", "yundesk_terminal");
+                    openReq.put("v", 1);
+                    openReq.put("op", "open");
+                    openReq.put("headless", true);
+                    headlessTerminalSession.terminalSend(openReq.toString());
+                } catch (Exception ignored) {}
+                statusHolder[0] = L10n.tr("● 终端在线 · 免画面直连");
+                if (uiSyncRef[0] != null) uiSyncRef[0].run();
+            }
+            @Override public void ended(String reason) {
+                statusHolder[0] = (reason == null || reason.isEmpty()) ? L10n.tr("终端连接已断开") : reason;
+                if (uiSyncRef[0] != null) uiSyncRef[0].run();
+            }
+            @Override public void passwordRejected() {
+                closeHeadlessTerminalSession();
+                promptHeadlessTerminalPassword(targetId, L10n.tr("访问密码错误，请重新输入"));
+            }
+            @Override public void data(JSONObject message) {}
+            @Override public void clipboard(String text) {}
+            @Override public void statistics(RemoteNetworkStatistics.Snapshot value) {}
+            @Override public void remoteTerminal(JSONObject message) {
+                if (activeTerminalReceiver != null) activeTerminalReceiver.accept(message);
+            }
+        };
+
+        headlessTerminalSession = new NativeSession(this, host, port, targetId, secret, listener);
+        headlessTerminalSession.expectedKey = history.fingerprint(serverKey(), targetId);
+        headlessTerminalSession.savedCredential = remember;
+        showRemoteTerminalDialog(targetId, headlessTerminalSession, true, statusHolder, uiSyncRef);
+        headlessTerminalSession.start();
+        if (signalState == 1 && !localIdentity.isEmpty()) {
+            headlessTerminalSession.connectAs(localIdentity);
+        }
+    }
+
+    private void showRemoteTerminalDialog(String targetId, NativeSession targetSession, boolean ownsSession) {
+        showRemoteTerminalDialog(targetId, targetSession, ownsSession,
+            new String[]{L10n.tr("● 终端在线")}, new Runnable[1]);
+    }
+
+    private void showRemoteTerminalDialog(String targetId, NativeSession targetSession, boolean ownsSession,
+                                          String[] statusHolder, Runnable[] uiSyncRef) {
+        LinearLayout card = ui.dialogCard();
+        card.setPadding(0, 0, 0, 0);
+        GradientDrawable darkCard = ui.background(0xFF0B1120, 22);
+        darkCard.setStroke(Math.max(1, dp(1)), 0xFF1E293B);
+        card.setBackground(darkCard);
+
+        final AlertDialog[] ref = new AlertDialog[1];
+        final StringBuilder consoleLog = new StringBuilder();
+        final String[] remoteOs = {""};
+        final String[] cwd = {"~"};
+        final boolean[] cmdRunning = {false};
+        final int[] cmdSeq = {1};
+
+        // Top Dark Header
+        LinearLayout header = row();
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(14), dp(12), dp(12), dp(10));
+        header.setBackground(ui.background(0xFF0F172A, 0));
+
+        FrameLayout badge = ui.iconBadge("terminal", 34, 10, 0xFF1E293B, 0xFF334155, 0xFF38BDF8);
+        header.addView(badge, ui.size(34, 34));
+
+        LinearLayout titleCol = column();
+        titleCol.setPadding(dp(10), 0, dp(8), 0);
+        TextView titleTv = text(L10n.tr("远程终端") + " · " + formatId(targetId), 14, true);
+        titleTv.setTextColor(0xFFF8FAFC);
+        TextView subTv = text(statusHolder[0], 11, false);
+        subTv.setTextColor(0xFF6EE7B7);
+        subTv.setSingleLine(true);
+        subTv.setEllipsize(TextUtils.TruncateAt.END);
+        titleCol.addView(titleTv);
+        titleCol.addView(subTv);
+        header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        if (ownsSession) {
+            TextView goDesktop = text(L10n.tr("进桌面"), 11, true);
+            goDesktop.setTextColor(Color.WHITE);
+            goDesktop.setPadding(dp(10), dp(5), dp(10), dp(5));
+            goDesktop.setBackground(ui.background(BLUE, 10));
+            goDesktop.setOnClickListener(v -> {
+                closeHeadlessTerminalSession();
+                promptConnection(targetId);
+            });
+            LinearLayout.LayoutParams gdLp = ui.size(-2, -2);
+            gdLp.rightMargin = dp(8);
+            header.addView(goDesktop, gdLp);
+        }
+
+        View closeBtn = ui.iconButton("close", L10n.tr("关闭"), () -> {
+            if (ref[0] != null) ref[0].dismiss();
+        });
+        header.addView(closeBtn, ui.size(34, 34));
+        card.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        // Quick command horizontal scroll chips
+        android.widget.HorizontalScrollView chipScroll = new android.widget.HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setBackgroundColor(0xFF0D1424);
+        LinearLayout chipRow = row();
+        chipRow.setPadding(dp(12), dp(7), dp(12), dp(7));
+
+        // Output ScrollView
+        final ScrollView outScroll = new ScrollView(this);
+        outScroll.setBackgroundColor(0xFF0B1120);
+        final TextView outTv = new TextView(this);
+        outTv.setTypeface(Typeface.MONOSPACE);
+        outTv.setTextSize(11.5f);
+        outTv.setTextColor(0xFFE2E8F0);
+        outTv.setTextIsSelectable(true);
+        outTv.setPadding(dp(14), dp(10), dp(14), dp(12));
+        consoleLog.append(L10n.tr("正在连接端到端加密远程终端（零视频编码负载）…")).append("\n");
+        outTv.setText(consoleLog.toString());
+        outScroll.addView(outTv, new FrameLayout.LayoutParams(-1, -2));
+
+        final Runnable scrollToBottom = () -> outScroll.post(() -> outScroll.fullScroll(View.FOCUS_DOWN));
+
+        final java.util.function.Consumer<String> execCmd = rawCmd -> {
+            if (rawCmd == null || rawCmd.trim().isEmpty()) return;
+            String trimmed = rawCmd.trim();
+            if ("clear".equals(trimmed) || "cls".equals(trimmed)) {
+                consoleLog.setLength(0);
+                outTv.setText("");
+                return;
+            }
+            consoleLog.append("\n").append(cwd[0]).append(" % ").append(trimmed).append("\n");
+            if (consoleLog.length() > 36000) consoleLog.delete(0, consoleLog.length() - 28000);
+            outTv.setText(consoleLog.toString());
+            scrollToBottom.run();
+            cmdRunning[0] = true;
+            try {
+                JSONObject req = new JSONObject();
+                req.put("type", "yundesk_terminal");
+                req.put("v", 1);
+                req.put("op", "exec");
+                req.put("id", cmdSeq[0]++);
+                req.put("cmd", trimmed);
+                targetSession.terminalSend(req.toString());
+            } catch (Exception ignored) {}
+        };
+
+        String[][] quickSpecs = {
+            {L10n.tr("系统概览"), "SYS"},
+            {L10n.tr("目录文件"), "LS"},
+            {L10n.tr("磁盘空间"), "DF"},
+            {L10n.tr("网络/IP"), "IP"},
+            {L10n.tr("高占用进程"), "PS"},
+            {L10n.tr("中断 Ctrl+C"), "INT"},
+            {L10n.tr("复制输出"), "COPY"},
+            {L10n.tr("清屏"), "CLR"}
+        };
+        for (int i = 0; i < quickSpecs.length; i++) {
+            final String tag = quickSpecs[i][1];
+            boolean danger = "INT".equals(tag);
+            TextView chip = text(quickSpecs[i][0], 11, true);
+            chip.setTextColor(danger ? 0xFFFECACA : 0xFFCBD5E1);
+            chip.setPadding(dp(10), dp(5), dp(10), dp(5));
+            GradientDrawable cBg = ui.background(danger ? 0xFF450A0A : 0xFF131C2E, 99);
+            cBg.setStroke(Math.max(1, dp(0.75f)), danger ? 0xFF991B1B : 0xFF1E293B);
+            chip.setBackground(cBg);
+            chip.setOnClickListener(v -> {
+                boolean win = "Windows".equalsIgnoreCase(remoteOs[0]);
+                boolean mac = "macOS".equalsIgnoreCase(remoteOs[0]);
+                switch (tag) {
+                    case "SYS": execCmd.accept(win ? "systeminfo | Select-Object -First 16" : "uname -a && uptime"); break;
+                    case "LS": execCmd.accept(win ? "Get-ChildItem -Force" : "ls -la"); break;
+                    case "DF": execCmd.accept(win ? "Get-PSDrive -PSProvider FileSystem" : "df -h"); break;
+                    case "IP": execCmd.accept(win ? "ipconfig" : (mac ? "ifconfig | grep -E 'inet |flags='" : "ip -br addr || ifconfig")); break;
+                    case "PS": execCmd.accept(win ? "Get-Process | Sort-Object CPU -Descending | Select-Object -First 12 Name,Id,CPU" : (mac ? "ps aux -r | head -n 14" : "ps aux --sort=-%cpu | head -n 14")); break;
+                    case "INT":
+                        consoleLog.append("^C\n");
+                        outTv.setText(consoleLog.toString());
+                        try {
+                            JSONObject sig = new JSONObject();
+                            sig.put("type", "yundesk_terminal");
+                            sig.put("v", 1);
+                            sig.put("op", "signal");
+                            sig.put("sig", "INT");
+                            targetSession.terminalSend(sig.toString());
+                        } catch (Exception ignored) {}
+                        break;
+                    case "COPY":
+                        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(ClipData.newPlainText("YunDesk Terminal", consoleLog.toString()));
+                            toast(L10n.tr("已复制终端输出"));
+                        }
+                        break;
+                    case "CLR":
+                        consoleLog.setLength(0);
+                        outTv.setText("");
+                        break;
+                }
+            });
+            LinearLayout.LayoutParams clp = ui.size(-2, -2);
+            if (i > 0) clp.leftMargin = dp(6);
+            chipRow.addView(chip, clp);
+        }
+        chipScroll.addView(chipRow);
+        card.addView(chipScroll, new LinearLayout.LayoutParams(-1, -2));
+
+        int consoleHeightDp = Math.max(240, Math.min(390, getResources().getConfiguration().screenHeightDp - 290));
+        card.addView(outScroll, new LinearLayout.LayoutParams(-1, dp(consoleHeightDp)));
+
+        // Command Input Footer
+        LinearLayout footer = row();
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        footer.setBackgroundColor(0xFF0F172A);
+        footer.setPadding(dp(12), dp(10), dp(12), dp(12));
+
+        final TextView promptTv = text("~ %", 12, true);
+        promptTv.setTypeface(Typeface.MONOSPACE);
+        promptTv.setTextColor(0xFF38BDF8);
+        promptTv.setPadding(0, 0, dp(8), 0);
+        footer.addView(promptTv);
+
+        final EditText cmdInput = new EditText(this);
+        cmdInput.setHint(L10n.tr("输入命令…"));
+        cmdInput.setHintTextColor(0xFF64748B);
+        cmdInput.setTextColor(0xFFF8FAFC);
+        cmdInput.setTextSize(13f);
+        cmdInput.setTypeface(Typeface.MONOSPACE);
+        cmdInput.setSingleLine(true);
+        cmdInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+        cmdInput.setPadding(dp(10), dp(8), dp(10), dp(8));
+        GradientDrawable inBg = ui.background(0xFF1E293B, 10);
+        inBg.setStroke(Math.max(1, dp(0.75f)), 0xFF334155);
+        cmdInput.setBackground(inBg);
+        footer.addView(cmdInput, new LinearLayout.LayoutParams(0, dp(40), 1f));
+
+        TextView runBtn = ui.primary(L10n.tr("执行"), () -> {
+            String c = cmdInput.getText().toString();
+            if (!c.trim().isEmpty()) {
+                cmdInput.setText("");
+                execCmd.accept(c);
+            }
+        });
+        runBtn.setTextSize(13f);
+        LinearLayout.LayoutParams rbLp = ui.size(66, 40);
+        rbLp.leftMargin = dp(8);
+        footer.addView(runBtn, rbLp);
+        card.addView(footer, new LinearLayout.LayoutParams(-1, -2));
+
+        cmdInput.setOnEditorActionListener((v, actionId, ev) -> {
+            String c = cmdInput.getText().toString();
+            if (!c.trim().isEmpty()) {
+                cmdInput.setText("");
+                execCmd.accept(c);
+                return true;
+            }
+            return false;
+        });
+
+        uiSyncRef[0] = () -> subTv.setText(statusHolder[0]);
+
+        activeTerminalReceiver = msg -> {
+            String op = msg.optString("op", "");
+            if ("ready".equals(op)) {
+                remoteOs[0] = msg.optString("os", "");
+                String rHost = msg.optString("host", "");
+                String rUser = msg.optString("user", "");
+                String rShell = msg.optString("shell", "");
+                cwd[0] = msg.optString("cwd", "~");
+                String shortCwd = cwd[0];
+                int slash = Math.max(shortCwd.lastIndexOf('/'), shortCwd.lastIndexOf('\\'));
+                if (slash >= 0 && slash + 1 < shortCwd.length()) shortCwd = shortCwd.substring(slash + 1);
+                promptTv.setText(shortCwd + " %");
+                subTv.setText(rUser + "@" + rHost + " · " + remoteOs[0] + " (" + rShell + ")");
+                consoleLog.append("✓ 已直连 ").append(rUser).append("@").append(rHost)
+                          .append(" · ").append(remoteOs[0]).append(" (").append(rShell).append(")\n")
+                          .append("当前目录: ").append(cwd[0]).append("\n");
+                outTv.setText(consoleLog.toString());
+                scrollToBottom.run();
+            } else if ("output".equals(op)) {
+                String chunk = msg.optString("data", "");
+                if (!chunk.isEmpty()) {
+                    consoleLog.append(chunk);
+                    if (consoleLog.length() > 36000) consoleLog.delete(0, consoleLog.length() - 28000);
+                    outTv.setText(consoleLog.toString());
+                    scrollToBottom.run();
+                }
+            } else if ("exit".equals(op)) {
+                cmdRunning[0] = false;
+                int code = msg.optInt("code", 0);
+                String newCwd = msg.optString("cwd", "");
+                if (!newCwd.isEmpty()) {
+                    cwd[0] = newCwd;
+                    String shortCwd = newCwd;
+                    int slash = Math.max(shortCwd.lastIndexOf('/'), shortCwd.lastIndexOf('\\'));
+                    if (slash >= 0 && slash + 1 < shortCwd.length()) shortCwd = shortCwd.substring(slash + 1);
+                    promptTv.setText((shortCwd.isEmpty() ? "/" : shortCwd) + " %");
+                }
+                if (code != 0) {
+                    consoleLog.append("[退出码: ").append(code).append("]\n");
+                    outTv.setText(consoleLog.toString());
+                    scrollToBottom.run();
+                }
+            }
+        };
+
+        if (!ownsSession) {
+            try {
+                JSONObject openReq = new JSONObject();
+                openReq.put("type", "yundesk_terminal");
+                openReq.put("v", 1);
+                openReq.put("op", "open");
+                openReq.put("headless", false);
+                targetSession.terminalSend(openReq.toString());
+            } catch (Exception ignored) {}
+        }
+
+        ref[0] = ui.showCardDialog(this, card, true);
+        activeTerminalDialog = ref[0];
+        ref[0].setOnDismissListener(d -> {
+            activeTerminalReceiver = null;
+            if (activeTerminalDialog == ref[0]) activeTerminalDialog = null;
+            if (ownsSession) closeHeadlessTerminalSession();
+        });
+    }
+}

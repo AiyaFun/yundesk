@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Back remote desktop pane (outlined, cut away behind front pane) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.2,3.5h8.6c1.49,0 2.7,1.21 2.7,2.7v5.6c0,1.49 -1.21,2.7 -2.7,2.7h-2.5v-1.75h2.5c0.52,0 0.95,-0.43 0.95,-0.95v-5.6c0,-0.52 -0.43,-0.95 -0.95,-0.95h-8.6c-0.52,0 -0.95,0.43 -0.95,0.95v1.8h-1.75v-1.8c0,-1.49 1.21,-2.7 2.7,-2.7z" />
+    <!-- Front local pane with crisp status dot cutout -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M5.2,9.5h8.8c1.49,0 2.7,1.21 2.7,2.7v5.6c0,1.49 -1.21,2.7 -2.7,2.7h-8.8c-1.49,0 -2.7,-1.21 -2.7,-2.7v-5.6c0,-1.49 1.21,-2.7 2.7,-2.7zM6.5,16.1m-1.35,0a1.35,1.35 0 1,0 2.7,0a1.35,1.35 0 1,0 -2.7,0" />
+</vector>
