@@ -16,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -100,7 +101,8 @@ private:
                      const std::function<int(std::string_view)>& send);
   int SendToViewer(const gui_detail::RemoteSession& viewer, const std::string& text);
   void ReportTextError(const std::string& remote, size_t bytes, size_t limit);
-  void SendToPeers(const std::string& text);
+  void SendToPeers(const std::string& text,
+                   const std::set<std::string>* skip_controllers = nullptr);
   void SendDeferredLocalText();
   bool HasLocalRecipient();
 

@@ -37,17 +37,70 @@ class ClipboardTextChannels {
   template <typename SendPacket>
   SendResult Send(const std::string& remote, std::string_view text, SendPacket send) {
     if (text.size() > kMaxTextBytes) return SendResult::TooLarge;
-    if (text.size() <= kMaxClipboardBytes)
-      return send(text) ? SendResult::Sent : SendResult::Failed;
 
+    bool supports_chunks = true;
     std::weak_ptr<Peer> connection;
     {
       std::lock_guard lock(mutex_);
-      const auto it = peers_.find(remote);
-      if (it == peers_.end() || !it->second->supports_chunks) return SendResult::PeerLimit;
-      connection = it->second;
+      auto& peer = PeerFor(remote);
+      supports_chunks = peer->supports_chunks;
+      connection = peer;
     }
-    const bool sent = web_clipboard::SendText(text, 0, web_clipboard::kChunkBytes,
+
+    // Use 16 KiB chunked frames whenever supported for payloads > 16 KiB so
+    // long code blocks and screenshots never hit KCP single-message fragmentation
+    // limits or 128 KiB unchunked caps.
+    if (!supports_chunks) {
+      if (text.size() > kMaxClipboardBytes) return SendResult::PeerLimit;
+      return send(text) ? SendResult::Sent : SendResult::Failed;
+    }
+    if (text.size() <= web_clipboard::kChunkBytes) {
+      return send(text) ? SendResult::Sent : SendResult::Failed;
+    }
+
+    // Sanitize stray NUL/invalid UTF-8 bytes so ValidText never silently drops
+    // large code snippets copied from terminals or mixed-encoding editors.
+    std::string sanitized;
+    std::string_view payload = text;
+    if (!web_clipboard::ValidText(text, kMaxTextBytes)) {
+      sanitized.reserve(text.size());
+      const auto* bytes = reinterpret_cast<const unsigned char*>(text.data());
+      for (size_t i = 0; i < text.size();) {
+        const uint32_t first = bytes[i];
+        if (first == 0) {
+          ++i;
+          continue;
+        }
+        if (first < 0x80) {
+          sanitized.push_back(static_cast<char>(first));
+          ++i;
+          continue;
+        }
+        const int extra = first >= 0xc2 && first <= 0xdf ? 1
+                        : first >= 0xe0 && first <= 0xef ? 2
+                        : first >= 0xf0 && first <= 0xf4 ? 3 : -1;
+        bool ok = extra > 0 && (text.size() - i) > static_cast<size_t>(extra);
+        uint32_t code = ok ? (first & (0x7fu >> (extra + 1))) : 0;
+        for (int j = 1; ok && j <= extra; ++j) {
+          const auto next = bytes[i + j];
+          if ((next & 0xc0) != 0x80) ok = false;
+          else code = (code << 6) | (next & 0x3fu);
+        }
+        if (ok &&
+            code >= (extra == 1 ? 0x80u : extra == 2 ? 0x800u : 0x10000u) &&
+            code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)) {
+          sanitized.append(text.data() + i, static_cast<size_t>(extra + 1));
+          i += static_cast<size_t>(extra + 1);
+        } else {
+          sanitized.push_back('?');
+          ++i;
+        }
+      }
+      if (sanitized.empty()) return SendResult::Failed;
+      payload = sanitized;
+    }
+
+    const bool sent = web_clipboard::SendText(payload, 0, web_clipboard::kChunkBytes,
         [&](const std::string& frame) { return !connection.expired() && send(frame); },
         kMaxTextBytes);
     return sent ? SendResult::Sent : SendResult::Failed;
@@ -84,7 +137,7 @@ class ClipboardTextChannels {
 
  private:
   struct Peer {
-    bool supports_chunks = false;
+    bool supports_chunks = true;
     uint64_t generation = 0, input_generation = 0;
     web_clipboard::Assembler assembler;
   };

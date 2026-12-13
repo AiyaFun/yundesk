@@ -2,14 +2,58 @@
 
 #import <Foundation/Foundation.h>
 
+#include <fcntl.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
+#include <vector>
+
+extern char** environ;
 
 namespace crossdesk::platform {
 namespace {
+
+int RunLaunchctl(const std::vector<std::string>& args) {
+  std::vector<char*> argv;
+  argv.reserve(args.size() + 2);
+  std::string cmd = "/bin/launchctl";
+  argv.push_back(cmd.data());
+  std::vector<std::string> owned = args;
+  for (auto& arg : owned) argv.push_back(arg.data());
+  argv.push_back(nullptr);
+
+  posix_spawn_file_actions_t actions;
+  posix_spawn_file_actions_init(&actions);
+  posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+  posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+  posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+
+  pid_t pid = -1;
+  const int spawn_err = posix_spawn(&pid, cmd.c_str(), &actions, nullptr, argv.data(), environ);
+  posix_spawn_file_actions_destroy(&actions);
+  if (spawn_err != 0 || pid < 0) return -1;
+
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+void EnsureLaunchAgentLoaded(const std::string& app_name,
+                             const std::filesystem::path& path) {
+  const std::string domain = "gui/" + std::to_string(getuid());
+  const std::string target = domain + "/" + app_name;
+  // Only bootstrap if launchd does not already have this job loaded; never
+  // bootout an active launchd-managed instance from inside itself.
+  if (RunLaunchctl({"print", target}) != 0) {
+    RunLaunchctl({"bootstrap", domain, path.string()});
+  }
+}
 
 std::filesystem::path AutostartPath(const std::string& app_name) {
   const char* home = std::getenv("HOME");
@@ -37,11 +81,13 @@ bool ConfigureLaunchAgent(const std::string& app_name,
       [agent addEntriesFromDictionary:existing];
       agent[@"Label"] = label;
       agent[@"RunAtLoad"] = @YES;
-      NSDictionary* keep_alive = @{@"SuccessfulExit": @NO};
       if ([existing[@"Label"] isEqual:label] && [arguments isKindOfClass:NSArray.class] &&
           [arguments.firstObject isEqual:executable] &&
-          [existing[@"KeepAlive"] isEqual:keep_alive] &&
+          [existing[@"KeepAlive"] isEqual:@YES] &&
+          [existing[@"ThrottleInterval"] isEqual:@2] &&
+          [existing[@"ProcessType"] isEqual:@"Interactive"] &&
           ([arguments containsObject:@"--autostart"] || (!create && arguments.count != 1))) {
+        EnsureLaunchAgentLoaded(app_name, path);
         return true;
       }
       arguments = @[executable];
@@ -53,13 +99,20 @@ bool ConfigureLaunchAgent(const std::string& app_name,
       agent[@"Label"] = label;
       agent[@"RunAtLoad"] = @YES;
     }
-    agent[@"KeepAlive"] = @{@"SuccessfulExit": @NO};
-    agent[@"ThrottleInterval"] = @5;
+    // Unconditional KeepAlive: launchd keeps YunDesk permanently online as long
+    // as the Mac is powered on and logged in, restarting on any crash or exit.
+    agent[@"KeepAlive"] = @YES;
+    agent[@"ThrottleInterval"] = @2;
+    agent[@"ProcessType"] = @"Interactive";
     agent[@"ProgramArguments"] = [arguments arrayByAddingObject:@"--autostart"];
     NSData* plist = [NSPropertyListSerialization
         dataWithPropertyList:agent format:NSPropertyListXMLFormat_v1_0
                      options:0 error:nullptr];
-    return [plist writeToURL:url options:NSDataWritingAtomic error:nullptr];
+    const bool written = [plist writeToURL:url options:NSDataWritingAtomic error:nullptr];
+    if (written) {
+      EnsureLaunchAgentLoaded(app_name, path);
+    }
+    return written;
   }
 }
 
@@ -86,6 +139,8 @@ bool MigrateLegacyAutostart(const std::string& app_name) {
 bool DisableAutostart(const std::string& app_name) {
   const std::filesystem::path path = AutostartPath(app_name);
   if (path.empty()) return false;
+  const std::string target = "gui/" + std::to_string(getuid()) + "/" + app_name;
+  RunLaunchctl({"bootout", target});
   std::error_code error;
   return std::filesystem::remove(path, error) && !error;
 }

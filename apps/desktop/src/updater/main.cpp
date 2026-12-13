@@ -1,5 +1,6 @@
 #include "updater/update_core.h"
 #include "updater/update_platform.h"
+#include "common/filesystem_utf8.h"
 #include "platform/single_instance.h"
 
 #include <nlohmann/json.hpp>
@@ -16,6 +17,11 @@
 
 namespace crossdesk::updater {
 namespace {
+std::string Receipt(bool ok, const std::string& err) {
+  return nlohmann::json{{"success", ok}, {"error", err}}
+      .dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
 struct Request {
   fs::path application;
   Artifact artifact;
@@ -23,7 +29,7 @@ struct Request {
 };
 Request ReadRequest(const fs::path& job) {
   const auto request = nlohmann::json::parse(ReadText(job / "request.json"));
-  const auto application = fs::u8path(request.at("application").get<std::string>());
+  const auto application = PathFromUtf8(request.at("application").get<std::string>());
   if (!SupportedInstallation(application)) throw std::runtime_error("Invalid installation destination");
   const auto artifact = VerifyEnvelope(request.at("envelope").get<std::string>(), PublicKey(),
                                        PlatformKey(application), BuildVersion());
@@ -80,6 +86,7 @@ int Install(const fs::path& job) {
     result = 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
+    try { WriteText(job / "install-error", error.what()); } catch (...) {}
   }
   RestoreServices();
   if (!stage.empty()) {
@@ -153,8 +160,13 @@ int Coordinate(const fs::path& job) {
       WriteText(job / "coordinator-ready", "ready\n");
       const int code = elevated.get();
 #endif
-      if (code != 0) throw std::runtime_error("Installation failed or authorization was cancelled (code " +
-                                              std::to_string(code) + ")");
+      if (code != 0) {
+        std::string detail;
+        try { detail = ReadText(job / "install-error", 4096); } catch (...) {}
+        throw std::runtime_error("Installation failed or authorization was cancelled (code " +
+                                 std::to_string(code) + ")" +
+                                 (detail.empty() ? "" : ": " + detail));
+      }
       success = true;
     }
   } catch (const std::exception& exception) { error = exception.what(); }
@@ -165,7 +177,7 @@ int Coordinate(const fs::path& job) {
   }
 #endif
   try {
-    WriteText(job / "result.json", nlohmann::json{{"success", success}, {"error", error}}.dump(2));
+    WriteText(job / "result.json", Receipt(success, error));
   } catch (const std::exception&) {}
   client.Release();
   launcher.Release();
@@ -181,15 +193,15 @@ int Coordinate(const fs::path& job) {
           std::this_thread::sleep_for(std::chrono::milliseconds(200));
         if (!fs::exists(job / "started")) {
           success = false;
-          WriteText(job / "result.json", nlohmann::json{{"success", false},
-              {"error", "Installation finished but the new application did not confirm startup. Open YunDesk or run the installer manually."}}.dump(2));
+          WriteText(job / "result.json", Receipt(false,
+              "Installation finished but the new application did not confirm startup. Open YunDesk or run the installer manually."));
         }
       }
     }
     catch (const std::exception& exception) {
       success = false;
-      WriteText(job / "result.json", nlohmann::json{{"success", false},
-          {"error", std::string("Could not restart YunDesk: ") + exception.what()}}.dump(2));
+      WriteText(job / "result.json", Receipt(false,
+          std::string("Could not restart YunDesk: ") + exception.what()));
     }
   }
   if (success) {
@@ -214,22 +226,21 @@ int main(int argc, char** argv) {
     int count = 0;
     auto wide = CommandLineToArgvW(GetCommandLineW(), &count);
     if (!wide) return 2;
-    for (int i = 0; i < count; ++i) args.push_back(fs::path(wide[i]).u8string());
+    for (int i = 0; i < count; ++i) args.push_back(crossdesk::PathUtf8(fs::path(wide[i])));
     LocalFree(wide);
     (void)argc; (void)argv;
 #else
     for (int i = 0; i < argc; ++i) args.emplace_back(argv[i]);
 #endif
     if (args.size() != 3) return 2;
-    const auto job = fs::u8path(args[2]);
+    const auto job = crossdesk::PathFromUtf8(args[2]);
     if (!job.is_absolute() || fs::is_symlink(job) || !fs::is_directory(job)) return 2;
     if (args[1] == "--install") return Install(job);
     if (args[1] == "--coordinate") {
       if (!OwnedJobDirectory(job)) {
         try {
-          WriteText(job / "result.json", nlohmann::json{
-              {"success", false},
-              {"error", "Update directory ownership/permission check failed"}}.dump(2));
+          WriteText(job / "result.json", Receipt(false,
+              "Update directory ownership/permission check failed"));
         } catch (const std::exception&) {}
         return 2;
       }

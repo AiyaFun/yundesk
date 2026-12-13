@@ -4,6 +4,7 @@
 #include <SDL3/SDL_audio.h>
 
 #include <string_view>
+#include <utility>
 
 #include "rd_log.h"
 #endif
@@ -54,8 +55,11 @@ bool VirtualMicrophone::Open() {
 #ifdef __OHOS__
   return false;
 #else
-  std::lock_guard lock(mutex_);
-  if (stream_) return true;
+  {
+    std::lock_guard lock(mutex_);
+    if (stream_) return true;
+  }
+  // Never hold mutex_ across blocking CoreAudio/WASAPI open/resume calls.
   const auto device = FindVirtualCable();
   if (!device) {
 #ifdef __APPLE__
@@ -70,14 +74,24 @@ bool VirtualMicrophone::Open() {
   pcm.format = SDL_AUDIO_S16;
   pcm.channels = 1;
   pcm.freq = kSampleRate;
-  stream_ = SDL_OpenAudioDeviceStream(device, &pcm, nullptr, nullptr);
-  if (!stream_ || !SDL_ResumeAudioStreamDevice(stream_)) {
+  SDL_AudioStream* s = SDL_OpenAudioDeviceStream(device, &pcm, nullptr, nullptr);
+  if (!s || !SDL_ResumeAudioStreamDevice(s)) {
     LOG_WARN("Cannot open the virtual microphone output: {}", SDL_GetError());
-    CloseLocked();
+    if (s) SDL_DestroyAudioStream(s);
     return false;
   }
-  physical_device_ = device;
-  logical_device_ = SDL_GetAudioStreamDevice(stream_);
+  SDL_AudioStream* extra = nullptr;
+  {
+    std::lock_guard lock(mutex_);
+    if (stream_) {
+      extra = s;
+    } else {
+      stream_ = s;
+      physical_device_ = device;
+      logical_device_ = SDL_GetAudioStreamDevice(s);
+    }
+  }
+  if (extra) SDL_DestroyAudioStream(extra);
   return true;
 #endif
 }
@@ -88,40 +102,53 @@ bool VirtualMicrophone::Push(const void* pcm, std::size_t bytes) {
 #else
   if (!pcm || !bytes || bytes % sizeof(std::int16_t) || bytes > kMaxQueueBytes)
     return false;
-  std::lock_guard lock(mutex_);
-  if (!stream_) return false;
+  SDL_AudioStream* stale = nullptr;
+  {
+    std::lock_guard lock(mutex_);
+    if (!stream_) return false;
 
-  const int queued = SDL_GetAudioStreamQueued(stream_);
-  const int length = static_cast<int>(bytes);
-  // Drop stale speech if output has stalled.
-  bool writable = queued >= 0;
-  if (queued > kMaxQueueBytes - length) writable = SDL_ClearAudioStream(stream_);
-  if (writable && SDL_PutAudioStreamData(stream_, pcm, length)) return true;
-  LOG_WARN("Cannot feed the virtual microphone: {}", SDL_GetError());
-  CloseLocked();
+    const int queued = SDL_GetAudioStreamQueued(stream_);
+    const int length = static_cast<int>(bytes);
+    // Drop stale speech if output has stalled.
+    bool writable = queued >= 0;
+    if (queued > kMaxQueueBytes - length) writable = SDL_ClearAudioStream(stream_);
+    if (writable && SDL_PutAudioStreamData(stream_, pcm, length)) return true;
+    LOG_WARN("Cannot feed the virtual microphone: {}", SDL_GetError());
+    stale = DetachLocked();
+  }
+  if (stale) SDL_DestroyAudioStream(stale);
   return false;
 #endif
 }
 
 bool VirtualMicrophone::DeviceRemoved(std::uint32_t device) {
-  std::lock_guard lock(mutex_);
-  if (!stream_ || (device != physical_device_ && device != logical_device_)) return false;
-  CloseLocked();
+  SDL_AudioStream* stale = nullptr;
+  {
+    std::lock_guard lock(mutex_);
+    if (!stream_ || (device != physical_device_ && device != logical_device_)) return false;
+    stale = DetachLocked();
+  }
+  if (stale) SDL_DestroyAudioStream(stale);
   return true;
 }
 
-void VirtualMicrophone::CloseLocked() {
+SDL_AudioStream* VirtualMicrophone::DetachLocked() {
 #ifndef __OHOS__
-  if (stream_) SDL_DestroyAudioStream(stream_);
-  stream_ = nullptr;
   physical_device_ = 0;
   logical_device_ = 0;
+  return std::exchange(stream_, nullptr);
+#else
+  return nullptr;
 #endif
 }
 
 void VirtualMicrophone::Close() {
-  std::lock_guard lock(mutex_);
-  CloseLocked();
+  SDL_AudioStream* stale = nullptr;
+  {
+    std::lock_guard lock(mutex_);
+    stale = DetachLocked();
+  }
+  if (stale) SDL_DestroyAudioStream(stale);
 }
 
 }  // namespace crossdesk

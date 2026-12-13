@@ -598,6 +598,17 @@ bool Clipboard::SetImageFile(const std::string& path) {
     }
   }
   if (dib_mem && !SetClipboardData(CF_DIB, dib_mem)) GlobalFree(dib_mem);
+  if (const UINT remote_fmt = RegisterClipboardFormatA("YunDesk.RemoteWrite")) {
+    if (HGLOBAL m = GlobalAlloc(GMEM_MOVEABLE, 1)) {
+      if (auto* p = static_cast<char*>(GlobalLock(m))) {
+        *p = 1;
+        GlobalUnlock(m);
+        if (!SetClipboardData(remote_fmt, m)) GlobalFree(m);
+      } else {
+        GlobalFree(m);
+      }
+    }
+  }
   if (png_mem) {
     const UINT png_fmt = RegisterClipboardFormatW(L"PNG");
     if (png_fmt == 0 || !SetClipboardData(png_fmt, png_mem)) GlobalFree(png_mem);
@@ -663,9 +674,32 @@ bool Clipboard::SetFiles(const std::vector<std::string>& paths) {
           GlobalFree(effect);
       } else GlobalFree(effect);
     }
+    if (const UINT remote_fmt = RegisterClipboardFormatA("YunDesk.RemoteWrite")) {
+      if (HGLOBAL m = GlobalAlloc(GMEM_MOVEABLE, 1)) {
+        if (auto* p = static_cast<char*>(GlobalLock(m))) {
+          *p = 1;
+          GlobalUnlock(m);
+          if (!SetClipboardData(remote_fmt, m)) GlobalFree(m);
+        } else {
+          GlobalFree(m);
+        }
+      }
+    }
   }
   CloseClipboard();
   return ok;
+}
+
+bool Clipboard::HasImage() {
+  const UINT png_fmt = RegisterClipboardFormatA("PNG");
+  return IsClipboardFormatAvailable(CF_DIB) ||
+         IsClipboardFormatAvailable(CF_DIBV5) ||
+         (png_fmt != 0 && IsClipboardFormatAvailable(png_fmt));
+}
+
+bool Clipboard::IsRemoteWrite() {
+  const UINT remote_fmt = RegisterClipboardFormatA("YunDesk.RemoteWrite");
+  return remote_fmt != 0 && IsClipboardFormatAvailable(remote_fmt);
 }
 
 namespace platform {

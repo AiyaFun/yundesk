@@ -222,7 +222,7 @@ class ConfigCenter {
 #else
   bool enable_autostart_ = false;
 #endif
-  bool enable_daemon_ = false;
+  bool enable_daemon_ = true;
   std::atomic<bool> enable_privacy_screen_{false};
   std::atomic<bool> privacy_local_unlock_allowed_{true};
   std::atomic<PrivacyScreenMode> privacy_screen_mode_{kDefaultPrivacyScreenMode};

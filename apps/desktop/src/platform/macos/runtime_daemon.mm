@@ -35,8 +35,9 @@ constexpr int kControlSocket = 3;
 constexpr int kStartupTimeoutMs = 3000;
 constexpr int kPollIntervalMs = 100;
 constexpr std::uint64_t kSecond = 1000000000;
-constexpr std::uint64_t kHeartbeatTimeout = 45 * kSecond;
-constexpr std::uint64_t kForceKillGrace = 8 * kSecond;
+constexpr std::uint64_t kHeartbeatTimeout = 20 * kSecond;
+constexpr std::uint64_t kFirstHeartbeatTimeout = 60 * kSecond;
+constexpr std::uint64_t kForceKillGrace = 5 * kSecond;
 constexpr std::uint64_t kRestartWindow = 5 * 60 * kSecond;
 constexpr std::size_t kFastRestartLimit = 5;
 constexpr std::size_t kMaxTrackedRestarts = 10;
@@ -246,6 +247,7 @@ int Watch(int argc, char* argv[], MacMaintenanceCheck maintenance_check) {
   RestartBudget budget(argv[2]);
   if (!session.Alive() || !Send(control.value, 'R')) return 1;
   bool armed = false;
+  std::uint64_t armed_at = 0;
   std::uint64_t heartbeat = 0;
   std::uint64_t kill_requested_at = 0;
   auto last_poll = AwakeTime();
@@ -261,32 +263,38 @@ int Watch(int argc, char* argv[], MacMaintenanceCheck maintenance_check) {
     const auto awake_elapsed = now - last_poll;
     // Ignore time during sleep and scheduling gaps even if the workspace
     // notification is delivered late.
-    if (heartbeat && (!session.Awake() || awake_elapsed > 2 * kSecond ||
-        continuous - last_continuous > awake_elapsed + kSecond)) {
-      heartbeat = now;
+    if (!session.Awake() || awake_elapsed > 2 * kSecond ||
+        continuous - last_continuous > awake_elapsed + kSecond) {
+      if (heartbeat) heartbeat = now;
+      if (armed_at && !heartbeat) armed_at = now;
     }
     last_poll = now;
     last_continuous = continuous;
     if (ready == 0) {
+      const bool runtime_hang = heartbeat && now - heartbeat >= kHeartbeatTimeout;
+      const bool startup_hang = armed && !heartbeat && armed_at &&
+                                now - armed_at >= kFirstHeartbeatTimeout;
       if (kill_requested_at && now - kill_requested_at >= kForceKillGrace) {
         kill_requested_at = 0;
         if (getppid() == owner && session.Alive() && session.Awake() &&
             CanRecover(argv[0], maintenance_check)) {
           os_log_error(OS_LOG_DEFAULT,
-                       "YunDesk watchdog force-killing unresponsive GUI process %d after 35s hang",
+                       "YunDesk watchdog force-killing unresponsive GUI process %d",
                        static_cast<int>(owner));
           kill(owner, SIGKILL);
         }
-      } else if (heartbeat && now - heartbeat >= kHeartbeatTimeout) {
-        heartbeat = now;
+      } else if (runtime_hang || startup_hang) {
+        if (heartbeat) heartbeat = now;
+        if (armed_at) armed_at = now;
         if (getppid() == owner && budget.Available() && session.Alive() &&
             session.Awake() && CanRecover(argv[0], maintenance_check)) {
           // First request clean _exit(1) via private socket; if all threads in
-          // the GUI process are deadlocked, kill_requested_at escalates to SIGKILL in 5s.
+          // the GUI process are deadlocked, kill_requested_at escalates to SIGKILL.
           Send(control.value, 'K', MSG_DONTWAIT);
           if (!kill_requested_at) kill_requested_at = now;
           os_log_error(OS_LOG_DEFAULT,
-                       "YunDesk watchdog requested recovery after 30 seconds without a GUI heartbeat");
+                       "YunDesk watchdog requested recovery after unresponsive GUI (%s)",
+                       startup_hang ? "startup hang" : "heartbeat timeout");
         }
       }
       continue;
@@ -301,6 +309,7 @@ int Watch(int argc, char* argv[], MacMaintenanceCheck maintenance_check) {
       if (command == 'S') return 0;
       if (command == 'A' && !armed) {
         armed = true;
+        armed_at = now;
         // Drain a queued stop even if the GUI disappears before receiving this.
         Send(control.value, 'A');
       } else if (command == 'H' && armed) {
@@ -359,12 +368,9 @@ struct MacRuntimeDaemon::GuiHeartbeat {
       CFRunLoopAddTimer(loop, timer, (__bridge CFStringRef)NSEventTrackingRunLoopMode);
       CFRunLoopAddTimer(loop, timer, (__bridge CFStringRef)NSModalPanelRunLoopMode);
     }
-    auto* owner = &daemon;
-    will_terminate = [NSNotificationCenter.defaultCenter
-        addObserverForName:NSApplicationWillTerminateNotification
-                    object:nil queue:nil usingBlock:^(NSNotification*) {
-      owner->Shutdown();
-    }];
+    // Do NOT disarm the watchdog on NSApplicationWillTerminateNotification:
+    // real macOS shutdown/logout is handled by LoginSession's
+    // NSWorkspaceWillPowerOffNotification inside the watchdog itself.
   }
 
   ~GuiHeartbeat() {
@@ -372,11 +378,9 @@ struct MacRuntimeDaemon::GuiHeartbeat {
       CFRunLoopTimerInvalidate(timer);
       CFRelease(timer);
     }
-    if (will_terminate) [NSNotificationCenter.defaultCenter removeObserver:will_terminate];
   }
 
   CFRunLoopTimerRef timer = nullptr;
-  id will_terminate = nil;
 };
 
 MacRuntimeDaemon::MacRuntimeDaemon() = default;

@@ -17,7 +17,7 @@ constexpr DWORD kStartupTimeoutMs = 3000;
 constexpr DWORD kRestartDelayMs = 1000;
 constexpr DWORD kPollIntervalMs = 250;
 constexpr ULONGLONG kHeartbeatIntervalMs = 1000;
-constexpr ULONGLONG kHeartbeatTimeoutMs = 30'000;
+constexpr ULONGLONG kHeartbeatTimeoutMs = 20'000;
 constexpr ULONGLONG kFirstHeartbeatTimeoutMs = 60'000;
 constexpr ULONGLONG kRestartWindowMs = 5 * 60 * 1000;
 constexpr size_t kFastRestartLimit = 3;
@@ -466,7 +466,9 @@ int RunWindowsRuntimeDaemon(WindowsMaintenanceCheck maintenance_check) {
     if (!exited && result == WAIT_OBJECT_0 + 1) {
       DWORD exit_status = 0;
       if (!GetExitCodeProcess(owner.value, &exit_status)) return 1;
-      if (exit_status == ERROR_SUCCESS) return 0;
+      // Permanent-online mode: unless stop_ was signaled (updater/shutdown) or
+      // the Windows session is ending, always restart even after an unexpected
+      // clean exit code.
       exited = true;
       restart_at = AwakeMilliseconds() + budget.NextDelayMs(GetTickCount64());
     } else if (count == 3 && result == WAIT_OBJECT_0 + 2) {

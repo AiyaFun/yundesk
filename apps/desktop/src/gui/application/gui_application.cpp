@@ -1600,8 +1600,11 @@ int GuiApplication::Run(bool login_launch) {
   if (!activation_error.empty()) LOG_WARN("{}", activation_error);
 #endif
   cache_path_ = path_manager_->GetCachePath().string();
-  announcements_.SetStorageDirectory(path_manager_->GetCachePath() /
-                                     "announcement_reads");
+  {
+    // Clean up legacy announcement_reads cache after removing desktop Messages UI.
+    std::error_code ec;
+    std::filesystem::remove_all(path_manager_->GetCachePath() / "announcement_reads", ec);
+  }
   if (!config_center_)
     config_center_ = std::make_unique<ConfigCenter>(cache_path_ + "/config.ini");
 #if defined(__linux__) && !defined(__OHOS__)
@@ -1767,9 +1770,6 @@ int GuiApplication::Run(bool login_launch) {
   runtime_daemon.StartGuiHeartbeat();
 #endif
   slint::run_event_loop(slint::EventLoopMode::RunUntilQuit);
-#if defined(_WIN32) || defined(__APPLE__)
-  runtime_daemon.Shutdown();
-#endif
   Cleanup();
   return 0;
 }
@@ -2240,11 +2240,6 @@ void GuiApplication::InitializeSystemTray() {
     ui_->main->set_settings_open(true);
   };
   auto exit_app = [this] {
-#if defined(_WIN32)
-    platform::WindowsRuntimeDaemon::Instance().Shutdown();
-#elif defined(__APPLE__)
-    platform::MacRuntimeDaemon::Instance().Shutdown();
-#endif
     exit_ = true;
   };
 #if _WIN32
@@ -3867,13 +3862,17 @@ void GuiApplication::UpdateTickInterval() {
 
 void GuiApplication::Tick() {
 #if _WIN32
+  bool os_session_ending = false;
   if (ui_) {
     ui_->session_end.Start();  // Retry a transient native-window creation failure.
-    if (ui_->session_end.Ending()) exit_ = true;
+    if (ui_->session_end.Ending()) {
+      os_session_ending = true;
+      exit_ = true;
+    }
   }
   auto& runtime_daemon = platform::WindowsRuntimeDaemon::Instance();
-  if (exit_) runtime_daemon.Shutdown();
-  else runtime_daemon.PulseGuiHeartbeat();
+  if (os_session_ending) runtime_daemon.Shutdown(false);
+  else if (!exit_) runtime_daemon.PulseGuiHeartbeat();
 #endif
   if (exit_) {
     UpdateTickInterval();
@@ -4036,11 +4035,6 @@ void GuiApplication::Tick() {
   while (SDL_PollEvent(&event)) {
 #endif
     if (event.type == SDL_EVENT_QUIT) {
-#if defined(_WIN32)
-      platform::WindowsRuntimeDaemon::Instance().Shutdown();
-#elif defined(__APPLE__)
-      platform::MacRuntimeDaemon::Instance().Shutdown();
-#endif
       exit_ = true;
 #ifndef __OHOS__
     } else if (event.type == SDL_EVENT_AUDIO_DEVICE_REMOVED) {
@@ -5011,7 +5005,7 @@ void GuiApplication::SyncMainWindow() {
   if (!ui_) {
     return;
   }
-  SyncAnnouncements();
+  // Messages/Announcements UI removed; skip redundant background sync & server requests.
 #if _WIN32
   ConfigureWindowsWindowIcons(ui_->main->window().win32_hwnd());
 #endif

@@ -1687,35 +1687,9 @@ export component MainWindow inherits Window {
             width: 36px; height: 28px;
             normal-background: white;
             icon: FontAwesomeIcons.bars;
-            tooltip: GalleryStrings.texts[68];
+            tooltip: UiStrings.settings;
             z: 8;
-            clicked => { root.gallery-action("release", ""); root.menu-open = !root.menu-open; }
-        }
-        if !root.gallery-mode && root.announcement-unread > 0: FlatSurface {
-            x: menu-button.x + menu-button.width - self.width + 4px;
-            y: menu-button.y - 1px;
-            width: max(16px, unread-badge-label.preferred-width + 8px);
-            height: 16px;
-            border-radius: 8px;
-            outline-color: UiSurface.edge;
-            background: #d92d20;
-            z: 9;
-            accessible-role: button;
-            accessible-label: MessageStrings.messages + " · " + MessageStrings.unread + " " + root.announcement-unread;
-            accessible-action-default => { root.menu-open = !root.menu-open; }
-            unread-badge-label := Text {
-                text: root.announcement-unread-label;
-                color: white;
-                font-size: 10px;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                accessible-role: none;
-            }
-            TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.gallery-action("release", ""); root.menu-open = !root.menu-open; }
-            }
+            clicked => { root.gallery-action("release", ""); root.menu-open = false; root.settings-open = true; }
         }
 
         Rectangle {
@@ -2716,97 +2690,7 @@ export component MainWindow inherits Window {
         clicked => { root.drop-default = root.drop-default == self.target-id ? "" : self.target-id; }
     }
 
-    // Expand downward from the application toolbar.
-    if !root.gallery-mode && root.menu-open: FlatSurface {
-        x: menu-button.x + menu-button.width - self.width;
-        y: menu-button.y + menu-button.height + 6px;
-        width: max(128px, max(menu-settings-label.preferred-width,
-                   menu-messages-label.preferred-width
-                   + (root.announcement-unread > 0 ? menu-message-badge.width + 8px : 0px)) + 28px);
-        height: application-menu-content.preferred-height;
-        background: WorkbenchStyle.surface;
-        outline-color: UiSurface.edge;
-        border-radius: UiRadius.menu;
-        z: 10;
-        TouchArea { }
-        application-menu-content := VerticalLayout {
-            padding: 6px;
-            spacing: 0px;
-            menu-settings := Rectangle {
-                height: 30px;
-                background: settings-touch.pressed ? WorkbenchStyle.pressed-surface
-                          : settings-touch.has-hover ? WorkbenchStyle.hover-surface
-                                                     : transparent;
-                border-width: 0px;
-                border-radius: UiRadius.control;
-                animate background { duration: 120ms; }
-                accessible-role: button;
-                accessible-label: UiStrings.settings;
-                accessible-action-default => { settings-touch.clicked(); }
-                menu-settings-label := Text {
-                    x: 8px;
-                    height: parent.height;
-                    text: UiStrings.settings;
-                    color: WorkbenchStyle.text; font-size: 12px;
-                    vertical-alignment: center;
-                    accessible-role: none;
-                }
-                settings-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.menu-open = false; root.settings-open = true; }
-                }
-            }
-            Rectangle {
-                height: 7px;
-                SurfaceSeparator {
-                    x: 8px; y: 3px; width: parent.width - 16px; height: 1px;
-                    outline-color: UiSurface.separator;
-                }
-            }
-            menu-messages := Rectangle {
-                height: 30px;
-                background: messages-touch.pressed ? WorkbenchStyle.pressed-surface
-                          : messages-touch.has-hover ? WorkbenchStyle.hover-surface : transparent;
-                border-radius: UiRadius.control;
-                animate background { duration: 120ms; }
-                accessible-role: button;
-                accessible-label: MessageStrings.messages + (root.announcement-unread > 0 ? " · " + MessageStrings.unread + " " + root.announcement-unread : "");
-                accessible-action-default => { messages-touch.clicked(); }
-                menu-messages-label := Text {
-                    x: 8px;
-                    height: parent.height;
-                    text: MessageStrings.messages;
-                    color: WorkbenchStyle.text; font-size: 12px;
-                    vertical-alignment: center;
-                    accessible-role: none;
-                }
-                menu-message-badge := Rectangle {
-                    visible: root.announcement-unread > 0;
-                    x: parent.width - self.width - 7px;
-                    y: (parent.height - self.height) / 2;
-                    width: max(18px, menu-message-count.preferred-width + 10px);
-                    height: 18px;
-                    border-radius: 9px;
-                    background: #fee4e2;
-                    accessible-role: none;
-                    menu-message-count := Text {
-                        text: root.announcement-unread-label;
-                        font-size: 10px; font-weight: 600; color: #b42318;
-                        horizontal-alignment: center; vertical-alignment: center;
-                        accessible-role: none;
-                    }
-                }
-                messages-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        root.menu-open = false;
-                        root.messages-open = true;
-                        root.refresh-announcements();
-                    }
-                }
-            }
-        }
-    }
+    // Application menu removed along with the Messages panel; menu-button opens Settings directly.
 
     if root.feedback-open: Rectangle {
         background: #15223850;
@@ -2828,33 +2712,7 @@ export component MainWindow inherits Window {
         }
     }
 
-    if root.messages-open: Rectangle {
-        background: #15223850;
-        z: 40;
-        TouchArea { clicked => { focus-sink.focus(); } }
-        MessagePanel {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: min(592px, parent.width - 32px);
-            height: min(400px, parent.height - 24px);
-            items: root.announcements;
-            unread-count: root.announcement-unread; total: root.announcement-total;
-            loading: root.announcement-loading; failed: root.announcement-failed; loaded: root.announcement-loaded;
-            read-save-failed: root.announcement-read-save-failed;
-            delete-failed: root.announcement-delete-failed;
-            connected: root.signal-connected;
-            selected-id: root.announcement-selected-id; selected-title: root.announcement-selected-title;
-            selected-revision: root.announcement-selected-revision;
-            selected-body: root.announcement-selected-body; selected-date: root.announcement-selected-date;
-            selected-read: root.announcement-selected-read;
-            open-message(id, revision) => { root.open-announcement(id, revision); }
-            open-link(url) => { root.open-announcement-link(url); }
-            delete-message(id, revision) => { root.delete-announcement(id, revision); }
-            load-more => { root.load-more-announcements(); }
-            read-all => { root.read-all-announcements(); }
-            close => { root.messages-open = false; }
-        }
-    }
+    // Messages modal removed.
 
     copy-timer := Timer {
         interval: root.copy-feedback == CopyFeedback.failed ? 4s : 2500ms;

@@ -362,4 +362,11 @@ bool Clipboard::SetImagePngBase64(const std::string& base64) {
   return out.good() && SetImageFile(path.string());
 }
 
+bool Clipboard::HasImage() {
+  return SDL_HasClipboardData("image/png") || SDL_HasClipboardData("image/jpeg") ||
+         SDL_HasClipboardData("image/bmp");
+}
+
+bool Clipboard::IsRemoteWrite() { return false; }
+
 }  // namespace crossdesk

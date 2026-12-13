@@ -392,11 +392,11 @@ void ClipboardController::ApplyPendingWrite() {
     auto props = owner_.FindRemoteSession(source_id);
     if (!props || props != source_session.lock() ||
         !props->clipboard_sync_enabled_ || props->view_only_ ||
-        !props->stream_window_open_) {
+        !props->stream_window_open_ ||
+        generation != props->input_generation_.load()) {
       if (complete) complete(false);
       return;
     }
-    (void)generation;
   }
   if (!pending_text || (allowed && !allowed())) {
     if (complete) complete(false);
@@ -410,22 +410,26 @@ void ClipboardController::ApplyPendingWrite() {
 }
 
 bool ClipboardController::SetLocalTextWithoutSync(std::string text) {
-  // Do not abort an in-flight eager file materialization when accompanying
-  // text/HTML clipboard metadata arrives right alongside a copied image/file.
-  if (!file_offer_ || !file_offer_eager_) {
+  static constexpr std::string_view kYunDeskImagePrefix = "\x01YUNDESK_IMG_PNG:";
+  const bool is_image =
+      text.size() > kYunDeskImagePrefix.size() &&
+      text.compare(0, kYunDeskImagePrefix.size(), kYunDeskImagePrefix) == 0;
+  // An incoming remote image supersedes any in-flight eager file materialization;
+  // only accompanying text/HTML metadata should yield to an eager file offer.
+  if (is_image || !file_offer_ || !file_offer_eager_) {
     ClearFileOffer();
     materialized_files_.reset();
   }
-  static constexpr std::string_view kYunDeskImagePrefix = "\x01YUNDESK_IMG_PNG:";
-  if (text.size() > kYunDeskImagePrefix.size() &&
-      text.compare(0, kYunDeskImagePrefix.size(), kYunDeskImagePrefix) == 0) {
+  if (is_image) {
     const auto b64 = text.substr(kYunDeskImagePrefix.size());
     if (!Clipboard::SetImagePngBase64(b64)) {
       LOG_ERROR("Failed to write clipboard image ({} bytes base64)", b64.size());
       return false;
     }
     LOG_INFO("Applied remote clipboard image ({} bytes base64)", b64.size());
+#ifndef __OHOS__
     sampled_change_ = Clipboard::ChangeCount();
+#endif
     last_text_ = std::move(text);
     ++clipboard_revision_;
     last_files_.clear(); local_files_ = false;
@@ -550,6 +554,13 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   }
   const bool baseline = !sampled_change_;
 #ifndef __OHOS__
+  // Ignore pasteboard states written by our own remote-clipboard receiver
+  // (e.g. SetImageFile's FileURL + PNG + TIFF) so changeCount bumps from IME
+  // or clipboard managers never echo remote images back as local file copies.
+  if (Clipboard::IsRemoteWrite()) {
+    sampled_change_ = change;
+    return;
+  }
   if (file_offer_) {
     if (file_offer_eager_) {
       // Eager background download has not written to the local pasteboard yet;
@@ -602,8 +613,23 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   auto try_sync_image = [&]() -> bool {
     static constexpr std::string_view kYunDeskImagePrefix = "\x01YUNDESK_IMG_PNG:";
     if (change && change == sampled_change_) return false;
-    std::string b64 = Clipboard::GetImagePngBase64();
-    if (b64.empty()) return false;
+    // Allow up to 16 MB raw images (~21 MB base64) via chunked ClipboardTextChannels.
+    static constexpr size_t kMaxImageRawBytes = 16 * 1024 * 1024;
+    const size_t max_raw = std::min<size_t>(
+        kMaxImageRawBytes,
+        (ClipboardTextChannels::kMaxTextBytes - kYunDeskImagePrefix.size()) / 4 * 3);
+    std::string b64 = Clipboard::GetImagePngBase64(max_raw);
+    if (b64.empty()) {
+      if (Clipboard::HasImage()) {
+        sampled_change_ = change;
+        if (!baseline) {
+          ++clipboard_revision_;
+          ReportTextError({}, max_raw, max_raw);
+        }
+        return true;  // Do not fall through and sync screenshot HTML/text metadata.
+      }
+      return false;
+    }
     std::string payload;
     payload.reserve(kYunDeskImagePrefix.size() + b64.size());
     payload.append(kYunDeskImagePrefix);
@@ -615,19 +641,24 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
       deferred_local_session_.reset();
       if (!baseline) {
         ++clipboard_revision_;
-        LOG_INFO("Syncing local clipboard image ({} bytes base64)", b64.size());
-        SendToPeers(last_text_);
         std::set<std::string> desktop_remotes;
         {
           std::lock_guard lock(file_sessions_mutex_);
           for (const auto& [remote, s] : file_sessions_) desktop_remotes.insert(remote);
         }
+        std::set<std::string> mobile_controllers;
+        for (const auto& id : owner_.ConnectedControllers()) {
+          if (owner_.IsAuthorizedController(id) && !desktop_remotes.count(id)) {
+            mobile_controllers.insert(id);
+          }
+        }
+        LOG_INFO("Syncing local clipboard image ({} bytes base64)", b64.size());
+        SendToPeers(last_text_, &mobile_controllers);
         static std::mutex img_dedup_mutex;
         static std::unordered_map<std::string, std::pair<size_t, std::chrono::steady_clock::time_point>> recent_imgs;
         const size_t img_hash = std::hash<std::string>{}(last_text_);
         const auto img_now = std::chrono::steady_clock::now();
-        for (const auto& id : owner_.ConnectedControllers()) {
-          if (!owner_.IsAuthorizedController(id) || desktop_remotes.count(id)) continue;
+        for (const auto& id : mobile_controllers) {
           {
             std::lock_guard dlock(img_dedup_mutex);
             if (recent_imgs.size() > 128) {
@@ -757,7 +788,8 @@ int ClipboardController::SendToViewer(const gui_detail::RemoteSession& viewer,
       });
 }
 
-void ClipboardController::SendToPeers(const std::string& text) {
+void ClipboardController::SendToPeers(
+    const std::string& text, const std::set<std::string>* skip_controllers) {
   std::shared_lock lock(owner_.remote_sessions_mutex_);
   size_t open_stream_count = 0;
   for (const auto& [_, s] : owner_.remote_sessions_) {
@@ -789,6 +821,7 @@ void ClipboardController::SendToPeers(const std::string& text) {
 
   lock.unlock();
   for (const auto& id : owner_.ConnectedControllers()) {
+    if (skip_controllers && skip_controllers->count(id)) continue;
     if (owner_.IsAuthorizedController(id) && SendToController(id, text) != 0)
       ReportTextError(id, text.size(), 0);
   }

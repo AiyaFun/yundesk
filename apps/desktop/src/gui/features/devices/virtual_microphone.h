@@ -34,7 +34,7 @@ class VirtualMicrophone {
   struct PulseCable;
   std::unique_ptr<PulseCable> cable_;
 #else
-  void CloseLocked();
+  SDL_AudioStream* DetachLocked();
   SDL_AudioStream* stream_ = nullptr;
   std::uint32_t physical_device_ = 0;
   std::uint32_t logical_device_ = 0;

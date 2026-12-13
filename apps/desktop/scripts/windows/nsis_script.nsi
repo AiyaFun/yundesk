@@ -1,4 +1,7 @@
-﻿; Set search path
+﻿Unicode True
+ManifestDPIAware true
+
+; Set search path
 !addincludedir "${__FILEDIR__}"
 !addplugindir /x86-unicode "${__FILEDIR__}"
 !define /ifndef TARGET_ARCH x64
@@ -27,6 +30,7 @@
 
 ; Compression settings
 SetCompressor /FINAL lzma
+AllowSkipFiles off
 
 ; Request admin privileges (needed to write HKLM)
 RequestExecutionLevel admin
@@ -123,11 +127,15 @@ closeApp:
 
 cancelInstall:
     SetDetailsPrint both
-    MessageBox MB_ICONEXCLAMATION|MB_OK "Installation has been aborted."
+    MessageBox MB_ICONEXCLAMATION|MB_OK "Installation has been aborted." /SD IDOK
     Abort
 
 installApp:
     Call StopInstalledService
+    nsProcess::_KillProcess "crossdesk_session_helper.exe"
+    Pop $R0
+    nsProcess::_KillProcess "crossdesk_privacy_cursor_helper.exe"
+    Pop $R0
 
     SetOutPath "$INSTDIR"
     ; The signed release determines file versions, not filesystem timestamps.
@@ -141,7 +149,10 @@ installApp:
     File "${APP_BUILD_DIR}\crossdesk_service.exe"
     File "${APP_BUILD_DIR}\crossdesk_session_helper.exe"
     File "${APP_BUILD_DIR}\crossdesk_privacy_cursor_helper.exe"
+    Delete "$INSTDIR\crossdesk_privacy_window.dll.old"
+    Rename "$INSTDIR\crossdesk_privacy_window.dll" "$INSTDIR\crossdesk_privacy_window.dll.old"
     File "${APP_BUILD_DIR}\crossdesk_privacy_window.dll"
+    Delete /REBOOTOK "$INSTDIR\crossdesk_privacy_window.dll.old"
     ; Require the Slint runtime so an incomplete build cannot be packaged.
     File "${APP_BUILD_DIR}\slint_cpp.dll"
     ; Bundle the remaining runtime DLLs from the release output directory
@@ -161,7 +172,10 @@ installApp:
         ${IfNot} ${RunningX64}
     !endif
         SetOutPath "$SYSDIR"
+        Delete "$SYSDIR\crossdesk_unlock.dll.old"
+        Rename "$SYSDIR\crossdesk_unlock.dll" "$SYSDIR\crossdesk_unlock.dll.old"
         File "${APP_BUILD_DIR}\crossdesk_unlock.dll"
+        Delete /REBOOTOK "$SYSDIR\crossdesk_unlock.dll.old"
         WriteRegStr HKLM "${UNLOCK_COM}\InprocServer32" "" "$SYSDIR\crossdesk_unlock.dll"
         WriteRegStr HKLM "${UNLOCK_COM}\InprocServer32" "ThreadingModel" "Apartment"
         WriteRegStr HKLM "${UNLOCK_PROVIDER}" "" "YunDesk"
@@ -187,6 +201,14 @@ installApp:
         IfSilent +2
         MessageBox MB_ICONEXCLAMATION|MB_OK "YunDesk will retry auto-start migration when you next open it."
     ${EndIf}
+
+    ; Ensure Windows Defender Firewall allows inbound P2P/ICE UDP & TCP for
+    ; YunDesk.exe and crossdesk_service.exe so direct P2P connections do not
+    ; silently fall back to relay after upgrades or rename from CrossDesk.exe.
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="YunDesk"'
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="YunDesk Service"'
+    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="YunDesk" dir=in action=allow program="$INSTDIR\YunDesk.exe" enable=yes profile=any'
+    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="YunDesk Service" dir=in action=allow program="$INSTDIR\crossdesk_service.exe" enable=yes profile=any'
 
     ; Write uninstall information
     WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -284,6 +306,9 @@ uninstallApp:
     Call un.RemoveUsbmmiddDriver
 
     ; Delete main executable and uninstaller
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="YunDesk"'
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="YunDesk Service"'
+
     Delete "$INSTDIR\YunDesk.exe"
     Delete "$INSTDIR\CrossDesk.exe"
     Delete "$INSTDIR\crossdesk_updater.exe"
@@ -344,6 +369,9 @@ Function .onInstFailed
 FunctionEnd
 
 Function StopInstalledService
+    ${If} $UpdateMode = 1
+        Goto stop_with_sc
+    ${EndIf}
     IfFileExists "$INSTDIR\crossdesk_service.exe" 0 stop_with_sc
     IfFileExists "$INSTDIR\YunDesk.exe" 0 try_legacy_stop
     DetailPrint "Stopping existing YunDesk service"
@@ -365,7 +393,7 @@ stop_with_sc:
     ${If} $0 != 0
     ${AndIf} $0 != 1060
     ${AndIf} $0 != 1062
-        MessageBox MB_ICONSTOP|MB_OK "Failed to stop the existing YunDesk service. The installation will be aborted."
+        MessageBox MB_ICONSTOP|MB_OK "Failed to stop the existing YunDesk service. The installation will be aborted." /SD IDOK
         Abort
     ${EndIf}
     Sleep 1500
@@ -403,7 +431,7 @@ Function RegisterInstalledService
     DetailPrint "Registering YunDesk service"
     ExecWait '"$INSTDIR\YunDesk.exe" --service-install' $0
     ${If} $0 != 0
-        MessageBox MB_ICONSTOP|MB_OK "Failed to register the YunDesk service. The installation will be aborted."
+        MessageBox MB_ICONSTOP|MB_OK "Failed to register the YunDesk service. The installation will be aborted." /SD IDOK
         Abort
     ${EndIf}
 
@@ -417,7 +445,7 @@ Function RegisterInstalledService
     ${If} $1 = 1
         ExecWait '"$INSTDIR\YunDesk.exe" --service-start' $0
         ${If} $0 != 0
-            MessageBox MB_ICONEXCLAMATION|MB_OK "Could not restart the unattended host. Run YunDesk.exe --service-start from an administrator terminal."
+            MessageBox MB_ICONEXCLAMATION|MB_OK "Could not restart the unattended host. Run YunDesk.exe --service-start from an administrator terminal." /SD IDOK
         ${EndIf}
     ${EndIf}
     DetailPrint "YunDesk service registered"
@@ -425,7 +453,7 @@ Function RegisterInstalledService
     Return
 
 missing_service_binary:
-    MessageBox MB_ICONSTOP|MB_OK "YunDesk service files are missing from the installer package. The installation will be aborted."
+    MessageBox MB_ICONSTOP|MB_OK "YunDesk service files are missing from the installer package. The installation will be aborted." /SD IDOK
     Abort
 FunctionEnd
 

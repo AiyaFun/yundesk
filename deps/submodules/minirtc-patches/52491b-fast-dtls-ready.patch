@@ -1,29 +1,214 @@
+diff --git a/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm b/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm
+index cbcd582..4cfd0aa 100644
+--- a/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm
++++ b/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm
+@@ -323,21 +323,32 @@ int VideoToolboxEncoder::Impl::TryCompressionSession(
+     return -1;
+   }
+ 
+-  int maxFrameDelayCount = 1;
++  int maxFrameDelayCount = 0;
+   CFNumberRef maxFrameDelayCountRef =
+       CFNumberCreate(nullptr, kCFNumberIntType, &maxFrameDelayCount);
+-  VTSessionSetProperty(new_session, kVTCompressionPropertyKey_MaxFrameDelayCount,
+-                       maxFrameDelayCountRef);
++  OSStatus delay_status = VTSessionSetProperty(
++      new_session, kVTCompressionPropertyKey_MaxFrameDelayCount,
++      maxFrameDelayCountRef);
+   CFRelease(maxFrameDelayCountRef);
++  if (delay_status != noErr) {
++    maxFrameDelayCount = 1;
++    maxFrameDelayCountRef =
++        CFNumberCreate(nullptr, kCFNumberIntType, &maxFrameDelayCount);
++    VTSessionSetProperty(new_session, kVTCompressionPropertyKey_MaxFrameDelayCount,
++                         maxFrameDelayCountRef);
++    CFRelease(maxFrameDelayCountRef);
++  }
+ 
+-  bool applied_aq = false;
++  static std::atomic<bool> g_vt_aq_prepare_failed{false};
++  bool applied_aq_disable = false;
+ #if TARGET_OS_OSX && __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
+   if (@available(macOS 15.0, *)) {
+-    if (try_spatial_aq && desktop_realtime_rate_control_) {
++    if (try_spatial_aq && desktop_realtime_rate_control_ &&
++        !g_vt_aq_prepare_failed.load(std::memory_order_relaxed)) {
+       const int level = kVTQPModulationLevel_Disable;
+       CFNumberRef value = CFNumberCreate(nullptr, kCFNumberIntType, &level);
+       if (value) {
+-        applied_aq = VTSessionSetProperty(
++        applied_aq_disable = VTSessionSetProperty(
+             new_session, kVTCompressionPropertyKey_SpatialAdaptiveQPLevel, value) == noErr;
+         CFRelease(value);
+       }
+@@ -349,7 +360,8 @@ int VideoToolboxEncoder::Impl::TryCompressionSession(
+     LOG_ERROR("Failed to prepare VideoToolbox encoder session [{}x{}]: {}", width, height, status);
+     VTCompressionSessionInvalidate(new_session);
+     CFRelease(new_session);
+-    if (applied_aq) {
++    if (applied_aq_disable) {
++      g_vt_aq_prepare_failed.store(true, std::memory_order_relaxed);
+       return TryCompressionSession(width, height, encoder_spec, low_latency, false, session_out);
+     }
+     return status;
+diff --git a/src/transport/ice_component_state.h b/src/transport/ice_component_state.h
+index 55af772..48fb65b 100644
+--- a/src/transport/ice_component_state.h
++++ b/src/transport/ice_component_state.h
+@@ -49,6 +49,12 @@ class IceComponentStateTracker {
+     return IcePathAvailabilityChange::Unchanged;
+   }
+ 
++  IcePathAvailabilityChange MarkUsable() noexcept {
++    return usable_.exchange(true)
++               ? IcePathAvailabilityChange::Unchanged
++               : IcePathAvailabilityChange::BecameAvailable;
++  }
++
+   bool IsUsable() const noexcept { return usable_.load(); }
+ 
+  private:
 diff --git a/src/transport/ice_transport.cpp b/src/transport/ice_transport.cpp
-index 57aae99..ae8f106 100644
+index 57aae99..a3f7f1c 100644
 --- a/src/transport/ice_transport.cpp
 +++ b/src/transport/ice_transport.cpp
-@@ -465,6 +465,10 @@ void IceTransport::OnIceStateChange(NiceAgent* agent, guint stream_id,
+@@ -437,6 +437,8 @@ void IceTransport::OnIceStateChange(NiceAgent* agent, guint stream_id,
+                                     NiceComponentState state,
+                                     gpointer user_ptr) {
+   if (!is_closed_) {
++    std::lock_guard<std::recursive_mutex> lock(status_mutex_);
++    if (is_closed_) return;
+     LOG_INFO("ICE state change: {}", nice_component_state_to_string(state));
+     LOG_DEBUG("[{}->{}] ICE state change: {}", user_id_, remote_user_id_,
+               nice_component_state_to_string(state));
+@@ -465,8 +467,22 @@ void IceTransport::OnIceStateChange(NiceAgent* agent, guint stream_id,
                 nice_component_state_to_string(state));
      }
  
-+    if (state == NICE_COMPONENT_STATE_READY && secure_ready_reported_.load()) {
-+      // Already promoted to connected after DTLS completed on a usable pair.
+-    on_ice_status_change_(nice_component_state_to_string(state),
+-                          remote_user_id_);
++    if (direct_policy_.enabled()) {
++      on_ice_status_change_(nice_component_state_to_string(state),
++                            remote_user_id_);
 +      return;
 +    }
-     on_ice_status_change_(nice_component_state_to_string(state),
-                           remote_user_id_);
++    const bool usable_recheck = state == NICE_COMPONENT_STATE_CONNECTED &&
++                                component_state_tracker_.IsUsable() &&
++                                connected_latched_.load();
++    if (state == NICE_COMPONENT_STATE_READY) {
++      EmitIceStatus("ready", true);
++    } else if (!usable_recheck) {
++      EmitIceStatus(nice_component_state_to_string(state), false);
++    }
++    if (state == NICE_COMPONENT_STATE_CONNECTED) {
++      PromoteFastSecureReady();
++    }
    }
-@@ -670,6 +674,13 @@ void IceTransport::OnDtlsHandshakeDone(gpointer user_ptr) {
+ }
+ 
+@@ -670,11 +686,51 @@ void IceTransport::OnDtlsHandshakeDone(gpointer user_ptr) {
          } else if (!secure_ready_reported_.exchange(true)) {
            on_ice_status_change_("secure_ready", remote_user_id_);
          }
-+      } else if (ice_transport_controller_->IsSrtpActive() &&
-+                 component_state_tracker_.IsUsable() &&
-+                 !secure_ready_reported_.exchange(true)) {
-+        // ICE already has a nominated usable pair and DTLS/SRTP is active;
-+        // promote immediately instead of stalling 1.5-2s for unreachable LAN
-+        // host candidate checks to time out before NICE_COMPONENT_STATE_READY.
-+        on_ice_status_change_("secure_ready", remote_user_id_);
++      } else {
++        std::lock_guard<std::recursive_mutex> lock(status_mutex_);
++        PromoteFastSecureReady();
        }
      }
    }
+ }
+ 
++void IceTransport::EmitIceStatus(const char* status, bool connected_equiv) {
++  if (connected_equiv) {
++    if (connected_latched_.exchange(true)) return;
++  } else {
++    connected_latched_.store(false);
++  }
++  on_ice_status_change_(status, remote_user_id_);
++}
++
++void IceTransport::PromoteFastSecureReady() {
++  if (is_closed_ || direct_policy_.enabled() || !enable_srtp_ ||
++      !ice_transport_controller_ || !ice_transport_controller_->IsSrtpActive()) {
++    return;
++  }
++  const NiceComponentState state = state_.load();
++  if (state != NICE_COMPONENT_STATE_CONNECTED &&
++      state != NICE_COMPONENT_STATE_READY) {
++    return;
++  }
++  // ICE already has a nominated usable pair (DTLS handshake succeeded over it)
++  // and SRTP keys are installed. Mark the path usable and promote immediately
++  // instead of stalling 1.5-2s for unreachable LAN host candidate checks to
++  // time out before NICE_COMPONENT_STATE_READY.
++  if (component_state_tracker_.MarkUsable() ==
++      IcePathAvailabilityChange::BecameAvailable) {
++    if (ice_io_statistics_) {
++      ice_io_statistics_->Start();
++    }
++    ice_transport_controller_->UpdateNetworkAvaliablity(true);
++  }
++  if (!connected_latched_.load()) {
++    LOG_INFO("Fast-promoting ICE to secure_ready after DTLS in state [{}]",
++             nice_component_state_to_string(state));
++    EmitIceStatus("secure_ready", true);
++  }
++}
++
+ uint32_t GetRtpSsrc(const char* buffer, size_t size) {
+   uint32_t ssrc = 0;
+   if (size >= 12) {
+diff --git a/src/transport/ice_transport.h b/src/transport/ice_transport.h
+index e6371bd..ed2d084 100644
+--- a/src/transport/ice_transport.h
++++ b/src/transport/ice_transport.h
+@@ -192,6 +192,8 @@ class IceTransport {
+                        guint size, gchar* buffer, gpointer user_ptr);
+ 
+   void OnDtlsHandshakeDone(gpointer user_ptr);
++  void PromoteFastSecureReady();
++  void EmitIceStatus(const char* status, bool connected_equiv);
+ 
+   bool ParseRtcpPacket(const uint8_t* buffer, size_t size,
+                        RtcpPacketInfo* rtcp_packet_info);
+@@ -292,6 +294,8 @@ class IceTransport {
+   DirectIcePolicy direct_policy_;
+   std::function<void(MiniRtcDirectError)> direct_error_;
+   std::atomic<bool> secure_ready_reported_{false};
++  std::atomic<bool> connected_latched_{false};
++  std::recursive_mutex status_mutex_;
+ 
+   std::function<void()> first_video_frame_;
+   OnReceiveVideo on_receive_video_ = nullptr;
+diff --git a/src/transport/ice_transport_controller.cpp b/src/transport/ice_transport_controller.cpp
+index 18ce6f5..6f51ed9 100644
+--- a/src/transport/ice_transport_controller.cpp
++++ b/src/transport/ice_transport_controller.cpp
+@@ -33,8 +33,8 @@
+ namespace minirtc {
+ namespace {
+ 
+-constexpr int64_t kDesktopPacerQueueLimitMs = 100;
+-constexpr int64_t kDesktopFrameAdmissionQueueMs = 80;
++constexpr int64_t kDesktopPacerQueueLimitMs = 65;
++constexpr int64_t kDesktopFrameAdmissionQueueMs = 45;
+ // Rolling window shared by the encode queue delay and the encode stage timings
+ // below. File scope so the capture-side copy, which is measured before the
+ // frame reaches the encode queue, can use the same window.
+@@ -201,9 +201,14 @@ void IceTransportController::Create(bool offer_peer, std::string remote_user_id,
+       // to meet the 100 ms admission limit at the expense of path capacity.
+       media_config_.video_content_type == MiniRtcVideoContentType::ScreenContent,
+       disable_receiver_padding_probing_);
+-  paced_sender_->SetPacingRates(DataRate::BitsPerSec(300000), DataRate::Zero());
++  const int64_t initial_pacing_bps =
++      (host_direct_path_state == 1) ? 8000000
++      : (relay_path_state == 1)      ? 2000000
++                                     : 4000000;
++  paced_sender_->SetPacingRates(DataRate::BitsPerSec(initial_pacing_bps),
++                                DataRate::Zero());
+   paced_sender_->SetSendBurstInterval(TimeDelta::Millis(
+-      relay_path_state == 1 ? kRelayPacerBurstIntervalMs : 40));
++      relay_path_state == 1 ? kRelayPacerBurstIntervalMs : 15));
+   paced_sender_->SetQueueTimeLimit(TimeDelta::Millis(
+       media_config_.video_content_type == MiniRtcVideoContentType::ScreenContent
+           ? kDesktopPacerQueueLimitMs

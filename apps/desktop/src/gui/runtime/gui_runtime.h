@@ -148,8 +148,10 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool microphone_capture_started_ = false;
   std::mutex incoming_microphone_mutex_;
   VirtualMicrophone virtual_microphone_;
+  TaskQueueLockFree microphone_audio_queue_;
   std::string incoming_microphone_controller_;
   uint32_t incoming_microphone_request_ = 0;
+  bool incoming_microphone_opening_ = false;
   int RequestSingleDevicePresence(const std::string& remote_id,
                                   const char* password, bool remember_password);
   bool CanRegisterDevice();

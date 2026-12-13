@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -605,9 +606,11 @@ void GuiRuntime::HandleSessionCleanup() {
   transfers_.Poll();
   PollIdPeerCloses();
   {
-    // Unattended 60s signaling silent-disconnect watchdog: if ID connections are
-    // enabled and signaling stays disconnected for >=60s (e.g. router reboot or
-    // half-open NAT socket), automatically trigger a fresh signal reconnect.
+    // Unattended signaling watchdog:
+    //  - Stage 1 (>=30s offline): trigger a fresh ForceSignalReconnect every 30s.
+    //  - Stage 2 (>=180s offline with no active session): force-exit via _Exit(2)
+    //    so the armed runtime daemon / OS supervisor immediately spawns a fresh
+    //    process with a clean WebSocket/ICE/media stack.
     static std::chrono::steady_clock::time_point offline_since{};
     static std::chrono::steady_clock::time_point last_heal{};
     const auto now = std::chrono::steady_clock::now();
@@ -623,11 +626,15 @@ void GuiRuntime::HandleSessionCleanup() {
     } else {
       if (offline_since.time_since_epoch().count() == 0) {
         offline_since = now;
-      } else if ((now - offline_since) >= std::chrono::seconds(60) &&
+      } else if ((now - offline_since) >= std::chrono::seconds(180) &&
+                 !HasActiveSession()) {
+        LOG_ERROR("Signaling offline >=180s despite reconnect attempts; forcing watchdog restart");
+        std::_Exit(2);
+      } else if ((now - offline_since) >= std::chrono::seconds(30) &&
                  (last_heal.time_since_epoch().count() == 0 ||
-                  (now - last_heal) >= std::chrono::seconds(60))) {
+                  (now - last_heal) >= std::chrono::seconds(30))) {
         last_heal = now;
-        LOG_WARN("Signaling offline >=60s; triggering automatic unattended reconnect");
+        LOG_WARN("Signaling offline >=30s; triggering automatic unattended reconnect");
         ForceSignalReconnect(false);
       }
     }

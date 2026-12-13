@@ -29,6 +29,8 @@ class Clipboard {
   static bool SetText(const std::string& text);
 
   static bool HasText();
+  static bool HasImage();
+  static bool IsRemoteWrite();
 
   static std::string GetImagePngBase64(size_t max_raw_bytes = 256 * 1024 * 1024);
   static bool SetImagePngBase64(const std::string& base64);

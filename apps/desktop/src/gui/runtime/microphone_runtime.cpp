@@ -44,7 +44,7 @@ void GuiRuntime::ToggleMicrophone(const std::shared_ptr<RemoteSession>& session)
     session->microphone_reply_.reset();
   }
   session->microphone_ui_ = RemoteSession::MicrophoneUi::waiting;
-  microphone_reply_deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  microphone_reply_deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(15);
   if (SendMicrophoneRequest(*session, {next_microphone_request_, MicrophoneState::ready}) != 0)
     StopMicrophone(RemoteSession::MicrophoneUi::connection_error);
 }
@@ -143,23 +143,54 @@ void GuiRuntime::SendMicrophoneStatus(const std::string& id, MicrophoneControl s
 void GuiRuntime::HandleMicrophoneRequest(const std::string& id, PeerEventHandler* source,
                                          MicrophoneControl request) {
   if (unattended_host_ || id.empty()) return;
+  bool open_now = false;
+  bool close_now = false;
   {
     std::lock_guard lock(incoming_microphone_mutex_);
     if (ControllerEvents(id).get() != source || !IsAuthorizedController(id)) return;
     if (request.state == MicrophoneState::off) {
       if (incoming_microphone_controller_ == id && incoming_microphone_request_ == request.request_id) {
-        virtual_microphone_.Close();
         incoming_microphone_controller_.clear();
         incoming_microphone_request_ = 0;
+        incoming_microphone_opening_ = false;
+        close_now = true;
       }
     } else if (!incoming_microphone_controller_.empty() && incoming_microphone_controller_ != id) {
       request.state = MicrophoneState::busy;
-    } else if (virtual_microphone_.Open()) {
+    } else {
       incoming_microphone_controller_ = id;
       incoming_microphone_request_ = request.request_id;
-    } else {
-      request.state = MicrophoneState::unavailable;
+      incoming_microphone_opening_ = true;
+      open_now = true;
     }
+  }
+  if (close_now) {
+    microphone_audio_queue_.PostTask([this] { virtual_microphone_.Close(); });
+  }
+  if (open_now) {
+    microphone_audio_queue_.PostTask([this, id, request]() mutable {
+      const bool ok = virtual_microphone_.Open();
+      bool stale = false;
+      {
+        std::lock_guard lock(incoming_microphone_mutex_);
+        stale = incoming_microphone_controller_ != id ||
+                incoming_microphone_request_ != request.request_id;
+        if (!stale) {
+          incoming_microphone_opening_ = false;
+          if (!ok) {
+            incoming_microphone_controller_.clear();
+            incoming_microphone_request_ = 0;
+          }
+        }
+      }
+      if (stale) {
+        if (ok) virtual_microphone_.Close();
+        return;
+      }
+      if (!ok) request.state = MicrophoneState::unavailable;
+      SendMicrophoneStatus(id, request);
+    });
+    return;
   }
   SendMicrophoneStatus(id, request);
 }
@@ -167,13 +198,14 @@ void GuiRuntime::HandleMicrophoneRequest(const std::string& id, PeerEventHandler
 void GuiRuntime::ReceiveMicrophoneAudio(const std::string& id, PeerEventHandler* source,
                                         const char* data, size_t size, uint32_t ipc_request) {
   if (id.empty() || !data || !size || size > kMaxDecodedFrameBytes || size % sizeof(int16_t)) return;
-  uint32_t failed_request;
+  uint32_t failed_request = 0;
   {
     std::lock_guard lock(incoming_microphone_mutex_);
     if (incoming_microphone_controller_ != id ||
         (ipc_request && ipc_request != incoming_microphone_request_) ||
         ControllerEvents(id).get() != source ||
         !IsAuthorizedController(id)) return;
+    if (incoming_microphone_opening_) return;
 #ifdef _WIN32
     if (unattended_host_) {
       // Only the attached interactive frontend can open the user's audio endpoint.
@@ -189,29 +221,38 @@ void GuiRuntime::ReceiveMicrophoneAudio(const std::string& id, PeerEventHandler*
     }
 #endif
     if (virtual_microphone_.Push(data, size)) return;
-    virtual_microphone_.Close();
     failed_request = std::exchange(incoming_microphone_request_, 0);
     incoming_microphone_controller_.clear();
+    incoming_microphone_opening_ = false;
   }
+  microphone_audio_queue_.PostTask([this] { virtual_microphone_.Close(); });
   SendMicrophoneStatus(id, {failed_request, MicrophoneState::unavailable});
 }
 
 void GuiRuntime::ReleaseIncomingMicrophone(const std::string& id) {
-  std::lock_guard lock(incoming_microphone_mutex_);
-  if (incoming_microphone_controller_ != id) return;
-  virtual_microphone_.Close();
-  incoming_microphone_controller_.clear();
-  incoming_microphone_request_ = 0;
+  bool close_now = false;
+  {
+    std::lock_guard lock(incoming_microphone_mutex_);
+    if (incoming_microphone_controller_ != id) return;
+    incoming_microphone_controller_.clear();
+    incoming_microphone_request_ = 0;
+    incoming_microphone_opening_ = false;
+    close_now = true;
+  }
+  if (close_now) {
+    microphone_audio_queue_.PostTask([this] { virtual_microphone_.Close(); });
+  }
 }
 
 void GuiRuntime::HandleMicrophoneDeviceRemoved(uint32_t device) {
   std::string id;
-  uint32_t request;
+  uint32_t request = 0;
+  if (!virtual_microphone_.DeviceRemoved(device)) return;
   {
     std::lock_guard lock(incoming_microphone_mutex_);
-    if (!virtual_microphone_.DeviceRemoved(device)) return;
     id.swap(incoming_microphone_controller_);
     request = std::exchange(incoming_microphone_request_, 0);
+    incoming_microphone_opening_ = false;
   }
   if (request) SendMicrophoneStatus(id, {request, MicrophoneState::unavailable});
 }

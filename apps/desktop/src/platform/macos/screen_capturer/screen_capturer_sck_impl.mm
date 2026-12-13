@@ -870,8 +870,18 @@ void ScreenCapturerSckImpl::OnShareableContentCreated(SCShareableContent *conten
   config.width = width;
   config.height = height;
   config.captureResolution = SCCaptureResolutionBest;
+  config.queueDepth = 3;
+  int effective_fps = fps_;
+  if (CGDisplayModeRef mode = CGDisplayCopyDisplayMode(captured_display.displayID)) {
+    const double refresh = CGDisplayModeGetRefreshRate(mode);
+    CGDisplayModeRelease(mode);
+    if (refresh > 1.0) {
+      effective_fps = std::min<int>(effective_fps, static_cast<int>(std::lround(refresh)));
+    }
+  }
+  if (effective_fps < 1) effective_fps = 1;
   std::unique_lock<std::mutex> lock(lock_);
-  config.minimumFrameInterval = CMTimeMake(1, fps_);
+  config.minimumFrameInterval = CMTimeMake(1, effective_fps);
   if (!capture_requested_ || generation != configuration_generation_) return;
   if (configuration_in_flight_) { reconfigure_pending_ = true; return; }
   if (GetMacPrivacyCaptureState().revision != revision) {

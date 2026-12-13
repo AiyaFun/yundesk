@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 
 struct SDL_AudioStream;
@@ -43,7 +44,17 @@ class MicrophoneCapture {
 #if defined(__linux__) && !defined(__OHOS__)
   std::unique_ptr<SpeakerCapturerLinux> pulse_capture_;
 #endif
+  struct OpenJob {
+    std::mutex mutex;
+    bool done = false;
+    bool cancelled = false;
+    SDL_AudioStream* stream = nullptr;
+    std::string error;
+  };
   bool Open();
+  void BeginOpenAsync();
+  static SDL_AudioStream* OpenSdlRecording(std::string& err);
+  std::shared_ptr<OpenJob> open_job_;
   SDL_AudioStream* stream_ = nullptr;
   std::array<int16_t, 480> frame_{};  // MiniRTC consumes 10 ms at 48 kHz.
   int filled_bytes_ = 0;

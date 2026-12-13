@@ -1,4 +1,5 @@
 #include "updater/update_platform.h"
+#include "common/filesystem_utf8.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -17,7 +18,7 @@ namespace crossdesk::updater {
 namespace {
 bool service_was_running = false;
 
-std::wstring Wide(const std::string& text) { return fs::u8path(text).wstring(); }
+std::wstring Wide(const std::string& text) { return PathFromUtf8(text).wstring(); }
 
 std::wstring Quote(const std::wstring& value) {
   std::wstring result = L"\"";
@@ -42,13 +43,15 @@ std::wstring Arguments(const std::vector<std::string>& args) {
 }
 
 std::wstring Normalized(const fs::path& path) {
-  auto value = fs::weakly_canonical(path).wstring();
+  std::error_code ec;
+  auto canonical = fs::weakly_canonical(path, ec);
+  auto value = (ec ? path.lexically_normal() : canonical).wstring();
   std::transform(value.begin(), value.end(), value.begin(), towlower);
   return value;
 }
 
 std::wstring LockName(const fs::path& app) {
-  return L"Global\\CrossDeskUpdate-" + Wide(Sha256(fs::path(Normalized(app)).u8string()));
+  return L"Global\\CrossDeskUpdate-" + Wide(Sha256(PathUtf8(fs::path(Normalized(app)))));
 }
 
 void StopService() {
@@ -254,46 +257,57 @@ int Run(const fs::path& executable, const std::vector<std::string>& arguments, b
 }
 
 int RunElevated(const fs::path& executable, const fs::path& job) {
-  return Run(executable, {"--install", job.u8string()}, true);
+  return Run(executable, {"--install", PathUtf8(job)}, true);
 }
 
 void WaitForApplicationExit(const fs::path& application) {
   StopService();
-  const auto expected = Normalized(application);
+  const std::wstring dir = Normalized(application.parent_path()) + L"\\";
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
-  do {
+  bool terminate = false;
+  for (;;) {
     bool running = false;
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot enumerate application processes");
     PROCESSENTRY32W entry{sizeof(entry)};
     if (Process32FirstW(snapshot, &entry)) do {
-      if (_wcsicmp(entry.szExeFile, application.filename().c_str()) != 0 &&
-          _wcsicmp(entry.szExeFile, L"YunDesk.exe") != 0 &&
-          _wcsicmp(entry.szExeFile, L"CrossDesk.exe") != 0) continue;
-      HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
-                                   FALSE, entry.th32ProcessID);
-      if (!process) { running = true; continue; }
+      if (entry.th32ProcessID == GetCurrentProcessId()) continue;
+      HANDLE process = OpenProcess(
+          PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE,
+          FALSE, entry.th32ProcessID);
+      if (!process) continue;
       wchar_t image[32768];
       DWORD size = 32768;
-      if (!QueryFullProcessImageNameW(process, 0, image, &size)) running = true;
-      else {
+      if (QueryFullProcessImageNameW(process, 0, image, &size)) {
         const std::wstring img_norm = Normalized(fs::path(std::wstring(image, size)));
-        const bool same_dir_exe =
-            img_norm == expected ||
-            img_norm == Normalized(application.parent_path() / L"YunDesk.exe") ||
-            img_norm == Normalized(application.parent_path() / L"CrossDesk.exe");
-        if (same_dir_exe && WaitForSingleObject(process, 0) == WAIT_TIMEOUT) running = true;
+        if (img_norm.rfind(dir, 0) == 0 && WaitForSingleObject(process, 0) == WAIT_TIMEOUT) {
+          if (terminate) {
+            TerminateProcess(process, 1);
+            WaitForSingleObject(process, 5000);
+          } else {
+            running = true;
+          }
+        }
       }
       CloseHandle(process);
     } while (Process32NextW(snapshot, &entry));
     CloseHandle(snapshot);
     if (!running) return;
+    if (std::chrono::steady_clock::now() >= deadline) {
+      if (terminate) throw std::runtime_error("YunDesk is still running in this or another session");
+      terminate = true;
+      continue;
+    }
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
-  } while (std::chrono::steady_clock::now() < deadline);
-  throw std::runtime_error("CrossDesk is still running in this or another session");
+  }
 }
 
 void InstallPackage(const fs::path& package, const fs::path& application) {
+  // Give the elevated NSIS stub a private ASCII TEMP/TMP directory so Chinese
+  // Windows user profile paths never break NSIS extraction.
+  const std::wstring tmp = package.parent_path().wstring();
+  SetEnvironmentVariableW(L"TEMP", tmp.c_str());
+  SetEnvironmentVariableW(L"TMP", tmp.c_str());
   // NSIS requires /D to be the final argument, without quotes around its value.
   std::wstring command = Quote(package.wstring()) + L" /S /CROSSDESK_UPDATE /D=" +
                          application.parent_path().wstring();
