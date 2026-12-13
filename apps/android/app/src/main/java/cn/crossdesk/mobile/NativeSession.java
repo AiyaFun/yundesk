@@ -20,6 +20,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
@@ -37,6 +40,7 @@ final class NativeSession implements AutoCloseable {
         default void videoSize(int width, int height, int displayId) {
             videoSize(width, height);
         }
+        default void firstFrame() { }
         void clipboard(String text);
         void statistics(RemoteNetworkStatistics.Snapshot value);
         default void fileTransfer(String name,double progress,boolean sending,File received) { }
@@ -55,6 +59,12 @@ final class NativeSession implements AutoCloseable {
     }
     // Serializes all peer creation/API calls/destruction, including across activities.
     private static final ExecutorService RTC = Executors.newSingleThreadExecutor(r -> new Thread(r, "CrossDesk RTC"));
+    private static final ExecutorService AUX = Executors.newSingleThreadExecutor(r -> new Thread(r, "CrossDesk Aux"));
+    private static final ScheduledExecutorService KF_SCHED = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "CrossDesk KeyFrame"));
+    private static final long[] KF_RETRY_MS = {350L, 900L, 1800L, 3500L};
+    private static volatile String cachedTrustKey;
+    private final java.util.List<ScheduledFuture<?>> kfTasks = new java.util.ArrayList<>();
+    private volatile boolean firstFrameReceived;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Context context;
     private volatile Listener listener;
@@ -160,22 +170,34 @@ final class NativeSession implements AutoCloseable {
         if (!direct && !remote.isEmpty() && !deviceId.isEmpty()) execute(() -> join(deviceId));
     }
     boolean isClosed() { return closed; }
-    // Called only on RTC, shared by every foreground/background session and UI export.
+    static void prewarm(Context context) {
+        Context app = context.getApplicationContext();
+        AUX.execute(() -> {
+            try { trustKey(app); } catch (Exception ignored) { }
+        });
+    }
+    // Called only on RTC/AUX, shared by every foreground/background session and UI export.
     // This key belongs to the installation, not to a signaling server or login ID.
     private static String trustKey(Context context) throws Exception {
-        SecretStore store = new SecretStore(context);
-        var preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
-        String seed = store.get("device-trust:v1");
-        if (seed.isEmpty()) {
-            if (preferences.getBoolean("deviceTrustInitialized", false))
-                throw new IllegalStateException("Device signing identity missing");
-            seed = nGenerateTrustKey();
-            if (seed == null) throw new IllegalStateException("Device signing identity unavailable");
-            store.put("device-trust:v1", seed);
+        String cached = cachedTrustKey;
+        if (cached != null && !cached.isEmpty()) return cached;
+        synchronized (NativeSession.class) {
+            if (cachedTrustKey != null && !cachedTrustKey.isEmpty()) return cachedTrustKey;
+            SecretStore store = new SecretStore(context);
+            var preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+            String seed = store.get("device-trust:v1");
+            if (seed.isEmpty()) {
+                if (preferences.getBoolean("deviceTrustInitialized", false))
+                    throw new IllegalStateException("Device signing identity missing");
+                seed = nGenerateTrustKey();
+                if (seed == null) throw new IllegalStateException("Device signing identity unavailable");
+                store.put("device-trust:v1", seed);
+            }
+            if (!preferences.edit().putBoolean("deviceTrustInitialized", true).commit())
+                throw new IllegalStateException("Device signing identity marker unavailable");
+            cachedTrustKey = seed;
+            return seed;
         }
-        if (!preferences.edit().putBoolean("deviceTrustInitialized", true).commit())
-            throw new IllegalStateException("Device signing identity marker unavailable");
-        return seed;
     }
     static void pairingInfo(Context context, String deviceId, java.util.function.Consumer<JSONObject> completed) {
         Context app = context.getApplicationContext();
@@ -288,8 +310,14 @@ final class NativeSession implements AutoCloseable {
                         verifiedKey = detail;
                         connected = true; main.removeCallbacks(timeout);
                         nReady(handle,resolutionStore.load(host,port,remote).toString().getBytes(StandardCharsets.UTF_8));
-                        audio = new AudioPlayer();
                         nControl(handle, 2, 1);
+                        armKeyframeWatchdog();
+                        AUX.execute(() -> {
+                            if (closed) return;
+                            AudioPlayer player = new AudioPlayer();
+                            if (closed) player.close();
+                            else audio = player;
+                        });
                         ui(() -> { listener.connected(); if(!closed){statisticsTick.run();fileTick.run();} });
                     } else if (status == 0 || status == 2) ui(() -> listener.status(L10n.tr("正在建立安全连接…")));
                     else if (status == 6) ui(() -> { listener.passwordRejected(); close(); });
@@ -379,7 +407,29 @@ final class NativeSession implements AutoCloseable {
         if (!closed && player != null) player.offer(pcm);
     }
     @SuppressWarnings("unused") private void onNativeVideoFrame(long id,double latency,int width,int height){
-        if(!closed)networkStatistics.frame(id,latency,width,height,RemoteNetworkStatistics.now());
+        if(!closed){
+            networkStatistics.frame(id,latency,width,height,RemoteNetworkStatistics.now());
+            if(!firstFrameReceived){
+                firstFrameReceived=true;
+                cancelKeyframeWatchdog();
+                ui(()->listener.firstFrame());
+            }
+        }
+    }
+    void requestKeyFrame() {
+        execute(() -> { if (connected && handle != 0) nRequestKeyFrame(handle); });
+    }
+    private synchronized void armKeyframeWatchdog() {
+        if (closed || !connected || surface == null || !surface.isValid() || firstFrameReceived || !kfTasks.isEmpty()) return;
+        for (long delayMs : KF_RETRY_MS) {
+            kfTasks.add(KF_SCHED.schedule(() -> {
+                if (!closed && !firstFrameReceived) requestKeyFrame();
+            }, delayMs, TimeUnit.MILLISECONDS));
+        }
+    }
+    private synchronized void cancelKeyframeWatchdog() {
+        for (ScheduledFuture<?> f : kfTasks) f.cancel(false);
+        kfTasks.clear();
     }
     void videoSettings(RemoteVideoSettings.Values settings,long requestId){
         if(!settings.valid()||requestId<0||requestId>0xffffffffL)return;
@@ -428,7 +478,17 @@ final class NativeSession implements AutoCloseable {
             }catch(org.json.JSONException ignored){ }
         });
     }
-    void surface(Surface value) { execute(() -> { surface = value; if (handle != 0) nSurface(handle, value); }); }
+    void surface(Surface value) {
+        execute(() -> {
+            surface = value;
+            if (value == null) {
+                firstFrameReceived = false;
+                cancelKeyframeWatchdog();
+            }
+            if (handle != 0) nSurface(handle, value);
+            if (value != null && value.isValid()) armKeyframeWatchdog();
+        });
+    }
     void pointer(float x, float y, int flag, int wheel) {
         if (viewOnly) return;
         execute(() -> { if (connected) nPointer(handle, x, y, flag, wheel); });
@@ -638,7 +698,9 @@ final class NativeSession implements AutoCloseable {
     }
     @Override public void close() {
         if (closed) return;
-        closed = true; main.removeCallbacks(timeout);main.removeCallbacks(statisticsTick);main.removeCallbacks(fileTick);
+        closed = true;
+        cancelKeyframeWatchdog();
+        main.removeCallbacks(timeout);main.removeCallbacks(statisticsTick);main.removeCallbacks(fileTick);
         uploadQueue.clear();
         for (DragAndDropPermissions permissions : activeDropPermissions) permissions.release();
         activeDropPermissions.clear();
@@ -688,6 +750,7 @@ final class NativeSession implements AutoCloseable {
     private static native boolean nTerminalSend(long handle,String payload);
     private static native boolean nPauseMediaForHeadless(long handle);
     private static native void nSurface(long handle, Surface surface);
+    private static native void nRequestKeyFrame(long handle);
     private static native void nVerifySignaling(long handle, boolean afterBackground);
     private static native void nDestroy(long handle);
 }

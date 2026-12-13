@@ -139,6 +139,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        NativeSession.prewarm(this);
         getSystemService(InputManager.class).registerInputDeviceListener(inputDevices, null);
         getSystemService(android.net.ConnectivityManager.class).registerDefaultNetworkCallback(signalingNetwork);
         ui=new MobileUi(this);history=new RecentConnections(this);
@@ -703,8 +704,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }
         session=new NativeSession(this,host,port,id,secret,this);
         session.expectedKey=expectedHostKey;session.savedCredential=saved;
-        showProgress();
         session.start();
+        sessionScreen();
+        if (controls != null) {
+            String targetLabel = id.contains(":") ? id : ("ID  " + formatId(id));
+            String initialStatus = L10n.tr(id.contains(":") ? "正在建立安全连接…" : "正在连接信令服务器…");
+            controls.showConnecting(targetLabel, initialStatus);
+        }
         if(signalState==1)session.connectAs(localIdentity);
     }
     private void reconnectActiveAttempt() {
@@ -720,77 +726,20 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if (resumed && session == null) begin(targetId, secret, saved);
         }, 120);
     }
-    private void showProgress(){
-        Dialog dialog=new Dialog(this);progressDialog=dialog;
-        LinearLayout card=ui.dialogCard();
-        card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(dp(22),dp(22),dp(22),dp(18));
-
-        final TextView pulseHint=text(L10n.tr("轻点 Logo 可加速握手重连"),11,false);
-        pulseHint.setTextColor(SECONDARY);
-        pulseHint.setGravity(Gravity.CENTER);
-
-        MobileUi.InteractiveLogoOrb connectOrb=ui.interactiveLogo(74,true,()->{
-            pulseHint.setText(L10n.tr("⚡ 已发送加速握手脉冲…"));
-            pulseHint.setTextColor(BLUE);
-            if(!connectedRemote.contains(":")&&signalState!=1){
-                stopSignaling();
-                ensureSignaling();
-            }else if(signalState==1&&session!=null&&!ready&&!localIdentity.isEmpty()){
-                session.connectAs(localIdentity);
-            }
-        });
-        card.addView(connectOrb,ui.size(74,74));
-        ui.gap(card,4);
-        card.addView(ui.loadingDots(),ui.size(48,14));
-        ui.gap(card,8);
-
-        if(!connectedRemote.isEmpty()){
-            TextView idBadge=text(connectedRemote.contains(":")?connectedRemote:("ID  "+formatId(connectedRemote)),11,true);
-            idBadge.setTextColor(BLUE);
-            idBadge.setPadding(dp(11),dp(4),dp(11),dp(4));
-            GradientDrawable idBg=ui.background(MobileUi.BLUE_SOFT,99);
-            idBg.setStroke(Math.max(1,dp(0.75f)),MobileUi.BLUE_BORDER);
-            idBadge.setBackground(idBg);
-            card.addView(idBadge,new LinearLayout.LayoutParams(-2,-2));
-            ui.gap(card,8);
+    private long lastKeyframeTapMs = 0;
+    private void handleConnectLogoTap() {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - lastKeyframeTapMs < 400) return;
+        lastKeyframeTapMs = now;
+        if (ready && session != null) {
+            session.requestKeyFrame();
+            if (videoSettings.failed) updateVideoSettings(videoSettings.lastRequested, videoSettings.lastSaveFields);
+        } else if (!connectedRemote.contains(":") && signalState != 1) {
+            stopSignaling();
+            ensureSignaling();
+        } else if (signalState == 1 && session != null && !ready && !localIdentity.isEmpty()) {
+            session.connectAs(localIdentity);
         }
-
-        TextView title=text(L10n.tr("正在建立连接"),18,true);
-        title.setGravity(Gravity.CENTER);
-        card.addView(title);
-        ui.gap(card,5);
-
-        status=text(L10n.tr(connectedRemote.contains(":") ? "正在建立安全连接…" : "正在连接信令服务器…"),13,false);
-        status.setGravity(Gravity.CENTER);
-        status.setTextColor(SECONDARY);
-        status.setMinHeight(dp(22));
-        card.addView(status);
-        ui.gap(card,4);
-        card.addView(pulseHint);
-        ui.gap(card,16);
-
-        LinearLayout actionsRow=row();
-        TextView cancelBtn=ui.dangerButton(L10n.tr("取消连接"),false,()->end(""));
-        cancelBtn.setMinHeight(dp(42));
-        cancelBtn.setTextSize(13);
-        actionsRow.addView(cancelBtn,new LinearLayout.LayoutParams(0,dp(42),1f));
-        actionsRow.addView(new View(this),new LinearLayout.LayoutParams(dp(10),1));
-
-        TextView retryBtn=ui.secondaryButton(L10n.tr("重新连接"),BLUE,this::reconnectActiveAttempt);
-        retryBtn.setMinHeight(dp(42));
-        retryBtn.setTextSize(13);
-        actionsRow.addView(retryBtn,new LinearLayout.LayoutParams(0,dp(42),1.05f));
-        card.addView(actionsRow,new LinearLayout.LayoutParams(-1,-2));
-
-        dialog.setContentView(card);
-        dialog.setCanceledOnTouchOutside(false);
-        dialog.setOnCancelListener(d->end(""));
-        Window w=dialog.getWindow();
-        if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setDimAmount(.22f);}
-        dialog.show();
-        if(w!=null)w.setLayout(dp(324),-2);
-        ui.animateCardIn(card);
     }
     private long lastRemoteTapMs = 0;
     private void maybeAutoOpenKeyboard() {
@@ -812,6 +761,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         installRoot("session",true);
         applySessionOrientation();
         video=new RemoteVideoView(this,session);
+        if (videoWidth == 0 || videoHeight == 0) video.setAlpha(0f);
         video.setOnDragListener(this::handleSessionFileDrop);
         updateCursorDesktopSize();
         video.setCursor(session.cursorShape, session.cursorBitmap);
@@ -862,6 +812,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             public void retryVideoSettings() {
                 if (videoSettings.failed) updateVideoSettings(videoSettings.lastRequested, videoSettings.lastSaveFields);
             }
+            public void requestKeyFrame() { handleConnectLogoTap(); }
+            public void cancelConnecting() {
+                if (!ready) end("");
+                else confirmDisconnect();
+            }
+            public void reconnect() { reconnectActiveAttempt(); }
         });controls.setHostPlatform(hostPlatform);controls.setRelative(sessionDefaults.getBoolean("relativeMouse",true));controls.setMuted(muted);controls.videoSettings(videoSettings);controls.displayResolutions(displayResolutions,selectedDisplay);root.addView(controls,new LinearLayout.LayoutParams(-1,-1));getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         controls.setVirtualMouseVisible(virtualMousePreference.visible());
         controls.attachGamePad(session,video,sessionDefaults);
@@ -878,7 +834,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         video.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
             if(!pictureInPictureUi&&!isInPictureInPictureMode())updatePictureInPicture();
         });
-        pictureInPicture.connected();updatePictureInPicture();
+        if (ready) {
+            pictureInPicture.connected();
+            updatePictureInPicture();
+        }
+        if (videoWidth > 0 && videoHeight > 0 && controls != null) {
+            controls.onFirstFrame(video);
+        }
         syncKeyboardCapture();
     }
     private boolean remoteMacPortrait;
@@ -2681,12 +2643,24 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(preferences.getBoolean("networkConsent",false)){announcementInbox.configure(host,port,deviceId);announcementInbox.setConnected(state==1);}
     }
     @Override public void presence(JSONObject message){recentPresence.receive(message,android.os.SystemClock.elapsedRealtime());}
-    @Override public void status(String value){if(session!=null&&status!=null)status.setText(value);}
+    @Override public void status(String value){
+        if(session!=null&&controls!=null)controls.setConnectStatus(value);
+    }
+    @Override public void firstFrame() {
+        if (session != null && controls != null) controls.onFirstFrame(video);
+    }
     @Override public void connected(){
         // Transport readiness can be reported again after ICE changes its selected path.
         // The first success consumes pendingPassword; a duplicate must not save it again.
         if(session==null||ready)return;ready=true;if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
-        try{history.save(serverKey(),connectedRemote,connectedRemote,hostPlatform,rememberPassword,pendingPassword,session.verifiedKey);}catch(Exception error){toast(L10n.tr("密码保存失败，本次连接仍可使用"));}pendingPassword="";sessionScreen();
+        try{history.save(serverKey(),connectedRemote,connectedRemote,hostPlatform,rememberPassword,pendingPassword,session.verifiedKey);}catch(Exception error){toast(L10n.tr("密码保存失败，本次连接仍可使用"));}pendingPassword="";
+        if (controls == null || video == null || !"session".equals(page)) {
+            sessionScreen();
+        }
+        if (controls != null) {
+            controls.setWaitingForFrame();
+        }
+        pictureInPicture.connected();updatePictureInPicture();
         if(!canUsePictureInPicture())prepareBackgroundSession(true);
         if(videoSettings.supported&&videoSettings.requestId==0)updateVideoSettings(videoSettings.selection, 0);
         if(foreground&&preferences.getBoolean("networkConsent",false))remoteVersionCheck.connected();

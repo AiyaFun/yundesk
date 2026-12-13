@@ -14,6 +14,7 @@
 #include <array>
 #include <atomic>
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -97,8 +98,11 @@ struct Session {
   std::atomic<int> signal_status{-1};
   std::atomic<int> display{0};
   std::atomic<bool> surface_ready{false};
+  std::atomic<bool> connected{false};
+  std::atomic<int64_t> last_kf_req_ms{0};
   std::atomic<uint64_t> video_generation{0};
   std::mutex render_mutex, cursor_mutex, unlock_mutex;
+  std::optional<VideoPicture> early_picture;
   std::string pending_unlock_secret;
   mobile_controller::MobileCursorPresentation cursor;
   RemoteCursorShape published_shape = RemoteCursorShape::default_cursor;
@@ -191,15 +195,38 @@ struct Session {
     if (controller && !stopping && !data.empty())
       MiniRtcSendReliableDataFrame(controller, data.data(), data.size(), stream);
   }
+  void RequestKeyFrame(int64_t min_interval_ms) {
+    if (!controller || stopping) return;
+    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    auto prev = last_kf_req_ms.load(std::memory_order_relaxed);
+    if (min_interval_ms > 0 && now_ms - prev < min_interval_ms) return;
+    if (!last_kf_req_ms.compare_exchange_strong(prev, now_ms, std::memory_order_relaxed)) {
+      if (min_interval_ms > 0) return;
+    }
+    MiniRtcRequestVideoKeyFrame(controller, MakeDisplayStreamId(display.load()).c_str());
+  }
   void Surface(JNIEnv* env, jobject surface) {
-    std::lock_guard<std::mutex> lock(render_mutex);
-    ++video_generation;
-    renderer.Clear();
-    DetachDecoderSurface();
-    if (window) ANativeWindow_release(window);
-    window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
-    surface_ready = window != nullptr;
-    width = height = 0;
+    std::optional<VideoPicture> replay;
+    {
+      std::lock_guard<std::mutex> lock(render_mutex);
+      const auto next_gen = ++video_generation;
+      renderer.Clear();
+      DetachDecoderSurface();
+      if (window) ANativeWindow_release(window);
+      window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+      surface_ready = window != nullptr;
+      width = height = 0;
+      if (window && early_picture) {
+        replay = std::move(early_picture);
+        early_picture.reset();
+        replay->generation = next_gen;
+      } else if (!window) {
+        early_picture.reset();
+      }
+    }
+    if (replay) renderer.Submit(std::move(*replay));
   }
   ~Session() {
     // API calls and destruction share the Java RTC executor. Release any
@@ -280,7 +307,16 @@ void SignalMessage(const char* data, size_t size, void* user) {
 }
 void Connection(MiniRtcConnectionStatus status, const char*, size_t, void* user) {
   auto* ctx = static_cast<CallbackContext*>(user);
-  if (ctx->controller && !ctx->owner->direct.Status(status)) ctx->owner->Event(2, {{"status", status}});
+  if (ctx->controller) {
+    if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      ctx->owner->connected = true;
+      if (ctx->owner->surface_ready) ctx->owner->RequestKeyFrame(0);
+    } else if (status != MiniRtcConnectionStatus::MiniRtcConnectionConnecting &&
+               status != MiniRtcConnectionStatus::MiniRtcConnectionGathering) {
+      ctx->owner->connected = false;
+    }
+    if (!ctx->owner->direct.Status(status)) ctx->owner->Event(2, {{"status", status}});
+  }
 }
 void Network(const char* id, size_t size, MiniRtcTraversalMode mode,
              const MiniRtcNetTrafficStats* stats, const char*, size_t, void* user) {
@@ -422,10 +458,22 @@ void Video(const MiniRtcVideoFrame* frame, const char*, size_t,
   auto* ctx = static_cast<CallbackContext*>(user);
   auto* s = ctx->owner;
   const auto generation = s->video_generation.load();
-  if (!ctx->controller || s->stopping || !s->surface_ready || !frame || !stream ||
+  if (!ctx->controller || s->stopping || !frame || !stream ||
       std::string(stream, stream_size) != MakeDisplayStreamId(s->display.load())) return;
   auto picture = VideoPicture::RetainOrCopy(*frame, generation);
-  if (picture) s->renderer.Submit(std::move(*picture));
+  if (!picture) return;
+  if (!s->surface_ready) {
+    if (!picture->IsSurface()) {
+      std::lock_guard<std::mutex> lock(s->render_mutex);
+      if (!s->surface_ready) {
+        s->early_picture = std::move(*picture);
+        return;
+      }
+    } else {
+      return;
+    }
+  }
+  s->renderer.Submit(std::move(*picture));
 }
 void RenderVideo(Session* s, VideoPicture picture) {
   const auto w = picture.width, h = picture.height;
@@ -938,8 +986,11 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nSurface)(JNIEnv* env, jclass, jlon
   if (auto* s = From(handle)) {
     s->Surface(env, surface);
     if (surface && s->controller && !s->stopping)
-      MiniRtcRequestVideoKeyFrame(s->controller, MakeDisplayStreamId(s->display.load()).c_str());
+      s->RequestKeyFrame(0);
   }
+}
+extern "C" JNIEXPORT void JNICALL JNI_METHOD(nRequestKeyFrame)(JNIEnv*, jclass, jlong handle) {
+  if (auto* s = From(handle)) s->RequestKeyFrame(150);
 }
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nVerifySignaling)(JNIEnv*, jclass, jlong handle, jboolean after_background) {
   auto* session = From(handle);

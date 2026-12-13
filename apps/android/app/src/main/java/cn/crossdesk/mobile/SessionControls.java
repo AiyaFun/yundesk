@@ -24,6 +24,9 @@ final class SessionControls extends FrameLayout {
         default boolean textEdit(int deletions,String value){return false;}
         void videoSettings(int field,int value);
         void retryVideoSettings();
+        default void requestKeyFrame() { }
+        default void cancelConnecting() { disconnect(); }
+        default void reconnect() { }
         default void displayResolution(RemoteDisplayResolutions.Mode mode) { }
         void sendFile(); default void pickFiles() { sendFile(); } void saveFile(); void secureAttention();
         default void releasePhysicalKeys() { }
@@ -40,7 +43,8 @@ final class SessionControls extends FrameLayout {
     private final MobileUi ui;
     private final Actions actions;
     private final FrameLayout orb, orbFace;
-    private final LinearLayout waiting;
+    private final ConnectOverlay waiting;
+    private boolean waitingDismissed;
     private View shield;
     private LinearLayout menu;
     private final RemoteKeyboard keyboard;
@@ -91,29 +95,11 @@ final class SessionControls extends FrameLayout {
         keyboard=new RemoteKeyboard(context,ui,actions,this::onKeyboardChanged);
         addView(keyboard,new LayoutParams(-1,ui.dp(44),Gravity.BOTTOM));
         // This container must remain transparent to remote touch outside its controls.
-        waiting=ui.column();waiting.setMinimumWidth(ui.dp(224));waiting.setGravity(Gravity.CENTER);waiting.setPadding(ui.dp(22),ui.dp(18),ui.dp(22),ui.dp(18));
-        android.graphics.drawable.GradientDrawable waitBg=ui.background(0xF7FFFFFF,22);
-        waitBg.setStroke(Math.max(1,ui.dp(0.75f)),MobileUi.BLUE_BORDER);
-        waiting.setBackground(waitBg);waiting.setElevation(ui.dp(10));
-        final TextView waitSub=ui.text(L10n.tr("轻点 Logo 发送同步脉冲"),11,false);
-        waitSub.setTextColor(MobileUi.SECONDARY);waitSub.setGravity(Gravity.CENTER);
-        MobileUi.InteractiveLogoOrb waitLogo=ui.interactiveLogo(62,true,()->{
-            waitSub.setText(L10n.tr("⚡ 已发送画面同步请求…"));
-            waitSub.setTextColor(MobileUi.BLUE);
-            actions.retryVideoSettings();
-            waiting.postDelayed(()->{
-                waitSub.setText(L10n.tr("轻点 Logo 发送同步脉冲"));
-                waitSub.setTextColor(MobileUi.SECONDARY);
-            },1400);
+        waiting = new ConnectOverlay(context, ui, new ConnectOverlay.Callbacks() {
+            @Override public void onLogoTap() { actions.requestKeyFrame(); }
+            @Override public void onCancel() { actions.cancelConnecting(); }
+            @Override public void onReconnect() { actions.reconnect(); }
         });
-        waiting.addView(waitLogo,ui.size(62,62));
-        ui.gap(waiting,4);
-        waiting.addView(ui.loadingDots(),ui.size(44,12));
-        ui.gap(waiting,6);
-        TextView message=ui.text(L10n.tr("等待远端画面…"),14,true);message.setTextColor(MobileUi.INK);message.setGravity(Gravity.CENTER);waiting.addView(message);
-        ui.gap(waiting,4);
-        waiting.addView(waitSub);
-        addView(waiting,new LayoutParams(-2,-2,Gravity.CENTER));
         privacyNotice = ui.row();
         android.graphics.drawable.GradientDrawable noticeBackground = ui.background(0xF7FFFFFF, 16);
         noticeBackground.setStroke(Math.max(1, ui.dp(0.75f)), MobileUi.BLUE_BORDER);
@@ -171,6 +157,7 @@ final class SessionControls extends FrameLayout {
         });
         installQuickDock();
         installTransferBar();
+        addView(waiting, new LayoutParams(-1, -1));
     }
     private LinearLayout transferBarContainer;
     private View transferBarTrack, transferBarFill;
@@ -532,7 +519,7 @@ final class SessionControls extends FrameLayout {
             gamePad = new GamePadView(getContext(), gameSession);
             addView(gamePad, 0, new LayoutParams(-1, -1));
         }
-        gamePad.setVisibility(gameActive && waiting.getVisibility() == GONE ? VISIBLE : GONE);
+        gamePad.setVisibility(gameActive && waitingDismissed ? VISIBLE : GONE);
     }
     void attachMouseBar(FrameLayout safeArea, int controlsIndex, VirtualMouseBar bar) {
         mouseBar = bar;
@@ -557,7 +544,7 @@ final class SessionControls extends FrameLayout {
     private void positionMouse(){
         if(mouseBar==null)return;
         boolean visible = gameSession != null && !gameSession.isViewOnly() &&
-                VirtualMousePreference.shown(mouseVisible, gameActive, pictureInPicture, waiting.getVisibility() != GONE);
+                VirtualMousePreference.shown(mouseVisible, gameActive, pictureInPicture, !waitingDismissed);
         if (!visible) {
             if (mouseBar.getVisibility() == VISIBLE) cancelMouseInput();
             mouseBar.setVisibility(GONE);
@@ -567,7 +554,7 @@ final class SessionControls extends FrameLayout {
         if (gameVideo != null) gameVideo.positionMouseBar(null, 0, 0);
     }
     void setMuted(boolean value){muted=value;if(menu!=null&&menuPage.equals("controls"))openMenu("controls");}
-    boolean acceptsTouchpadScroll() { return menu == null && waiting.getVisibility() == GONE; }
+    boolean acceptsTouchpadScroll() { return menu == null && waitingDismissed; }
     boolean acceptsRemappedMouseButton() {
         return acceptsTouchpadScroll() && !keyboard.isOpen() && !gameActive;
     }
@@ -576,7 +563,23 @@ final class SessionControls extends FrameLayout {
         if (menuOpen()) closeMenu();
         else closeKeyboard();
     }
-    void videoSize(int width,int height){waiting.setVisibility(GONE);if(gameActive)gamePad.setVisibility(VISIBLE);positionMouse();}
+    void showConnecting(String targetLabel, String initialStatus) {
+        waitingDismissed = false;
+        waiting.setTargetLabel(targetLabel);
+        waiting.setConnecting(initialStatus);
+        waiting.bringToFront();
+        positionMouse();
+    }
+    void setConnectStatus(String status) { waiting.setStatusText(status); }
+    void setWaitingForFrame() { waiting.setWaitingForFrame(); }
+    void onFirstFrame(View videoView) {
+        if (waitingDismissed) return;
+        waitingDismissed = true;
+        waiting.dismissOnFirstFrame(videoView);
+        if (gameActive && gamePad != null) gamePad.setVisibility(VISIBLE);
+        positionMouse();
+    }
+    void videoSize(int width,int height){onFirstFrame(gameVideo);}
     void resetVideoStatistics(){statistics(new RemoteNetworkStatistics.Snapshot(network.report,0,0,0,Double.NaN,network.rtt,network.remoteEncoder,network.localDecoder));}
     void statistics(RemoteNetworkStatistics.Snapshot value){network=value;renderNetwork();}
     void videoSettings(RemoteVideoSettings value){

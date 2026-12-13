@@ -1,11 +1,13 @@
 {
   "zh-CN": [
+    "移动端连接体验与首帧速度升级（v3.2.1）：重塑 Android 深色磨砂一体化连接页与 Logo 矢量双屏呼吸动效，彻底消除白卡切黑屏断档；提前初始化渲染 Surface、异步化 AudioTrack、预热信任密钥缓存并新增首帧关键帧看门狗，显著提升手机连电脑首帧速度。",
     "连接速度与延迟全面优化（v3.2.0）：修复 ICE/DTLS 快速放行竞态，提升首帧初始发送码率（300kbps → 4~8Mbps），收紧桌面发送队列上限并启用 VideoToolbox 零帧延迟，显著降低滑动与操作延迟。",
     "全新 Logo 60fps 矢量连接动效与视觉升级：重塑双屏握手呼吸动效与磨砂弹窗质感，并修复 macOS 主程序动态库搜索路径（@executable_path/../Frameworks）确保稳定加载 libslint_cpp.dylib。",
     "崩溃强制重启与永久在线模式 + 麦克风/剪贴板彻底修复：macOS LaunchAgent 启用无条件 KeepAlive 自动托管；录音与虚拟麦克风全面移出主线程与信令回调线程；默认开启 16KB 分片支持超长代码与高清截图传输并消除回环。",
     "修复 Windows 中文目录无法安装/升级与静默 OTA 直接升级失败：NSIS 切换原生 Unicode 并补充防火墙直连放行、静默弹窗保护与占用进程/DLL 无缝覆盖；移除桌面端冗余消息页面。"
   ],
   "en-US": [
+    "Mobile Connect Experience & First-Frame Speedup (v3.2.1): Unified dark-glass Android connecting overlay with vector dual-squircle motion to eliminate white-to-black screen jumps; pre-attached video Surface before ICE finishes, async AudioTrack init, trust-key prewarm cache, and automatic keyframe watchdog.",
     "Faster Connect & Lower Latency (v3.2.0): Fixed ICE/DTLS fast-promote race, raised initial pacer bitrate (300kbps → 4–8Mbps), tightened desktop admission queue limits, and enabled zero-frame VideoToolbox encode delay.",
     "New 60fps Logo-Native Connecting Motion & macOS RPATH Fix: Added vector dual-screen handshake animation and frosted modal polish, and fixed macOS @executable_path/../Frameworks rpath for libslint_cpp.dylib.",
     "Always-Online Crash Watchdog & Async Mic/Clipboard Fix: Unconditional macOS LaunchAgent KeepAlive, off-thread CoreAudio/SDL open & teardown, and chunked long-text & screenshot sync with anti-loop tagging.",
