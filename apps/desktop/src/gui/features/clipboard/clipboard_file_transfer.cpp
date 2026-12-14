@@ -434,6 +434,10 @@ void ClipboardFileTransfer::Run() {
       if (paste) StartReceive(paste);
       if (incoming_) incoming_->Pump();
       if (outgoing_) {
+        if (paused_.load(std::memory_order_acquire)) {
+          outgoing_->KeepAlive();
+          continue;
+        }
         // Fill the engine's bounded ACK window without limiting throughput to
         // one 64 KiB chunk per UI tick.
         for (int i = 0; i < 16 && outgoing_->Pump(); ++i) {}

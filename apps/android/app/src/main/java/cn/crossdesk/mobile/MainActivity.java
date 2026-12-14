@@ -2094,6 +2094,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         NativeSession target = session;
         if (!ready || target == null) return;
         transferPaused = !transferPaused;
+        target.setTransferPaused(transferPaused);
         target.sendSessionChat("transfer_pause", transferPaused ? "1" : "0", "", 0, false);
         if (controls != null && !transferActiveName.isEmpty()) {
             String prefix = transferPaused ? L10n.tr("已暂停 · ") : "";
@@ -2106,6 +2107,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void cancelActiveTransfer() {
         NativeSession target = session;
         if (ready && target != null) {
+            target.cancelTransfers();
             target.sendSessionChat("transfer_cancel", "1", "", 0, false);
         }
         transferPaused = false;
@@ -2916,6 +2918,25 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             JSONObject chat=message.optJSONObject("session_chat");
             if(chat!=null){
                 String kind=chat.optString("kind","text");
+                if("transfer_pause".equals(kind)){
+                    transferPaused="1".equals(chat.optString("text",""));
+                    if(session!=null)session.setTransferPaused(transferPaused);
+                    if(controls!=null&&!transferActiveName.isEmpty()){
+                        String prefix=transferPaused?L10n.tr("已暂停 · "):"";
+                        controls.updateTransferBar(true,transferLastProgress,
+                                prefix+transferActiveName+" · "+(int)(transferLastProgress*100)+"%",
+                                transferPaused,false);
+                    }
+                    return;
+                }
+                if("transfer_cancel".equals(kind)){
+                    if(session!=null)session.cancelTransfers();
+                    transferPaused=false;
+                    transferActiveName="";
+                    transferLastProgress=0;
+                    if(controls!=null)controls.updateTransferBar(false,0,"",false,false);
+                    return;
+                }
                 if(!"drop_paste".equals(kind)){
                     String body="text".equals(kind)?chat.optString("text",""):("["+kind+"] "+chat.optString("file_name",""));
                     sessionChatLines.add("对方: "+body);

@@ -515,13 +515,18 @@ void FileTransferManager::Cancel(PeerEventHandler* handler, const std::string& r
 void FileTransferManager::CancelAllActive() {
   using Status = FileTransferState::FileTransferStatus;
   transfer_paused_.store(false, std::memory_order_release);
-  auto cancel_state = [](FileTransferState& state) {
+  std::vector<std::pair<std::string, uint32_t>> browser_cancels;
+  auto cancel_state = [&browser_cancels](FileTransferState& state) {
     std::lock_guard lock(state.file_transfer_list_mutex_);
     for (auto& info : state.file_transfer_list_) {
       if (info.status == Status::Queued) {
         info.status = Status::Cancelled;
         info.rate_bps = 0;
-      } else if (info.status == Status::Sending || info.status == Status::Cancelling) {
+      } else if (info.status == Status::Sending || info.status == Status::Receiving ||
+                 info.status == Status::Cancelling) {
+        if (info.receiving && info.wire_file_id != 0 && !info.remote_id.empty()) {
+          browser_cancels.emplace_back(info.remote_id, info.wire_file_id);
+        }
         info.status = info.receiving ? Status::Cancelled : Status::Cancelling;
         info.rate_bps = 0;
       }
@@ -534,6 +539,9 @@ void FileTransferManager::CancelAllActive() {
     for (const auto& [id, props] : owner_.remote_sessions_) {
       if (props) cancel_state(props->file_transfer_);
     }
+  }
+  for (const auto& [remote, wire_id] : browser_cancels) {
+    browser_.CancelTransfer(remote, wire_id);
   }
   {
     std::lock_guard lock(sessions_mutex_);

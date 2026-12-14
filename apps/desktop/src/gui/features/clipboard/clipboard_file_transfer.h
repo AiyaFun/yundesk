@@ -42,6 +42,10 @@ class ClipboardFileTransfer {
   void Receive(const char* data, size_t size);
   void Paste(uint32_t token);
   void CancelReceive(uint32_t token);
+  void SetPaused(bool paused) {
+    paused_.store(paused, std::memory_order_release);
+    wake_.notify_one();
+  }
   bool Current(uint32_t token) const {
     return current_receive_token_.load() == token && worker_generation_.load() == generation_.load();
   }
@@ -79,6 +83,7 @@ class ClipboardFileTransfer {
   // Revocation invalidates the worker's current batch immediately, including
   // when a file on a slow volume is still being read. Only the worker resets IO.
   std::atomic<uint64_t> generation_{0}, worker_generation_{0};
+  std::atomic<bool> paused_{false};
   size_t queued_bytes_ = 0;
   std::deque<std::string> packets_;
   std::deque<uint32_t> cancellations_;

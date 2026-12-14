@@ -681,6 +681,20 @@ final class NativeSession implements AutoCloseable {
             }
         });
     }
+    void setTransferPaused(boolean paused) {
+        if (closed) return;
+        execute(() -> { if (handle != 0) nSetTransferPaused(handle, paused); });
+    }
+    void cancelTransfers() {
+        if (closed) return;
+        main.post(() -> {
+            uploadQueue.clear();
+            for (DragAndDropPermissions permissions : activeDropPermissions) permissions.release();
+            activeDropPermissions.clear();
+            sendingFile = false;
+        });
+        execute(() -> { if (handle != 0) nCancelTransfers(handle); });
+    }
     void fileBrowserList(int reqId, String path){
         if(closed)return;
         execute(()->{if(connected&&handle!=0)nFileBrowserList(handle,reqId,path==null?"":path);});
@@ -750,6 +764,8 @@ final class NativeSession implements AutoCloseable {
     private static native void nFileDirectory(long handle,String directory);
     private static native boolean nSendFile(long handle,String path,byte[] name);
     private static native boolean nPumpFiles(long handle);
+    private static native void nSetTransferPaused(long handle, boolean paused);
+    private static native void nCancelTransfers(long handle);
     private static native boolean nFileBrowserList(long handle,int reqId,String path);
     private static native boolean nFileBrowserDownload(long handle,int reqId,String path);
     private static native boolean nTerminalSend(long handle,String payload);

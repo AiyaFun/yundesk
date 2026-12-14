@@ -578,11 +578,14 @@ void SessionChatController::OnRemoteMessage(const std::string& remote_id,
     return;
   }
   if (msg.kind == "transfer_pause") {
-    owner_.transfers_.SetPaused(msg.text == "1");
+    const bool paused = (msg.text == "1");
+    owner_.transfers_.SetPaused(paused);
+    owner_.clipboard_.SetFileTransferPaused(paused);
     return;
   }
   if (msg.kind == "transfer_cancel") {
     owner_.transfers_.CancelAllActive();
+    owner_.clipboard_.CancelActiveFileTransfers();
     return;
   }
   const std::string id = msg.id.empty() ? NextMessageId() : msg.id;

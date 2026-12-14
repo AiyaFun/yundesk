@@ -168,6 +168,7 @@ struct Session {
   mobile_controller::GamePointer game_pointer;
   android_controller::LatestFrameWorker<VideoPicture> renderer{
       [this](VideoPicture picture) { RenderVideo(this, std::move(picture)); }};
+  std::atomic<bool> transfer_paused{false};
   android_controller::FileTransferSession files{
       [this](const char* stream, const char* data, size_t size) {
         return controller && !stopping
@@ -887,13 +888,29 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nSendFile)(JNIEnv* env, jclass,
   if (!size || size > UINT16_MAX) return false;
   std::string label(size, '\0');
   env->GetByteArrayRegion(name, 0, size, reinterpret_cast<jbyte*>(label.data()));
+  s->transfer_paused.store(false, std::memory_order_release);
   return !env->ExceptionCheck() && s->files.Start(String(env, path), label);
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nPumpFiles)(JNIEnv*, jclass, jlong handle) {
   auto* s = From(handle);
   if (!s || s->stopping) return false;
+  if (s->transfer_paused.load(std::memory_order_acquire)) {
+    s->files.KeepAlive();
+    return s->files.Sending();
+  }
   s->files.Pump();
   return s->files.Sending();
+}
+extern "C" JNIEXPORT void JNICALL JNI_METHOD(nSetTransferPaused)(JNIEnv*, jclass, jlong handle, jboolean paused) {
+  auto* s = From(handle);
+  if (s && !s->stopping) s->transfer_paused.store(paused == JNI_TRUE, std::memory_order_release);
+}
+extern "C" JNIEXPORT void JNICALL JNI_METHOD(nCancelTransfers)(JNIEnv*, jclass, jlong handle) {
+  auto* s = From(handle);
+  if (!s || s->stopping) return;
+  s->transfer_paused.store(false, std::memory_order_release);
+  s->files.CancelSend();
+  s->files.Cancel();
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nFileBrowserList)(
     JNIEnv* env, jclass, jlong handle, jint req_id, jstring path) {

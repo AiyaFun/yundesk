@@ -1347,9 +1347,9 @@ export component StreamWindow inherits Window {
         let over-disconnect-menu = root.disconnect-menu-open
             && pointer-x >= root.disconnect-menu-x && pointer-x <= root.disconnect-menu-x + root.disconnect-menu-width
             && pointer-y >= root.disconnect-menu-y && pointer-y <= root.disconnect-menu-y + root.disconnect-menu-height;
-        let over-file-panel = root.transfer-line-visible
-            && pointer-x >= root.width - 420px && pointer-x <= root.width
-            && pointer-y >= 0px && pointer-y <= 48px;
+        let over-file-panel = root.transfer-line-visible && root.transfer-line-text != ""
+            && pointer-x >= transfer-pill.x && pointer-x <= transfer-pill.x + transfer-pill.width
+            && pointer-y >= transfer-pill.y && pointer-y <= transfer-pill.y + transfer-pill.height;
         return over-control || over-stats
             || over-video-menu || over-disconnect-menu || over-file-panel;
     }
@@ -2924,7 +2924,8 @@ export component StreamWindow inherits Window {
                     animate width { duration: 120ms; }
                 }
             }
-            if root.transfer-line-visible && root.transfer-line-text != "": Rectangle {
+            transfer-pill := Rectangle {
+                visible: root.transfer-line-visible && root.transfer-line-text != "";
                 x: max(12px, parent.width - self.width - 12px);
                 y: 8px;
                 width: transfer-line-row.preferred-width + 24px;

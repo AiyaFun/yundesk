@@ -418,4 +418,29 @@ void ClipboardController::CancelFileReceive(uint64_t id) {
   if (session) session->transfer->CancelReceive(token);
 }
 
+void ClipboardController::SetFileTransferPaused(bool paused) {
+  std::vector<std::shared_ptr<FileSession>> sessions;
+  {
+    std::lock_guard lock(file_sessions_mutex_);
+    for (const auto& [_, session] : file_sessions_) sessions.push_back(session);
+  }
+  for (const auto& session : sessions) {
+    if (session && session->transfer) session->transfer->SetPaused(paused);
+  }
+}
+
+void ClipboardController::CancelActiveFileTransfers() {
+  SetFileTransferPaused(false);
+  uint64_t active_id = 0;
+  {
+    std::lock_guard lock(file_progress_mutex_);
+    if (file_progress_ &&
+        file_progress_->transfer.status == file_transfer::ReceiveStatus::Receiving) {
+      active_id = file_progress_->id;
+    }
+  }
+  if (active_id != 0) CancelFileReceive(active_id);
+  RevokeFileOffers();
+}
+
 }  // namespace crossdesk

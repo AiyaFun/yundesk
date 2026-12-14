@@ -3628,12 +3628,16 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   stream->on_toggle_transfer_pause([this, remote_id = view.session->remote_id_] {
     const bool next_paused = !transfers_.IsPaused();
     transfers_.SetPaused(next_paused);
+    clipboard_.SetFileTransferPaused(next_paused);
     chat_.SendTransferPause(remote_id, next_paused);
+    SyncFileTransferNotifications();
     LOG_INFO("File transfer pause toggled: {}", next_paused ? "paused" : "resumed");
   });
   stream->on_cancel_transfer([this, remote_id = view.session->remote_id_] {
     transfers_.CancelAllActive();
+    clipboard_.CancelActiveFileTransfers();
     chat_.SendTransferCancel(remote_id);
+    SyncFileTransferNotifications();
     LOG_INFO("File transfer cancelled by user");
   });
 #ifndef __OHOS__

@@ -78,6 +78,8 @@ public:
   };
   std::optional<Notification> NotificationSnapshot();
   void CancelFileReceive(uint64_t id);
+  void SetFileTransferPaused(bool paused);
+  void CancelActiveFileTransfers();
   void DismissNotification(uint64_t id);
 
 private:
