@@ -22,10 +22,7 @@ fi
 if [[ -z "$SIGN_IDENTITY" ]]; then
     # Prefer a stable local Apple Development certificate so macOS TCC keeps
     # Screen Recording / Accessibility permissions across upgrades.
-    DETECTED="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | grep -m1 'yunci01@icloud.com' || true)"
-    if [[ -z "$DETECTED" ]]; then
-        DETECTED="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -n 1 || true)"
-    fi
+    DETECTED="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -n 1 || true)"
     SIGN_IDENTITY="${DETECTED:--}"
 fi
 SIGN_ARGS=(--force --sign "$SIGN_IDENTITY")
