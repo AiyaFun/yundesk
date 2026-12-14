@@ -1,5 +1,5 @@
 diff --git a/src/ice/ice_agent.cpp b/src/ice/ice_agent.cpp
-index 01f30e3..46cf123 100644
+index 9671c67..2630d03 100644
 --- a/src/ice/ice_agent.cpp
 +++ b/src/ice/ice_agent.cpp
 @@ -53,24 +53,42 @@ void PreferUnscopedLocalAddresses(NiceAgent* agent) {
@@ -52,7 +52,7 @@ index 01f30e3..46cf123 100644
  }
  
  bool AddTurnRelay(NiceAgent* agent, guint stream_id, const std::string& address,
-@@ -349,6 +355,30 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
+@@ -355,6 +373,30 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
      for (const auto& server : ice_config_.servers) {
        if (!server.turn) stun_endpoints.push_back({server.host, server.port});
      }
@@ -83,7 +83,7 @@ index 01f30e3..46cf123 100644
      if (!direct_policy_.enabled() && !stun_endpoints.empty() &&
          !MiniRtcIsRelayOnly(turn_mode_)) {
        if (g_object_class_find_property(G_OBJECT_GET_CLASS(agent),
-@@ -791,12 +827,12 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
+@@ -803,7 +845,7 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp,
        punch_remote_supported_ && SupportsUdpPunchRetry(remote_sdp);
    punch_stable_pair_supported_ =
        punch_retry_supported_ && SupportsUdpPunchStablePair(remote_sdp);
@@ -92,14 +92,7 @@ index 01f30e3..46cf123 100644
        "ICE punch session={:016x} event=negotiated sdp_role={} "
        "upgrade_window_ms={} peer_upgrade={} forced_relay={} reliable={} "
        "local_support={} peer_support={} enabled={} retry={} stable_pair={}",
--      log_id, punch_offer_peer_ ? "offer" : "answer", upgrade ? 30000 : 0,
--      SupportsRelayUpgrade(remote_sdp), MiniRtcIsRelayOnly(turn_mode_),
-+      log_id, punch_offer_peer_ ? "offer" : "answer", upgrade_window_ms,
-+      peer_upgrade_window_ms != 0, MiniRtcIsRelayOnly(turn_mode_),
-       use_reliable_ice_, local_punch, peer_punch,
-       punch_remote_supported_.load(), punch_retry_supported_.load(),
-       punch_stable_pair_supported_.load());
-@@ -1701,7 +1737,7 @@ void IceAgent::MaybeStartPunch() {
+@@ -1713,7 +1755,7 @@ void IceAgent::MaybeStartPunch() {
      return;
    if (punch_original_deadline_ms_ &&
        g_get_monotonic_time() / 1000 >= punch_original_deadline_ms_) {
@@ -108,7 +101,7 @@ index 01f30e3..46cf123 100644
          "ICE punch session={:016x} event=skipped reason=upgrade-window-expired",
          punch_log_id_.load());
      punch_attempted_ = true;
-@@ -1814,7 +1850,7 @@ gboolean IceAgent::PunchTickStatic(gpointer data) {
+@@ -1826,7 +1868,7 @@ gboolean IceAgent::PunchTickStatic(gpointer data) {
          const char* reason = deadline <= now ? "upgrade-window-unavailable"
                               : !chosen       ? "no-eligible-mapping"
                                               : "key-export-failed";
