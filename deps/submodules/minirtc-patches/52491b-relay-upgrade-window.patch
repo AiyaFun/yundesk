@@ -216,6 +216,32 @@ index 685fe41c97b4483d58494d236de5395170b3b8a8..b56de55df6935ec70a0e9c4699a49a3d
      } catch (const std::exception &error) {
          std::cerr << "FAIL: " << error.what() << '\n';
          return 1;
+diff --git a/src/ice/punch_config.cpp b/src/ice/punch_config.cpp
+index 047abe4..22187ed 100644
+--- a/src/ice/punch_config.cpp
++++ b/src/ice/punch_config.cpp
+@@ -7,7 +7,7 @@ namespace minirtc {
+ bool PunchConfig::Validate() const {
+   if (mode != PunchMode::Off && mode != PunchMode::PoolWide) return false;
+   if (trigger_delay_ms > 15000 || !mapping_sample_max_age_ms ||
+-      mapping_sample_max_age_ms > 15000 || !pool_size || pool_size > 128 ||
++      mapping_sample_max_age_ms > 45000 || !pool_size || pool_size > 128 ||
+       !target_port_count || target_port_count > 1024 || !probe_pps ||
+       probe_pps > 200 || !burst_packets || burst_packets > 8 ||
+       !pool_probe_rounds || pool_probe_rounds > 3 || !round_duration_ms ||
+diff --git a/src/ice/punch_config.h b/src/ice/punch_config.h
+index 6672858..ec20ad6 100644
+--- a/src/ice/punch_config.h
++++ b/src/ice/punch_config.h
+@@ -19,7 +19,7 @@ enum class PunchMode { Off, PoolWide };
+ struct PunchConfig {
+   PunchMode mode = PunchMode::Off;
+   uint32_t trigger_delay_ms = 1500;
+-  uint32_t mapping_sample_max_age_ms = 15000;
++  uint32_t mapping_sample_max_age_ms = 45000;
+   uint32_t pool_size = 128;
+   uint32_t target_port_count = 1024;
+   uint32_t probe_pps = 128;
 diff --git a/src/ice/punch_coordinator.cpp b/src/ice/punch_coordinator.cpp
 index b78cdbd..89812ea 100644
 --- a/src/ice/punch_coordinator.cpp
@@ -230,7 +256,7 @@ index b78cdbd..89812ea 100644
        ControlPayload(Kind::Hello, hello).empty())
      return false;
 diff --git a/src/ice/punch_protocol.cpp b/src/ice/punch_protocol.cpp
-index 6bec52d..e3a0211 100644
+index 6bec52d..33a946e 100644
 --- a/src/ice/punch_protocol.cpp
 +++ b/src/ice/punch_protocol.cpp
 @@ -87,7 +87,7 @@ bool Schema(Kind kind, const Json& j) {
@@ -242,8 +268,93 @@ index 6bec52d..e3a0211 100644
            (j["mode"] != "pool-wide" && j["mode"] != "pool-wide-retry"))
          return false;
        const auto& base = j["base"];
+@@ -104,7 +104,7 @@ bool Schema(Kind kind, const Json& j) {
+                         "sequence"}) ||
+             !Ip(s["server"]) || !Number(s["server_port"], 1, 65535) ||
+             !Ip(s["ip"]) || !Number(s["port"], 1, 65535) ||
+-            !Number(s["age_ms"], 0, 15000) ||
++            !Number(s["age_ms"], 0, 45000) ||
+             !Number(s["sequence"], 0, UINT32_MAX))
+           return false;
+       return true;
+diff --git a/src/ice/punch_runtime.cpp b/src/ice/punch_runtime.cpp
+index e3204a1..9f0c080 100644
+--- a/src/ice/punch_runtime.cpp
++++ b/src/ice/punch_runtime.cpp
+@@ -86,7 +86,7 @@ PunchRuntime::PunchRuntime(NiceAgent* a, guint stream, bool offer,
+ }
+ PunchRuntime::~PunchRuntime() { Stop("disconnect", false); }
+ bool PunchRuntime::Begin(int64_t now) {
+-  LOG_DEBUG(
++  LOG_INFO(
+       "ICE punch session={:016x} event=begin sdp_role={} base={}:{} "
+       "samples={} remaining_ms={} retry={}",
+       log_id_, offer_ ? "offer" : "answer", snapshot_.local_ip,
+@@ -138,7 +138,7 @@ bool PunchRuntime::Prepare(const Json& p) {
+                            local_config_.mapping_sample_max_age_ms) !=
+       PunchMapping::Unknown;
+   const auto reject = [this](const char* reason) {
+-    LOG_DEBUG("ICE punch session={:016x} event=prepare-failed reason={}",
++    LOG_INFO("ICE punch session={:016x} event=prepare-failed reason={}",
+              log_id_, reason);
+     return false;
+   };
+@@ -201,7 +201,7 @@ bool PunchRuntime::Prepare(const Json& p) {
+     excluded_ports_.insert(ports_.begin(), ports_.end());
+   }
+   prepare_socket_count_ = pool_ ? agreed_.sockets() : 1;
+-  LOG_DEBUG(
++  LOG_INFO(
+       "ICE punch session={:016x} event=prepare role={} anchor={}:{} "
+       "socket_target={} sampled_ports={} stable_pair={}",
+       log_id_, pool_ ? "pool" : "anchor", Ip(anchor_),
+@@ -224,7 +224,7 @@ PunchNegotiation::Preparation PunchRuntime::PrepareBatch() {
+   if (stopped_) return Result::Failed;
+   if (now >= original_deadline_ || now >= remote_snapshot_deadline_ ||
+       !observation_valid) {
+-    LOG_DEBUG(
++    LOG_INFO(
+         "ICE punch session={:016x} event=prepare-failed reason=expired "
+         "window_ms={} peer_mapping_ms={} local_mapping_valid={}",
+         log_id_, original_deadline_ - now, remote_snapshot_deadline_ - now,
+@@ -343,7 +343,7 @@ void PunchRuntime::Stop(const std::string& reason, bool notify,
+   if (stopped_) return;
+   stopped_ = true;
+   if (negotiation_) negotiation_->Stop(reason, notify);
+-  LOG_DEBUG(
++  LOG_INFO(
+       "ICE punch session={:016x} event=stop reason={} attempt={} sockets={} "
+       "control_tx_attempts={} control_tx_errors={} control_rx={} direct_rx={} "
+       "probes_tx={} probes_rx={} acks_tx={} acks_matched={} "
+@@ -465,7 +465,7 @@ bool PunchRuntime::Promote(uint64_t id) {
+     return false;
+   if (!nice_agent_punch_promote(agent_, stream_, 1, epoch_, id, &anchor_)) {
+     if (++promotion_failures_ == 1)
+-      LOG_DEBUG(
++      LOG_INFO(
+           "ICE punch session={:016x} event=promotion-failed local_port={} "
+           "anchor={}:{}",
+           log_id_, nice_address_get_port(&it->bound), Ip(anchor_),
+@@ -474,7 +474,7 @@ bool PunchRuntime::Promote(uint64_t id) {
+   }
+   it->promoted = true;
+   ++promoted_;
+-  LOG_DEBUG(
++  LOG_INFO(
+       "ICE punch session={:016x} event=promoted local_port={} anchor={}:{}",
+       log_id_, nice_address_get_port(&it->bound), Ip(anchor_),
+       nice_address_get_port(&anchor_));
+@@ -521,7 +521,7 @@ void PunchRuntime::Direct(uint64_t epoch, uint64_t handle,
+     Promote(handle);
+   } else {
+     if (++probes_rx_ == 1)
+-      LOG_DEBUG(
++      LOG_INFO(
+           "ICE punch session={:016x} event=first-valid-probe local_port={} "
+           "peer={}:{}",
+           log_id_, nice_address_get_port(&it->bound), Ip(packet->addr),
 diff --git a/src/ice/punch_scheduler.cpp b/src/ice/punch_scheduler.cpp
-index b2bb9c1..21ee11d 100644
+index b2bb9c1..fc4dbea 100644
 --- a/src/ice/punch_scheduler.cpp
 +++ b/src/ice/punch_scheduler.cpp
 @@ -90,7 +90,7 @@ Json PunchBudgetJson(const PunchConfig& c) {
@@ -255,3 +366,36 @@ index b2bb9c1..21ee11d 100644
        ClassifyPunchMapping(s, gen, now, c.mapping_sample_max_age_ms) ==
            PunchMapping::Unknown)
      return {};
+@@ -143,9 +143,9 @@ PunchMapping ClassifyHello(const Json& h) {
+   s.foundation = h["base"]["foundation"];
+   for (const auto& v : h["samples"])
+     s.samples.push_back({s.socket, 1, v["server"], v["ip"], v["server_port"],
+-                         v["port"], 15000 - v["age_ms"].get<int64_t>(),
++                         v["port"], 45000 - v["age_ms"].get<int64_t>(),
+                          v["sequence"]});
+-  return ClassifyPunchMapping(s, 1, 15000);
++  return ClassifyPunchMapping(s, 1, 45000);
+ }
+ }  // namespace
+ std::optional<Json> MakePunchPlan(const Json& offer, const Json& answer,
+diff --git a/src/ice/punch_scheduler.h b/src/ice/punch_scheduler.h
+index caab0a3..342437f 100644
+--- a/src/ice/punch_scheduler.h
++++ b/src/ice/punch_scheduler.h
+@@ -31,14 +31,14 @@ struct PunchMappingSnapshot {
+ enum class PunchMapping { Unknown, StableObserved, DependentObserved };
+ PunchMapping ClassifyPunchMapping(const PunchMappingSnapshot&,
+                                   uint64_t generation, int64_t now_ms,
+-                                  uint32_t max_age_ms = 15000);
++                                  uint32_t max_age_ms = 45000);
+ // Prefer the selected ICE base, then another UDP base on the same local IP.
+ // With no usable observation on that path, prefer a stable mapping. Expired
+ // samples are removed from the returned copy; source observations stay intact.
+ std::optional<PunchMappingSnapshot> SelectPunchMapping(
+     const std::vector<PunchMappingSnapshot>& snapshots,
+     const std::string& selected_local_ip, uint16_t selected_local_port,
+-    uint64_t generation, int64_t now_ms, uint32_t max_age_ms = 15000);
++    uint64_t generation, int64_t now_ms, uint32_t max_age_ms = 45000);
+ punch::Json PunchBudgetJson(const PunchConfig&);
+ std::optional<punch::Json> PunchHello(const PunchMappingSnapshot&,
+                                       const PunchConfig&, uint64_t generation,
