@@ -216,3 +216,42 @@ index 685fe41c97b4483d58494d236de5395170b3b8a8..b56de55df6935ec70a0e9c4699a49a3d
      } catch (const std::exception &error) {
          std::cerr << "FAIL: " << error.what() << '\n';
          return 1;
+diff --git a/src/ice/punch_coordinator.cpp b/src/ice/punch_coordinator.cpp
+index b78cdbd..89812ea 100644
+--- a/src/ice/punch_coordinator.cpp
++++ b/src/ice/punch_coordinator.cpp
+@@ -50,7 +50,7 @@ void PunchNegotiation::Pending(Kind kind, const Bytes& bytes, int64_t now) {
+   Emit(bytes);
+ }
+ bool PunchNegotiation::Begin(const Json& hello, int64_t now, int64_t deadline) {
+-  if (state_ != State::Idle || deadline <= now || deadline - now > 30000 ||
++  if (state_ != State::Idle || deadline <= now || deadline - now > 60000 ||
+       !hooks_.plan || !hooks_.prepare || !hooks_.random_round ||
+       ControlPayload(Kind::Hello, hello).empty())
+     return false;
+diff --git a/src/ice/punch_protocol.cpp b/src/ice/punch_protocol.cpp
+index 6bec52d..e3a0211 100644
+--- a/src/ice/punch_protocol.cpp
++++ b/src/ice/punch_protocol.cpp
+@@ -87,7 +87,7 @@ bool Schema(Kind kind, const Json& j) {
+   switch (kind) {
+     case Kind::Hello: {
+       if (!Fields(j, {"base", "samples", "budget", "remaining_ms", "mode"}) ||
+-          !Budget(j["budget"]) || !Number(j["remaining_ms"], 1, 30000) ||
++          !Budget(j["budget"]) || !Number(j["remaining_ms"], 1, 60000) ||
+           (j["mode"] != "pool-wide" && j["mode"] != "pool-wide-retry"))
+         return false;
+       const auto& base = j["base"];
+diff --git a/src/ice/punch_scheduler.cpp b/src/ice/punch_scheduler.cpp
+index b2bb9c1..21ee11d 100644
+--- a/src/ice/punch_scheduler.cpp
++++ b/src/ice/punch_scheduler.cpp
+@@ -90,7 +90,7 @@ Json PunchBudgetJson(const PunchConfig& c) {
+ std::optional<Json> PunchHello(const PunchMappingSnapshot& s,
+                                const PunchConfig& c, uint64_t gen, int64_t now,
+                                int64_t remaining, bool retry) {
+-  if (!c.enabled() || !c.Validate() || remaining <= 0 || remaining > 30000 ||
++  if (!c.enabled() || !c.Validate() || remaining <= 0 || remaining > 60000 ||
+       ClassifyPunchMapping(s, gen, now, c.mapping_sample_max_age_ms) ==
+           PunchMapping::Unknown)
+     return {};

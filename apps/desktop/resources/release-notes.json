@@ -1,5 +1,6 @@
 {
   "zh-CN": [
+    "修复蜂窝/对称 NAT 纯 IPv4 直连打洞失效（v3.2.3）：修复 60s relay-upgrade 窗口与 UDP Punch 三处硬编码 30s 上限（punch_coordinator/punch_protocol/punch_scheduler）冲突导致 128-socket 生日碰撞打洞被静默中止的关键回归；不依赖 IPv6 即可重新激活纯 IPv4 蜂窝直连打洞，并移除中继 65s/5m 盲目退出重连。",
     "P2P 直连穿透与弱网稳定性升级（v3.2.2）：单 STUN 服务端自动补齐第二公共 STUN 端点解锁同端口 NAT 映射识别与 UDP Punch 打洞；按直连/中继动态区分 Pacer 队列与帧准入阈值并防止中继抢跑 fast-promote；新增桌面端断线自动重连退避（2s/5s/10s，上限 3 次）彻底消除弱网反复弹窗重连。",
     "移动端连接体验与首帧速度升级（v3.2.1）：重塑 Android 深色磨砂一体化连接页与 Logo 矢量双屏呼吸动效，彻底消除白卡切黑屏断档；提前初始化渲染 Surface、异步化 AudioTrack、预热信任密钥缓存并新增首帧关键帧看门狗，显著提升手机连电脑首帧速度。",
     "连接速度与延迟全面优化（v3.2.0）：修复 ICE/DTLS 快速放行竞态，提升首帧初始发送码率（300kbps → 4~8Mbps），收紧桌面发送队列上限并启用 VideoToolbox 零帧延迟，显著降低滑动与操作延迟。",
@@ -8,6 +9,7 @@
     "修复 Windows 中文目录无法安装/升级与静默 OTA 直接升级失败：NSIS 切换原生 Unicode 并补充防火墙直连放行、静默弹窗保护与占用进程/DLL 无缝覆盖；移除桌面端冗余消息页面。"
   ],
   "en-US": [
+    "Fix Pure-IPv4 Cellular/Symmetric NAT UDP Punch Regression (v3.2.3): Raised hardcoded 30s remaining_ms caps in punch_coordinator, punch_protocol, and punch_scheduler to 60s to match the 60s relay-upgrade window, restoring 128-socket PoolWide UDP Punch without requiring IPv6; removed blind 65s/5m relay auto-kick reconnect.",
     "P2P NAT Traversal & Weak-Network Stability (v3.2.2): Auto-append a cached secondary STUN endpoint when signaling issues a single STUN server to unlock same-socket NAT mapping detection and UDP Punch; separate direct vs. relay pacer/admission queue limits and guard relay fast-promote; add desktop auto-reconnect backoff (2s/5s/10s, max 3 attempts) to eliminate repeated reconnect popups.",
     "Mobile Connect Experience & First-Frame Speedup (v3.2.1): Unified dark-glass Android connecting overlay with vector dual-squircle motion to eliminate white-to-black screen jumps; pre-attached video Surface before ICE finishes, async AudioTrack init, trust-key prewarm cache, and automatic keyframe watchdog.",
     "Faster Connect & Lower Latency (v3.2.0): Fixed ICE/DTLS fast-promote race, raised initial pacer bitrate (300kbps → 4–8Mbps), tightened desktop admission queue limits, and enabled zero-frame VideoToolbox encode delay.",
