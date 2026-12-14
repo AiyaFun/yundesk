@@ -961,6 +961,7 @@ export component MainWindow inherits Window {
     in property <string> settings-save-error;
     in-out property <bool> force-relay-enabled: false;
     in-out property <bool> disable-relay-enabled: false;
+    in-out property <int> ip-protocol-index: 0;
     changed force-relay-enabled => {
         if root.force-relay-enabled { root.disable-relay-enabled = false; }
     }
@@ -3506,12 +3507,24 @@ export component MainWindow inherits Window {
                         }
                         if !root.ip-only-draft: SettingsGroup {
                             title: GalleryStrings.texts[116];
-                            rows: 1;
+                            rows: 2;
                             SettingsHintToggleRow {
-                                label: UiStrings.disable-relay; divider: false;
+                                label: UiStrings.disable-relay; divider: true;
                                 checked <=> root.disable-relay-enabled;
                                 hover-changed(show, px, py) => {
                                     root.update-toggle-hint(UiStrings.disable-relay-hint, show, px, py);
+                                }
+                            }
+                            SettingsRow {
+                                label: root.language-index == 0 ? "网络协议 (IPv4 / IPv6)" : "IP Protocol (IPv4 / IPv6)";
+                                divider: false;
+                                label-reserve: ip-protocol-select.width + 28px;
+                                ip-protocol-select := SettingsSelect {
+                                    x: parent.width - self.width - 12px; y: 4px; width: 164px;
+                                    model: root.language-index == 0
+                                        ? ["自动 (IPv4 + IPv6)", "仅 IPv4", "仅 IPv6"]
+                                        : ["Auto (IPv4 + IPv6)", "IPv4 Only", "IPv6 Only"];
+                                    current-index <=> root.ip-protocol-index;
                                 }
                             }
                         }

@@ -1,5 +1,6 @@
 {
   "zh-CN": [
+    "新增网络协议选择（v3.2.9）：桌面端设置新增「网络协议 (IPv4 / IPv6)」开关，可自由切换「自动 (IPv4 + IPv6)」「仅 IPv4」「仅 IPv6」，按需控制 YunDesk 是否使用 IPv4/IPv6 直连。",
     "多公网 IP / 多线 CGNAT 直连打洞增强（v3.2.8）：支持不同 STUN 返回不同公网 IP 的多出口网络（CGNAT IP 池 / 多线路由）参与 UDP Punch 打洞；Anchor 端支持向对端多个已观测公网 IP 放行探测并接收通过 DTLS 密钥认证的跨出口 IP 探测包，大幅提升异网/多线环境直连成功率。",
     "传输暂停/取消彻底修复与全屏快捷退出（v3.2.7）：修复桌面端接收/剪贴板文件传输与 Android 端无法暂停和取消的 Bug，修复长文件名下传输条按钮命中区；桌面端全屏新增右上角悬浮「退出全屏」快捷胶囊按钮，macOS 新增 Ctrl+Cmd+F / Ctrl+Option+F 快捷退出全屏。",
     "全端动效统一与移动端弱网原地重连（v3.2.6）：桌面端连接/重连动效全面对齐移动端极简双屏呼吸 + 流光进度条与深色磨砂卡片；Android 端新增弱网/断网原地保画面重连（不退出回首页、断网暂停消耗重试、联网自动恢复）。",
@@ -14,6 +15,7 @@
     "修复 Windows 中文目录无法安装/升级与静默 OTA 直接升级失败：NSIS 切换原生 Unicode 并补充防火墙直连放行、静默弹窗保护与占用进程/DLL 无缝覆盖；移除桌面端冗余消息页面。"
   ],
   "en-US": [
+    "Network IP Protocol Selector (v3.2.9): Added an IP Protocol setting (Auto IPv4+IPv6 / IPv4 Only / IPv6 Only) in Desktop Settings to control ICE candidate address families per user preference.",
     "Multi-IP CGNAT / Multi-WAN UDP Punch Support (v3.2.8): Classify multi-IP CGNAT pools as DependentObserved instead of Unknown so multi-WAN peers participate in UDP Punch; allow Anchor peers to probe all observed remote public IPs and accept DTLS-authenticated probes across CGNAT pool IPs.",
     "File Transfer Pause/Cancel Fix & Quick Exit-Fullscreen (v3.2.7): Fixed pause and cancel across desktop receiving, clipboard transfers, and Android native transfer sessions with accurate hit-testing; added a floating Quick Exit Fullscreen pill in desktop fullscreen plus Ctrl+Cmd+F / Ctrl+Option+F shortcuts on macOS.",
     "Unified Minimalist Connecting Motion & Android In-Place Reconnect (v3.2.6): Aligned desktop connecting/reconnecting animation with mobile's clean dual-squircle breathing, shimmer bar, and dark-glass card; added Android in-place reconnect over frozen frames with offline auto-resume.",

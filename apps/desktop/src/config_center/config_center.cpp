@@ -207,6 +207,12 @@ int ConfigCenter::Load(LoadMode mode) {
     ini_->SetLongValue(section_, "turn_mode", static_cast<long>(turn_mode_));
     persist_config_migration = true;
   }
+  const long parsed_ip_mode = ini_->GetLongValue(section_, "ip_protocol_mode", 0);
+  if (parsed_ip_mode >= 0 && parsed_ip_mode <= 2) {
+    ip_protocol_mode_ = static_cast<IP_PROTOCOL_MODE>(parsed_ip_mode);
+  } else {
+    ip_protocol_mode_ = IP_PROTOCOL_MODE::AUTO;
+  }
   // Migrate the former user switch. Keep true in the file for older builds,
   // while the current application always requests encrypted native media.
   if (!ini_->GetBoolValue(section_, "enable_srtp", false)) {
@@ -1149,6 +1155,17 @@ MiniRtcVideoCodec ConfigCenter::GetPreferredVideoCodec() const {
 
 ConfigCenter::TURN_MODE ConfigCenter::GetTurnMode() const {
   return turn_mode_;
+}
+
+ConfigCenter::IP_PROTOCOL_MODE ConfigCenter::GetIpProtocolMode() const {
+  return ip_protocol_mode_;
+}
+
+int ConfigCenter::SetIpProtocolMode(IP_PROTOCOL_MODE mode) {
+  if (StoreValues({{"ip_protocol_mode", std::to_string(static_cast<int>(mode))}}) != 0)
+    return -1;
+  ip_protocol_mode_ = mode;
+  return 0;
 }
 
 int ConfigCenter::GetDirectStartBitrateBps() const {

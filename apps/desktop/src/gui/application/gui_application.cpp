@@ -2321,6 +2321,17 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   }
   main->set_force_relay_enabled(config_center_->IsForceRelay());
   main->set_disable_relay_enabled(config_center_->GetTurnMode() == ConfigCenter::TURN_MODE::DISABLED);
+  main->set_ip_protocol_index(static_cast<int>(config_center_->GetIpProtocolMode()));
+  {
+    const auto ip_mode = config_center_->GetIpProtocolMode();
+    const char* mode_str = ip_mode == ConfigCenter::IP_PROTOCOL_MODE::IPV4_ONLY ? "ipv4"
+                         : ip_mode == ConfigCenter::IP_PROTOCOL_MODE::IPV6_ONLY ? "ipv6" : "auto";
+#ifdef _WIN32
+    _putenv_s("YUNDESK_IP_MODE", mode_str);
+#else
+    setenv("YUNDESK_IP_MODE", mode_str, 1);
+#endif
+  }
   main->set_self_hosted_enabled(enable_self_hosted_);
 #ifdef _WIN32
   // The machine setting can also be changed by the CLI or another admin.
@@ -7876,6 +7887,23 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
   const auto turn_mode = config_center_->GetTurnMode();
   const bool relay_disabled = main->get_disable_relay_enabled();
   const bool force_relay = main->get_force_relay_enabled();
+  const int ip_proto_raw = std::clamp(main->get_ip_protocol_index(), 0, 2);
+  const auto ip_proto = static_cast<ConfigCenter::IP_PROTOCOL_MODE>(ip_proto_raw);
+  if (ip_proto != config_center_->GetIpProtocolMode()) {
+    if (config_center_->SetIpProtocolMode(ip_proto) != 0) {
+      if (wall_changed) previous_wall.Save(shared_wall_path);
+      main->set_settings_save_error(UiText(
+          localization::Literal("保存失败，请重试", localization_language_index_)));
+      return false;
+    }
+    const char* mode_str = ip_proto == ConfigCenter::IP_PROTOCOL_MODE::IPV4_ONLY ? "ipv4"
+                         : ip_proto == ConfigCenter::IP_PROTOCOL_MODE::IPV6_ONLY ? "ipv6" : "auto";
+#ifdef _WIN32
+    _putenv_s("YUNDESK_IP_MODE", mode_str);
+#else
+    setenv("YUNDESK_IP_MODE", mode_str, 1);
+#endif
+  }
   if (relay_disabled != (turn_mode == ConfigCenter::TURN_MODE::DISABLED) ||
       force_relay != config_center_->IsForceRelay()) {
     const int result = relay_disabled

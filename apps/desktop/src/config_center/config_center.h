@@ -73,8 +73,12 @@ class ConfigCenter {
   int SetIpDirectOnly(bool enabled);
   int SetDesktopRealtimeRateControl(bool enabled);
   int SetVideoEncodeFormat(VIDEO_ENCODE_FORMAT video_encode_format);
+  enum class IP_PROTOCOL_MODE { AUTO = 0, IPV4_ONLY = 1, IPV6_ONLY = 2 };
+
   int SetTurnMode(TURN_MODE turn_mode);
   int SetForceRelay(bool force_relay);
+  int SetIpProtocolMode(IP_PROTOCOL_MODE mode);
+  IP_PROTOCOL_MODE GetIpProtocolMode() const;
   int SetServerHost(const std::string& signal_server_host);
   int SetServerPort(int signal_server_port);
   static std::optional<std::string> NormalizeSignalingProxy(const std::string& proxy);
@@ -204,6 +208,7 @@ class ConfigCenter {
   std::atomic<bool> desktop_realtime_rate_control_{true};
   VIDEO_ENCODE_FORMAT video_encode_format_ = VIDEO_ENCODE_FORMAT::H265;
   TURN_MODE turn_mode_ = TURN_MODE::AUTO_UDP_TCP;
+  IP_PROTOCOL_MODE ip_protocol_mode_ = IP_PROTOCOL_MODE::AUTO;
   static constexpr int kDefaultDirectStartBitrateBps = 8'000'000;
   static constexpr int kDefaultRelayStartBitrateBps = 3'000'000;
   int direct_start_bitrate_bps_ = kDefaultDirectStartBitrateBps;

@@ -2,6 +2,56 @@ diff --git a/src/ice/ice_agent.cpp b/src/ice/ice_agent.cpp
 index 01f30e3..46cf123 100644
 --- a/src/ice/ice_agent.cpp
 +++ b/src/ice/ice_agent.cpp
+@@ -53,24 +53,42 @@ void PreferUnscopedLocalAddresses(NiceAgent* agent) {
+   // Link-local pairs can pass initial checks but lose the reverse data or
+   // consent path on multi-interface hosts. Keep scoped IPv6 in direct_policy;
+   // ordinary signaling uses IPv4/global/ULA addresses when they are available.
++  // Also honor optional YUNDESK_IP_MODE ("auto" | "ipv4" | "ipv6") from
++  // application settings.
++  int ip_mode = 0;  // 0 = auto, 1 = ipv4 only, 2 = ipv6 only
++  if (const char* env = std::getenv("YUNDESK_IP_MODE")) {
++    const std::string_view v(env);
++    if (v == "ipv4" || v == "4") ip_mode = 1;
++    else if (v == "ipv6" || v == "6") ip_mode = 2;
++  }
++
+   GList* interfaces = nice_interfaces_get_local_ips(FALSE);
+   std::vector<NiceAddress> addresses;
+-  size_t link_local_count = 0;
++  std::vector<NiceAddress> fallback_addresses;
++  size_t excluded_count = 0;
+   for (GList* item = interfaces; item; item = item->next) {
+     NiceAddress address{};
+     if (!nice_address_set_from_string(&address, static_cast<const char*>(item->data))) continue;
+-    if (nice_address_ip_version(&address) == 6 && nice_address_is_linklocal(&address)) {
+-      ++link_local_count;
++    const int ver = nice_address_ip_version(&address);
++    const bool is_v6_ll = (ver == 6 && nice_address_is_linklocal(&address));
++    if (!is_v6_ll) fallback_addresses.push_back(address);
++    if (is_v6_ll || (ip_mode == 1 && ver != 4) || (ip_mode == 2 && ver != 6)) {
++      ++excluded_count;
+     } else {
+       addresses.push_back(address);
+     }
+   }
+   g_list_free_full(interfaces, g_free);
+-  // Preserve the existing gather behavior on link-local-only networks.
+-  if (!link_local_count || addresses.empty()) return;
++  if (ip_mode == 2 && addresses.empty() && !fallback_addresses.empty()) {
++    LOG_WARN("ICE local address policy: IPv6-only requested but no global/ULA IPv6 address found; falling back to available addresses");
++    addresses = std::move(fallback_addresses);
++  }
++  // Preserve the existing gather behavior when nothing was filtered.
++  if (!excluded_count || addresses.empty()) return;
+   for (auto& address : addresses) nice_agent_add_local_address(agent, &address);
+-  LOG_INFO("ICE local address policy: excluded {} IPv6 link-local addresses; retained {} addresses",
+-           link_local_count, addresses.size());
++  LOG_INFO("ICE local address policy (mode={}): excluded {} addresses; retained {} addresses",
++           ip_mode == 1 ? "ipv4" : (ip_mode == 2 ? "ipv6" : "auto"),
++           excluded_count, addresses.size());
+ }
+ 
+ bool AddTurnRelay(NiceAgent* agent, guint stream_id, const std::string& address,
 @@ -349,6 +355,30 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
      for (const auto& server : ice_config_.servers) {
        if (!server.turn) stun_endpoints.push_back({server.host, server.port});
