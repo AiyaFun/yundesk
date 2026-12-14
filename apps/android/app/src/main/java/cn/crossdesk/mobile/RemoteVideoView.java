@@ -44,7 +44,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
         // dev 分支的查看模式由真实会话提供；测试替身未实现时按可控制处理。
         default boolean isViewOnly() { return false; }
     }
-    private final Session session;
+    private Session session;
     final RemoteMouseInput mouseInput;
     java.util.function.IntConsumer videoBottomChanged;
     Runnable remoteFocusChanged;
@@ -264,8 +264,8 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
     private boolean suppressPointerGesture() {
         return suppressPointerGesture || mouseInput.hasVirtualButton() || touchRevision != mouseInput.revision();
     }
-    RemoteVideoView(Context context, NativeSession session) {
-        this(context, new Session() {
+    private static Session wrapSession(NativeSession session) {
+        return new Session() {
             @Override public boolean supportsNativeTouch() { return session.supportsNativeTouch(); }
             @Override public boolean supportsNativePen() { return session.supportsNativePen(); }
             @Override public void pen(float[] point) { session.touch(point, true); }
@@ -275,7 +275,18 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
             @Override public void surface(Surface surface) { session.surface(surface); }
             @Override public void touch(float[] points) { session.touch(points, false); }
             @Override public boolean isViewOnly() { return session.isViewOnly(); }
-        });
+        };
+    }
+    RemoteVideoView(Context context, NativeSession session) {
+        this(context, wrapSession(session));
+    }
+    void replaceSession(NativeSession next) {
+        releaseMouse();
+        if (this.session != null) this.session.surface(null);
+        this.session = wrapSession(next);
+        if (videoSurface != null && videoSurface.isValid()) {
+            this.session.surface(videoSurface);
+        }
     }
     RemoteVideoView(Context context, Session session) {
         super(context); this.session = session;

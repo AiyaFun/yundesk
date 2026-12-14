@@ -81,6 +81,14 @@ final class DualSquircleView extends View {
         super.onDetachedFromWindow();
     }
 
+    void start() {
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            if (!breath.isStarted()) breath.start();
+        } else {
+            t = 0.5f;
+        }
+    }
+
     void stop() {
         breath.cancel();
         if (pulseAnim != null) {

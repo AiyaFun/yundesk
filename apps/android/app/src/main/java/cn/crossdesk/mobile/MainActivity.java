@@ -682,6 +682,89 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private long lastLiveFrameMs = 0;
     private boolean sessionBackgrounded = false;
     private Runnable resumeWatchdog;
+    private boolean inPlaceReconnecting = false;
+    private boolean waitingForNetworkReconnect = false;
+    private int reconnectAttempts = 0;
+    private static final int MAX_RECONNECT_ATTEMPTS = 5;
+    private static final long[] RECONNECT_BACKOFF_MS = {1500L, 3000L, 5000L, 8000L, 12000L};
+    private Runnable pendingReconnectTask;
+
+    private void cancelInPlaceReconnect() {
+        inPlaceReconnecting = false;
+        waitingForNetworkReconnect = false;
+        reconnectAttempts = 0;
+        if (pendingReconnectTask != null) {
+            mainHandler.removeCallbacks(pendingReconnectTask);
+            pendingReconnectTask = null;
+        }
+    }
+
+    private void startInPlaceReconnect(String title, String subtitle) {
+        if (!"session".equals(page) || video == null || controls == null
+                || connectedRemote == null || connectedRemote.isEmpty() || isInPictureInPictureMode()) {
+            end(subtitle != null ? subtitle : "");
+            return;
+        }
+        if (session != null) {
+            session.close();
+            session = null;
+        }
+        ready = false;
+        inPlaceReconnecting = true;
+        waitingForNetworkReconnect = false;
+        reconnectAttempts = 0;
+        if (pendingReconnectTask != null) {
+            mainHandler.removeCallbacks(pendingReconnectTask);
+            pendingReconnectTask = null;
+        }
+        String targetLabel = connectedRemote.contains(":") ? connectedRemote : ("ID  " + formatId(connectedRemote));
+        controls.showReconnecting(targetLabel, title, subtitle);
+        if (!connectedRemote.contains(":") && signalState != 1) {
+            waitingForNetworkReconnect = true;
+            controls.updateReconnectStatus(L10n.tr("网络已断开，等待恢复…"), L10n.tr("画面已保留，恢复网络后将自动重连"));
+            ensureSignaling();
+        } else {
+            scheduleInPlaceReconnect(RECONNECT_BACKOFF_MS[0]);
+        }
+    }
+
+    private void scheduleInPlaceReconnect(long delayMs) {
+        if (pendingReconnectTask != null) mainHandler.removeCallbacks(pendingReconnectTask);
+        pendingReconnectTask = () -> {
+            pendingReconnectTask = null;
+            attemptInPlaceReconnect();
+        };
+        mainHandler.postDelayed(pendingReconnectTask, delayMs);
+    }
+
+    private void attemptInPlaceReconnect() {
+        if (!inPlaceReconnecting || !"session".equals(page) || video == null || controls == null
+                || connectedRemote == null || connectedRemote.isEmpty()) return;
+        if (!connectedRemote.contains(":") && signalState != 1) {
+            waitingForNetworkReconnect = true;
+            controls.updateReconnectStatus(L10n.tr("网络已断开，等待恢复…"), L10n.tr("画面已保留，恢复网络后将自动重连"));
+            ensureSignaling();
+            return;
+        }
+        waitingForNetworkReconnect = false;
+        if (session != null) {
+            session.close();
+            session = null;
+        }
+        ready = false;
+        session = new NativeSession(this, host, port, connectedRemote, lastSessionSecret, this);
+        session.expectedKey = expectedHostKey;
+        session.savedCredential = lastSessionSaved;
+        video.replaceSession(session);
+        controls.replaceSession(session);
+        controls.updateReconnectStatus(
+                L10n.tr("网络波动，正在重新连接…"),
+                L10n.format("第 {0}/{1} 次尝试 · 画面已保留", reconnectAttempts + 1, MAX_RECONNECT_ATTEMPTS));
+        session.start();
+        if (signalState == 1 && !connectedRemote.contains(":")) {
+            session.connectAs(localIdentity);
+        }
+    }
 
     private void begin(String id,String secret){begin(id,secret,false);}
     private void begin(String id,String secret,boolean saved){
@@ -717,8 +800,21 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         final String targetId = connectedRemote;
         final String secret = lastSessionSecret;
         final boolean saved = lastSessionSaved;
-        if (targetId == null || targetId.isEmpty() || secret.isEmpty()) {
+        if (targetId == null || targetId.isEmpty()) {
             ensureSignaling();
+            return;
+        }
+        if ("session".equals(page) && video != null && controls != null) {
+            inPlaceReconnecting = true;
+            waitingForNetworkReconnect = false;
+            reconnectAttempts = 0;
+            if (pendingReconnectTask != null) {
+                mainHandler.removeCallbacks(pendingReconnectTask);
+                pendingReconnectTask = null;
+            }
+            String targetLabel = targetId.contains(":") ? targetId : ("ID  " + formatId(targetId));
+            controls.showReconnecting(targetLabel, L10n.tr("正在重新连接…"), L10n.tr("画面已保留，正在建立连接"));
+            attemptInPlaceReconnect();
             return;
         }
         end("");
@@ -814,7 +910,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             }
             public void requestKeyFrame() { handleConnectLogoTap(); }
             public void cancelConnecting() {
-                if (!ready) end("");
+                if (!ready || inPlaceReconnecting) end("");
                 else confirmDisconnect();
             }
             public void reconnect() { reconnectActiveAttempt(); }
@@ -969,6 +1065,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             null,null,L10n.tr("取消"),null,L10n.tr("断开连接"),()->end(""));
     }
     private void end(String reason){
+        cancelInPlaceReconnect();
         transferPaused = false;
         transferActiveName = "";
         transferLastProgress = 0;
@@ -2635,7 +2732,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     @Override public void signaling(int state,String deviceId){
         signalState=state;localIdentity=deviceId;signalError="";renderSignaling();
-        if(state==1&&session!=null&&!ready)session.connectAs(deviceId);
+        if(state==1&&inPlaceReconnecting&&waitingForNetworkReconnect){
+            waitingForNetworkReconnect=false;
+            reconnectAttempts=0;
+            attemptInPlaceReconnect();
+        } else if(state==1&&session!=null&&!ready)session.connectAs(deviceId);
         if(state==1&&headlessTerminalSession!=null)headlessTerminalSession.connectAs(deviceId);
         long now=android.os.SystemClock.elapsedRealtime();recentPresence.watch(history.list(serverKey()),now);
         recentPresence.setConnected(foreground&&preferences.getBoolean("networkConsent",false)&&state==1&&!deviceId.isEmpty(),now);
@@ -2652,7 +2753,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     @Override public void connected(){
         // Transport readiness can be reported again after ICE changes its selected path.
         // The first success consumes pendingPassword; a duplicate must not save it again.
-        if(session==null||ready)return;ready=true;if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
+        if(session==null||ready)return;
+        cancelInPlaceReconnect();
+        ready=true;if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
         try{history.save(serverKey(),connectedRemote,connectedRemote,hostPlatform,rememberPassword,pendingPassword,session.verifiedKey);}catch(Exception error){toast(L10n.tr("密码保存失败，本次连接仍可使用"));}pendingPassword="";
         if (controls == null || video == null || !"session".equals(page)) {
             sessionScreen();
@@ -2672,7 +2775,32 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             }catch(Exception ignored){}
         },700);
     }
+    @Override public void connectionLost(int status, String reason) {
+        if (session == null && !inPlaceReconnecting) return;
+        startInPlaceReconnect(L10n.tr("网络波动，正在重新连接…"), L10n.tr("画面已保留，正在尝试恢复连接…"));
+    }
     @Override public void ended(String reason){
+        if (inPlaceReconnecting && "session".equals(page) && video != null && controls != null) {
+            if (session != null) { session.close(); session = null; }
+            ready = false;
+            if (!connectedRemote.contains(":") && signalState != 1) {
+                waitingForNetworkReconnect = true;
+                controls.updateReconnectStatus(L10n.tr("网络已断开，等待恢复…"), L10n.tr("画面已保留，恢复网络后将自动重连"));
+                ensureSignaling();
+            } else if (reconnectAttempts + 1 < MAX_RECONNECT_ATTEMPTS) {
+                reconnectAttempts++;
+                long delay = RECONNECT_BACKOFF_MS[Math.min(reconnectAttempts, RECONNECT_BACKOFF_MS.length - 1)];
+                controls.updateReconnectStatus(
+                        L10n.tr("网络波动，正在重新连接…"),
+                        L10n.format("第 {0}/{1} 次重连准备中 · 画面已保留", reconnectAttempts + 1, MAX_RECONNECT_ATTEMPTS));
+                scheduleInPlaceReconnect(delay);
+            } else {
+                waitingForNetworkReconnect = true;
+                String sub = (reason != null && !reason.isEmpty() ? reason + " · " : "") + L10n.tr("点击「立即重连」重试");
+                controls.updateReconnectStatus(L10n.tr("网络较差，暂时未能重连"), sub);
+            }
+            return;
+        }
         if(session!=null){
             if(!ready&&!connectedRemote.isEmpty()&&!connectedRemote.contains(":")){
                 long now=android.os.SystemClock.elapsedRealtime();
@@ -2684,6 +2812,14 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     @Override public void signalingEnded(String reason){
         stopSignaling();signalError=reason;renderSignaling();
+        if (inPlaceReconnecting && "session".equals(page) && video != null && controls != null) {
+            waitingForNetworkReconnect = true;
+            controls.updateReconnectStatus(L10n.tr("网络已断开，等待恢复…"), L10n.tr("画面已保留，恢复网络后将自动重连"));
+            mainHandler.postDelayed(() -> {
+                if (inPlaceReconnecting && foreground && signalState != 1) ensureSignaling();
+            }, 3000);
+            return;
+        }
         if(session!=null&&!ready&&!connectedRemote.contains(":"))end(reason);
     }
     @Override public void hostKeyChanged(String oldKey,String newKey){
@@ -3126,13 +3262,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             resumeWatchdog = null;
             if (!resumed || !ready || session != checkedSession || !targetRemote.equals(connectedRemote)) return;
             if (lastLiveFrameMs <= beforeLiveMs && !targetSecret.isEmpty()) {
-                toast(L10n.tr("检测到后台连接休眠，正在自动重连…"));
-                end("");
-                mainHandler.postDelayed(() -> {
-                    if (resumed && session == null) {
-                        begin(targetRemote, targetSecret, targetSaved);
-                    }
-                }, 250);
+                startInPlaceReconnect(L10n.tr("后台连接已休眠，正在重连…"), L10n.tr("画面已保留，恢复后将自动继续"));
             }
         };
         mainHandler.postDelayed(resumeWatchdog, 2500);

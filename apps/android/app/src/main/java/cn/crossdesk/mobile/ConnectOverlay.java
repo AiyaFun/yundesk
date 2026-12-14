@@ -17,7 +17,7 @@ import android.widget.TextView;
  */
 @android.annotation.SuppressLint("ViewConstructor")
 final class ConnectOverlay extends FrameLayout {
-    enum Stage { CONNECTING, WAITING_FRAME }
+    enum Stage { CONNECTING, WAITING_FRAME, RECONNECTING }
 
     interface Callbacks {
         void onLogoTap();
@@ -169,25 +169,66 @@ final class ConnectOverlay extends FrameLayout {
         }
     }
 
+    private void applyBackdrop(boolean translucent) {
+        GradientDrawable scrim = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                translucent ? new int[]{0x940A101E, 0xC2070A12} : new int[]{0xFF0E1629, 0xFF070A12});
+        scrim.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        scrim.setGradientRadius(ui.dp(460));
+        setBackground(scrim);
+    }
+
     void setConnecting(String initialStatus) {
         dismissed = false;
         stage = Stage.CONNECTING;
         removeCallbacks(slowFrameWatchdog);
         removeCallbacks(resetHintTask);
+        animate().cancel();
+        applyBackdrop(false);
         setVisibility(VISIBLE);
         setAlpha(1f);
         setScaleX(1f);
         setScaleY(1f);
+        logo.start();
+        shimmer.start();
         titleView.setText(L10n.tr("正在建立连接"));
         subtitleView.setText(initialStatus != null && !initialStatus.isEmpty()
                 ? initialStatus : L10n.tr("正在连接信令服务器…"));
         restoreDefaultHint();
+        reconnectBtn.setText(L10n.tr("重新连接"));
         reconnectBtn.setVisibility(VISIBLE);
         cancelBtn.setText(L10n.tr("取消连接"));
     }
 
+    void setReconnecting(String title, String subtitle) {
+        dismissed = false;
+        stage = Stage.RECONNECTING;
+        removeCallbacks(slowFrameWatchdog);
+        removeCallbacks(resetHintTask);
+        animate().cancel();
+        applyBackdrop(true);
+        setVisibility(VISIBLE);
+        setAlpha(1f);
+        setScaleX(1f);
+        setScaleY(1f);
+        logo.start();
+        shimmer.start();
+        titleView.setText(title != null && !title.isEmpty() ? title : L10n.tr("网络波动，正在重新连接…"));
+        subtitleView.setText(subtitle != null && !subtitle.isEmpty() ? subtitle : L10n.tr("画面已保留，恢复后将自动继续"));
+        restoreDefaultHint();
+        reconnectBtn.setText(L10n.tr("立即重连"));
+        reconnectBtn.setVisibility(VISIBLE);
+        cancelBtn.setText(L10n.tr("断开"));
+    }
+
+    void setReconnectingText(String title, String subtitle) {
+        if (dismissed || stage != Stage.RECONNECTING) return;
+        if (title != null && !title.isEmpty()) crossfadeText(titleView, title);
+        if (subtitle != null && !subtitle.isEmpty()) crossfadeText(subtitleView, subtitle);
+    }
+
     void setStatusText(String status) {
-        if (dismissed || stage != Stage.CONNECTING || status == null || status.isEmpty()) return;
+        if (dismissed || (stage != Stage.CONNECTING && stage != Stage.RECONNECTING) || status == null || status.isEmpty()) return;
         crossfadeText(subtitleView, status);
     }
 

@@ -563,12 +563,26 @@ final class SessionControls extends FrameLayout {
         if (menuOpen()) closeMenu();
         else closeKeyboard();
     }
+    void replaceSession(NativeSession next) {
+        gameSession = next;
+        refreshTouchCapability();
+    }
     void showConnecting(String targetLabel, String initialStatus) {
         waitingDismissed = false;
         waiting.setTargetLabel(targetLabel);
         waiting.setConnecting(initialStatus);
         waiting.bringToFront();
         positionMouse();
+    }
+    void showReconnecting(String targetLabel, String title, String subtitle) {
+        waitingDismissed = false;
+        waiting.setTargetLabel(targetLabel);
+        waiting.setReconnecting(title, subtitle);
+        waiting.bringToFront();
+        positionMouse();
+    }
+    void updateReconnectStatus(String title, String subtitle) {
+        waiting.setReconnectingText(title, subtitle);
     }
     void setConnectStatus(String status) { waiting.setStatusText(status); }
     void setWaitingForFrame() { waiting.setWaitingForFrame(); }

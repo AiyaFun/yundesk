@@ -34,6 +34,7 @@ final class NativeSession implements AutoCloseable {
         void status(String message);
         void connected();
         void ended(String reason);
+        default void connectionLost(int status, String reason) { ended(reason); }
         void data(JSONObject message);
         default void cursorChanged(int shape, RemoteCursorBitmap bitmap) { }
         default void videoSize(int width, int height) { }
@@ -324,13 +325,17 @@ final class NativeSession implements AutoCloseable {
                     else {
                         String[] reasons = {"", "", "", L10n.tr("连接已断开"), L10n.tr("连接失败"), L10n.tr("远端已关闭连接"),
                                 L10n.tr("远端密码错误"), L10n.tr("找不到该设备 ID"), L10n.tr("远端当前不可用")};
+                        String reason = status >= 0 && status < reasons.length ? reasons[status] : L10n.tr("连接已结束");
                         if (remoteUnresponsive && status == 8) fail(L10n.tr("对端未响应，请确认设备在线后重试。"));
+                        else if (connected && (status == 3 || status == 4)) {
+                            ui(() -> { listener.connectionLost(status, reason); close(); });
+                        }
                         else if (direct && status == 4) {
                             String[] lines = (detail.isEmpty() ? "IP 直连失败，请检查电脑的直连地址和网络。" : detail).split("\n");
                             for (int i = 0; i < lines.length; i++) lines[i] = L10n.tr(lines[i]);
                             fail(String.join("\n", lines));
                         }
-                        else fail(status >= 0 && status < reasons.length ? reasons[status] : L10n.tr("连接已结束"));
+                        else fail(reason);
                     }
                 } else if (type == 4) {
                     if(event.optInt("type",-1)==14){

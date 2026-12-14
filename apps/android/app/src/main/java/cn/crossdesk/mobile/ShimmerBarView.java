@@ -58,6 +58,14 @@ final class ShimmerBarView extends View {
         super.onDetachedFromWindow();
     }
 
+    void start() {
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            if (!sweep.isStarted()) sweep.start();
+        } else {
+            phase = 0.5f;
+        }
+    }
+
     void stop() {
         sweep.cancel();
     }
