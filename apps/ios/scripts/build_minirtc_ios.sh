@@ -103,6 +103,18 @@ done
 # MiniRTC explicitly uses host Python for its build tools. Check its modules
 # before dependency resolution so a missing setup fails with an actionable error.
 if ! /usr/bin/env -i HOME="${HOME}" PATH="${XMAKE_HOST_PATH}" \
+    python3 -B -c 'import setuptools, wheel, pip' 2>/dev/null; then
+  for fallback_py in /usr/bin/python3 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11; do
+    if [[ -x "${fallback_py}" ]] && "${fallback_py}" -B -c 'import setuptools, wheel, pip' 2>/dev/null; then
+      HOST_PY_SHIM="${IOS_DIR}/.xmake/host-python-bin"
+      mkdir -p "${HOST_PY_SHIM}"
+      ln -sf "${fallback_py}" "${HOST_PY_SHIM}/python3"
+      XMAKE_HOST_PATH="${XMAKE_TOOLCHAIN_BIN}:${HOST_PY_SHIM}:${XMAKE_HOST_PATH#${XMAKE_TOOLCHAIN_BIN}:}"
+      break
+    fi
+  done
+fi
+if ! /usr/bin/env -i HOME="${HOME}" PATH="${XMAKE_HOST_PATH}" \
     python3 -B -c 'import setuptools, wheel, pip'; then
   print -u2 "Host Python 3 with pip, setuptools and wheel is required. Install them in the Python environment on PATH before building."
   exit 69

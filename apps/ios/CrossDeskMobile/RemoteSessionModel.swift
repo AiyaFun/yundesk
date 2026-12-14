@@ -475,6 +475,13 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var isConnecting = false
     @Published private(set) var isConnected = false
     @Published private(set) var sessionVisible = false
+    @Published private(set) var isReconnectingInPlace = false
+    @Published private(set) var reconnectTitle = ""
+    @Published private(set) var reconnectSubtitle = ""
+    private var reconnectAttempts = 0
+    private var waitingForNetworkReconnect = false
+    private var reconnectTask: Task<Void, Never>?
+    private static let reconnectBackoffSeconds: [Double] = [1.5, 3.0, 5.0, 8.0, 12.0]
     var canStartConnection: Bool { !isConnecting && !isConnected && !sessionVisible }
     @Published private var videoFrame: RemoteVideoFrame?
     @Published private(set) var remoteCursorShape = 0
@@ -946,6 +953,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func resetConnection() {
+        cancelInPlaceReconnect()
         fileTransferSessionID = UUID()
         pictureInPicture.endSession()
         clipboardStatus = ""
@@ -982,6 +990,82 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func retry() {
+        resetRemoteHostInfo()
+        cancelVideoRecovery()
+        bridge.disconnect()
+        connect()
+    }
+
+    func triggerManualReconnect() {
+        guard sessionVisible, !activeRemoteID.isEmpty else {
+            retry()
+            return
+        }
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        isReconnectingInPlace = true
+        waitingForNetworkReconnect = false
+        reconnectAttempts = 0
+        reconnectTitle = NSLocalizedString("正在重新连接…", comment: "")
+        reconnectSubtitle = NSLocalizedString("画面已保留，正在建立连接", comment: "")
+        performInPlaceReconnectAttempt()
+    }
+
+    private func cancelInPlaceReconnect() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        isReconnectingInPlace = false
+        waitingForNetworkReconnect = false
+        reconnectAttempts = 0
+        reconnectTitle = ""
+        reconnectSubtitle = ""
+    }
+
+    private func enterInPlaceReconnect(reason: String) {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        isReconnectingInPlace = true
+        isConnecting = false
+        isConnected = false
+        let isDirect = activeRemoteID.contains(":")
+        if !isDirect && !signalConnected {
+            waitingForNetworkReconnect = true
+            reconnectTitle = NSLocalizedString("网络已断开，等待恢复…", comment: "")
+            reconnectSubtitle = NSLocalizedString("画面已保留，恢复网络后将自动重连", comment: "")
+            return
+        }
+        if reconnectAttempts < Self.reconnectBackoffSeconds.count {
+            let delay = Self.reconnectBackoffSeconds[reconnectAttempts]
+            let attemptNumber = reconnectAttempts + 1
+            reconnectAttempts += 1
+            reconnectTitle = NSLocalizedString("网络波动，正在重新连接…", comment: "")
+            reconnectSubtitle = String(format: NSLocalizedString("第 %d/%d 次尝试 · 画面已保留", comment: ""),
+                                       attemptNumber, Self.reconnectBackoffSeconds.count)
+            reconnectTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard !Task.isCancelled, let self, self.isReconnectingInPlace else { return }
+                await MainActor.run {
+                    self.performInPlaceReconnectAttempt()
+                }
+            }
+        } else {
+            waitingForNetworkReconnect = true
+            reconnectTitle = NSLocalizedString("网络较差，暂时未能重连", comment: "")
+            reconnectSubtitle = reason.isEmpty
+                ? NSLocalizedString("点击「立即重连」重试", comment: "")
+                : reason
+        }
+    }
+
+    private func performInPlaceReconnectAttempt() {
+        guard isReconnectingInPlace, sessionVisible, !activeRemoteID.isEmpty else { return }
+        if !activeRemoteID.contains(":") && !signalConnected {
+            waitingForNetworkReconnect = true
+            reconnectTitle = NSLocalizedString("网络已断开，等待恢复…", comment: "")
+            reconnectSubtitle = NSLocalizedString("画面已保留，恢复网络后将自动重连", comment: "")
+            return
+        }
+        waitingForNetworkReconnect = false
         resetRemoteHostInfo()
         cancelVideoRecovery()
         bridge.disconnect()
@@ -1801,6 +1885,11 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             if let pendingPresenceRemoteID {
                 requestPresenceProbe(pendingPresenceRemoteID)
             }
+            if isReconnectingInPlace && waitingForNetworkReconnect {
+                waitingForNetworkReconnect = false
+                reconnectAttempts = 0
+                performInPlaceReconnectAttempt()
+            }
         } else {
             stopPresenceMonitoring()
             cancelPendingPresenceConnection()
@@ -1832,6 +1921,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         switch state.rawValue {
         case 0: connectionStatus = NSLocalizedString("正在建立远程连接", comment: "")
         case 1:
+            cancelInPlaceReconnect()
             verifiedHostKey = detail
             connectionStatus = NSLocalizedString("已连接", comment: "")
             startPrivacyMonitoring()
@@ -1844,7 +1934,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             bridge.setAudioEnabled(audioEnabled)
             AppOrientation.setSessionOrientation(preferences.orientationMode)
         case 2: connectionStatus = NSLocalizedString("正在收集 ICE 候选", comment: "")
-        case 3: finishConnection(withError: NSLocalizedString("网络连接已中断，请重新连接。", comment: ""))
+        case 3:
+            if sessionVisible || isReconnectingInPlace {
+                enterInPlaceReconnect(reason: NSLocalizedString("网络连接已中断", comment: ""))
+            } else {
+                finishConnection(withError: NSLocalizedString("网络连接已中断，请重新连接。", comment: ""))
+            }
         case 4:
             if detail.hasPrefix("HostKeyChanged:") {
                 let key = String(detail.dropFirst(15))
@@ -1855,12 +1950,20 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             }
             if !detail.isEmpty {
                 let lines = detail.components(separatedBy: "\n").map { NSLocalizedString($0, comment: "") }
-                finishConnection(withError: lines.joined(separator: "\n"))
+                if sessionVisible || isReconnectingInPlace {
+                    enterInPlaceReconnect(reason: lines.joined(separator: "\n"))
+                } else {
+                    finishConnection(withError: lines.joined(separator: "\n"))
+                }
                 return
             }
             let message = activeRemoteID.contains(":") ? NSLocalizedString("IP 直连失败，请检查电脑的直连地址和网络。", comment: "") :
                 NSLocalizedString("P2P/TURN 建链失败，请检查网络后重试。", comment: "")
-            finishConnection(withError: message)
+            if sessionVisible || isReconnectingInPlace {
+                enterInPlaceReconnect(reason: message)
+            } else {
+                finishConnection(withError: message)
+            }
         case 5:
             finishConnection(withError: NSLocalizedString("远程连接已结束。", comment: ""))
         case 6:
