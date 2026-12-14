@@ -960,7 +960,7 @@ export component StreamWindow inherits Window {
     private property <length> video-menu-y: root.control-panel-y(root.video-menu-height);
     private property <bool> disconnect-menu-open: false;
     private property <float> wait-pulse: 0;
-    private property <bool> wait-card-visible: !root.has-frame && (root.receiving-text != "" || root.status-text != "");
+    private property <bool> wait-card-visible: (!root.has-frame && root.receiving-text != "") || root.status-text != "";
     Timer {
         interval: 16ms;
         running: root.wait-card-visible;

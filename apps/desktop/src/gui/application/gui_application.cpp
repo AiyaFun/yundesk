@@ -1420,6 +1420,7 @@ struct GuiApplication::SlintUi {
     bool exhausted = false;
   };
   std::unordered_map<std::string, AutoReconnectBudget> auto_reconnect_budgets;
+  std::set<std::string> in_place_reconnect_ids;
   std::string chat_remote_id;
   bool chat_visible = false;
   uint64_t chat_synced_revision = 0;
@@ -3348,6 +3349,10 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   });
   const auto close_window = [this, &view] {
     const auto& props = view.session;
+    if (ui_) {
+      ui_->in_place_reconnect_ids.erase(props->remote_id_);
+      ui_->auto_reconnect_budgets.erase(props->remote_id_);
+    }
     if (props->wall_managed_) {
       if (ui_->gallery_control_id.empty() && controlled_remote_id_ == props->remote_id_)
         ReleaseControl();
@@ -5273,6 +5278,12 @@ void GuiApplication::SyncConnectionDialog() {
   const auto props = show_connection_status_window_
       ? FindRemoteSession(gallery_dialog ? ui_->gallery_auth_id : connection_dialog_target_)
       : nullptr;
+  if (!gallery_dialog && ui_->in_place_reconnect_ids.count(connection_dialog_target_) &&
+      (!props || !props->connection_auth_.Get().password_required)) {
+    show_connection_status_window_ = false;
+    ui_->main->set_connection_dialog_open(false);
+    return;
+  }
   if (!props || props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
     if (props && !gallery_dialog && props->stream_window_open_) {
       const auto* view = FindStreamView(props->remote_id_);
@@ -5704,7 +5715,8 @@ void GuiApplication::SyncStreamWindows() {
   {
     std::shared_lock lock(remote_sessions_mutex_);
     for (const auto& [id, session] : remote_sessions_)
-      if (!session->closing_ && session->stream_window_open_ && session->was_connected_)
+      if (!session->closing_ && session->stream_window_open_ &&
+          (session->was_connected_ || ui_->in_place_reconnect_ids.count(id)))
         open.emplace(id, session);
   }
   for (auto it = ui_->streams.begin(); it != ui_->streams.end();) {
@@ -5712,6 +5724,39 @@ void GuiApplication::SyncStreamWindows() {
     if (session != open.end() && session->second == it->second.session) {
       ++it;
       continue;
+    }
+    if (ui_->in_place_reconnect_ids.count(it->first)) {
+      if (session != open.end() && session->second != it->second.session) {
+        // Seamlessly bind the replacement session into the existing StreamWindow
+        // so the user stays in-place without flashing back to the main window.
+        it->second.session = session->second;
+        it->second.auto_reconnect_triggered = false;
+        it->second.session->SetVideoRenderer(it->second.renderer);
+        {
+          std::lock_guard lock(it->second.session->remote_cursor_state_mutex_);
+          it->second.session->refresh_cursor_image_ =
+              [this, weak = slint::ComponentWeakHandle(it->second.window),
+               id = it->second.session->remote_id_] {
+                slint::invoke_from_event_loop([this, weak, id] {
+                  if (auto handle = weak.lock()) {
+                    if (auto* stream_view = FindStreamView(id);
+                        stream_view && &*stream_view->window == &**handle)
+                      SyncStreamCursor(*stream_view);
+                  }
+                });
+              };
+        }
+        ++it;
+        continue;
+      }
+      if (pending_reconnects_.count(it->first) ||
+          session_cleanup_tasks_.count(it->first)) {
+        it->second.window->set_status_text(UiText(localization::Literal(
+            "Reconnecting…", localization_language_index_)));
+        ++it;
+        continue;
+      }
+      ui_->in_place_reconnect_ids.erase(it->first);
     }
     if (ui_->gallery_control_id.empty() && controlled_remote_id_ == it->first)
       ReleaseControl();
@@ -5737,6 +5782,7 @@ void GuiApplication::SyncStreamWindows() {
     const auto status = session->connection_status_.load();
     auto& budget = ui_->auto_reconnect_budgets[id];
     if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      ui_->in_place_reconnect_ids.erase(id);
       budget.next_attempt_at = {};
       if (budget.connected_since == std::chrono::steady_clock::time_point{}) {
         budget.connected_since = now;
@@ -5750,7 +5796,16 @@ void GuiApplication::SyncStreamWindows() {
                (status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
                 status == MiniRtcConnectionStatus::MiniRtcConnectionFailed)) {
       budget.connected_since = {};
-      if (!budget.exhausted) {
+      const bool network_ready =
+          session->lan_session_ ? LanAvailable() : signal_connected_.load();
+      if (!network_ready) {
+        // Stay calmly in the stream window while offline; resume automatically
+        // once signaling/network returns without burning retry attempts.
+        budget.next_attempt_at = {};
+        budget.exhausted = false;
+        it->second.window->set_status_text(UiText(localization::Literal(
+            "网络已断开，等待恢复后自动重连…", localization_language_index_)));
+      } else if (!budget.exhausted) {
         constexpr int kMaxAutoReconnectAttempts = 3;
         if (budget.attempts >= kMaxAutoReconnectAttempts) {
           budget.exhausted = true;
@@ -8211,6 +8266,10 @@ void GuiApplication::ReconnectSession(const std::string& id) {
   }
   const bool remember = props->remember_password_ || !password.empty();
   const bool background = props->wall_managed_;
+  const bool keep_stream_in_place = !background && ui_ && FindStreamView(remote_id) != nullptr;
+  if (keep_stream_in_place) {
+    ui_->in_place_reconnect_ids.insert(remote_id);
+  }
 
   if (controlled_remote_id_ == remote_id)
     ReleaseControl();
@@ -8230,6 +8289,7 @@ void GuiApplication::ReconnectSession(const std::string& id) {
   if (session_cleanup_tasks_.find(remote_id) == session_cleanup_tasks_.end()) {
     pending_reconnects_.erase(remote_id);
     ConnectTo(remote_id, password.c_str(), remember, false, background);
+    if (keep_stream_in_place) show_connection_status_window_ = false;
   }
   LOG_INFO("Queued reconnect for remote session");
 }
