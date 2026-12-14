@@ -20,9 +20,17 @@ if [[ -z "$SIGN_IDENTITY" && -n "${YUNDESK_MACOS_LOCAL_IDENTITY:-}" ]]; then
     fi
 fi
 if [[ -z "$SIGN_IDENTITY" ]]; then
-    # Prefer a stable local Apple Development certificate so macOS TCC keeps
+    # Prefer the existing installed app's signing certificate so macOS TCC keeps
     # Screen Recording / Accessibility permissions across upgrades.
-    DETECTED="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -n 1 || true)"
+    INSTALLED_AUTH=""
+    if [[ -d "/Applications/YunDesk.app" ]]; then
+        INSTALLED_AUTH="$(codesign -dvv /Applications/YunDesk.app 2>&1 | sed -n 's/^Authority=\(Apple Development: .*\)$/\1/p' | head -n 1 || true)"
+    fi
+    if [[ -n "$INSTALLED_AUTH" ]] && security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"$INSTALLED_AUTH\""; then
+        DETECTED="$INSTALLED_AUTH"
+    else
+        DETECTED="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -n 1 || true)"
+    fi
     SIGN_IDENTITY="${DETECTED:--}"
 fi
 SIGN_ARGS=(--force --sign "$SIGN_IDENTITY")

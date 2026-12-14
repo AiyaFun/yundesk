@@ -157,12 +157,25 @@ flowchart LR
 ### ✅ 彻底实现全场景 P2P 直连的两种推荐方案
 
 #### 方案一（最推荐）：在被控端路由器「开一次 Full Cone NAT」
-1. 登录被控端所在路由器后台（如小米、华硕、OpenWrt、爱快等），在 NAT 设置中开启 **Full Cone NAT（全锥型 NAT / NAT1）**。
+1. 登录被控端所在路由器管理后台（常见默认地址 `192.168.31.1` / `192.168.1.1` / `192.168.50.1`），按品牌开启 **Full Cone NAT（全锥型 NAT / NAT1）**：
+   - **小米 / 红米路由器**：打开「米家 / 小米 Wi-Fi App」或浏览器访问 `192.168.31.1` →「常用设置 / 高级设置」→「NAT 类型」→ 选择 **全锥型 NAT（NAT1 / Full Cone）**（若光猫在做路由拨号，需先将光猫改为**桥接模式**由路由器拨号）。
+   - **华硕（ASUS / 梅林）**：`外部网络 (WAN)` → `互联网连接` → `NAT 类型` → 选择 **Full Cone** → 应用。
+   - **OpenWrt / ImmortalWrt**：`网络` → `防火墙` → `常规设置` → 勾选 **FullCone NAT**（或安装 `kmod-nft-fullcone` / `luci-app-turboacc` 后开启）→ 保存并应用。
+   - **爱快（iKuai）**：`网络设置` → `NAT 转发` / `外网设置` → 开启 **Full Cone NAT（全锥形）**。
+   - **TP-Link / 华为 / 运营商光猫**：若光猫在做路由拨号，优先联系运营商或进光猫后台改为**桥接模式（Bridge）**，由主路由器拨号并开启 Full Cone NAT（避免双层 NAT）。
 2. **只需配置一次**：开启后，外网主控端无论处于单 IP 蜂窝网、还是**多动态 IP 池 / 多线公司网**，发向被控端活跃 UDP 映射端口的数据包都不会被拦截，**1 秒内直接 P2P 直连**。
 3. **安全与日常使用说明**：
    - ✅ Full Cone NAT **仅作用于本机已主动对外建立的活跃 UDP 端口映射**，不会暴露 SSH / SMB 等本地服务；
    - ✅ **完全不影响浏览器、代理软件及 AI 工具（均为 TCP / HTTPS）的出口 IP、地区与指纹**；
    - ❌ **请勿开启 DMZ**（DMZ 会将整机所有 TCP/UDP 端口直接暴露至公网，存在安全风险）。
+
+> **🤖 AI 一键排查与 Full Cone NAT 配置提示词**（复制发给 Claude Code / Cursor / Codex / Antigravity，让 AI 自动诊断并一步步指导开启）：
+> ```text
+> 请帮我排查 YunDesk 为什么走中继而不是 P2P 直连，并指导我开启 Full Cone NAT：
+> 1. 检查本机默认网关与外网 NAT 映射类型（用 STUN 检测端口与公网 IP 变化），判断当前是单 IP、对称 NAT 还是多公网 IP CGNAT；
+> 2. 检查本机 YunDesk/CrossDesk 日志（macOS: ~/Library/Logs/CrossDesk/minirtc.log，Windows: %LOCALAPPDATA%\CrossDesk\logs\minirtc.log），分析 ICE 选路与 UDP Punch 结果；
+> 3. 根据我的路由器型号（如小米/华硕/OpenWrt/光猫），给出一步步开启 Full Cone NAT（NAT1）或改为光猫桥接的精确操作步骤（不要开 DMZ），并在我开启后重新验证已变成 P2P 直连。
+> ```
 
 #### 方案二：使用 IPv6 直连（支持在设置中自由切换）
 - YunDesk 桌面端「**设置 → 网络设置 → 网络协议 (IPv4 / IPv6)**」支持自由选择：**`自动 (IPv4 + IPv6)` / `仅 IPv4` / `仅 IPv6`**。
