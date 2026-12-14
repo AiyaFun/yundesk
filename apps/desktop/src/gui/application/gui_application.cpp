@@ -6514,23 +6514,11 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
         }
       }
     }
-    // Even without a saved LAN record, once MiniRTC's 60s ICE upgrade window
-    // expires, automatically retry direct connection while idle (up to 2 times:
-    // at 65s and again 5 minutes later) to re-gather fresh direct candidates.
-    auto& [retry_count, last_retry_at] = ui_->relay_direct_retries[props->remote_id_];
-    const auto relay_elapsed = now - view.relay_since;
-    const bool due_first = retry_count == 0 && relay_elapsed >= std::chrono::seconds(65);
-    const bool due_second = retry_count == 1 && relay_elapsed >= std::chrono::seconds(65) &&
-                            (now - last_retry_at) >= std::chrono::minutes(5);
-    if ((due_first || due_second) && idle_3s && !props->closing_) {
-      const std::string old_id = props->remote_id_;
-      ++retry_count;
-      last_retry_at = now;
-      LOG_INFO("Session {} still on relay after ICE upgrade window; auto-retrying direct connection (attempt {})",
-               old_id, retry_count);
-      ReconnectSession(old_id);
-      return;
-    }
+    // Stay on the active relay session instead of blindly tearing it down and
+    // popping up a reconnect dialog that would only land back on relay.
+    // Direct upgrades happen silently via MiniRTC's in-session ICE relay-upgrade
+    // / UDP Punch, or via the background LAN probe above once direct reachability
+    // is verified. Users can still trigger a manual retry from the stats panel.
   } else {
     view.relay_since = {};
     view.next_lan_probe_at = {};
