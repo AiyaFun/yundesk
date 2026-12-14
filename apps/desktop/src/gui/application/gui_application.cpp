@@ -5860,7 +5860,7 @@ void GuiApplication::InitializeStreamWindow(StreamView& view) {
   stream->set_windows_titlebar(true);
   stream->set_fullscreen_shortcut_label("Ctrl+Alt+F");
 #elif defined(__APPLE__)
-  stream->set_fullscreen_shortcut_label("Globe+F");
+  stream->set_fullscreen_shortcut_label("Ctrl+Cmd+F");
 #endif
   stream->set_control_hand_cursor_supported(SupportsControlHandCursor(ui_->main->window()));
   RegisterFontAwesome(stream->window());

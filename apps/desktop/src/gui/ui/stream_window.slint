@@ -1350,8 +1350,13 @@ export component StreamWindow inherits Window {
         let over-file-panel = root.transfer-line-visible && root.transfer-line-text != ""
             && pointer-x >= transfer-pill.x && pointer-x <= transfer-pill.x + transfer-pill.width
             && pointer-y >= transfer-pill.y && pointer-y <= transfer-pill.y + transfer-pill.height;
+        let over-exit-fullscreen = root.fullscreen-enabled && !root.fullscreen-transitioning
+            && pointer-x >= exit-fullscreen-pill.x
+            && pointer-x <= exit-fullscreen-pill.x + exit-fullscreen-pill.width
+            && pointer-y >= exit-fullscreen-pill.y
+            && pointer-y <= exit-fullscreen-pill.y + exit-fullscreen-pill.height;
         return over-control || over-stats
-            || over-video-menu || over-disconnect-menu || over-file-panel;
+            || over-video-menu || over-disconnect-menu || over-file-panel || over-exit-fullscreen;
     }
 
     begin-control-drag(press-x, press-y) => {
@@ -2990,6 +2995,65 @@ export component StreamWindow inherits Window {
                             clicked => { root.cancel-transfer(); }
                         }
                     }
+                }
+            }
+
+            // Quick Exit Fullscreen pill (top-right when in fullscreen, unobtrusive when idle)
+            exit-fullscreen-pill := Rectangle {
+                visible: root.fullscreen-enabled && !root.fullscreen-transitioning;
+                x: max(12px, parent.width - self.width - 14px);
+                y: root.transfer-line-visible && root.transfer-line-text != "" ? 48px : 10px;
+                width: exit-fs-row.preferred-width + 20px;
+                height: 30px;
+                border-radius: 15px;
+                border-width: 1px;
+                border-color: exit-fs-ta.has-hover ? #7dd3fc88 : #ffffff28;
+                background: exit-fs-ta.pressed ? #1e293bf2 : exit-fs-ta.has-hover ? #0f172ae8 : #0f172aa8;
+                opacity: exit-fs-ta.has-hover ? 1.0 : 0.55;
+                animate opacity { duration: 150ms; easing: ease-out; }
+                animate background { duration: 140ms; }
+                animate border-color { duration: 140ms; }
+                z: 29;
+                exit-fs-row := HorizontalLayout {
+                    x: 10px;
+                    y: 0px;
+                    height: parent.height;
+                    spacing: 6px;
+                    Text {
+                        text: FontAwesomeIcons.compress;
+                        font-family: "Font Awesome 6 Free Solid";
+                        font-size: 11px;
+                        color: exit-fs-ta.has-hover ? #7dd3fc : #e2e8f0;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: StreamStrings.exit-fullscreen;
+                        color: #f8fafc;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    if root.fullscreen-shortcut-label != "": Rectangle {
+                        width: exit-fs-key.preferred-width + 10px;
+                        height: 18px;
+                        y: 6px;
+                        border-radius: 5px;
+                        background: #ffffff1a;
+                        border-width: 1px;
+                        border-color: #ffffff26;
+                        exit-fs-key := Text {
+                            text: root.fullscreen-shortcut-label;
+                            color: #cbd5e1;
+                            font-size: 10px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                exit-fs-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.toggle-fullscreen(); }
                 }
             }
 

@@ -27,8 +27,12 @@ class MacFullscreenShortcut {
     }
     constexpr CGEventFlags modifiers = kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskShift |
         kCGEventFlagMaskControl | kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand;
-    if (!down || repeat || (CGEventGetFlags(event) & modifiers) != kCGEventFlagMaskSecondaryFn ||
-        !IsLayoutF(key, event) || !request()) return false;
+    const CGEventFlags active = CGEventGetFlags(event) & modifiers;
+    const bool matched_shortcut =
+        active == kCGEventFlagMaskSecondaryFn ||
+        active == (kCGEventFlagMaskControl | kCGEventFlagMaskCommand) ||
+        active == (kCGEventFlagMaskControl | kCGEventFlagMaskAlternate);
+    if (!down || repeat || !matched_shortcut || !IsLayoutF(key, event) || !request()) return false;
     owned_key_ = key;
     return true;
   }
