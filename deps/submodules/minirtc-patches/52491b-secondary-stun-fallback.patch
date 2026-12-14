@@ -1,0 +1,35 @@
+diff --git a/src/ice/ice_agent.cpp b/src/ice/ice_agent.cpp
+index 01f30e3..9edbd3c 100644
+--- a/src/ice/ice_agent.cpp
++++ b/src/ice/ice_agent.cpp
+@@ -349,6 +355,30 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
+     for (const auto& server : ice_config_.servers) {
+       if (!server.turn) stun_endpoints.push_back({server.host, server.port});
+     }
++    // Same-socket NAT mapping detection and UDP punch require >= 2 distinct STUN
++    // endpoints. When the signaling server only issues a single STUN server,
++    // append a cached public secondary STUN endpoint so samples >= 2 can complete.
++    if (!direct_policy_.enabled() && stun_endpoints.size() == 1 &&
++        !MiniRtcIsRelayOnly(turn_mode_)) {
++      static const std::vector<StunEndpoint> kSecondaryStun = [] {
++        std::vector<StunEndpoint> resolved;
++        for (const char* host : {"stun.chat.bilibili.com", "162.159.207.0"}) {
++          for (const auto& ip : ResolveTurnServerAddresses(host)) {
++            if (ip.find(':') == std::string::npos) {
++              resolved.push_back({ip, 3478});
++              break;
++            }
++          }
++          if (resolved.size() >= 2) break;
++        }
++        return resolved;
++      }();
++      for (const auto& fallback : kSecondaryStun) {
++        if (fallback.host != stun_endpoints.front().host) {
++          stun_endpoints.push_back(fallback);
++        }
++      }
++    }
+     if (!direct_policy_.enabled() && !stun_endpoints.empty() &&
+         !MiniRtcIsRelayOnly(turn_mode_)) {
+       if (g_object_class_find_property(G_OBJECT_GET_CLASS(agent),

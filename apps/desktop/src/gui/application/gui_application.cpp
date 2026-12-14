@@ -1413,6 +1413,13 @@ struct GuiApplication::SlintUi {
   std::optional<slint::ComponentHandle<ui::SessionChatWindow>> chat_window;
   std::shared_ptr<slint::VectorModel<ui::SessionChatEntry>> chat_model =
       std::make_shared<slint::VectorModel<ui::SessionChatEntry>>();
+  struct AutoReconnectBudget {
+    int attempts = 0;
+    std::chrono::steady_clock::time_point connected_since{};
+    std::chrono::steady_clock::time_point next_attempt_at{};
+    bool exhausted = false;
+  };
+  std::unordered_map<std::string, AutoReconnectBudget> auto_reconnect_budgets;
   std::string chat_remote_id;
   bool chat_visible = false;
   uint64_t chat_synced_revision = 0;
@@ -3765,8 +3772,10 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
 #endif
   });
   stream->on_reconnect_session([this, &view] {
-    if (FindRemoteSession(view.session->remote_id_) == view.session)
+    if (FindRemoteSession(view.session->remote_id_) == view.session) {
+      if (ui_) ui_->auto_reconnect_budgets.erase(view.session->remote_id_);
       ReconnectSession(view.session->remote_id_);
+    }
   });
   stream->on_disconnect([this, &view] {
     if (FindRemoteSession(view.session->remote_id_) == view.session)
@@ -5720,18 +5729,49 @@ void GuiApplication::SyncStreamWindows() {
     slint::invoke_from_event_loop([retired_node]() mutable { retired_node.reset(); });
   }
   std::vector<std::string> auto_reconnect_ids;
+  const auto now = std::chrono::steady_clock::now();
   for (const auto& [id, session] : open) {
     auto [it, created] = ui_->streams.try_emplace(id, session);
     if (created) InitializeStreamWindow(it->second);
     SyncStreamWindow(it->second);
     const auto status = session->connection_status_.load();
-    if (!it->second.auto_reconnect_triggered &&
-        !session->closing_ &&
-        !session->remote_close_pending_ &&
-        (status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
-         status == MiniRtcConnectionStatus::MiniRtcConnectionFailed)) {
-      it->second.auto_reconnect_triggered = true;
-      auto_reconnect_ids.push_back(id);
+    auto& budget = ui_->auto_reconnect_budgets[id];
+    if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      budget.next_attempt_at = {};
+      if (budget.connected_since == std::chrono::steady_clock::time_point{}) {
+        budget.connected_since = now;
+      } else if (now - budget.connected_since >= std::chrono::seconds(15)) {
+        budget.attempts = 0;
+        budget.exhausted = false;
+      }
+    } else if (!it->second.auto_reconnect_triggered &&
+               !session->closing_ &&
+               !session->remote_close_pending_ &&
+               (status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
+                status == MiniRtcConnectionStatus::MiniRtcConnectionFailed)) {
+      budget.connected_since = {};
+      if (!budget.exhausted) {
+        constexpr int kMaxAutoReconnectAttempts = 3;
+        if (budget.attempts >= kMaxAutoReconnectAttempts) {
+          budget.exhausted = true;
+          LOG_WARN(
+              "Auto-reconnect limit ({}) reached for poor network; pausing automatic reconnect popups",
+              kMaxAutoReconnectAttempts);
+        } else {
+          if (budget.next_attempt_at == std::chrono::steady_clock::time_point{}) {
+            static constexpr int kBackoffSeconds[] = {2, 5, 10};
+            const int delay_s = kBackoffSeconds[std::min(budget.attempts, 2)];
+            budget.next_attempt_at = now + std::chrono::seconds(delay_s);
+            LOG_INFO("Remote stream dropped; scheduling auto-reconnect attempt {}/{} in {}s",
+                     budget.attempts + 1, kMaxAutoReconnectAttempts, delay_s);
+          } else if (now >= budget.next_attempt_at) {
+            ++budget.attempts;
+            budget.next_attempt_at = {};
+            it->second.auto_reconnect_triggered = true;
+            auto_reconnect_ids.push_back(id);
+          }
+        }
+      }
     }
   }
   for (const auto& id : auto_reconnect_ids) {
