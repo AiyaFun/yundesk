@@ -1585,31 +1585,31 @@ export component StreamWindow inherits Window {
                 visible: root.has-frame && !root.native-video-enabled;
             }
 
-            // Unified YunDesk Logo-Native Waiting / Reconnecting Card
+            // Unified Dark-Glass Waiting / Reconnecting Card (aligned with mobile ConnectOverlay)
             Rectangle {
                 visible: root.wait-card-visible;
                 x: (root.picture-width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
-                width: 268px;
-                height: 186px;
-                border-radius: 22px;
-                background: @linear-gradient(180deg, #fffffffa 0%, #f4f8fffa 100%);
+                width: 280px;
+                height: 196px;
+                border-radius: 24px;
+                background: @linear-gradient(180deg, #172035e6 0%, #0e1526e0 100%);
                 border-width: 1px;
-                border-color: #d8e6f8;
-                drop-shadow-blur: 28px;
-                drop-shadow-offset-y: 10px;
-                drop-shadow-color: #0f172a28;
+                border-color: #ffffff24;
+                drop-shadow-blur: 32px;
+                drop-shadow-offset-y: 12px;
+                drop-shadow-color: #02061766;
                 z: 4;
                 Rectangle {
-                    x: (parent.width - 78px) / 2;
-                    y: 20px;
-                    width: 78px;
-                    height: 82px;
+                    x: (parent.width - 136px) / 2;
+                    y: 18px;
+                    width: 136px;
+                    height: 86px;
                     background: transparent;
                     YunDeskConnectLogo {
                         x: (parent.width - self.width) / 2;
                         y: 0px;
-                        tile-size: 58px;
+                        tile-size: 64px;
                         phase: root.wait-pulse;
                         active: root.wait-card-visible;
                         hovered: stream-wait-logo-ta.has-hover;
@@ -1622,12 +1622,12 @@ export component StreamWindow inherits Window {
                     }
                 }
                 Text {
-                    x: 18px;
-                    y: 108px;
-                    width: parent.width - 36px;
+                    x: 20px;
+                    y: 112px;
+                    width: parent.width - 40px;
                     height: 22px;
                     text: root.receiving-text != "" ? root.receiving-text : root.status-text;
-                    color: #0f172a;
+                    color: #f8fafc;
                     font-size: 13.5px;
                     font-weight: 600;
                     horizontal-alignment: center;
@@ -1636,18 +1636,18 @@ export component StreamWindow inherits Window {
                 }
                 Rectangle {
                     x: (parent.width - self.width) / 2;
-                    y: 140px;
-                    width: wait-reconnect-lbl.preferred-width + 28px;
-                    height: 30px;
-                    border-radius: 15px;
-                    background: wait-reconnect-ta.pressed ? #dbeafe : wait-reconnect-ta.has-hover ? #e8f1ff : #f1f6ff;
+                    y: 146px;
+                    width: max(108px, wait-reconnect-lbl.preferred-width + 32px);
+                    height: 32px;
+                    border-radius: 12px;
+                    background: wait-reconnect-ta.pressed ? #38bdf838 : wait-reconnect-ta.has-hover ? #38bdf82a : #38bdf81a;
                     border-width: 1px;
-                    border-color: wait-reconnect-ta.has-hover ? #93c5fd : #cfe0f8;
+                    border-color: wait-reconnect-ta.has-hover ? #7dd3fc77 : #38bdf83d;
                     animate background { duration: 140ms; }
                     animate border-color { duration: 140ms; }
                     wait-reconnect-lbl := Text {
                         text: StreamStrings.reconnect;
-                        color: #1d4ed8;
+                        color: #7dd3fc;
                         font-size: 12px;
                         font-weight: 600;
                         horizontal-alignment: center;

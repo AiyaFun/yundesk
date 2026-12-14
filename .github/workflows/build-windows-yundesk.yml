@@ -8,7 +8,7 @@ on:
       version:
         description: 'Version number'
         required: false
-        default: '3.2.5'
+        default: '3.2.6'
       arch:
         description: 'Target Windows architecture (all, x64, or arm64)'
         required: false
@@ -27,7 +27,7 @@ jobs:
         include: ${{ fromJSON(inputs.arch == 'x64' && '[{"arch":"x64","runner":"windows-2022"}]' || inputs.arch == 'arm64' && '[{"arch":"arm64","runner":"windows-11-arm"}]' || '[{"arch":"x64","runner":"windows-2022"},{"arch":"arm64","runner":"windows-11-arm"}]') }}
     runs-on: ${{ matrix.runner }}
     env:
-      VERSION_NUM: ${{ inputs.version || '3.2.5' }}
+      VERSION_NUM: ${{ inputs.version || '3.2.6' }}
       TARGET_ARCH: ${{ matrix.arch }}
       PRIVATE_OTA: ${{ inputs.private_ota && 'true' || 'false' }}
       XMAKE_MIN_VERSION: "3.1.1"

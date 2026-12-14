@@ -1,5 +1,6 @@
 {
   "zh-CN": [
+    "全端动效统一与移动端弱网原地重连（v3.2.6）：桌面端连接/重连动效全面对齐移动端极简双屏呼吸 + 流光进度条与深色磨砂卡片；Android 端新增弱网/断网原地保画面重连（不退出回首页、断网暂停消耗重试、联网自动恢复）。",
     "断网原地保活与无感自动重连（v3.2.5）：远控会话断网或波动时留在当前流窗口不跳回主界面，在冻结画面上展示柔和重连卡片；本地断网期间暂停消耗重试次数，待网络恢复后自动在原窗口内无缝重连。",
     "蜂窝 UDP Punch 深度修复与全链路观测（v3.2.4）：将 UDP Punch 的 NAT 样本有效期从 15s 放宽至 45s（修复中继提名耗时较长时 128-socket 打洞在中途因样本过期被中止的问题），并将 ICE punch 核心生命周期提升为 INFO 日志便于精准诊断。",
     "修复蜂窝/对称 NAT 纯 IPv4 直连打洞失效（v3.2.3）：修复 60s relay-upgrade 窗口与 UDP Punch 三处硬编码 30s 上限（punch_coordinator/punch_protocol/punch_scheduler）冲突导致 128-socket 生日碰撞打洞被静默中止的关键回归；不依赖 IPv6 即可重新激活纯 IPv4 蜂窝直连打洞，并移除中继 65s/5m 盲目退出重连。",
@@ -11,6 +12,7 @@
     "修复 Windows 中文目录无法安装/升级与静默 OTA 直接升级失败：NSIS 切换原生 Unicode 并补充防火墙直连放行、静默弹窗保护与占用进程/DLL 无缝覆盖；移除桌面端冗余消息页面。"
   ],
   "en-US": [
+    "Unified Minimalist Connecting Motion & Android In-Place Reconnect (v3.2.6): Aligned desktop connecting/reconnecting animation with mobile's clean dual-squircle breathing, shimmer bar, and dark-glass card; added Android in-place reconnect over frozen frames with offline auto-resume.",
     "Seamless In-Place Stream Reconnect & Offline Auto-Resume (v3.2.5): Keep the remote stream window open with a frosted reconnecting card over the last frame instead of jumping back to the main page on drops; pause retry budgets while offline and automatically reconnect in-place once network returns.",
     "Cellular UDP Punch Sample-Age Fix & Lifecycle Diagnostics (v3.2.4): Raised UDP Punch NAT mapping sample max age from 15s to 45s so slow cellular relay nominations no longer expire samples mid-preparation, and elevated key ICE punch lifecycle events to INFO logging.",
     "Fix Pure-IPv4 Cellular/Symmetric NAT UDP Punch Regression (v3.2.3): Raised hardcoded 30s remaining_ms caps in punch_coordinator, punch_protocol, and punch_scheduler to 60s to match the 60s relay-upgrade window, restoring 128-socket PoolWide UDP Punch without requiring IPv6; removed blind 65s/5m relay auto-kick reconnect.",
