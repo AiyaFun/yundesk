@@ -1,5 +1,6 @@
 {
   "zh-CN": [
+    "多公网 IP / 多线 CGNAT 直连打洞增强（v3.2.8）：支持不同 STUN 返回不同公网 IP 的多出口网络（CGNAT IP 池 / 多线路由）参与 UDP Punch 打洞；Anchor 端支持向对端多个已观测公网 IP 放行探测并接收通过 DTLS 密钥认证的跨出口 IP 探测包，大幅提升异网/多线环境直连成功率。",
     "传输暂停/取消彻底修复与全屏快捷退出（v3.2.7）：修复桌面端接收/剪贴板文件传输与 Android 端无法暂停和取消的 Bug，修复长文件名下传输条按钮命中区；桌面端全屏新增右上角悬浮「退出全屏」快捷胶囊按钮，macOS 新增 Ctrl+Cmd+F / Ctrl+Option+F 快捷退出全屏。",
     "全端动效统一与移动端弱网原地重连（v3.2.6）：桌面端连接/重连动效全面对齐移动端极简双屏呼吸 + 流光进度条与深色磨砂卡片；Android 端新增弱网/断网原地保画面重连（不退出回首页、断网暂停消耗重试、联网自动恢复）。",
     "断网原地保活与无感自动重连（v3.2.5）：远控会话断网或波动时留在当前流窗口不跳回主界面，在冻结画面上展示柔和重连卡片；本地断网期间暂停消耗重试次数，待网络恢复后自动在原窗口内无缝重连。",
@@ -13,6 +14,7 @@
     "修复 Windows 中文目录无法安装/升级与静默 OTA 直接升级失败：NSIS 切换原生 Unicode 并补充防火墙直连放行、静默弹窗保护与占用进程/DLL 无缝覆盖；移除桌面端冗余消息页面。"
   ],
   "en-US": [
+    "Multi-IP CGNAT / Multi-WAN UDP Punch Support (v3.2.8): Classify multi-IP CGNAT pools as DependentObserved instead of Unknown so multi-WAN peers participate in UDP Punch; allow Anchor peers to probe all observed remote public IPs and accept DTLS-authenticated probes across CGNAT pool IPs.",
     "File Transfer Pause/Cancel Fix & Quick Exit-Fullscreen (v3.2.7): Fixed pause and cancel across desktop receiving, clipboard transfers, and Android native transfer sessions with accurate hit-testing; added a floating Quick Exit Fullscreen pill in desktop fullscreen plus Ctrl+Cmd+F / Ctrl+Option+F shortcuts on macOS.",
     "Unified Minimalist Connecting Motion & Android In-Place Reconnect (v3.2.6): Aligned desktop connecting/reconnecting animation with mobile's clean dual-squircle breathing, shimmer bar, and dark-glass card; added Android in-place reconnect over frozen frames with offline auto-resume.",
     "Seamless In-Place Stream Reconnect & Offline Auto-Resume (v3.2.5): Keep the remote stream window open with a frosted reconnecting card over the last frame instead of jumping back to the main page on drops; pause retry budgets while offline and automatically reconnect in-place once network returns.",
