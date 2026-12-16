@@ -126,7 +126,7 @@ def fields(snapshot, component):
 
 def validate_build(component, value):
     # Keep an integer build number for all three mobile applications.
-    maximum = {"android": 2100000000, "ios": 9999, "harmony": 2147483647}[component]
+    maximum = {"android": 2100000000, "ios": 2100000000, "harmony": 2147483647}[component]
     if not re.fullmatch(r"[1-9][0-9]*", value) or int(value) > maximum:
         raise ValueError(f"{component}: build must be an integer from 1 to {maximum}")
 
