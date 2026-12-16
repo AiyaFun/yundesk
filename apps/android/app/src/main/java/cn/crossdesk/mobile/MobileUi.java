@@ -154,13 +154,133 @@ final class MobileUi {
         box.addView(img,new FrameLayout.LayoutParams(dp(inner),dp(inner),Gravity.CENTER));
         return box;
     }
+    static final class DraggableCardLayout extends LinearLayout {
+        private final int slop;
+        private final int headerZonePx;
+        private final int minVisiblePx;
+        private Window dialogWindow;
+        private float startRawX, startRawY;
+        private int origWinX, origWinY;
+        private boolean eligible, dragging;
+
+        DraggableCardLayout(Context ctx, MobileUi ui) {
+            super(ctx);
+            setOrientation(VERTICAL);
+            slop = Math.max(ui.dp(8), ViewConfiguration.get(ctx).getScaledTouchSlop());
+            headerZonePx = ui.dp(84);
+            minVisiblePx = ui.dp(72);
+        }
+
+        void bindDialogWindow(Window w) {
+            this.dialogWindow = w;
+        }
+
+        private static boolean hitsScrollableOrEditable(View root, float rawX, float rawY) {
+            if (root == null || root.getVisibility() != VISIBLE) return false;
+            int[] loc = new int[2];
+            root.getLocationOnScreen(loc);
+            if (rawX < loc[0] || rawX >= loc[0] + root.getWidth() ||
+                rawY < loc[1] || rawY >= loc[1] + root.getHeight()) {
+                return false;
+            }
+            if (root instanceof EditText || root instanceof AbsSeekBar) return true;
+            if ((root instanceof ScrollView || root instanceof HorizontalScrollView || root instanceof AbsListView) &&
+                (root.canScrollVertically(1) || root.canScrollVertically(-1) ||
+                 root.canScrollHorizontally(1) || root.canScrollHorizontally(-1))) {
+                return true;
+            }
+            if (root instanceof ViewGroup vg) {
+                for (int i = vg.getChildCount() - 1; i >= 0; i--) {
+                    if (hitsScrollableOrEditable(vg.getChildAt(i), rawX, rawY)) return true;
+                }
+            }
+            return false;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (dialogWindow == null) return super.onInterceptTouchEvent(ev);
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    startRawX = ev.getRawX();
+                    startRawY = ev.getRawY();
+                    WindowManager.LayoutParams lp = dialogWindow.getAttributes();
+                    origWinX = lp.x;
+                    origWinY = lp.y;
+                    dragging = false;
+                    eligible = (ev.getY() <= headerZonePx) ||
+                            !hitsScrollableOrEditable(this, startRawX, startRawY);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (eligible && Math.hypot(ev.getRawX() - startRawX, ev.getRawY() - startRawY) > slop) {
+                        dragging = true;
+                        ViewParent parent = getParent();
+                        if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    dragging = false;
+                    eligible = false;
+                    break;
+            }
+            return super.onInterceptTouchEvent(ev);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (dialogWindow == null) return super.onTouchEvent(ev);
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    return eligible || super.onTouchEvent(ev);
+                case MotionEvent.ACTION_MOVE:
+                    if (!dragging && eligible &&
+                        Math.hypot(ev.getRawX() - startRawX, ev.getRawY() - startRawY) > slop) {
+                        dragging = true;
+                    }
+                    if (dragging) {
+                        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                        int dx = Math.round(ev.getRawX() - startRawX);
+                        int dy = Math.round(ev.getRawY() - startRawY);
+                        int maxX = Math.max(0, (dm.widthPixels + getWidth()) / 2 - minVisiblePx);
+                        int maxY = Math.max(0, (dm.heightPixels + getHeight()) / 2 - minVisiblePx);
+                        WindowManager.LayoutParams lp = dialogWindow.getAttributes();
+                        lp.x = Math.max(-maxX, Math.min(maxX, origWinX + dx));
+                        lp.y = Math.max(-maxY, Math.min(maxY, origWinY + dy));
+                        dialogWindow.setAttributes(lp);
+                        return true;
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (dragging) {
+                        dragging = false;
+                        eligible = false;
+                        return true;
+                    }
+                    dragging = false;
+                    eligible = false;
+                    break;
+            }
+            return super.onTouchEvent(ev);
+        }
+    }
+
     LinearLayout dialogCard() {
-        LinearLayout card=column();
-        card.setPadding(dp(20),dp(18),dp(20),dp(18));
+        DraggableCardLayout card=new DraggableCardLayout(context,this);
+        card.setPadding(dp(20),dp(10),dp(20),dp(18));
         GradientDrawable bg=background(Color.WHITE,DIALOG_CARD_RADIUS);
         bg.setStroke(Math.max(1,dp(0.75f)),LINE);
         card.setBackground(bg);
         card.setElevation(dp(12));
+        FrameLayout gripRow=new FrameLayout(context);
+        View gripPill=new View(context);
+        gripPill.setBackground(background(0xFFCBD5E1,2));
+        gripRow.addView(gripPill,new FrameLayout.LayoutParams(dp(36),dp(4),Gravity.CENTER));
+        LinearLayout.LayoutParams glp=new LinearLayout.LayoutParams(-1,dp(12));
+        glp.bottomMargin=dp(6);
+        card.addView(gripRow,glp);
         return card;
     }
     LinearLayout dialogHeader(View badge,int badgeDp,String titleText,String subtitleText,Runnable onClose) {
@@ -202,9 +322,13 @@ final class MobileUi {
         Window w=dialog.getWindow();
         if(w!=null){
             w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.setDimAmount(0.26f);
             android.util.DisplayMetrics dm=hostContext.getResources().getDisplayMetrics();
             int targetW=Math.min(dp(420),Math.round(Math.min(dm.widthPixels,Math.max(dp(340),dm.widthPixels))*0.92f));
             w.setLayout(targetW,WindowManager.LayoutParams.WRAP_CONTENT);
+            if(cardView instanceof DraggableCardLayout dc){
+                dc.bindDialogWindow(w);
+            }
         }
         animateCardIn(cardView);
         return dialog;

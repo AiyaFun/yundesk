@@ -103,6 +103,8 @@ struct RemoteSessionView: View {
     @State private var statusOrbHovered = false
     @GestureState private var statusOrbPressed = false
     @State private var statusOrbDragTranslation: CGSize?
+    @State private var statusMenuDragOffset = CGSize.zero
+    @GestureState private var statusMenuActiveDrag = CGSize.zero
 
     var body: some View {
         let isPhone = UIDevice.current.userInterfaceIdiom == .phone
@@ -729,6 +731,22 @@ struct RemoteSessionView: View {
                                 }
                             }
                         )
+                        .offset(x: statusMenuDragOffset.width + statusMenuActiveDrag.width,
+                                y: statusMenuDragOffset.height + statusMenuActiveDrag.height)
+                        .gesture(
+                            DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                                .updating($statusMenuActiveDrag) { value, state, _ in
+                                    state = value.translation
+                                }
+                                .onEnded { value in
+                                    let halfW = containerSize.width * 0.75
+                                    let halfH = containerSize.height * 0.75
+                                    statusMenuDragOffset = CGSize(
+                                        width: min(max(-halfW, statusMenuDragOffset.width + value.translation.width), halfW),
+                                        height: min(max(-halfH, statusMenuDragOffset.height + value.translation.height), halfH)
+                                    )
+                                }
+                        )
                         .transition(.scale(scale: 0.94, anchor: .topTrailing)
                             .combined(with: .opacity))
                     }
@@ -801,6 +819,7 @@ struct RemoteSessionView: View {
                 let end = constrainedOrbCenter(center, in: size, translation: value.translation)
                 statusOrbDockedLeading = end.x < size.width / 2
                 statusOrbY = end.y
+                statusMenuDragOffset = .zero
             }
     }
 

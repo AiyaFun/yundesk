@@ -641,6 +641,45 @@ export component DialogSurface inherits FlatSurface {
     border-radius: UiRadius.surface;
 }
 
+export component PanelDragArea inherits TouchArea {
+    in-out property <length> offset-x: 0px;
+    in-out property <length> offset-y: 0px;
+    in property <length> base-x: 0px;
+    in property <length> base-y: 0px;
+    in property <length> panel-width: 0px;
+    in property <length> panel-height: 0px;
+    in property <length> bounds-width: 0px;
+    in property <length> bounds-height: 0px;
+    in property <length> margin: 4px;
+    callback tapped;
+    private property <bool> dragged: false;
+    mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+    pointer-event(event) => {
+        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+            root.dragged = false;
+        } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+            if !root.dragged { root.tapped(); }
+            root.dragged = false;
+        } else if event.kind == PointerEventKind.cancel {
+            root.dragged = false;
+        }
+    }
+    moved => {
+        if self.pressed {
+            let dx = self.mouse-x - self.pressed-x;
+            let dy = self.mouse-y - self.pressed-y;
+            if root.dragged || abs(dx) >= 3px || abs(dy) >= 3px {
+                root.dragged = true;
+                let max-x = max(root.margin, root.bounds-width - root.panel-width - root.margin);
+                let max-y = max(root.margin, root.bounds-height - root.panel-height - root.margin);
+                root.offset-x = clamp(root.base-x + root.offset-x + dx, root.margin, max-x) - root.base-x;
+                root.offset-y = clamp(root.base-y + root.offset-y + dy, root.margin, max-y) - root.base-y;
+            }
+        }
+    }
+    scroll-event(event) => { accept }
+}
+
 // Minimalist YunDesk connecting animation aligned with Android's DualSquircleView
 // + ShimmerBarView: two floating translucent squircle screens (royal blue + sky cyan)
 // gently breathing with a luminous overlap bridge and a sleek 3px shimmer bar.

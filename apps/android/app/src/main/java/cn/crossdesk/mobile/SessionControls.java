@@ -160,8 +160,82 @@ final class SessionControls extends FrameLayout {
         addView(waiting, new LayoutParams(-1, -1));
     }
     private LinearLayout transferBarContainer;
+    private LinearLayout transferPill;
     private View transferBarTrack, transferBarFill;
     private TextView transferBarText, transferPauseBtn, transferCancelBtn;
+    private boolean transferPillCustomPos;
+    private float transferPillX, transferPillY;
+    private boolean menuCustomPos;
+    private float menuCustomX, menuCustomY;
+
+    private LinearLayout makeInterceptDraggableColumn(int maxDragStartY, java.util.function.BiConsumer<Float, Float> onDelta, Runnable onBegin) {
+        final int slop = Math.max(ui.dp(8), ViewConfiguration.get(getContext()).getScaledTouchSlop());
+        return new LinearLayout(getContext()) {
+            private float downRawX, downRawY, lastRawX, lastRawY;
+            private boolean eligible, dragging;
+            {
+                setOrientation(VERTICAL);
+            }
+            @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downRawX = lastRawX = ev.getRawX();
+                        downRawY = lastRawY = ev.getRawY();
+                        dragging = false;
+                        eligible = maxDragStartY <= 0 || ev.getY() <= maxDragStartY;
+                        if (eligible && onBegin != null) onBegin.run();
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (eligible && Math.hypot(ev.getRawX() - downRawX, ev.getRawY() - downRawY) > slop) {
+                            dragging = true;
+                            lastRawX = ev.getRawX();
+                            lastRawY = ev.getRawY();
+                            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                            return true;
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        dragging = false;
+                        eligible = false;
+                        break;
+                }
+                return super.onInterceptTouchEvent(ev);
+            }
+            @Override public boolean onTouchEvent(MotionEvent ev) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        return eligible || super.onTouchEvent(ev);
+                    case MotionEvent.ACTION_MOVE:
+                        if (!dragging && eligible && Math.hypot(ev.getRawX() - downRawX, ev.getRawY() - downRawY) > slop) {
+                            dragging = true;
+                            lastRawX = ev.getRawX();
+                            lastRawY = ev.getRawY();
+                        }
+                        if (dragging) {
+                            float dx = ev.getRawX() - lastRawX;
+                            float dy = ev.getRawY() - lastRawY;
+                            lastRawX = ev.getRawX();
+                            lastRawY = ev.getRawY();
+                            onDelta.accept(dx, dy);
+                            return true;
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        if (dragging) {
+                            dragging = false;
+                            eligible = false;
+                            return true;
+                        }
+                        dragging = false;
+                        eligible = false;
+                        break;
+                }
+                return super.onTouchEvent(ev);
+            }
+        };
+    }
 
     private void installTransferBar() {
         transferBarContainer = ui.column();
@@ -176,14 +250,72 @@ final class SessionControls extends FrameLayout {
         transferBarFill.setBackgroundColor(BLUE);
         lineWrap.addView(transferBarFill, new FrameLayout.LayoutParams(ui.dp(12), ui.dp(4)));
         transferBarContainer.addView(lineWrap, new LinearLayout.LayoutParams(-1, ui.dp(4)));
+        addView(transferBarContainer, new LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
-        LinearLayout pill = ui.row();
+        final int slop = Math.max(ui.dp(8), ViewConfiguration.get(getContext()).getScaledTouchSlop());
+        LinearLayout pill = new LinearLayout(getContext()) {
+            private float downRawX, downRawY, origX, origY;
+            private boolean dragging;
+            {
+                setOrientation(HORIZONTAL);
+            }
+            @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downRawX = ev.getRawX();
+                        downRawY = ev.getRawY();
+                        origX = getX();
+                        origY = getY();
+                        dragging = false;
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (Math.hypot(ev.getRawX() - downRawX, ev.getRawY() - downRawY) > slop) {
+                            dragging = true;
+                            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                            return true;
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        dragging = false;
+                        break;
+                }
+                return super.onInterceptTouchEvent(ev);
+            }
+            @Override public boolean onTouchEvent(MotionEvent ev) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (!dragging && Math.hypot(ev.getRawX() - downRawX, ev.getRawY() - downRawY) > slop) {
+                            dragging = true;
+                        }
+                        if (dragging) {
+                            transferPillCustomPos = true;
+                            transferPillX = bound(origX + (ev.getRawX() - downRawX), ui.dp(6), getWidth() > 0 ? SessionControls.this.getWidth() - getWidth() - ui.dp(6) : origX);
+                            transferPillY = bound(origY + (ev.getRawY() - downRawY), ui.dp(6), getHeight() > 0 ? SessionControls.this.getHeight() - getHeight() - ui.dp(6) : origY);
+                            positionTransferPill();
+                            return true;
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        if (dragging) {
+                            dragging = false;
+                            return true;
+                        }
+                        break;
+                }
+                return super.onTouchEvent(ev);
+            }
+        };
         pill.setGravity(Gravity.CENTER_VERTICAL);
         pill.setElevation(ui.dp(6));
         pill.setPadding(ui.dp(12), ui.dp(5), ui.dp(8), ui.dp(5));
         android.graphics.drawable.GradientDrawable pillBg = ui.background(0xE80F172A, 17);
         pillBg.setStroke(Math.max(1, ui.dp(0.75f)), 0x33FFFFFF);
         pill.setBackground(pillBg);
+        pill.setVisibility(GONE);
 
         transferBarText = ui.text("", 12, true);
         transferBarText.setTextColor(Color.WHITE);
@@ -212,21 +344,38 @@ final class SessionControls extends FrameLayout {
         cancelLp.leftMargin = ui.dp(6);
         pill.addView(transferCancelBtn, cancelLp);
 
-        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-2, -2);
-        pillLp.topMargin = ui.dp(6);
-        transferBarContainer.addView(pill, pillLp);
+        transferPill = pill;
+        LayoutParams pillLp = new LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        pillLp.topMargin = ui.dp(10);
+        addView(transferPill, pillLp);
+    }
 
-        addView(transferBarContainer, new LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+    private void positionTransferPill() {
+        if (transferPill == null || transferPill.getVisibility() != VISIBLE) return;
+        if (!transferPillCustomPos) {
+            transferPill.setTranslationX(0f);
+            transferPill.setTranslationY(0f);
+            return;
+        }
+        float clampedX = bound(transferPillX, ui.dp(6), getWidth() - transferPill.getWidth() - ui.dp(6));
+        float clampedY = bound(transferPillY, ui.dp(6), getHeight() - transferPill.getHeight() - ui.dp(6));
+        transferPill.setTranslationX(clampedX - transferPill.getLeft());
+        transferPill.setTranslationY(clampedY - transferPill.getTop());
     }
 
     void updateTransferBar(boolean visible, double progress, String text, boolean paused, boolean failed) {
         if (transferBarContainer == null) return;
         if (!visible) {
             transferBarContainer.setVisibility(GONE);
+            if (transferPill != null) transferPill.setVisibility(GONE);
             return;
         }
         transferBarContainer.setVisibility(VISIBLE);
         transferBarContainer.bringToFront();
+        if (transferPill != null) {
+            transferPill.setVisibility(VISIBLE);
+            transferPill.bringToFront();
+        }
         transferBarText.setText(text);
         double clamped = Math.max(0.03, Math.min(1.0, progress));
         int totalW = getWidth() > 0 ? getWidth() : getResources().getDisplayMetrics().widthPixels;
@@ -258,7 +407,13 @@ final class SessionControls extends FrameLayout {
     private void installQuickDock() {
         if (quickDock != null) removeView(quickDock);
         orientationAvailable = actions.orientationAvailable();
-        quickDock = ui.column();
+        quickDock = makeInterceptDraggableColumn(0, (dx, dy) -> {
+            int width = quickDockTravelX(), height = quickDockTravelY();
+            if (width > 0) quickDockX = bound(quickDockX + dx / width, 0f, 1f);
+            if (height > 0) quickDockY = bound(quickDockY + dy / height, 0f, 1f);
+            positionQuickDock();
+            positionPrivacyNotice();
+        }, null);
         quickDock.setGravity(Gravity.CENTER_HORIZONTAL);
         quickDock.setElevation(ui.dp(8));
         quickDock.setPadding(ui.dp(9), ui.dp(3), ui.dp(9), ui.dp(9));
@@ -664,9 +819,25 @@ final class SessionControls extends FrameLayout {
             }
         };
         shield.setOnClickListener(v->closeMenu());addView(shield,new LayoutParams(-1,-1));
-        menu=ui.column();menu.setPadding(ui.dp(11),ui.dp(10),ui.dp(11),ui.dp(10));ui.card(menu,20);menu.setElevation(ui.dp(14));
+        menu=makeInterceptDraggableColumn(ui.dp(54),(dx,dy)->{
+            if(menu==null)return;
+            if(!menuCustomPos){
+                menuCustomX=menu.getX();
+                menuCustomY=menu.getY();
+                menuCustomPos=true;
+            }
+            menuCustomX=bound(menuCustomX+dx,ui.dp(8),getWidth()-menu.getWidth()-ui.dp(8));
+            menuCustomY=bound(menuCustomY+dy,ui.dp(8),getHeight()-menu.getHeight()-ui.dp(8));
+            positionMenu();
+        },null);
+        menu.setPadding(ui.dp(11),ui.dp(7),ui.dp(11),ui.dp(10));ui.card(menu,20);menu.setElevation(ui.dp(14));
         menu.setClickable(true);
         menu.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        FrameLayout menuGrip=new FrameLayout(getContext());
+        View menuGripPill=new View(getContext());
+        menuGripPill.setBackground(ui.background(0xFFCBD5E1,2));
+        menuGrip.addView(menuGripPill,new FrameLayout.LayoutParams(ui.dp(32),ui.dp(4),Gravity.CENTER));
+        menu.addView(menuGrip,new LinearLayout.LayoutParams(-1,ui.dp(10)));
         LinearLayout header=ui.row();
         if(!page.equals("controls"))header.addView(ui.iconButton("back",L10n.tr("返回控制栏"),()->openMenu("controls")),ui.size(26,28));
         TextView title=ui.text(page.equals("controls")?L10n.tr("● 已连接"):page.equals("video")?L10n.tr("画面设置"):L10n.tr("网络状态"),13,true);
@@ -941,7 +1112,13 @@ final class SessionControls extends FrameLayout {
         menu.forceLayout();menuScroll.forceLayout();
         return Math.min(contentHeight,Math.max(1,height-ui.dp(16)));
     }
-    private void positionMenu(){if(menu==null)return;float x=orbDockedLeft?orb.getRight()+ui.dp(12):orb.getLeft()-ui.dp(12)-menu.getWidth();menu.setX(bound(x,ui.dp(8),getWidth()-menu.getWidth()-ui.dp(8)));menu.setY(bound(orb.getY(),ui.dp(8),getHeight()-menu.getHeight()-ui.dp(8)));}
+    private void positionMenu(){
+        if(menu==null)return;
+        float x=menuCustomPos?menuCustomX:(orbDockedLeft?orb.getRight()+ui.dp(12):orb.getLeft()-ui.dp(12)-menu.getWidth());
+        float y=menuCustomPos?menuCustomY:orb.getY();
+        menu.setX(bound(x,ui.dp(8),getWidth()-menu.getWidth()-ui.dp(8)));
+        menu.setY(bound(y,ui.dp(8),getHeight()-menu.getHeight()-ui.dp(8)));
+    }
     private void layoutOrb() {
         int width = orb.getMeasuredWidth(), height = orb.getMeasuredHeight();
         int maxX = Math.max(0, getWidth() - width);
@@ -970,6 +1147,7 @@ final class SessionControls extends FrameLayout {
         if (orbDragging) {
             orbDockedLeft = orb.getLeft() + orb.getWidth() / 2f < getWidth() / 2f;
             orbDragging = false;
+            menuCustomPos = false;
             layoutOrb();
             positionPrivacyNotice();
         }
@@ -1104,6 +1282,7 @@ final class SessionControls extends FrameLayout {
         positionQuickDock();
         // New/rebuilt menus have real dimensions now; position them in the same frame.
         positionMenu();
+        positionTransferPill();
         positionMouse();
         positionPrivacyNotice();
     }

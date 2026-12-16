@@ -5,7 +5,7 @@ import { ScrollView, Slider, CheckBox } from "std-widgets.slint";
 import { SettingsSelect } from "settings_controls.slint";
 import { RemoteCursor, AdjustedPointer } from "remote_cursor.slint";
 import { DetailPopup, DetailPopupRow, EndpointPopup } from "detail_popup.slint";
-import { FontAwesomeIcons, IconButton, PrimaryButton, SecondaryButton, DialogSurface, ImGuiFontStyle, ControlStyle, ButtonStyle, ScrollingText, HoverTooltip, ToggleSwitch, YunDeskConnectLogo } from "common.slint";
+import { FontAwesomeIcons, IconButton, PrimaryButton, SecondaryButton, DialogSurface, PanelDragArea, ImGuiFontStyle, ControlStyle, ButtonStyle, ScrollingText, HoverTooltip, ToggleSwitch, YunDeskConnectLogo } from "common.slint";
 
 export struct QuickSwitchDevice {
     id: string,
@@ -903,6 +903,7 @@ export component StreamWindow inherits Window {
     private property <length> control-toolbar-height: 38px;
     private property <bool> control-can-idle: !root.control-visual-expanded
         && !root.control-drag-pending && !root.control-dragging
+        && !root.control-free-placed
         && !logo-button.has-hover && !root.fullscreen-transitioning;
     private property <bool> control-idle: false;
     changed control-can-idle => {
@@ -1112,8 +1113,30 @@ export component StreamWindow inherits Window {
     private property <length> control-drag-start-x: 0px;
     private property <length> control-drag-start-y: 0px;
     private property <bool> control-docked-left: true;
+    private property <bool> control-free-placed: false;
+    private property <length> control-logo-x: 0px;
     private property <bool> control-dragging: false;
     private property <length> control-drag-x: 0px;
+    private property <length> stats-drag-dx: 0px;
+    private property <length> stats-drag-dy: 0px;
+    private property <length> video-menu-drag-dx: 0px;
+    private property <length> video-menu-drag-dy: 0px;
+    private property <length> disconnect-drag-dx: 0px;
+    private property <length> disconnect-drag-dy: 0px;
+    private property <length> transfer-pill-drag-dx: 0px;
+    private property <length> transfer-pill-drag-dy: 0px;
+    private property <length> exit-fs-drag-dx: 0px;
+    private property <length> exit-fs-drag-dy: 0px;
+    private property <length> quick-switch-drag-dx: 0px;
+    private property <length> quick-switch-drag-dy: 0px;
+    private property <length> voice-bar-drag-dx: 0px;
+    private property <length> voice-bar-drag-dy: 0px;
+    private property <length> unlock-drag-dx: 0px;
+    private property <length> unlock-drag-dy: 0px;
+    private property <length> privacy-unlock-drag-dx: 0px;
+    private property <length> privacy-unlock-drag-dy: 0px;
+    private property <length> remote-update-drag-dx: 0px;
+    private property <length> remote-update-drag-dy: 0px;
     // Start flush against the title bar. This remains mutable so a
     // manually dragged control bar keeps its chosen vertical position.
     private property <length> control-pos-y: 8px;
@@ -1143,6 +1166,10 @@ export component StreamWindow inherits Window {
     function close-control-menus() {
         root.video-menu-open = false;
         root.disconnect-menu-open = false;
+        root.video-menu-drag-dx = 0px;
+        root.video-menu-drag-dy = 0px;
+        root.disconnect-drag-dx = 0px;
+        root.disconnect-drag-dy = 0px;
     }
 
     // Clear UI input ownership when C++ releases the remote input.
@@ -1339,14 +1366,14 @@ export component StreamWindow inherits Window {
             && pointer-y >= control.y
             && pointer-y <= control.y + control.height;
         let over-stats = root.stats-visible && root.control-content-visible
-            && pointer-x >= control.x && pointer-x <= control.x + control.width
-            && pointer-y >= root.stats-panel-y && pointer-y <= root.stats-panel-y + root.stats-panel-height;
+            && pointer-x >= stats-panel.x && pointer-x <= stats-panel.x + stats-panel.width
+            && pointer-y >= stats-panel.y && pointer-y <= stats-panel.y + stats-panel.height;
         let over-video-menu = root.video-menu-open
-            && pointer-x >= root.video-menu-x && pointer-x <= root.video-menu-x + root.video-menu-width
-            && pointer-y >= root.video-menu-y && pointer-y <= root.video-menu-y + root.video-menu-height;
+            && pointer-x >= video-menu-panel.x && pointer-x <= video-menu-panel.x + video-menu-panel.width
+            && pointer-y >= video-menu-panel.y && pointer-y <= video-menu-panel.y + video-menu-panel.height;
         let over-disconnect-menu = root.disconnect-menu-open
-            && pointer-x >= root.disconnect-menu-x && pointer-x <= root.disconnect-menu-x + root.disconnect-menu-width
-            && pointer-y >= root.disconnect-menu-y && pointer-y <= root.disconnect-menu-y + root.disconnect-menu-height;
+            && pointer-x >= disconnect-panel.x && pointer-x <= disconnect-panel.x + disconnect-panel.width
+            && pointer-y >= disconnect-panel.y && pointer-y <= disconnect-panel.y + disconnect-panel.height;
         let over-file-panel = root.transfer-line-visible && root.transfer-line-text != ""
             && pointer-x >= transfer-pill.x && pointer-x <= transfer-pill.x + transfer-pill.width
             && pointer-y >= transfer-pill.y && pointer-y <= transfer-pill.y + transfer-pill.height;
@@ -1355,8 +1382,19 @@ export component StreamWindow inherits Window {
             && pointer-x <= exit-fullscreen-pill.x + exit-fullscreen-pill.width
             && pointer-y >= exit-fullscreen-pill.y
             && pointer-y <= exit-fullscreen-pill.y + exit-fullscreen-pill.height;
+        let over-quick-switch = !root.fullscreen-transitioning
+            && pointer-x >= quick-switch-bar.x
+            && pointer-x <= quick-switch-bar.x + quick-switch-bar.width
+            && pointer-y >= quick-switch-bar.y
+            && pointer-y <= quick-switch-bar.y + quick-switch-bar.height;
+        let over-voice-bar = root.voice-bar-open && !root.native-voice-panel
+            && pointer-x >= voice-bar-panel.x
+            && pointer-x <= voice-bar-panel.x + voice-bar-panel.width
+            && pointer-y >= voice-bar-panel.y
+            && pointer-y <= voice-bar-panel.y + voice-bar-panel.height;
         return over-control || over-stats
-            || over-video-menu || over-disconnect-menu || over-file-panel || over-exit-fullscreen;
+            || over-video-menu || over-disconnect-menu || over-file-panel
+            || over-exit-fullscreen || over-quick-switch || over-voice-bar;
     }
 
     begin-control-drag(press-x, press-y) => {
@@ -1384,7 +1422,14 @@ export component StreamWindow inherits Window {
     }
     end-control-drag() => {
         if root.control-dragging {
-            root.control-docked-left = root.control-drag-x + control.width / 2 < video.width / 2;
+            let docked-left = root.control-drag-x + control.width / 2 < video.width / 2;
+            root.control-docked-left = docked-left;
+            let near-left = root.control-drag-x <= 16px;
+            let near-right = root.control-drag-x >= max(0px, video.width - control.width - 16px);
+            root.control-free-placed = !(near-left || near-right);
+            root.control-logo-x = docked-left
+                ? root.control-drag-x
+                : (root.control-drag-x + control.width - root.control-toolbar-height);
             if !root.immersive-fullscreen { root.control-pos-y = control.y; }
             root.control-dragging = false;
         }
@@ -1935,7 +1980,12 @@ export component StreamWindow inherits Window {
                     easing: ease-out;
                 }
                 x: root.control-dragging ? root.control-drag-x
-                    : root.control-docked-left ? -root.control-edge-offset : parent.width - self.width + root.control-edge-offset;
+                    : root.control-free-placed
+                        ? clamp(root.control-docked-left
+                            ? root.control-logo-x
+                            : (root.control-logo-x + root.control-toolbar-height - self.width),
+                            0px, max(0px, parent.width - self.width))
+                        : (root.control-docked-left ? -root.control-edge-offset : parent.width - self.width + root.control-edge-offset);
                 y: root.immersive-fullscreen
                     ? min(root.immersive-control-pos-y < 0px ? parent.height - self.height
                         : max(self.height, root.immersive-control-pos-y), parent.height - self.height)
@@ -1956,12 +2006,33 @@ export component StreamWindow inherits Window {
                     opacity: min(1, root.control-reveal-progress / 0.15);
                 }
 
-                // Padding stays local; only the logo starts dragging.
+                // Dragging empty toolbar surface also moves the control bar freely.
                 TouchArea {
                     x: root.control-surface-x - control.x;
                     width: root.control-surface-width;
-                    mouse-cursor: default;
-                    clicked => { root.close-control-menus(); }
+                    mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+                    pointer-event(event) => {
+                        let px = control.x + self.x + self.mouse-x;
+                        let py = control.y + self.mouse-y;
+                        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                            root.arm-control-drag(px, py);
+                        } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                            let was-dragging = root.control-dragging;
+                            root.control-drag-pending = false;
+                            root.end-control-drag();
+                            if !was-dragging { root.close-control-menus(); }
+                        } else if event.kind == PointerEventKind.cancel {
+                            root.control-drag-pending = false;
+                            root.end-control-drag();
+                        }
+                    }
+                    moved => {
+                        if self.pressed && root.control-drag-pending {
+                            let px = control.x + self.x + self.mouse-x;
+                            let py = control.y + self.mouse-y;
+                            root.update-control-drag(PointerEventButton.left, PointerEventKind.move, px, py);
+                        }
+                    }
                     scroll-event(event) => { accept }
                 }
 
@@ -2230,15 +2301,23 @@ export component StreamWindow inherits Window {
                 }
             }
 
-            if root.stats-visible && root.control-content-visible: stats-panel := StreamControlSurface {
-                x: control.x; y: root.stats-panel-y;
+            stats-panel := StreamControlSurface {
+                visible: root.stats-visible && root.control-content-visible;
+                x: clamp(control.x + root.stats-drag-dx, 4px, max(4px, video.width - self.width - 4px));
+                y: clamp(root.stats-panel-y + root.stats-drag-dy, 4px, max(4px, video.height - self.height - 4px));
                 width: control.width; height: root.stats-panel-height;
                 opacity: root.control-content-progress;
                 z: 10;
-                TouchArea {
-                    mouse-cursor: default;
-                    clicked => { root.close-control-menus(); }
-                    scroll-event(event) => { accept }
+                PanelDragArea {
+                    offset-x <=> root.stats-drag-dx;
+                    offset-y <=> root.stats-drag-dy;
+                    base-x: control.x;
+                    base-y: root.stats-panel-y;
+                    panel-width: parent.width;
+                    panel-height: parent.height;
+                    bounds-width: video.width;
+                    bounds-height: video.height;
+                    tapped => { root.close-control-menus(); }
                 }
                 stats-table := Rectangle {
                     x: 8px;
@@ -2572,10 +2651,20 @@ export component StreamWindow inherits Window {
             }
             disconnect-panel := StreamControlSurface {
                 visible: root.disconnect-menu-open;
-                x: root.disconnect-menu-x; y: root.disconnect-menu-y;
+                x: clamp(root.disconnect-menu-x + root.disconnect-drag-dx, 4px, max(4px, video.width - self.width - 4px));
+                y: clamp(root.disconnect-menu-y + root.disconnect-drag-dy, 4px, max(4px, video.height - self.height - 4px));
                 width: root.disconnect-menu-width; height: root.disconnect-menu-height;
                 z: 11;
-                TouchArea { mouse-cursor: default; scroll-event(event) => { accept } }
+                PanelDragArea {
+                    offset-x <=> root.disconnect-drag-dx;
+                    offset-y <=> root.disconnect-drag-dy;
+                    base-x: root.disconnect-menu-x;
+                    base-y: root.disconnect-menu-y;
+                    panel-width: parent.width;
+                    panel-height: parent.height;
+                    bounds-width: video.width;
+                    bounds-height: video.height;
+                }
                 disconnect-title := Text {
                     x: 12px; y: 12px; width: parent.width - 24px;
                     height: max(20px, self.preferred-height);
@@ -2640,15 +2729,32 @@ export component StreamWindow inherits Window {
                     }
                 }
             }
-            if root.video-menu-open: StreamControlSurface {
-                x: root.video-menu-x; y: root.video-menu-y;
-                width: root.video-menu-width; height: root.video-menu-height;
+            video-menu-panel := StreamControlSurface {
+                visible: root.video-menu-open;
+                x: clamp(root.video-menu-x + root.video-menu-drag-dx, 4px, max(4px, video.width - self.width - 4px));
+                y: clamp(root.video-menu-y + root.video-menu-drag-dy, 4px, max(4px, video.height - self.height - 4px));
+                width: root.video-menu-width; height: root.video-menu-height + 16px;
                 z: 11;
-                TouchArea {
-                    mouse-cursor: default;
-                    scroll-event(event) => { accept }
+                PanelDragArea {
+                    offset-x <=> root.video-menu-drag-dx;
+                    offset-y <=> root.video-menu-drag-dy;
+                    base-x: root.video-menu-x;
+                    base-y: root.video-menu-y;
+                    panel-width: parent.width;
+                    panel-height: parent.height;
+                    bounds-width: video.width;
+                    bounds-height: video.height;
+                }
+                Rectangle {
+                    x: (parent.width - 32px) / 2;
+                    y: 6px;
+                    width: 32px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: #cbd5e1;
                 }
                 settings-scroll := ScrollView {
+                    y: 16px;
                     width: root.video-menu-width; height: root.video-menu-height;
                     content-width: root.video-menu-width;
                     content-height: root.settings-content-height;
@@ -2791,10 +2897,22 @@ export component StreamWindow inherits Window {
                 z: 12;
             }
             if root.session-unlock-prompt || root.session-unlock-notice != "": DialogSurface {
-                x: (parent.width - self.width) / 2; y: max(8px, (parent.height - self.height) / 2);
+                private property <length> base-x: (parent.width - self.width) / 2;
+                private property <length> base-y: max(8px, (parent.height - self.height) / 2);
+                x: clamp(self.base-x + root.unlock-drag-dx, 4px, max(4px, parent.width - self.width - 4px));
+                y: clamp(self.base-y + root.unlock-drag-dy, 4px, max(4px, parent.height - self.height - 4px));
                 width: min(420px, parent.width - 24px); height: form.preferred-height + 40px;
                 z: 16; border-radius: UiRadius.surface; outline-color: UiSurface.edge;
-                TouchArea { scroll-event(event) => { accept } }
+                PanelDragArea {
+                    offset-x <=> root.unlock-drag-dx;
+                    offset-y <=> root.unlock-drag-dy;
+                    base-x: parent.base-x;
+                    base-y: parent.base-y;
+                    panel-width: parent.width;
+                    panel-height: parent.height;
+                    bounds-width: video.width;
+                    bounds-height: video.height;
+                }
                 form := VerticalLayout {
                     x: 20px; y: 20px; width: parent.width - 40px;
                     height: self.preferred-height; spacing: 12px;
@@ -2833,14 +2951,25 @@ export component StreamWindow inherits Window {
                 }
             }
             if root.privacy-unlock-visible: DialogSurface {
-                x: (parent.width - self.width) / 2;
-                y: max(16px, (parent.height - self.height) / 2);
+                private property <length> base-x: (parent.width - self.width) / 2;
+                private property <length> base-y: max(16px, (parent.height - self.height) / 2);
+                x: clamp(self.base-x + root.privacy-unlock-drag-dx, 4px, max(4px, parent.width - self.width - 4px));
+                y: clamp(self.base-y + root.privacy-unlock-drag-dy, 4px, max(4px, parent.height - self.height - 4px));
                 width: min(460px, parent.width - 32px);
                 height: unlock-message.y + unlock-message.height + 84px;
                 outline-color: UiSurface.edge;
                 border-radius: UiRadius.surface;
                 z: 14;
-                TouchArea { scroll-event(event) => { accept } }
+                PanelDragArea {
+                    offset-x <=> root.privacy-unlock-drag-dx;
+                    offset-y <=> root.privacy-unlock-drag-dy;
+                    base-x: parent.base-x;
+                    base-y: parent.base-y;
+                    panel-width: parent.width;
+                    panel-height: parent.height;
+                    bounds-width: video.width;
+                    bounds-height: video.height;
+                }
                 unlock-title := Text {
                     x: 24px; y: 24px; width: parent.width - 48px;
                     height: max(28px, self.preferred-height);
@@ -2869,16 +2998,24 @@ export component StreamWindow inherits Window {
             }
             remote-update-banner := DialogSurface {
                 visible: root.remote-update-visible && !root.privacy-unlock-visible;
-                x: (parent.width - self.width) / 2;
-                y: min(max(64px, parent.height * 0.18), max(16px, parent.height - self.height - 16px));
+                private property <length> base-x: (parent.width - self.width) / 2;
+                private property <length> base-y: min(max(64px, parent.height * 0.18), max(16px, parent.height - self.height - 16px));
+                x: clamp(self.base-x + root.remote-update-drag-dx, 4px, max(4px, parent.width - self.width - 4px));
+                y: clamp(self.base-y + root.remote-update-drag-dy, 4px, max(4px, parent.height - self.height - 4px));
                 width: min(400px, parent.width - 48px);
                 height: remote-update-message.y + remote-update-message.height + 84px;
                 outline-color: UiSurface.edge;
                 border-radius: UiRadius.surface;
                 z: 14;
-                TouchArea {
-                    mouse-cursor: default;
-                    scroll-event(event) => { accept }
+                PanelDragArea {
+                    offset-x <=> root.remote-update-drag-dx;
+                    offset-y <=> root.remote-update-drag-dy;
+                    base-x: parent.base-x;
+                    base-y: parent.base-y;
+                    panel-width: parent.width;
+                    panel-height: parent.height;
+                    bounds-width: video.width;
+                    bounds-height: video.height;
                 }
                 remote-update-title := Text {
                     x: 24px; y: 24px; width: parent.width - 80px;
@@ -2931,8 +3068,10 @@ export component StreamWindow inherits Window {
             }
             transfer-pill := Rectangle {
                 visible: root.transfer-line-visible && root.transfer-line-text != "";
-                x: max(12px, parent.width - self.width - 12px);
-                y: 8px;
+                private property <length> base-x: max(12px, parent.width - self.width - 12px);
+                private property <length> base-y: 8px;
+                x: clamp(self.base-x + root.transfer-pill-drag-dx, 4px, max(4px, parent.width - self.width - 4px));
+                y: clamp(self.base-y + root.transfer-pill-drag-dy, 4px, max(4px, parent.height - self.height - 4px));
                 width: transfer-line-row.preferred-width + 24px;
                 height: 32px;
                 border-radius: 16px;
@@ -2942,6 +3081,16 @@ export component StreamWindow inherits Window {
                     : root.transfer-line-paused ? #92400e.with-alpha(0.94)
                     : #0f172a.with-alpha(0.90);
                 z: 30;
+                PanelDragArea {
+                    offset-x <=> root.transfer-pill-drag-dx;
+                    offset-y <=> root.transfer-pill-drag-dy;
+                    base-x: parent.base-x;
+                    base-y: parent.base-y;
+                    panel-width: parent.width;
+                    panel-height: parent.height;
+                    bounds-width: video.width;
+                    bounds-height: video.height;
+                }
                 transfer-line-row := HorizontalLayout {
                     x: 12px; y: 0px;
                     height: parent.height;
@@ -2998,11 +3147,13 @@ export component StreamWindow inherits Window {
                 }
             }
 
-            // Quick Exit Fullscreen pill (top-right when in fullscreen, unobtrusive when idle)
+            // Quick Exit Fullscreen pill (top-right by default, freely draggable anywhere)
             exit-fullscreen-pill := Rectangle {
                 visible: root.fullscreen-enabled && !root.fullscreen-transitioning;
-                x: max(12px, parent.width - self.width - 14px);
-                y: root.transfer-line-visible && root.transfer-line-text != "" ? 48px : 10px;
+                private property <length> base-x: max(12px, parent.width - self.width - 14px);
+                private property <length> base-y: root.transfer-line-visible && root.transfer-line-text != "" ? 48px : 10px;
+                x: clamp(self.base-x + root.exit-fs-drag-dx, 4px, max(4px, parent.width - self.width - 4px));
+                y: clamp(self.base-y + root.exit-fs-drag-dy, 4px, max(4px, parent.height - self.height - 4px));
                 width: exit-fs-row.preferred-width + 20px;
                 height: 30px;
                 border-radius: 15px;
@@ -3051,20 +3202,29 @@ export component StreamWindow inherits Window {
                         }
                     }
                 }
-                exit-fs-ta := TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
-                    clicked => { root.toggle-fullscreen(); }
+                exit-fs-ta := PanelDragArea {
+                    offset-x <=> root.exit-fs-drag-dx;
+                    offset-y <=> root.exit-fs-drag-dy;
+                    base-x: parent.base-x;
+                    base-y: parent.base-y;
+                    panel-width: parent.width;
+                    panel-height: parent.height;
+                    bounds-width: video.width;
+                    bounds-height: video.height;
+                    tapped => { root.toggle-fullscreen(); }
                 }
             }
 
             quick-switch-bar := StreamControlSurface {
                 visible: !root.fullscreen-transitioning;
                 private property <bool> expanded: false;
+                private property <length> base-x: min(control.x + control.width + 10px, max(10px, video.width - self.width - 10px));
+                private property <length> base-y: control.y + (control.height - self.height) / 2;
                 clip: true;
-                x: min(control.x + control.width + 10px, max(10px, video.width - self.width - 10px));
-                y: control.y + (control.height - self.height) / 2;
+                x: clamp(self.base-x + root.quick-switch-drag-dx, 4px, max(4px, video.width - self.width - 4px));
+                y: clamp(self.base-y + root.quick-switch-drag-dy, 4px, max(4px, video.height - self.height - 4px));
                 height: 36px;
-                width: min(max(92px, video.width - control.x - control.width - 20px), max(92px, quick-switch-row.preferred-width + 18px));
+                width: min(max(92px, video.width - 20px), max(92px, quick-switch-row.preferred-width + 18px));
                 animate width { duration: 150ms; easing: ease-out; }
                 border-radius: 18px;
                 z: 24;
@@ -3076,8 +3236,15 @@ export component StreamWindow inherits Window {
                         quick-switch-bar.expanded = false;
                     }
                 }
-                quick-switch-hover := TouchArea {
-                    mouse-cursor: default;
+                quick-switch-hover := PanelDragArea {
+                    offset-x <=> root.quick-switch-drag-dx;
+                    offset-y <=> root.quick-switch-drag-dy;
+                    base-x: parent.base-x;
+                    base-y: parent.base-y;
+                    panel-width: parent.width;
+                    panel-height: parent.height;
+                    bounds-width: video.width;
+                    bounds-height: video.height;
                     changed has-hover => {
                         if self.has-hover {
                             quick-switch-bar.expanded = true;
@@ -3252,13 +3419,25 @@ export component StreamWindow inherits Window {
                 }
             }
 
-            StreamControlSurface {
+            voice-bar-panel := StreamControlSurface {
                 visible: root.voice-bar-open && !root.native-voice-panel;
                 width: min(600px, video.width - 24px);
                 height: 48px;
-                x: (video.width - self.width) / 2;
-                y: video.height - self.height - 16px;
+                private property <length> base-x: (video.width - self.width) / 2;
+                private property <length> base-y: video.height - self.height - 16px;
+                x: clamp(self.base-x + root.voice-bar-drag-dx, 4px, max(4px, video.width - self.width - 4px));
+                y: clamp(self.base-y + root.voice-bar-drag-dy, 4px, max(4px, video.height - self.height - 4px));
                 z: 25;
+                PanelDragArea {
+                    offset-x <=> root.voice-bar-drag-dx;
+                    offset-y <=> root.voice-bar-drag-dy;
+                    base-x: parent.base-x;
+                    base-y: parent.base-y;
+                    panel-width: parent.width;
+                    panel-height: parent.height;
+                    bounds-width: video.width;
+                    bounds-height: video.height;
+                }
                 HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 10px;

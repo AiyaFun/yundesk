@@ -1,7 +1,7 @@
 import { FlatSurface, UiSurface } from "ui_surface.slint";
 import { UiRadius } from "ui_radius.slint";
 import { ScrollView } from "std-widgets.slint";
-import { ButtonStyle } from "common.slint";
+import { ButtonStyle, PanelDragArea } from "common.slint";
 
 export struct ControllerEntry {
     remote-id: string,
@@ -105,6 +105,12 @@ export component ServerPanel inherits Rectangle {
     in property <string> current-file-name;
     in property <string> file-size-text;
     in-out property <bool> confirming-disconnect: false;
+    in-out property <length> drag-dx: 0px;
+    in-out property <length> drag-dy: 0px;
+    in property <length> base-x: 0px;
+    in property <length> base-y: 0px;
+    in property <length> bounds-width: 0px;
+    in property <length> bounds-height: 0px;
     private property <length> footer-height: open-chat-btn.width + send-file.width + disconnect-all.width + 12px > 205px ? 62px : 28px;
     private property <length> confirmation-space: root.controllers.length > 1 ? 6px + confirmation.preferred-height : 0px;
     private property <string> hovered-name;
@@ -126,7 +132,16 @@ export component ServerPanel inherits Rectangle {
             width: root.width; height: root.height;
             background: white; outline-color: UiSurface.edge;
             border-radius: root.border-radius;
-            TouchArea { }
+            PanelDragArea {
+                offset-x <=> root.drag-dx;
+                offset-y <=> root.drag-dy;
+                base-x: root.base-x;
+                base-y: root.base-y;
+                panel-width: root.width;
+                panel-height: root.height;
+                bounds-width: root.bounds-width;
+                bounds-height: root.bounds-height;
+            }
             Text {
                 x: 10px; y: 10px; width: parent.width - 20px; height: 24px;
                 text: ServerStrings.heading + (root.controllers.length > 1 ? " · " + root.controllers.length : "");
