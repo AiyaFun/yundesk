@@ -570,6 +570,24 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         card.addView(btns);
         ref[0] = ui.showCardDialog(this, card, true);
     }
+    private static boolean isClipboardImagePlaceholder(String text) {
+        if (text == null) return true;
+        String t = text.replace("\uFFFC", "").trim();
+        return t.isEmpty() || "[图片]".equals(t) || "[Image]".equalsIgnoreCase(t)
+                || "[图片消息]".equals(t) || "[动画表情]".equals(t) || "[表情]".equals(t)
+                || "[Sticker]".equalsIgnoreCase(t) || "[Photo]".equalsIgnoreCase(t) || "[截图]".equals(t);
+    }
+    private java.util.List<Uri> extractClipboardUris(ClipData clip) {
+        java.util.List<Uri> result = new java.util.ArrayList<>();
+        if (clip == null) return result;
+        for (int i = 0; i < clip.getItemCount(); i++) {
+            Uri uri = clip.getItemAt(i).getUri();
+            if (uri != null) {
+                result.add(uri);
+            }
+        }
+        return result;
+    }
     private void addGroupChoices(LinearLayout fields, EditText input, Set<String> selected, Set<String> groups) {
         CheckBox ungrouped = new CheckBox(this);
         ungrouped.setText(L10n.tr("未分组"));
@@ -2481,15 +2499,30 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         quickStrip.setPadding(dp(12), dp(10), dp(12), dp(4));
         TextView sendClipPill = ui.pillChip(L10n.tr("发剪贴板"), "clipboard", INK, MobileUi.SURFACE_CARD_ALT, LINE, () -> {
             ClipboardManager cm = getSystemService(ClipboardManager.class);
-            String clipTxt = "";
-            try {
-                ClipData cd = cm != null ? cm.getPrimaryClip() : null;
-                if (cd != null && cd.getItemCount() > 0 && cd.getItemAt(0).getText() != null) {
-                    clipTxt = cd.getItemAt(0).getText().toString().trim();
+            ClipData cd = null;
+            try { cd = cm != null ? cm.getPrimaryClip() : null; } catch (Exception ignored) {}
+            java.util.List<Uri> clipUris = extractClipboardUris(cd);
+            if (!clipUris.isEmpty()) {
+                target.sendFiles(clipUris);
+                for (Uri u : clipUris) {
+                    String fname = queryUriDisplayName(u);
+                    long fsize = queryUriSize(u);
+                    String mime = getContentResolver().getType(u);
+                    String kind = (mime != null && mime.startsWith("image/")) ? "image" : "file";
+                    target.sendSessionChat(kind, "", fname, fsize, sessionChatAutoPaste);
+                    sessionChatLines.add("我: [" + ("image".equals(kind) ? L10n.tr("图片") : L10n.tr("文件")) + "] " + fname);
+                    if (sessionChatLines.size() > 80) sessionChatLines.remove(0);
                 }
-            } catch (Exception ignored) {}
+                renderBubbles.run();
+                toast(sessionChatAutoPaste ? L10n.tr("已发送剪贴板图片并直贴电脑") : L10n.tr("已发送剪贴板图片"));
+                return;
+            }
+            String clipTxt = "";
+            if (cd != null && cd.getItemCount() > 0 && cd.getItemAt(0).getText() != null) {
+                clipTxt = cd.getItemAt(0).getText().toString().trim();
+            }
             if (clipTxt.isEmpty()) {
-                toast(L10n.tr("手机剪贴板暂无文本"));
+                toast(L10n.tr("手机剪贴板暂无文本或图片"));
                 return;
             }
             target.sendSessionChat("text", clipTxt, "", 0, sessionChatAutoPaste);
@@ -2638,13 +2671,19 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         GradientDrawable editBg = ui.background(MobileUi.SURFACE_SUBTLE, 14);
         editBg.setStroke(Math.max(1, dp(0.75f)), LINE);
         input.setBackground(editBg);
+        final java.util.List<Uri> clipUris = new java.util.ArrayList<>();
         try {
             ClipData clip = clipboard != null ? clipboard.getPrimaryClip() : null;
             if (clip != null) {
+                clipUris.addAll(extractClipboardUris(clip));
                 for (int i = 0; i < clip.getItemCount(); i++) {
                     CharSequence text = clip.getItemAt(i).getText();
                     if (!TextUtils.isEmpty(text)) {
-                        input.setText(text.toString());
+                        String str = text.toString();
+                        if (!clipUris.isEmpty() && isClipboardImagePlaceholder(str)) {
+                            continue;
+                        }
+                        input.setText(str);
                         break;
                     }
                 }
@@ -2652,12 +2691,42 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         } catch (SecurityException denied) {
             input.setError(L10n.tr("无法访问剪贴板，请重试。"));
         }
+        if (!clipUris.isEmpty()) {
+            TextView imgHint = ui.text(
+                    L10n.format("已检测到手机剪贴板图片/文件（{0} 项），点击下方按钮直接发送原图到电脑", clipUris.size()),
+                    12, true);
+            imgHint.setTextColor(0xFF0284C7);
+            imgHint.setPadding(dp(10), dp(8), dp(10), dp(8));
+            GradientDrawable hintBg = ui.background(0xFFE0F2FE, 10);
+            imgHint.setBackground(hintBg);
+            card.addView(imgHint, new LinearLayout.LayoutParams(-1, -2));
+            ui.gap(card, 8);
+        }
         card.addView(input, new LinearLayout.LayoutParams(-1, -2));
         ui.gap(card, 14);
 
         // 4. Unified Dual Actions: [仅同步剪贴板] + [发送并直贴电脑框]
         final java.util.function.Consumer<Boolean> submitClipboard = (autoPaste) -> {
+            if (!ready || session != target || target.isClosed()) {
+                input.setError(L10n.tr("指令发送失败，请重试"));
+                return;
+            }
             String text = input.getText().toString();
+            if (!clipUris.isEmpty() && (text.trim().isEmpty() || isClipboardImagePlaceholder(text))) {
+                target.sendFiles(clipUris);
+                for (Uri u : clipUris) {
+                    String fname = queryUriDisplayName(u);
+                    long fsize = queryUriSize(u);
+                    String mime = getContentResolver().getType(u);
+                    String kind = (mime != null && mime.startsWith("image/")) ? "image" : "drop_paste";
+                    target.sendSessionChat(kind, "", fname, fsize, autoPaste);
+                    sessionChatLines.add("我: [" + L10n.tr("图片") + "] " + fname);
+                    if (sessionChatLines.size() > 80) sessionChatLines.remove(0);
+                }
+                toast(autoPaste ? L10n.tr("已发送剪贴板图片并直贴电脑") : L10n.tr("已同步剪贴板图片到电脑"));
+                if (ref[0] != null) ref[0].dismiss();
+                return;
+            }
             if (text.isEmpty()) {
                 input.setError(L10n.tr("请输入要发送的文本"));
                 return;
@@ -2667,7 +2736,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 input.setError(L10n.tr("文本超过 128 KB"));
                 return;
             }
-            if (text.indexOf('\0') >= 0 || !ready || session != target || target.isClosed()) {
+            if (text.indexOf('\0') >= 0) {
                 input.setError(L10n.tr("指令发送失败，请重试"));
                 return;
             }
