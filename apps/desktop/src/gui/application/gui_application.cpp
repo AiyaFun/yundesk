@@ -1515,6 +1515,7 @@ struct GuiApplication::SlintUi {
   std::vector<std::string> staged_mobile_drops;
   std::string staged_drop_flush_target;
   std::chrono::steady_clock::time_point staged_drop_flush_at{};
+  std::function<void(std::string)> main_drop_handler;
   bool confirm_next_drop = false;
   std::chrono::steady_clock::time_point last_stream_input_at{};
   std::map<std::string, std::pair<int, std::chrono::steady_clock::time_point>> relay_direct_retries;
@@ -2163,23 +2164,27 @@ void GuiApplication::InitializeUi() {
     ui_->main->set_selected_controller(server_window_state::ReconcileSelectedController(
         ui_->controller_ids, &selected_server_remote_id_));
   });
-  ui_->main->on_clear_staged_drops([this] {
+  auto clear_staged = [this] {
     ui_->staged_mobile_drops.clear();
     ui_->staged_drop_flush_target.clear();
     ui_->staged_drop_flush_at = {};
     ui_->main->set_staged_drop_count(0);
     ui_->main->set_staged_drop_preview({});
-  });
-  ui_->main->window().on_file_dropped([this, send_drop](const slint::SharedString& path) {
-    if (ui_->main->get_confirming_disconnect()) return;
-    const std::string dropped(path);
-    if (dropped.empty()) return;
+    ui_->wall->set_staged_drop_count(0);
+    ui_->wall->set_staged_drop_preview({});
+  };
+  ui_->main->on_clear_staged_drops(clear_staged);
+  ui_->wall->on_clear_staged_drops(clear_staged);
+  ui_->main_drop_handler = [this, send_drop](const std::string& dropped) {
+    if (!ui_ || ui_->main->get_confirming_disconnect() || dropped.empty()) return;
+    LOG_INFO("Main window received dropped file: {} (controllers={})",
+             dropped, ui_->controller_ids.size());
     if (ui_->controller_ids.empty()) {
       if (std::find(ui_->staged_mobile_drops.begin(), ui_->staged_mobile_drops.end(), dropped) ==
           ui_->staged_mobile_drops.end()) {
         ui_->staged_mobile_drops.push_back(dropped);
       }
-      ui_->main->set_staged_drop_count(static_cast<int>(ui_->staged_mobile_drops.size()));
+      const int count = static_cast<int>(ui_->staged_mobile_drops.size());
       std::string preview;
       try {
         preview = std::filesystem::path(ui_->staged_mobile_drops.front()).filename().string();
@@ -2189,7 +2194,11 @@ void GuiApplication::InitializeUi() {
       if (ui_->staged_mobile_drops.size() > 1) {
         preview += " 等 " + std::to_string(ui_->staged_mobile_drops.size()) + " 个文件";
       }
-      ui_->main->set_staged_drop_preview(UiText(preview));
+      const auto ui_preview = UiText(preview);
+      ui_->main->set_staged_drop_count(count);
+      ui_->main->set_staged_drop_preview(ui_preview);
+      ui_->wall->set_staged_drop_count(count);
+      ui_->wall->set_staged_drop_preview(ui_preview);
       LOG_INFO("Staged dropped file for next mobile/controller connection: {} (total={})",
                dropped, ui_->staged_mobile_drops.size());
       return;
@@ -2203,6 +2212,12 @@ void GuiApplication::InitializeUi() {
     if (!send_drop(remote, dropped)) {
       LOG_WARN("Could not queue a dropped file for the selected controller");
     }
+  };
+  ui_->main->window().on_file_dropped([this](const slint::SharedString& path) {
+    if (ui_ && ui_->main_drop_handler) ui_->main_drop_handler(std::string(path));
+  });
+  ui_->wall->window().on_file_dropped([this](const slint::SharedString& path) {
+    if (ui_ && ui_->main_drop_handler) ui_->main_drop_handler(std::string(path));
   });
 #endif
   ui_->main->on_disconnect_controller([this](slint::SharedString id) {
@@ -5077,15 +5092,26 @@ void GuiApplication::SyncMainWindow() {
   if (ui_->main_native_titlebar_attempts > 0) {
     if (ConfigureMainWindowChrome(ui_->main->window().appkit_view())) {
       ui_->main_native_titlebar_attempts = 0;
+      InstallMacFileDropHandler(ui_->main->window().appkit_view(), [this](std::string path) {
+        slint::invoke_from_event_loop([this, p = std::move(path)] {
+          if (ui_ && ui_->main_drop_handler) ui_->main_drop_handler(p);
+        });
+      });
     } else {
       --ui_->main_native_titlebar_attempts;
     }
   }
   if (ui_->gallery_native_titlebar_attempts > 0) {
-    if (ConfigureMainWindowChrome(ui_->wall->window().appkit_view(), true))
+    if (ConfigureMainWindowChrome(ui_->wall->window().appkit_view(), true)) {
       ui_->gallery_native_titlebar_attempts = 0;
-    else
+      InstallMacFileDropHandler(ui_->wall->window().appkit_view(), [this](std::string path) {
+        slint::invoke_from_event_loop([this, p = std::move(path)] {
+          if (ui_ && ui_->main_drop_handler) ui_->main_drop_handler(p);
+        });
+      });
+    } else {
       --ui_->gallery_native_titlebar_attempts;
+    }
   }
 #endif
   if (re_enter_remote_id_) {
@@ -7080,6 +7106,8 @@ void GuiApplication::SyncIncomingControllers() {
         ui_->staged_drop_flush_at = {};
         ui_->main->set_staged_drop_count(0);
         ui_->main->set_staged_drop_preview({});
+        ui_->wall->set_staged_drop_count(0);
+        ui_->wall->set_staged_drop_preview({});
         LOG_INFO("Auto-delivering {} staged workspace file(s) to connected peer {}",
                  paths.size(), target);
         for (const auto& p : paths) {

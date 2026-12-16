@@ -10,13 +10,24 @@
 #import <objc/runtime.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <utility>
 
 static char stream_transition_key;
+static char mac_file_drop_handler_key;
+
+@interface CrossDeskDropCallbackBox : NSObject
+@property(nonatomic) std::function<void(std::string)> callback;
+@end
+
+@implementation CrossDeskDropCallbackBox
+@end
 
 namespace {
 bool immersive_stream_fullscreen = true;
@@ -526,6 +537,136 @@ bool ConfigureMainWindowChrome(void *opaque_slint_view, bool gallery) {
 
     HideMainWindowZoomButton(window);
     return ConfigureWhiteWindowChrome(opaque_slint_view);
+  }
+}
+
+namespace {
+NSDragOperation CrossDeskViewDraggingEntered(id self, SEL, id<NSDraggingInfo> sender) {
+  CrossDeskDropCallbackBox *box =
+      objc_getAssociatedObject(self, &mac_file_drop_handler_key);
+  if (!box || !box.callback) return NSDragOperationNone;
+  NSPasteboard *pb = [sender draggingPasteboard];
+  if (!pb) return NSDragOperationNone;
+  NSArray<NSPasteboardType> *supported = @[
+    NSPasteboardTypeFileURL,
+    @"NSFilenamesPboardType",
+    NSPasteboardTypePNG,
+    NSPasteboardTypeTIFF,
+    @"public.jpeg"
+  ];
+  if ([pb availableTypeFromArray:supported] != nil) {
+    return NSDragOperationCopy;
+  }
+  return NSDragOperationNone;
+}
+
+BOOL CrossDeskViewPrepareForDragOperation(id self, SEL, id<NSDraggingInfo>) {
+  CrossDeskDropCallbackBox *box =
+      objc_getAssociatedObject(self, &mac_file_drop_handler_key);
+  return (box && box.callback) ? YES : NO;
+}
+
+BOOL CrossDeskViewPerformDragOperation(id self, SEL, id<NSDraggingInfo> sender) {
+  CrossDeskDropCallbackBox *box =
+      objc_getAssociatedObject(self, &mac_file_drop_handler_key);
+  if (!box || !box.callback) return NO;
+  NSPasteboard *pb = [sender draggingPasteboard];
+  if (!pb) return NO;
+
+  NSMutableArray<NSString *> *paths = [NSMutableArray array];
+  NSArray *urls = [pb readObjectsForClasses:@[[NSURL class]]
+                                    options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+  for (NSURL *url in urls) {
+    if (url.fileURL && url.path.length > 0) {
+      [paths addObject:url.path];
+    }
+  }
+  if (paths.count == 0) {
+    id legacy = [pb propertyListForType:@"NSFilenamesPboardType"];
+    if ([legacy isKindOfClass:[NSArray class]]) {
+      for (id item in (NSArray *)legacy) {
+        if ([item isKindOfClass:[NSString class]] && ((NSString *)item).length > 0) {
+          [paths addObject:(NSString *)item];
+        }
+      }
+    }
+  }
+  if (paths.count == 0) {
+    // Handle raw images dragged directly from browsers / chat apps without a file URL.
+    NSData *payload = [pb dataForType:@"public.jpeg"];
+    const char *ext = ".jpg";
+    if (!payload || payload.length == 0) {
+      payload = [pb dataForType:NSPasteboardTypePNG];
+      ext = ".png";
+    }
+    if (!payload || payload.length == 0) {
+      NSData *tiff = [pb dataForType:NSPasteboardTypeTIFF];
+      if (tiff && tiff.length > 0) {
+        NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:tiff];
+        if (rep) {
+          payload = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+          ext = ".png";
+        }
+      }
+    }
+    if (payload && payload.length > 0) {
+      std::error_code ec;
+      const auto dir = std::filesystem::temp_directory_path(ec) / "yundesk_drop";
+      if (!ec) {
+        std::filesystem::create_directories(dir, ec);
+        static std::atomic<uint64_t> seq{0};
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        const auto out = dir / ("drop_" + std::to_string(ms) + "_" +
+                                std::to_string(++seq) + ext);
+        NSString *ns_out = [NSString stringWithUTF8String:out.string().c_str()];
+        if (ns_out && [payload writeToFile:ns_out atomically:YES]) {
+          [paths addObject:ns_out];
+        }
+      }
+    }
+  }
+  if (paths.count == 0) return NO;
+  for (NSString *p in paths) {
+    if (p.UTF8String) {
+      box.callback(std::string(p.UTF8String));
+    }
+  }
+  return YES;
+}
+}  // namespace
+
+bool InstallMacFileDropHandler(void *opaque_slint_view,
+                               std::function<void(std::string)> on_drop) {
+  @autoreleasepool {
+    if (!opaque_slint_view || !on_drop) return false;
+    NSView *slint_view = (__bridge NSView *)opaque_slint_view;
+    if (!slint_view) return false;
+
+    Class cls = object_getClass(slint_view);
+    if (cls) {
+      class_addMethod(cls, @selector(draggingEntered:),
+                      (IMP)CrossDeskViewDraggingEntered, "Q@:@");
+      class_addMethod(cls, @selector(draggingUpdated:),
+                      (IMP)CrossDeskViewDraggingEntered, "Q@:@");
+      class_addMethod(cls, @selector(prepareForDragOperation:),
+                      (IMP)CrossDeskViewPrepareForDragOperation, "c@:@");
+      class_addMethod(cls, @selector(performDragOperation:),
+                      (IMP)CrossDeskViewPerformDragOperation, "c@:@");
+    }
+
+    CrossDeskDropCallbackBox *box = [[CrossDeskDropCallbackBox alloc] init];
+    box.callback = std::move(on_drop);
+    objc_setAssociatedObject(slint_view, &mac_file_drop_handler_key, box,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [slint_view registerForDraggedTypes:@[
+      NSPasteboardTypeFileURL,
+      @"NSFilenamesPboardType",
+      NSPasteboardTypePNG,
+      NSPasteboardTypeTIFF,
+      @"public.jpeg"
+    ]];
+    return true;
   }
 }
 

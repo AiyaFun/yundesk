@@ -21,6 +21,10 @@ bool CenterNativeWindowOnScreen(void* slint_view);
 // Only DeskHub is resizable. |slint_view| is its AppKit NSView*.
 // Returns false while the native window or its titlebar controls are not ready.
 bool ConfigureMainWindowChrome(void* slint_view, bool gallery = false);
+// Registers native AppKit drag-and-drop (file URLs, Finder filenames, and
+// dragged images from browsers/chat apps) on a Slint NSView*.
+bool InstallMacFileDropHandler(void* slint_view,
+                               std::function<void(std::string)> on_drop);
 // Winit's initial macOS position is a content origin, while subsequent moves
 // use the outer frame. Return the logical titlebar inset for initial placement.
 float MainWindowInitialPositionYOffset();
