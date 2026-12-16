@@ -1,0 +1,167 @@
+name: Build YunDesk macOS (Intel x64 & Apple Silicon arm64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number'
+        required: false
+        default: '3.4.10'
+      arch:
+        description: 'Target macOS architecture (x64, arm64, or all)'
+        required: false
+        default: 'x64'
+      private_ota:
+        description: 'Inject private OTA/signal secrets for private artifact only'
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  build-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.arch == 'x64' && '[{"arch":"x64","xmake_arch":"x86_64","runner":"macos-26-intel","cache_key":"intel-macos26-xcode26.6-min14","pkg_script":"./apps/desktop/scripts/macos/pkg_x64.sh"}]' || inputs.arch == 'arm64' && '[{"arch":"arm64","xmake_arch":"arm64","runner":"macos-26","cache_key":"arm-macos26-xcode26.6-min14","pkg_script":"./apps/desktop/scripts/macos/pkg_arm64.sh"}]' || '[{"arch":"x64","xmake_arch":"x86_64","runner":"macos-26-intel","cache_key":"intel-macos26-xcode26.6-min14","pkg_script":"./apps/desktop/scripts/macos/pkg_x64.sh"},{"arch":"arm64","xmake_arch":"arm64","runner":"macos-26","cache_key":"arm-macos26-xcode26.6-min14","pkg_script":"./apps/desktop/scripts/macos/pkg_arm64.sh"}]') }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION_NUM: ${{ inputs.version || '3.4.10' }}
+      TARGET_ARCH: ${{ matrix.arch }}
+      XMAKE_ARCH: ${{ matrix.xmake_arch }}
+      PRIVATE_OTA: ${{ inputs.private_ota && 'true' || 'false' }}
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      XMAKE_MIN_VERSION: "3.1.1"
+    steps:
+      - name: Select Xcode
+        shell: bash
+        run: |
+          if [[ -d /Applications/Xcode_26.6.app/Contents/Developer ]]; then
+            sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+          fi
+          xcodebuild -version
+
+      - name: Restore xmake dependencies cache
+        id: cache-xmake
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.xmake/packages
+          key: "${{ runner.os }}-xmake-deps-${{ matrix.cache_key }}-${{ github.run_id }}"
+          restore-keys: |
+            ${{ runner.os }}-xmake-deps-${{ matrix.cache_key }}-
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Initialize submodules and patches
+        shell: bash
+        run: |
+          git submodule update --init --recursive
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-relay-upgrade-window.patch 2>/dev/null || true
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-fast-dtls-ready.patch 2>/dev/null || true
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-secondary-stun-fallback.patch 2>/dev/null || true
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-weak-net-bwe-kcp.patch 2>/dev/null || true
+
+      - name: Ensure minimum Xmake version
+        uses: ./.github/actions/ensure-xmake
+        with:
+          minimum-version: ${{ env.XMAKE_MIN_VERSION }}
+
+      - name: Configure private endpoints (secrets only)
+        if: ${{ env.PRIVATE_OTA == 'true' }}
+        shell: bash
+        env:
+          PRIVATE_SIGNAL_HOST: ${{ secrets.PRIVATE_SIGNAL_HOST }}
+          PRIVATE_OTA_URL: ${{ secrets.PRIVATE_OTA_URL }}
+          PRIVATE_OTA_PUBKEY: ${{ secrets.PRIVATE_OTA_PUBKEY }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          host = os.environ['PRIVATE_SIGNAL_HOST']
+          ota = os.environ['PRIVATE_OTA_URL']
+          key = os.environ['PRIVATE_OTA_PUBKEY']
+          edits = {
+              'apps/desktop/xmake/options.lua': [('set_default("")', f'set_default("{key}")')],
+              'apps/desktop/src/config_center/config_center.h': [('signal_server_host_default_ = "";', f'signal_server_host_default_ = "{host}";')],
+              'apps/desktop/src/gui/runtime/runtime_state.h': [('char signal_server_ip_[256] = "";', f'char signal_server_ip_[256] = "{host}";')],
+              'apps/desktop/src/version_checker/version_checker.h': [('kUpdateServerHost[] = "";', f'kUpdateServerHost[] = "{host}";')],
+              'apps/desktop/src/gui/application/gui_application.cpp': [('https://github.com/AiyaFun/yundesk/releases', ota)],
+              'apps/desktop/src/gui/ui/about_panel.slint': [('https://github.com/AiyaFun/yundesk', ota)],
+              'apps/desktop/src/updater/update_core.cpp': [('https://github.com/AiyaFun/yundesk/releases', ota)],
+              'apps/desktop/src/version_checker/linux_update_download.cpp': [('https://github.com/AiyaFun/yundesk/releases', ota)],
+              'apps/desktop/src/version_checker/version_checker.cpp': [('https://github.com/AiyaFun/yundesk/releases', ota)],
+          }
+          for path_str, pairs in edits.items():
+              p = pathlib.Path(path_str)
+              if p.exists():
+                  s = p.read_text(encoding='utf-8')
+                  for old, new in pairs:
+                      s = s.replace(old, new)
+                  p.write_text(s, encoding='utf-8')
+
+          ws_p = pathlib.Path('deps/submodules/minirtc/src/ws/ws_client.cpp')
+          if ws_p.exists() and host:
+              ws = ws_p.read_text(encoding='utf-8')
+              inc_old = '#if defined(__APPLE__)\n#include <TargetConditionals.h>\n#endif'
+              inc_new = '#if defined(__APPLE__)\n#include <TargetConditionals.h>\n#if TARGET_OS_OSX\n#include "../../../../../apps/desktop/src/app/yundesk_root_cert.h"\n#endif\n#endif'
+              ws = ws.replace(inc_old, inc_new, 1)
+              tls_old = 'LoadTlsSystemRootCertificates(ctx->native_handle());'
+              tls_new = (
+                  'LoadTlsSystemRootCertificates(ctx->native_handle());\n'
+                  '#if defined(__APPLE__) && TARGET_OS_OSX\n'
+                  f'    if (websocketpp::uri(uri_).get_host() == "{host}") {{\n'
+                  '      ctx->add_certificate_authority(asio::buffer(\n'
+                  '          crossdesk::kYunDeskRootCertPem, std::char_traits<char>::length(crossdesk::kYunDeskRootCertPem)));\n'
+                  '    }\n'
+                  '#endif'
+              )
+              ws = ws.replace(tls_old, tls_new, 1)
+              ver_old = 'const bool verify_hostname = !proxy_uri_.empty();'
+              ver_new = (
+                  'const bool verify_hostname = !proxy_uri_.empty()\n'
+                  '#if defined(__APPLE__) && TARGET_OS_OSX\n'
+                  f'      || websocketpp::uri(uri_).get_host() == "{host}"\n'
+                  '#endif\n'
+                  '      ;'
+              )
+              ws = ws.replace(ver_old, ver_new, 1)
+              ws_p.write_text(ws, encoding='utf-8')
+          PY
+
+      - name: Build and package macOS pkg
+        shell: bash
+        env:
+          PRIVATE_OTA_PUBKEY: ${{ secrets.PRIVATE_OTA_PUBKEY }}
+          CROSSDESK_MACOS_SIGN_IDENTITY: "-"
+        run: |
+          EXTRA_ARGS=()
+          if [[ "${PRIVATE_OTA}" == "true" && -n "${PRIVATE_OTA_PUBKEY}" ]]; then
+            EXTRA_ARGS+=("--CROSSDESK_UPDATE_PUBLIC_KEY=${PRIVATE_OTA_PUBKEY}")
+          fi
+          xmake f -p macosx -a "${XMAKE_ARCH}" -m release \
+            --target_minver="${MACOSX_DEPLOYMENT_TARGET}" \
+            --CROSSDESK_VERSION="${VERSION_NUM}" \
+            --USE_CUDA=false "${EXTRA_ARGS[@]}" -y
+          xmake b -vy crossdesk crossdesk_updater
+          chmod +x "${{ matrix.pkg_script }}"
+          "${{ matrix.pkg_script }}" "v${VERSION_NUM}"
+          mkdir -p macos-out
+          if [[ "${PRIVATE_OTA}" == "true" ]]; then
+            mv "yundesk-macos-${TARGET_ARCH}-v${VERSION_NUM}.pkg" "macos-out/yundesk-macos-${TARGET_ARCH}-v${VERSION_NUM}-yundesk.pkg"
+          else
+            mv "yundesk-macos-${TARGET_ARCH}-v${VERSION_NUM}.pkg" "macos-out/yundesk-macos-${TARGET_ARCH}-v${VERSION_NUM}.pkg"
+          fi
+
+      - name: Save xmake dependencies cache
+        if: always() && steps.cache-xmake.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.xmake/packages
+          key: "${{ runner.os }}-xmake-deps-${{ matrix.cache_key }}-${{ github.run_id }}"
+
+      - name: Upload macOS installer
+        uses: actions/upload-artifact@v6
+        with:
+          name: yundesk-macos-${{ env.TARGET_ARCH }}-${{ env.PRIVATE_OTA == 'true' && 'private-' || '' }}${{ env.VERSION_NUM }}
+          path: ${{ github.workspace }}/macos-out/*.pkg
+          retention-days: ${{ env.PRIVATE_OTA == 'true' && 1 || 3 }}
+          if-no-files-found: error
