@@ -1,0 +1,50 @@
+name: Attach Cloud Artifacts to GitHub Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v3.4.10)'
+        required: true
+        default: 'v3.4.10'
+      run_ids:
+        description: 'Comma-separated workflow run IDs whose non-private artifacts to attach'
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  attach:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download OSS run artifacts and upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          RUN_IDS: ${{ inputs.run_ids }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rel-stage
+          IFS=',' read -ra IDS <<< "${RUN_IDS}"
+          for raw_id in "${IDS[@]}"; do
+            rid="$(echo "${raw_id}" | tr -d '[:space:]')"
+            [[ -z "${rid}" ]] && continue
+            echo "Downloading artifacts from run ${rid}..."
+            mkdir -p "/tmp/dl-${rid}"
+            gh run download "${rid}" -R "${REPO}" -D "/tmp/dl-${rid}"
+            while IFS= read -r -d '' f; do
+              case "${f}" in
+                *-private-*|*-yundesk.pkg)
+                  echo "Skipping private artifact ${f}"
+                  ;;
+                *)
+                  cp -f "${f}" /tmp/rel-stage/
+                  ;;
+              esac
+            done < <(find "/tmp/dl-${rid}" -type f \( -name '*.exe' -o -name '*.zip' -o -name '*.pkg' -o -name '*.deb' -o -name '*.tar.gz' \) -print0)
+          done
+          ls -lh /tmp/rel-stage/
+          gh release upload "${TAG}" -R "${REPO}" --clobber /tmp/rel-stage/*
