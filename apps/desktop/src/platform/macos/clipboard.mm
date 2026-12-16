@@ -70,6 +70,27 @@ bool Clipboard::IsRemoteWrite() {
   }
 }
 
+static bool IsImagePlaceholderText(NSString* str) {
+  if (!str) return true;
+  NSString* trimmed = [str stringByTrimmingCharactersInSet:
+      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+  if (trimmed.length == 0) return true;
+  // Strip U+FFFC (Object Replacement Character) used by Cocoa/WeChat/QQ for inline images.
+  NSString* without_obj = [trimmed stringByReplacingOccurrencesOfString:@"\uFFFC" withString:@""];
+  without_obj = [without_obj stringByTrimmingCharactersInSet:
+      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+  if (without_obj.length == 0) return true;
+  static NSArray<NSString*>* placeholders = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    placeholders = @[
+      @"[图片]", @"[Image]", @"[image]", @"[图片消息]",
+      @"[动画表情]", @"[表情]", @"[Sticker]", @"[Photo]", @"[截图]"
+    ];
+  });
+  return [placeholders containsObject:without_obj];
+}
+
 std::string Clipboard::GetImagePngBase64(size_t max_raw_bytes) {
   @autoreleasepool {
     NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
@@ -77,11 +98,16 @@ std::string Clipboard::GetImagePngBase64(size_t max_raw_bytes) {
     NSString* img_type = [pasteboard availableTypeFromArray:@[
         NSPasteboardTypePNG, NSPasteboardTypeTIFF, @"public.jpeg"]];
     if (!img_type) return "";
-    // Prefer text when rich-text apps (Excel, Word, Pages) put text ahead of a preview image.
+    // Prefer text when rich-text apps (Excel, Word, Pages) put real text ahead
+    // of a preview image, but NEVER let chat-app placeholders like "[图片]" or
+    // U+FFFC shadow the actual image data on the pasteboard.
     const NSUInteger text_idx = [types indexOfObject:NSPasteboardTypeString];
     const NSUInteger img_idx = [types indexOfObject:img_type];
     if (text_idx != NSNotFound && img_idx != NSNotFound && text_idx < img_idx) {
-      return "";
+      NSString* text = [pasteboard stringForType:NSPasteboardTypeString];
+      if (!IsImagePlaceholderText(text)) {
+        return "";
+      }
     }
     NSData* data = [pasteboard dataForType:NSPasteboardTypePNG];
     if (!data) {

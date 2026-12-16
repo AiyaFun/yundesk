@@ -685,8 +685,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private boolean inPlaceReconnecting = false;
     private boolean waitingForNetworkReconnect = false;
     private int reconnectAttempts = 0;
-    private static final int MAX_RECONNECT_ATTEMPTS = 5;
-    private static final long[] RECONNECT_BACKOFF_MS = {1500L, 3000L, 5000L, 8000L, 12000L};
+    private static final long[] RECONNECT_BACKOFF_MS = {1000L, 2000L, 4000L, 8000L, 12000L, 15000L};
     private Runnable pendingReconnectTask;
 
     private void cancelInPlaceReconnect() {
@@ -717,11 +716,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             mainHandler.removeCallbacks(pendingReconnectTask);
             pendingReconnectTask = null;
         }
-        String targetLabel = connectedRemote.contains(":") ? connectedRemote : ("ID  " + formatId(connectedRemote));
-        controls.showReconnecting(targetLabel, title, subtitle);
+        // Stay silently on the last rendered frame without showing a reconnect overlay.
         if (!connectedRemote.contains(":") && signalState != 1) {
             waitingForNetworkReconnect = true;
-            controls.updateReconnectStatus(L10n.tr("网络已断开，等待恢复…"), L10n.tr("画面已保留，恢复网络后将自动重连"));
             ensureSignaling();
         } else {
             scheduleInPlaceReconnect(RECONNECT_BACKOFF_MS[0]);
@@ -742,7 +739,6 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 || connectedRemote == null || connectedRemote.isEmpty()) return;
         if (!connectedRemote.contains(":") && signalState != 1) {
             waitingForNetworkReconnect = true;
-            controls.updateReconnectStatus(L10n.tr("网络已断开，等待恢复…"), L10n.tr("画面已保留，恢复网络后将自动重连"));
             ensureSignaling();
             return;
         }
@@ -757,9 +753,6 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         session.savedCredential = lastSessionSaved;
         video.replaceSession(session);
         controls.replaceSession(session);
-        controls.updateReconnectStatus(
-                L10n.tr("网络波动，正在重新连接…"),
-                L10n.format("第 {0}/{1} 次尝试 · 画面已保留", reconnectAttempts + 1, MAX_RECONNECT_ATTEMPTS));
         session.start();
         if (signalState == 1 && !connectedRemote.contains(":")) {
             session.connectAs(localIdentity);
@@ -812,8 +805,6 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 mainHandler.removeCallbacks(pendingReconnectTask);
                 pendingReconnectTask = null;
             }
-            String targetLabel = targetId.contains(":") ? targetId : ("ID  " + formatId(targetId));
-            controls.showReconnecting(targetLabel, L10n.tr("正在重新连接…"), L10n.tr("画面已保留，正在建立连接"));
             attemptInPlaceReconnect();
             return;
         }
@@ -2787,19 +2778,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             ready = false;
             if (!connectedRemote.contains(":") && signalState != 1) {
                 waitingForNetworkReconnect = true;
-                controls.updateReconnectStatus(L10n.tr("网络已断开，等待恢复…"), L10n.tr("画面已保留，恢复网络后将自动重连"));
+                reconnectAttempts = 0;
                 ensureSignaling();
-            } else if (reconnectAttempts + 1 < MAX_RECONNECT_ATTEMPTS) {
+            } else {
                 reconnectAttempts++;
                 long delay = RECONNECT_BACKOFF_MS[Math.min(reconnectAttempts, RECONNECT_BACKOFF_MS.length - 1)];
-                controls.updateReconnectStatus(
-                        L10n.tr("网络波动，正在重新连接…"),
-                        L10n.format("第 {0}/{1} 次重连准备中 · 画面已保留", reconnectAttempts + 1, MAX_RECONNECT_ATTEMPTS));
                 scheduleInPlaceReconnect(delay);
-            } else {
-                waitingForNetworkReconnect = true;
-                String sub = (reason != null && !reason.isEmpty() ? reason + " · " : "") + L10n.tr("点击「立即重连」重试");
-                controls.updateReconnectStatus(L10n.tr("网络较差，暂时未能重连"), sub);
             }
             return;
         }
@@ -2816,7 +2800,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         stopSignaling();signalError=reason;renderSignaling();
         if (inPlaceReconnecting && "session".equals(page) && video != null && controls != null) {
             waitingForNetworkReconnect = true;
-            controls.updateReconnectStatus(L10n.tr("网络已断开，等待恢复…"), L10n.tr("画面已保留，恢复网络后将自动重连"));
+            reconnectAttempts = 0;
             mainHandler.postDelayed(() -> {
                 if (inPlaceReconnecting && foreground && signalState != 1) ensureSignaling();
             }, 3000);

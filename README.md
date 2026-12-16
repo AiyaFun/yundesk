@@ -3,9 +3,11 @@
   <p><strong>轻量、开源、100% 自建的跨平台远程桌面</strong></p>
   <p>支持 Windows · macOS · Linux · iOS · Android · 浏览器 · 终端 CLI · MCP</p>
   <p>
+    <a href="#致谢原作者">🙏 致谢原作者</a> ·
     <a href="#近期更新">🚀 近期更新</a> ·
     <a href="#独家特色">✨ 独家特色</a> ·
     <a href="#p2p-直连与网络配置必读">🌐 P2P 直连与 Full Cone NAT</a> ·
+    <a href="docs/TAILSCALE_GUIDE.md">🛰️ Tailscale 一键部署</a> ·
     <a href="#ai-一键部署服务端">🤖 AI 一键部署</a> ·
     <a href="#全平台下载与构建">📦 下载与构建</a>
   </p>
@@ -18,7 +20,13 @@
 
 ---
 
+<a id="致谢原作者"></a>
+
+> **🙏 致谢原作者（Acknowledgments）**：YunDesk 基于优秀的开源远程桌面项目 **[CrossDesk](https://github.com/kunkundi/crossdesk)**（原作者 **DI JUNKUN / kunkundi**，遵循 **GPL-3.0** 开源协议）深度定制与二次开发。衷心感谢原作者及 CrossDesk 社区在 MiniRTC 实时传输、跨平台桌面控制与工程架构上奠定的坚实基础！
+>
 > **开源声明**：本仓库及 GitHub Releases 中的所有构建产物均**不含任何作者私有服务器地址或私有更新公钥**，开箱即面向**局域网直连**与**自建服务端**场景，所有连接与数据完全掌握在你自己手中。
+>
+> **🛰️ 动车/弱网与复杂 NAT 推荐方案**：如果你经常在高铁/动车或对称 CGNAT 下远控，推荐配合 **[Tailscale + 国内自建 DERP 一键部署方案](docs/TAILSCALE_GUIDE.md)**（内置一键部署脚本 [`scripts/deploy_tailscale_derp.sh`](scripts/deploy_tailscale_derp.sh)），借助 WireGuard 原生漫游大幅减少基站切换掉线。
 
 ---
 

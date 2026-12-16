@@ -14,7 +14,6 @@ using Clock = std::chrono::steady_clock;
 constexpr uint8_t kOffer = 8, kReady = 2, kChunk = 3, kAck = 4, kCancel = 5, kReject = 6;
 constexpr uint8_t kApplied = 7, kFailed = 9;
 constexpr size_t kHeader = 5, kMaxFiles = 128, kMaxOffer = 60000;
-constexpr auto kTimeout = std::chrono::seconds(180);
 
 std::string Utf8(const std::filesystem::path& path) {
   const auto value = path.u8string();
@@ -438,9 +437,9 @@ void ClipboardFileTransfer::Run() {
           outgoing_->KeepAlive();
           continue;
         }
-        // Fill the engine's bounded ACK window without limiting throughput to
-        // one 64 KiB chunk per UI tick.
-        for (int i = 0; i < 16 && outgoing_->Pump(); ++i) {}
+        // Pace chunk bursts gently (4 x 64 KiB per 5 ms tick = ~50 MB/s max on LAN)
+        // so weak mobile/rail uplinks are not overwhelmed and ICE consent stays alive.
+        for (int i = 0; i < 4 && outgoing_->Pump(); ++i) {}
         const auto state = outgoing_->Snapshot();
         ReportOutgoing();
         if (state.status == file_transfer::Status::Completed) StartNext();
@@ -448,14 +447,8 @@ void ClipboardFileTransfer::Run() {
           SendPacket(kFailed, send_token_); ResetOutgoing(file_transfer::Status::Failed);
         }
       }
-      const auto now = Clock::now();
-      if (send_token_ && ready_ && now - send_activity_ > kTimeout) {
-        SendPacket(kFailed, send_token_); ResetOutgoing(file_transfer::Status::Failed);
-      }
-      if (receiving_ && now - receive_activity_ > kTimeout) {
-        SendPacket(kReject, receiving_->token);
-        FinishReceive(file_transfer::ReceiveStatus::Failed); ResetIncoming();
-      }
+      // No transfer duration limit: clipboard file/screenshot transfers stay
+      // active until completed, explicitly cancelled, or peer disconnects.
     }
   } catch (const std::exception&) {
     // Filesystem/JSON failures must never terminate the desktop process.

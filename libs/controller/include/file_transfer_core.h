@@ -118,20 +118,14 @@ class Session {
       std::lock_guard<std::mutex> lock(mutex_);
       if (closed_) return false;
       for (auto it = cancelled_incoming_.begin(); it != cancelled_incoming_.end();) {
-        if (now - it->second >= timeout_) it = cancelled_incoming_.erase(it);
+        if (now - it->second >= cancel_tombstone_ttl_) it = cancelled_incoming_.erase(it);
         else ++it;
       }
-      for (auto it = incoming_.begin(); it != incoming_.end();) {
-        if (now - it->second.updated < timeout_) { ++it; continue; }
-        expired.push_back({kFileAckMagic, it->first, it->second.received, it->second.total, 2});
-        NotifyReceive(it->first, it->second, ReceiveStatus::Failed);
-        Notify(it->second.name, -1, false, "");
-        Remove(it->second); it = incoming_.erase(it);
-      }
+      // Active incoming/outgoing file transfers have no duration limit so large
+      // files and slow weak-network transfers can run to completion indefinitely.
       if (outgoing_) {
         auto& file = *outgoing_;
-        if (now - file.updated >= timeout_) FinishSend(false);
-        else if (!file.last && file.sent - file.acked < 1024 * 1024) {
+        if (!file.last && file.sent - file.acked < 1024 * 1024) {
           std::array<char, kFileChunkSize> payload{};
           const auto size = static_cast<uint32_t>((std::min<uint64_t>)(payload.size(), file.total - file.sent));
           if (size) file.input.read(payload.data(), size);
@@ -477,7 +471,8 @@ class Session {
     cancelled_incoming_.clear();
     destinations_.clear();
   }
-  const std::chrono::seconds timeout_{180};
+  // Tombstone retention for cancelled IDs only; active transfers have no time limit.
+  const std::chrono::seconds cancel_tombstone_ttl_{600};
   mutable std::mutex mutex_;
   Send send_;
   Progress progress_;

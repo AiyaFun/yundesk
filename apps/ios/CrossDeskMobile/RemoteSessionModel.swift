@@ -481,7 +481,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private var reconnectAttempts = 0
     private var waitingForNetworkReconnect = false
     private var reconnectTask: Task<Void, Never>?
-    private static let reconnectBackoffSeconds: [Double] = [1.5, 3.0, 5.0, 8.0, 12.0]
+    private static let reconnectBackoffSeconds: [Double] = [1.0, 2.0, 4.0, 8.0, 12.0, 15.0]
     var canStartConnection: Bool { !isConnecting && !isConnected && !sessionVisible }
     @Published private var videoFrame: RemoteVideoFrame?
     @Published private(set) var remoteCursorShape = 0
@@ -1030,30 +1030,21 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         let isDirect = activeRemoteID.contains(":")
         if !isDirect && !signalConnected {
             waitingForNetworkReconnect = true
-            reconnectTitle = NSLocalizedString("网络已断开，等待恢复…", comment: "")
-            reconnectSubtitle = NSLocalizedString("画面已保留，恢复网络后将自动重连", comment: "")
+            reconnectAttempts = 0
+            reconnectTitle = ""
+            reconnectSubtitle = ""
             return
         }
-        if reconnectAttempts < Self.reconnectBackoffSeconds.count {
-            let delay = Self.reconnectBackoffSeconds[reconnectAttempts]
-            let attemptNumber = reconnectAttempts + 1
-            reconnectAttempts += 1
-            reconnectTitle = NSLocalizedString("网络波动，正在重新连接…", comment: "")
-            reconnectSubtitle = String(format: NSLocalizedString("第 %d/%d 次尝试 · 画面已保留", comment: ""),
-                                       attemptNumber, Self.reconnectBackoffSeconds.count)
-            reconnectTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                guard !Task.isCancelled, let self, self.isReconnectingInPlace else { return }
-                await MainActor.run {
-                    self.performInPlaceReconnectAttempt()
-                }
+        let delay = Self.reconnectBackoffSeconds[min(reconnectAttempts, Self.reconnectBackoffSeconds.count - 1)]
+        reconnectAttempts += 1
+        reconnectTitle = ""
+        reconnectSubtitle = ""
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.isReconnectingInPlace else { return }
+            await MainActor.run {
+                self.performInPlaceReconnectAttempt()
             }
-        } else {
-            waitingForNetworkReconnect = true
-            reconnectTitle = NSLocalizedString("网络较差，暂时未能重连", comment: "")
-            reconnectSubtitle = reason.isEmpty
-                ? NSLocalizedString("点击「立即重连」重试", comment: "")
-                : reason
         }
     }
 

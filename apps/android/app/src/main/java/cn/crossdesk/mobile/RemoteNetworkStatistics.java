@@ -26,7 +26,37 @@ final class RemoteNetworkStatistics {
         final Report report;final int fps,width,height;final double latency,rtt;
         final String remoteEncoder,localDecoder;
         Snapshot(Report report,int fps,int width,int height,double latency,double rtt,String remoteEncoder,String localDecoder){this.report=report;this.fps=fps;this.width=width;this.height=height;this.latency=latency;this.rtt=rtt;this.remoteEncoder=remoteEncoder;this.localDecoder=localDecoder;}
-        String mode(){return report==null?"—":report.mode==0?L10n.tr("P2P 直连"):report.mode==1?L10n.tr("TURN 中继"):"—";}
+        private static boolean isLanEndpoint(String ep){
+            if(ep==null||ep.isEmpty())return false;
+            String host=ep;
+            if(host.startsWith("[")){
+                int end=host.indexOf(']');
+                if(end<0)return false;
+                host=host.substring(1,end);
+            }else{
+                int colon=host.lastIndexOf(':');
+                if(colon>0&&host.indexOf(':')==colon)host=host.substring(0,colon);
+            }
+            String lower=host.toLowerCase(Locale.ROOT);
+            if(lower.startsWith("192.168.")||lower.startsWith("10.")||lower.startsWith("169.254.")
+                    ||lower.startsWith("fe80:")||lower.startsWith("fc")||lower.startsWith("fd"))return true;
+            if(lower.startsWith("172.")){
+                int dot=lower.indexOf('.',4);
+                if(dot>4){
+                    try{int s=Integer.parseInt(lower.substring(4,dot));return s>=16&&s<=31;}
+                    catch(NumberFormatException ignored){}
+                }
+            }
+            return false;
+        }
+        String mode(){
+            if(report==null)return "—";
+            if(report.mode==0){
+                boolean lan=isLanEndpoint(report.localEndpoint)&&isLanEndpoint(report.remoteEndpoint);
+                return L10n.tr(lan?"局域网直连":"P2P 直连");
+            }
+            return report.mode==1?L10n.tr("TURN 中继"):"—";
+        }
         String resolution(){return width>0&&height>0?width+" × "+height:"—";}
     }
     private static final class Frame {

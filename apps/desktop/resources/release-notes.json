@@ -1,5 +1,6 @@
 {
   "zh-CN": [
+    "动车弱网无感静默重连、Windows 一键升级彻底修复与局域网直连标识（v3.4.3）：三端断网/波动不再弹出重连遮罩，保留冻结画面后台无限退避静默重连；MiniRTC 弱网码率下限调至 120 kbps 并启用 KCP 弱网自适应拥塞控制；修复剪贴板复制图片识别成 [图片] 与弱网断线补发，取消 3 分钟传输时长限制；修复 Windows 一键升级 NSIS 临时目录权限报错；新增「局域网直连」连接模式显示与 Tailscale 国内 DERP 一键部署方案。",
     "macOS 升级签名一致性修复（v3.4.2）：修复本地打包自动延续已安装版本的签名证书，升级后免重新授予 macOS「屏幕录制 / 辅助功能」权限，恢复语音/文本直传快捷键。",
     "全端统一升级至 v3.4.1：内置「网络协议 (IPv4 / IPv6)」设置项、多动态公网 IP CGNAT 打洞增强、桌面端全屏右上角悬浮快捷退出与 Ctrl+Cmd+F 支持、全端文件传输双向暂停/取消修复、弱网/断网原地保画面重连与极简双屏呼吸连接动效。",
     "新增网络协议选择（v3.2.9）：桌面端设置新增「网络协议 (IPv4 / IPv6)」开关，可自由切换「自动 (IPv4 + IPv6)」「仅 IPv4」「仅 IPv6」，按需控制 YunDesk 是否使用 IPv4/IPv6 直连。",
@@ -17,6 +18,7 @@
     "修复 Windows 中文目录无法安装/升级与静默 OTA 直接升级失败：NSIS 切换原生 Unicode 并补充防火墙直连放行、静默弹窗保护与占用进程/DLL 无缝覆盖；移除桌面端冗余消息页面。"
   ],
   "en-US": [
+    "Silent Weak-Network Reconnect, Windows OTA Fix & LAN Mode Display (v3.4.3): Keep the last frame cleanly without blocking reconnect overlays across Desktop/Android/iOS with uncapped backoff silent reconnect; lower MiniRTC weak-network min bitrate to 120 kbps with adaptive KCP congestion control; fix clipboard image '[图片]' placeholder shadowing, add reconnect replay, and remove the 3-minute transfer duration cap; fix Windows one-click upgrade NSIS temp directory error; add explicit LAN direct mode indicator and Tailscale one-click DERP deployment script.",
     "macOS Upgrade Signing Continuity Fix (v3.4.2): Automatically preserve the existing installed app's signing certificate during packaging so macOS Screen Recording and Accessibility permissions stay intact across upgrades.",
     "Unified v3.4.1 Release: Added IPv4/IPv6 protocol mode selector in Settings, Multi-IP CGNAT UDP Punch traversal, desktop floating Quick Exit Fullscreen pill + Ctrl+Cmd+F shortcut, end-to-end file transfer pause/cancel fix, seamless in-place reconnect on Desktop & Android, and minimalist dual-squircle connecting motion.",
     "Network IP Protocol Selector (v3.2.9): Added an IP Protocol setting (Auto IPv4+IPv6 / IPv4 Only / IPv6 Only) in Desktop Settings to control ICE candidate address families per user preference.",

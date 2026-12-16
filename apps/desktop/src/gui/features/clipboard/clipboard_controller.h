@@ -57,6 +57,7 @@ public:
   bool SetLocalImageFileWithoutSync(const std::string& path);
   enum class LocalUpdate { Poll, Check, ExternalChange };
   void HandleLocalUpdate(LocalUpdate update = LocalUpdate::Check);
+  void OnSessionConnected(const std::string& remote_id);
   void SuppressLocalSyncFor(std::chrono::milliseconds duration);
   void ReceiveWeb(const char* data, size_t size, const std::string& remote_id,
                    PeerEventHandler* source);
@@ -125,6 +126,12 @@ private:
   std::function<void(bool)> pending_complete_;
   std::function<bool()> pending_allowed_;
   std::string last_text_;
+  struct PendingTextRetry {
+    std::string payload;
+    std::chrono::steady_clock::time_point created_at;
+  };
+  std::optional<PendingTextRetry> pending_text_retry_;
+  bool pending_files_retry_ = false;
   size_t oversized_text_bytes_ = 0;
   // UI thread only. Retain the destination of a local copy while its stream
   // window is unfocused; last_text_ holds the latest value to send on return.

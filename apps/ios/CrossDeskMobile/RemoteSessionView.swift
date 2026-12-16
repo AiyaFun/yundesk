@@ -755,72 +755,8 @@ struct RemoteSessionView: View {
                     .frame(width: containerSize.width, height: containerSize.height)
                     .clipped()
 
-                if session.isReconnectingInPlace {
-                    ZStack {
-                        Color(red: 0.04, green: 0.06, blue: 0.12).opacity(0.62)
-                            .ignoresSafeArea()
-                        VStack(spacing: 12) {
-                            ProgressView()
-                                .progressViewStyle(.circular)
-                                .tint(Color(red: 0.49, green: 0.83, blue: 0.99))
-                                .scaleEffect(1.15)
-                            Text(session.reconnectTitle.isEmpty
-                                 ? NSLocalizedString("网络波动，正在重新连接…", comment: "")
-                                 : session.reconnectTitle)
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .multilineTextAlignment(.center)
-                            if !session.reconnectSubtitle.isEmpty {
-                                Text(session.reconnectSubtitle)
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(Color(red: 0.80, green: 0.84, blue: 0.88))
-                                    .multilineTextAlignment(.center)
-                            }
-                            HStack(spacing: 10) {
-                                Button {
-                                    session.disconnect()
-                                } label: {
-                                    Text(NSLocalizedString("断开", comment: ""))
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(Color(red: 0.89, green: 0.91, blue: 0.94))
-                                        .frame(maxWidth: .infinity, minHeight: 38)
-                                        .background(Color.white.opacity(0.10))
-                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .stroke(Color.white.opacity(0.16), lineWidth: 1))
-                                }
-                                Button {
-                                    session.triggerManualReconnect()
-                                } label: {
-                                    Text(NSLocalizedString("立即重连", comment: ""))
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(Color(red: 0.49, green: 0.83, blue: 0.99))
-                                        .frame(maxWidth: .infinity, minHeight: 38)
-                                        .background(Color(red: 0.22, green: 0.74, blue: 0.97).opacity(0.16))
-                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .stroke(Color(red: 0.22, green: 0.74, blue: 0.97).opacity(0.32), lineWidth: 1))
-                                }
-                            }
-                            .padding(.top, 4)
-                        }
-                        .padding(.horizontal, 22)
-                        .padding(.vertical, 22)
-                        .frame(maxWidth: 296)
-                        .background(
-                            LinearGradient(
-                                colors: [Color(red: 0.09, green: 0.13, blue: 0.21).opacity(0.92),
-                                         Color(red: 0.05, green: 0.08, blue: 0.15).opacity(0.90)],
-                                startPoint: .top, endPoint: .bottom)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .stroke(Color.white.opacity(0.16), lineWidth: 1))
-                        .shadow(color: Color.black.opacity(0.42), radius: 24, y: 10)
-                    }
-                    .frame(width: containerSize.width, height: containerSize.height)
-                    .transition(.opacity)
-                }
+                // Silent in-place reconnect: keep the last rendered remote frame clean
+                // without covering the screen with a blocking reconnecting overlay.
             }
             .frame(width: containerSize.width, height: containerSize.height)
             .onAppear { controlsFrame = proxy.frame(in: .global) }

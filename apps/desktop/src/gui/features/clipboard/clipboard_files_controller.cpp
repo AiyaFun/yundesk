@@ -127,6 +127,12 @@ void ClipboardController::SetFileSupport(const std::string& remote, PeerEventHan
     }
   }
   if (previous) previous->transfer->Stop();
+  if (supported && pending_files_retry_ && local_files_ && !last_files_.empty()) {
+    pending_files_retry_ = false;
+    LOG_INFO("Replaying pending clipboard file offer ({} files) after file channel ready for {}",
+             last_files_.size(), remote);
+    SendLocalFiles(true);
+  }
 #endif
 }
 
@@ -156,6 +162,7 @@ void ClipboardController::SendLocalFiles(bool changed) {
     std::lock_guard lock(file_sessions_mutex_);
     for (const auto& entry : file_sessions_) sessions.push_back(entry);
   }
+  bool any_file_sent = false;
   for (const auto& [remote, session] : sessions) {
     if (!FileSessionActive(remote, session)) {
       {
@@ -185,8 +192,17 @@ void ClipboardController::SendLocalFiles(bool changed) {
       }
       if (!changed && deferred_file_session_.lock() != viewer) continue;
       session->transfer->Copy(last_files_);
+      any_file_sent = true;
       deferred_file_session_.reset();
-    } else if (changed) session->transfer->Copy(last_files_);
+    } else if (changed) {
+      session->transfer->Copy(last_files_);
+      any_file_sent = true;
+    }
+  }
+  if (changed && local_files_ && !last_files_.empty()) {
+    pending_files_retry_ = !any_file_sent;
+  } else if (!local_files_ || last_files_.empty()) {
+    pending_files_retry_ = false;
   }
   if (changed && local_files_ && !last_files_.empty()) {
     std::set<std::string> desktop_remotes;

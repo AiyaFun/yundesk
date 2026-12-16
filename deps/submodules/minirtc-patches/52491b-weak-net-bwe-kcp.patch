@@ -1,0 +1,98 @@
+diff --git a/src/qos/congestion_control.cpp b/src/qos/congestion_control.cpp
+index 38d7076..7e1a86a 100644
+--- a/src/qos/congestion_control.cpp
++++ b/src/qos/congestion_control.cpp
+@@ -62,7 +62,9 @@ CongestionControl::CongestionControl(StartingBitrates starting_bitrates,
+       last_loss_based_target_rate_(DataRate::Zero()) {
+   starting_bitrates_ = starting_bitrates;
+   TargetRateConstraints constraints;
+-  constraints.min_data_rate = DataRate::BitsPerSec(300000);
++  // Allow BWE to scale down to 120 kbps on weak mobile/high-speed-rail uplinks
++  // so video never saturates the link and starves ICE STUN consent checks.
++  constraints.min_data_rate = DataRate::BitsPerSec(120000);
+   constraints.max_data_rate =
+       DataRate::BitsPerSec(kDefaultMaxNetworkBitrateBps);
+   constraints.starting_rate =
+diff --git a/src/transport/channel/data_channel_send.cpp b/src/transport/channel/data_channel_send.cpp
+index e95475e..8f46be8 100644
+--- a/src/transport/channel/data_channel_send.cpp
++++ b/src/transport/channel/data_channel_send.cpp
+@@ -75,6 +75,13 @@ int DataChannelSend::SendReliableData(const char* data, size_t size) {
+       size > static_cast<size_t>(std::numeric_limits<int>::max()))
+     return -1;
+ 
++  if (weak_network_mode_ &&
++      ikcp_waitsnd(kcp_) > static_cast<int>(kcp_->snd_wnd) * 4) {
++    LOG_WARN("KCP weak-network backpressure active, waitsnd={}, channel={}",
++             ikcp_waitsnd(kcp_), channel_name_);
++    return -2;
++  }
++
+   int ret = ikcp_send(kcp_, data, static_cast<int>(size));
+   if (ret < 0) {
+     LOG_ERROR("ikcp_send failed, ret={}", ret);
+@@ -107,6 +114,10 @@ bool DataChannelSend::InitKcpLocked() {
+ 
+   ikcp_nodelay(kcp_, 1, 10, 2, 1);
+   ikcp_wndsize(kcp_, 256, 256);
++  kcp_->rx_minrto = 50;
++  kcp_->dead_link = 50;
++  weak_network_mode_ = false;
++  last_mode_switch_ms_ = GetCurrentTimeMs();
+   if (ikcp_setmtu(kcp_, kReliableDataKcpMtu) != 0) {
+     LOG_ERROR("Failed to set KCP MTU for data channel [{}], mtu={}",
+               channel_name_, kReliableDataKcpMtu);
+@@ -171,12 +182,37 @@ int DataChannelSend::OnReceiveRtpPacket(const char* data, size_t size) {
+     return -1;
+   }
+ 
++  AdaptKcpProfileLocked(now);
+   ikcp_update(kcp_, now);
+   if (kcp_->nsnd_que || kcp_->ackcount || kcp_->probe) ikcp_flush(kcp_);
+   ScheduleUpdateLocked(now);
+   return 0;
+ }
+ 
++void DataChannelSend::AdaptKcpProfileLocked(uint32_t now) {
++  if (!kcp_) return;
++  const int32_t srtt = kcp_->rx_srtt;
++  if (srtt <= 0) return;
++  if (static_cast<int32_t>(now - last_mode_switch_ms_) < 5000) return;
++  if (!weak_network_mode_ && srtt > 150) {
++    // Enable KCP congestion control (nc=0) and narrow snd_wnd on high-RTT links
++    // so bulk clipboard/file transfers never starve ICE STUN consent checks.
++    ikcp_nodelay(kcp_, 1, 20, 2, 0);
++    ikcp_wndsize(kcp_, 64, 256);
++    weak_network_mode_ = true;
++    last_mode_switch_ms_ = now;
++    LOG_INFO("KCP switched to WEAK profile (srtt={}ms, nc=0, snd_wnd=64) for [{}]",
++             srtt, channel_name_);
++  } else if (weak_network_mode_ && srtt < 40) {
++    ikcp_nodelay(kcp_, 1, 10, 2, 1);
++    ikcp_wndsize(kcp_, 256, 256);
++    weak_network_mode_ = false;
++    last_mode_switch_ms_ = now;
++    LOG_INFO("KCP switched to LAN profile (srtt={}ms, nc=1, snd_wnd=256) for [{}]",
++             srtt, channel_name_);
++  }
++}
++
+ void DataChannelSend::ScheduleUpdateLocked(uint32_t now) {
+   if (update_scheduled_ || ikcp_waitsnd(kcp_) == 0) return;
+   // KCP time is modulo 2^32. Subtract before converting to a signed delay.
+diff --git a/src/transport/channel/data_channel_send.h b/src/transport/channel/data_channel_send.h
+index 2970222..e21324d 100644
+--- a/src/transport/channel/data_channel_send.h
++++ b/src/transport/channel/data_channel_send.h
+@@ -61,8 +61,11 @@ class DataChannelSend : public MediaChannel,
+ 
+  private:
+   bool InitKcpLocked();
++  void AdaptKcpProfileLocked(uint32_t now);
+   void ScheduleUpdateLocked(uint32_t now);
+   bool update_scheduled_ = false;
++  bool weak_network_mode_ = false;
++  uint32_t last_mode_switch_ms_ = 0;
+   int OnKcpOutput(const char* data, int len);
+   static int KcpOutputCallback(const char* buf, int len, ikcpcb* kcp,
+                                void* user);

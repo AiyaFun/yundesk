@@ -58,6 +58,8 @@ void ClipboardController::Initialize(bool sync_enabled) {
   sampled_change_.reset();
   next_poll_ = {};
   last_text_.clear();
+  pending_text_retry_.reset();
+  pending_files_retry_ = false;
   deferred_local_session_.reset();
   last_files_.clear();
   local_files_ = false;
@@ -71,6 +73,8 @@ void ClipboardController::SetSyncEnabled(bool enabled) {
   if (enabled == (sync_generation_.load() != 0)) return;
   sampled_change_.reset();
   last_text_.clear();
+  pending_text_retry_.reset();
+  pending_files_retry_ = false;
   last_files_.clear();
   local_files_ = false;
   deferred_local_session_.reset();
@@ -140,6 +144,8 @@ void ClipboardController::Shutdown() {
   sync_generation_.store(0);
   events_enabled_.store(false, std::memory_order_release);
   StopFiles();
+  pending_text_retry_.reset();
+  pending_files_retry_ = false;
   deferred_local_session_.reset();
   {
     std::lock_guard lock(web_sessions_mutex_);
@@ -620,13 +626,17 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
         (ClipboardTextChannels::kMaxTextBytes - kYunDeskImagePrefix.size()) / 4 * 3);
     std::string b64 = Clipboard::GetImagePngBase64(max_raw);
     if (b64.empty()) {
-      if (Clipboard::HasImage()) {
+      // If GetImagePngBase64 returned empty while HasImage() is true:
+      // - When real text is also present (e.g. Excel/Word rich-text copy), fall
+      //   through and sync the text instead of reporting a bogus image error.
+      // - Only report an image-size error when there is no text to fall back to.
+      if (Clipboard::HasImage() && !Clipboard::HasText()) {
         sampled_change_ = change;
         if (!baseline) {
           ++clipboard_revision_;
           ReportTextError({}, max_raw, max_raw);
         }
-        return true;  // Do not fall through and sync screenshot HTML/text metadata.
+        return true;
       }
       return false;
     }
@@ -788,6 +798,27 @@ int ClipboardController::SendToViewer(const gui_detail::RemoteSession& viewer,
       });
 }
 
+void ClipboardController::OnSessionConnected(const std::string& remote_id) {
+  if (!sync_generation_.load()) return;
+  const auto now = std::chrono::steady_clock::now();
+  if (pending_text_retry_) {
+    auto pending = std::move(*pending_text_retry_);
+    pending_text_retry_.reset();
+    if (now - pending.created_at <= std::chrono::minutes(5) &&
+        !pending.payload.empty()) {
+      LOG_INFO("Replaying pending clipboard payload ({} bytes) after reconnect to {}",
+               pending.payload.size(), remote_id);
+      SendToPeers(pending.payload);
+    }
+  }
+  if (pending_files_retry_ && local_files_ && !last_files_.empty()) {
+    pending_files_retry_ = false;
+    LOG_INFO("Replaying pending clipboard file offer ({} files) after reconnect to {}",
+             last_files_.size(), remote_id);
+    SendLocalFiles(true);
+  }
+}
+
 void ClipboardController::SendToPeers(
     const std::string& text, const std::set<std::string>* skip_controllers) {
   std::shared_lock lock(owner_.remote_sessions_mutex_);
@@ -798,6 +829,8 @@ void ClipboardController::SendToPeers(
       ++open_stream_count;
     }
   }
+  bool any_attempted = false;
+  bool any_failed = false;
   for (const auto &[remote_id, props] : owner_.remote_sessions_) {
     if (!props || !props->clipboard_sync_enabled_ || props->view_only_ ||
         !ConnectedViewer(*props)) {
@@ -815,15 +848,29 @@ void ClipboardController::SendToPeers(
       continue;
     }
 
-    if (SendToViewer(*props, text) != 0)
+    any_attempted = true;
+    if (SendToViewer(*props, text) != 0) {
+      any_failed = true;
       ReportTextError(remote_id, text.size(), 0);
+    }
   }
 
   lock.unlock();
   for (const auto& id : owner_.ConnectedControllers()) {
     if (skip_controllers && skip_controllers->count(id)) continue;
-    if (owner_.IsAuthorizedController(id) && SendToController(id, text) != 0)
-      ReportTextError(id, text.size(), 0);
+    if (owner_.IsAuthorizedController(id)) {
+      any_attempted = true;
+      if (SendToController(id, text) != 0) {
+        any_failed = true;
+        ReportTextError(id, text.size(), 0);
+      }
+    }
+  }
+
+  if (any_failed || !any_attempted) {
+    pending_text_retry_ = PendingTextRetry{text, std::chrono::steady_clock::now()};
+  } else {
+    pending_text_retry_.reset();
   }
 }
 

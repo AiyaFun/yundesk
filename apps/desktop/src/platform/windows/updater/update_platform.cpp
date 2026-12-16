@@ -154,8 +154,7 @@ fs::path PrivateDirectory() {
       0, nullptr, &base))) throw std::runtime_error("Cannot locate update storage");
   const fs::path directory = fs::path(base) / (L"CrossDesk-update-" + Wide(RandomId()));
   CoTaskMemFree(base);
-  std::wstring acl = IsPrivileged() ? L"O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
-                                    : L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+  std::wstring acl = L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
   if (!IsPrivileged()) {
     HANDLE token = nullptr;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
@@ -177,8 +176,11 @@ fs::path PrivateDirectory() {
       &descriptor, nullptr)) throw std::runtime_error("Cannot protect update storage");
   SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor, FALSE};
   const BOOL created = CreateDirectoryW(directory.c_str(), &attributes);
+  const DWORD err = created ? ERROR_SUCCESS : GetLastError();
   LocalFree(descriptor);
-  if (!created) throw std::runtime_error("Cannot create private update directory");
+  if (!created)
+    throw std::runtime_error("Cannot create private update directory (err=" +
+                             std::to_string(err) + ")");
   return directory;
 }
 
@@ -302,27 +304,96 @@ void WaitForApplicationExit(const fs::path& application) {
   }
 }
 
+namespace {
+bool WritableTempDir(const fs::path& dir) {
+  wchar_t file[MAX_PATH]{};
+  if (!GetTempFileNameW(dir.c_str(), L"yd", 0, file)) return false;
+  DeleteFileW(file);
+  return true;
+}
+
+fs::path CreateInstallerTempDir(const fs::path& fallback_parent) {
+  std::vector<fs::path> candidates;
+  wchar_t buf[MAX_PATH + 1]{};
+  using GetTempPath2WFn = DWORD(WINAPI*)(DWORD, LPWSTR);
+  const auto get_temp_path2 = reinterpret_cast<GetTempPath2WFn>(
+      GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTempPath2W"));
+  const DWORD n = get_temp_path2 ? get_temp_path2(MAX_PATH + 1, buf)
+                                 : GetTempPathW(MAX_PATH + 1, buf);
+  if (n > 0 && n <= MAX_PATH) candidates.emplace_back(buf);
+  const UINT win_len = GetWindowsDirectoryW(buf, MAX_PATH);
+  if (win_len > 0 && win_len <= MAX_PATH) {
+    const fs::path windir(std::wstring(buf, win_len));
+    candidates.push_back(windir / L"SystemTemp");
+    candidates.push_back(windir / L"Temp");
+  }
+  candidates.push_back(fallback_parent);
+
+  for (const auto& base : candidates) {
+    std::error_code ec;
+    if (!fs::is_directory(base, ec)) continue;
+    const fs::path dir = base / (L"YunDesk-setup-" + Wide(RandomId()));
+    // Inherit standard parent ACL (e.g. C:\Windows\SystemTemp or %WINDIR%\Temp)
+    // so NSIS exehead can always create ns*.tmp and extract plugins without
+    // tripping protected ProgramData ACLs or AV/CFA heuristics.
+    if (CreateDirectoryW(dir.c_str(), nullptr)) {
+      if (WritableTempDir(dir)) return dir;
+      RemoveDirectoryW(dir.c_str());
+    }
+  }
+  throw std::runtime_error("No writable temporary directory available for installer");
+}
+
+std::wstring BuildEnvWithTemp(const std::wstring& tmp_dir) {
+  std::wstring env;
+  wchar_t* block = GetEnvironmentStringsW();
+  if (block) {
+    for (wchar_t* p = block; *p; p += wcslen(p) + 1) {
+      if (_wcsnicmp(p, L"TEMP=", 5) == 0 || _wcsnicmp(p, L"TMP=", 4) == 0) continue;
+      env += p;
+      env.push_back(L'\0');
+    }
+    FreeEnvironmentStringsW(block);
+  }
+  env += L"TEMP=" + tmp_dir;
+  env.push_back(L'\0');
+  env += L"TMP=" + tmp_dir;
+  env.push_back(L'\0');
+  env.push_back(L'\0');
+  return env;
+}
+}  // namespace
+
 void InstallPackage(const fs::path& package, const fs::path& application) {
-  // Give the elevated NSIS stub a private ASCII TEMP/TMP directory so Chinese
-  // Windows user profile paths never break NSIS extraction.
-  const std::wstring tmp = package.parent_path().wstring();
-  SetEnvironmentVariableW(L"TEMP", tmp.c_str());
-  SetEnvironmentVariableW(L"TMP", tmp.c_str());
+  // Provision a verified, standard-ACL ASCII temp directory (preferring
+  // SystemTemp / %WINDIR%\Temp via GetTempPath2W) and pass it via an explicit
+  // Unicode environment block so NSIS never hits "Error writing temporary file".
+  const fs::path tmp = CreateInstallerTempDir(package.parent_path());
+  std::wstring env = BuildEnvWithTemp(tmp.wstring());
   // NSIS requires /D to be the final argument, without quotes around its value.
   std::wstring command = Quote(package.wstring()) + L" /S /CROSSDESK_UPDATE /D=" +
                          application.parent_path().wstring();
   STARTUPINFOW startup{sizeof(startup)};
   PROCESS_INFORMATION process{};
-  const auto cwd = package.parent_path();
-  if (!CreateProcessW(package.c_str(), command.data(), nullptr, nullptr, FALSE,
-      CREATE_NO_WINDOW, nullptr, cwd.c_str(), &startup, &process))
-    throw std::runtime_error("Cannot start CrossDesk installer");
+  const BOOL ok = CreateProcessW(
+      package.c_str(), command.data(), nullptr, nullptr, FALSE,
+      CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env.data(),
+      tmp.c_str(), &startup, &process);
+  const DWORD launch_err = ok ? ERROR_SUCCESS : GetLastError();
+  if (!ok) {
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    throw std::runtime_error("Cannot start YunDesk installer (err=" +
+                             std::to_string(launch_err) + ")");
+  }
   WaitForSingleObject(process.hProcess, INFINITE);
   DWORD code = 1;
   GetExitCodeProcess(process.hProcess, &code);
   CloseHandle(process.hThread);
   CloseHandle(process.hProcess);
-  if (code != 0) throw std::runtime_error("CrossDesk installer failed: " + std::to_string(code));
+  std::error_code ec;
+  fs::remove_all(tmp, ec);
+  if (code != 0) throw std::runtime_error("YunDesk installer failed: " + std::to_string(code));
 }
 
 void RestoreServices() {

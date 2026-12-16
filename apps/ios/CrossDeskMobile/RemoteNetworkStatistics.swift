@@ -33,9 +33,35 @@ struct RemoteNetworkSnapshot {
     var remoteVideoEncoder = ""
     var localVideoDecoder = ""
 
+    private static func isLanEndpoint(_ endpoint: String) -> Bool {
+        guard !endpoint.isEmpty else { return false }
+        var host = endpoint
+        if host.hasPrefix("["), let close = host.firstIndex(of: "]") {
+            host = String(host[host.index(after: host.startIndex)..<close])
+        } else if let colon = host.lastIndex(of: ":"), host.firstIndex(of: ":") == colon {
+            host = String(host[..<colon])
+        }
+        let lower = host.lowercased()
+        if lower.hasPrefix("192.168.") || lower.hasPrefix("10.") || lower.hasPrefix("169.254.")
+            || lower.hasPrefix("fe80:") || lower.hasPrefix("fc") || lower.hasPrefix("fd") {
+            return true
+        }
+        if lower.hasPrefix("172.") {
+            let rest = lower.dropFirst(4)
+            if let dot = rest.firstIndex(of: "."), let second = Int(rest[..<dot]) {
+                return second >= 16 && second <= 31
+            }
+        }
+        return false
+    }
+
     var connectionMode: String {
         switch report?.mode {
-        case .direct: return NSLocalizedString("P2P 直连", comment: "")
+        case .direct:
+            if let r = report, Self.isLanEndpoint(r.localEndpoint) && Self.isLanEndpoint(r.remoteEndpoint) {
+                return NSLocalizedString("局域网直连", comment: "")
+            }
+            return NSLocalizedString("P2P 直连", comment: "")
         case .relay: return NSLocalizedString("TURN 中继", comment: "")
         default: return "—"
         }

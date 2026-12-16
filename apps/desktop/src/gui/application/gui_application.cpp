@@ -5766,8 +5766,14 @@ void GuiApplication::SyncStreamWindows() {
       }
       if (pending_reconnects_.count(it->first) ||
           session_cleanup_tasks_.count(it->first)) {
-        it->second.window->set_status_text(UiText(localization::Literal(
-            "Reconnecting…", localization_language_index_)));
+        // Keep the last rendered frame completely clean during silent in-place
+        // reconnect; only show status text if no frame has arrived yet.
+        if (!it->second.window->get_has_frame()) {
+          it->second.window->set_status_text(UiText(localization::Literal(
+              "Reconnecting…", localization_language_index_)));
+        } else {
+          it->second.window->set_status_text({});
+        }
         ++it;
         continue;
       }
@@ -5799,8 +5805,10 @@ void GuiApplication::SyncStreamWindows() {
     if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
       ui_->in_place_reconnect_ids.erase(id);
       budget.next_attempt_at = {};
+      it->second.window->set_status_text({});
       if (budget.connected_since == std::chrono::steady_clock::time_point{}) {
         budget.connected_since = now;
+        clipboard_.OnSessionConnected(id);
       } else if (now - budget.connected_since >= std::chrono::seconds(15)) {
         budget.attempts = 0;
         budget.exhausted = false;
@@ -5813,33 +5821,31 @@ void GuiApplication::SyncStreamWindows() {
       budget.connected_since = {};
       const bool network_ready =
           session->lan_session_ ? LanAvailable() : signal_connected_.load();
+      // Never pop a blocking reconnect overlay over an existing remote frame.
+      if (it->second.window->get_has_frame()) {
+        it->second.window->set_status_text({});
+      }
       if (!network_ready) {
-        // Stay calmly in the stream window while offline; resume automatically
-        // once signaling/network returns without burning retry attempts.
+        // Stay silently on the current frozen frame while offline; reset backoff
+        // so signaling/network recovery triggers an immediate silent reconnect.
+        budget.attempts = 0;
         budget.next_attempt_at = {};
         budget.exhausted = false;
-        it->second.window->set_status_text(UiText(localization::Literal(
-            "网络已断开，等待恢复后自动重连…", localization_language_index_)));
-      } else if (!budget.exhausted) {
-        constexpr int kMaxAutoReconnectAttempts = 3;
-        if (budget.attempts >= kMaxAutoReconnectAttempts) {
-          budget.exhausted = true;
-          LOG_WARN(
-              "Auto-reconnect limit ({}) reached for poor network; pausing automatic reconnect popups",
-              kMaxAutoReconnectAttempts);
-        } else {
-          if (budget.next_attempt_at == std::chrono::steady_clock::time_point{}) {
-            static constexpr int kBackoffSeconds[] = {2, 5, 10};
-            const int delay_s = kBackoffSeconds[std::min(budget.attempts, 2)];
-            budget.next_attempt_at = now + std::chrono::seconds(delay_s);
-            LOG_INFO("Remote stream dropped; scheduling auto-reconnect attempt {}/{} in {}s",
-                     budget.attempts + 1, kMaxAutoReconnectAttempts, delay_s);
-          } else if (now >= budget.next_attempt_at) {
-            ++budget.attempts;
-            budget.next_attempt_at = {};
-            it->second.auto_reconnect_triggered = true;
-            auto_reconnect_ids.push_back(id);
-          }
+      } else {
+        // Never give up on poor mobile/rail networks: retry silently in the
+        // background with capped exponential backoff until connected or closed.
+        budget.exhausted = false;
+        if (budget.next_attempt_at == std::chrono::steady_clock::time_point{}) {
+          static constexpr int kBackoffSeconds[] = {1, 2, 4, 8, 12, 15};
+          const int delay_s = kBackoffSeconds[std::min(budget.attempts, 5)];
+          budget.next_attempt_at = now + std::chrono::seconds(delay_s);
+          LOG_INFO("Remote stream dropped; scheduling silent reconnect attempt {} in {}s",
+                   budget.attempts + 1, delay_s);
+        } else if (now >= budget.next_attempt_at) {
+          ++budget.attempts;
+          budget.next_attempt_at = {};
+          it->second.auto_reconnect_triggered = true;
+          auto_reconnect_ids.push_back(id);
         }
       }
     }
@@ -6500,8 +6506,44 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   const auto mode = props->lan_session_ ? MiniRtcTraversalP2P : props->traversal_mode_.load();
   const bool direct = connected && mode == MiniRtcTraversalP2P;
   const bool relay = connected && mode == MiniRtcTraversalRelay;
+  const auto is_lan_endpoint_pair = [](std::string_view local_ep, std::string_view remote_ep) {
+    auto is_private_ip = [](std::string_view ep) {
+      if (ep.empty()) return false;
+      std::string_view host = ep;
+      if (host.front() == '[') {
+        const auto close = host.find(']');
+        if (close == std::string_view::npos) return false;
+        host = host.substr(1, close - 1);
+      } else {
+        const auto colon = host.rfind(':');
+        if (colon != std::string_view::npos && host.find(':') == colon)
+          host = host.substr(0, colon);
+      }
+      if (host.rfind("192.168.", 0) == 0 || host.rfind("10.", 0) == 0 ||
+          host.rfind("169.254.", 0) == 0 || host.rfind("fe80:", 0) == 0 ||
+          host.rfind("FE80:", 0) == 0 || host.rfind("fc", 0) == 0 ||
+          host.rfind("fd", 0) == 0 || host.rfind("FC", 0) == 0 ||
+          host.rfind("FD", 0) == 0)
+        return true;
+      if (host.rfind("172.", 0) == 0) {
+        const auto dot = host.find('.', 4);
+        if (dot != std::string_view::npos && dot > 4 && dot <= 7) {
+          int second = 0;
+          for (size_t i = 4; i < dot; ++i) {
+            if (host[i] < '0' || host[i] > '9') return false;
+            second = second * 10 + (host[i] - '0');
+          }
+          return second >= 16 && second <= 31;
+        }
+      }
+      return false;
+    };
+    return is_private_ip(local_ep) && is_private_ip(remote_ep);
+  };
+  const bool lan_direct = props->lan_session_ ||
+      (direct && is_lan_endpoint_pair(net.local_endpoint, net.remote_endpoint));
   stream->set_stats_connection_mode(UiText(direct
-      ? (props->lan_session_
+      ? (lan_direct
           ? localization::Literal("局域网连接", localization_language_index_)
           : localization::connection_mode_direct[localization_language_index_])
       : relay ? localization::connection_mode_relay[localization_language_index_] : "—"));
@@ -10020,8 +10062,43 @@ void GuiApplication::SyncGallery() {
       device.id = UiText(props->lan_session_ ? endpoint(props->DeviceRecordId(), props)
                                              : FormatPeerId(id.c_str()));
       const auto mode = props->lan_session_ ? MiniRtcTraversalP2P : props->traversal_mode_.load();
+      const auto stats = props->net_traffic_stats_.Load();
+      const auto is_private_ip = [](std::string_view ep) {
+        if (ep.empty()) return false;
+        std::string_view host = ep;
+        if (host.front() == '[') {
+          const auto close = host.find(']');
+          if (close == std::string_view::npos) return false;
+          host = host.substr(1, close - 1);
+        } else {
+          const auto colon = host.rfind(':');
+          if (colon != std::string_view::npos && host.find(':') == colon)
+            host = host.substr(0, colon);
+        }
+        if (host.rfind("192.168.", 0) == 0 || host.rfind("10.", 0) == 0 ||
+            host.rfind("169.254.", 0) == 0 || host.rfind("fe80:", 0) == 0 ||
+            host.rfind("FE80:", 0) == 0 || host.rfind("fc", 0) == 0 ||
+            host.rfind("fd", 0) == 0 || host.rfind("FC", 0) == 0 ||
+            host.rfind("FD", 0) == 0)
+          return true;
+        if (host.rfind("172.", 0) == 0) {
+          const auto dot = host.find('.', 4);
+          if (dot != std::string_view::npos && dot > 4 && dot <= 7) {
+            int second = 0;
+            for (size_t i = 4; i < dot; ++i) {
+              if (host[i] < '0' || host[i] > '9') return false;
+              second = second * 10 + (host[i] - '0');
+            }
+            return second >= 16 && second <= 31;
+          }
+        }
+        return false;
+      };
+      const bool lan_direct = props->lan_session_ ||
+          (mode == MiniRtcTraversalMode::MiniRtcTraversalP2P &&
+           is_private_ip(stats.local_endpoint) && is_private_ip(stats.remote_endpoint));
       device.mode = UiText(mode == MiniRtcTraversalMode::MiniRtcTraversalP2P
-          ? tr(props->lan_session_ ? "局域网连接" : "直连")
+          ? tr(lan_direct ? "局域网连接" : "直连")
           : mode == MiniRtcTraversalMode::MiniRtcTraversalUnknown
               ? tr("等待统计")
               : tr("中继"));
@@ -10045,7 +10122,6 @@ void GuiApplication::SyncGallery() {
       device.encoder = UiText(codecs.remote_encoder.empty() ? "—" : codecs.remote_encoder);
       device.decoder = UiText(codecs.local_decoder.empty() ? "—" : codecs.local_decoder);
       const bool has_report = props->net_traffic_stats_.HasRecentReport(now);
-      const auto stats = props->net_traffic_stats_.Load();
       if (mode == MiniRtcTraversalP2P && has_report) {
         device.local_endpoint = UiText(stats.local_endpoint);
         device.remote_endpoint = UiText(stats.remote_endpoint);
