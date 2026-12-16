@@ -1515,6 +1515,7 @@ struct GuiApplication::SlintUi {
   std::vector<std::string> staged_mobile_drops;
   std::string staged_drop_flush_target;
   std::chrono::steady_clock::time_point staged_drop_flush_at{};
+  int staged_drop_flush_retries = 0;
   std::function<void(std::string)> main_drop_handler;
   bool confirm_next_drop = false;
   std::chrono::steady_clock::time_point last_stream_input_at{};
@@ -2127,18 +2128,20 @@ void GuiApplication::InitializeUi() {
   }
   ResetSettingsUi();
   ResetSettingsUi(true);
-  ui_->main->set_controllers(ui_->controller_model);
-  ui_->main->on_controller_selected([this](int index) {
-    if (index >= 0 && index < static_cast<int>(ui_->controller_ids.size()))
-      selected_server_remote_id_ = ui_->controller_ids[index];
-  });
-  ui_->main->on_send_controller_file([this](slint::SharedString id) {
-    OpenFileManager(std::string(id));
-  });
-  ui_->main->on_open_controller_chat([this](slint::SharedString id) {
-    OpenSessionChat(std::string(id));
-  });
-#if defined(_WIN32) || defined(__APPLE__)
+  for (auto* win : {&ui_->main, &ui_->wall}) {
+    (*win)->set_controllers(ui_->controller_model);
+    (*win)->on_controller_selected([this](int index) {
+      if (index >= 0 && index < static_cast<int>(ui_->controller_ids.size()))
+        selected_server_remote_id_ = ui_->controller_ids[index];
+    });
+    (*win)->on_send_controller_file([this](slint::SharedString id) {
+      OpenFileManager(std::string(id));
+    });
+    (*win)->on_open_controller_chat([this](slint::SharedString id) {
+      OpenSessionChat(std::string(id));
+    });
+  }
+#ifndef __OHOS__
   // Keep the recipient tied to a live ID, never to a row or an old connection.
   auto send_drop = [this](const std::string& remote, const std::string& path) {
     if (std::find(ui_->controller_ids.begin(), ui_->controller_ids.end(), remote) ==
@@ -2147,9 +2150,10 @@ void GuiApplication::InitializeUi() {
     return transfers_.OpenBrowser(remote) && transfers_.BrowserConnected(remote) &&
            transfers_.ProcessSelectedFile(path, nullptr, file_label_, remote);
   };
-  ui_->main->on_resolve_drop([this, send_drop](slint::SharedString id, bool remember) {
+  auto resolve_drop = [this, send_drop](slint::SharedString id, bool remember) {
     auto paths = std::exchange(ui_->pending_drops, {});
     ui_->main->set_pending_drop_count(0);
+    ui_->wall->set_pending_drop_count(0);
     const std::string remote(id);
     if (remote.empty() || paths.empty()) return;
     bool queued = false;
@@ -2159,15 +2163,22 @@ void GuiApplication::InitializeUi() {
     }
     if (!queued) return;
     ui_->confirm_next_drop = false;
-    ui_->main->set_drop_default(remember ? id : slint::SharedString{});
+    const auto remembered = remember ? id : slint::SharedString{};
+    ui_->main->set_drop_default(remembered);
+    ui_->wall->set_drop_default(remembered);
     selected_server_remote_id_ = remote;
-    ui_->main->set_selected_controller(server_window_state::ReconcileSelectedController(
-        ui_->controller_ids, &selected_server_remote_id_));
-  });
+    const int sel = server_window_state::ReconcileSelectedController(
+        ui_->controller_ids, &selected_server_remote_id_);
+    ui_->main->set_selected_controller(sel);
+    ui_->wall->set_selected_controller(sel);
+  };
+  ui_->main->on_resolve_drop(resolve_drop);
+  ui_->wall->on_resolve_drop(resolve_drop);
   auto clear_staged = [this] {
     ui_->staged_mobile_drops.clear();
     ui_->staged_drop_flush_target.clear();
     ui_->staged_drop_flush_at = {};
+    ui_->staged_drop_flush_retries = 0;
     ui_->main->set_staged_drop_count(0);
     ui_->main->set_staged_drop_preview({});
     ui_->wall->set_staged_drop_count(0);
@@ -2176,7 +2187,8 @@ void GuiApplication::InitializeUi() {
   ui_->main->on_clear_staged_drops(clear_staged);
   ui_->wall->on_clear_staged_drops(clear_staged);
   ui_->main_drop_handler = [this, send_drop](const std::string& dropped) {
-    if (!ui_ || ui_->main->get_confirming_disconnect() || dropped.empty()) return;
+    if (!ui_ || ui_->main->get_confirming_disconnect() ||
+        ui_->wall->get_confirming_disconnect() || dropped.empty()) return;
     LOG_INFO("Main window received dropped file: {} (controllers={})",
              dropped, ui_->controller_ids.size());
     if (ui_->controller_ids.empty()) {
@@ -2203,10 +2215,52 @@ void GuiApplication::InitializeUi() {
                dropped, ui_->staged_mobile_drops.size());
       return;
     }
-    const std::string remote(ui_->main->invoke_controller_file_drop_target());
+    std::string remote(ui_->main->invoke_controller_file_drop_target());
+    if (remote.empty() && ui_->pending_drops.empty()) {
+      // Deduplicate ghost reconnect sessions: if only one controller is authorized,
+      // or all connected controllers share the same non-empty host name (e.g. phone
+      // reconnected before the old ICE session timed out), pick the newest session.
+      std::vector<std::string> authorized;
+      for (const auto& cid : ui_->controller_ids) {
+        if (IsAuthorizedController(cid)) authorized.push_back(cid);
+      }
+      if (authorized.size() == 1) {
+        remote = authorized.front();
+      } else if (authorized.size() > 1) {
+        std::shared_lock lock(connection_status_mutex_);
+        std::string common_host;
+        bool same_host = true;
+        std::string newest_id = authorized.front();
+        uint64_t newest_epoch = 0;
+        for (const auto& cid : authorized) {
+          const auto hit = connection_host_names_.find(cid);
+          const std::string hname = (hit != connection_host_names_.end()) ? hit->second : "";
+          if (hname.empty()) {
+            same_host = false;
+          } else if (common_host.empty()) {
+            common_host = hname;
+          } else if (common_host != hname) {
+            same_host = false;
+          }
+          const auto eit = controller_connection_epochs_.find(cid);
+          const uint64_t ep = (eit != controller_connection_epochs_.end()) ? eit->second : 0;
+          if (ep >= newest_epoch) {
+            newest_epoch = ep;
+            newest_id = cid;
+          }
+        }
+        if (same_host && !common_host.empty()) {
+          remote = newest_id;
+          LOG_INFO("Auto-selected newest session {} for reconnected device '{}'",
+                   remote, common_host);
+        }
+      }
+    }
     if (remote.empty() || (ui_->confirm_next_drop && ui_->main->get_drop_default().empty())) {
       ui_->pending_drops.emplace_back(dropped);
-      ui_->main->set_pending_drop_count(static_cast<int>(ui_->pending_drops.size()));
+      const int pending_cnt = static_cast<int>(ui_->pending_drops.size());
+      ui_->main->set_pending_drop_count(pending_cnt);
+      ui_->wall->set_pending_drop_count(pending_cnt);
       return;
     }
     if (!send_drop(remote, dropped)) {
@@ -2220,13 +2274,15 @@ void GuiApplication::InitializeUi() {
     if (ui_ && ui_->main_drop_handler) ui_->main_drop_handler(std::string(path));
   });
 #endif
-  ui_->main->on_disconnect_controller([this](slint::SharedString id) {
-    CloseServerController(std::string(id));
-  });
-  ui_->main->on_disconnect_all_controllers([this] {
-    const auto ids = ui_->controller_ids;
-    for (const auto& id : ids) CloseServerController(id);
-  });
+  for (auto* win : {&ui_->main, &ui_->wall}) {
+    (*win)->on_disconnect_controller([this](slint::SharedString id) {
+      CloseServerController(std::string(id));
+    });
+    (*win)->on_disconnect_all_controllers([this] {
+      const auto ids = ui_->controller_ids;
+      for (const auto& id : ids) CloseServerController(id);
+    });
+  }
   BindMainCallbacks();
   BindMainCallbacks(true);
   InitializeSystemTray();
@@ -7045,78 +7101,114 @@ void GuiApplication::SyncTrustedDevices() {
 }
 
 void GuiApplication::SyncIncomingControllers() {
-  if (!incoming_controllers_changed_.exchange(false)) return;
-  std::vector<ui::ControllerEntry> controllers;
-  {
-    std::shared_lock lock(connection_status_mutex_);
-    controllers.reserve(connection_status_.size());
-    for (const auto& [id, status] : connection_status_) {
-      if (status != MiniRtcConnectionStatus::MiniRtcConnectionConnected) continue;
-      const auto host = connection_host_names_.find(id);
-      const std::string name =
-          host != connection_host_names_.end() && !host->second.empty()
-              ? host->second : id;
-      controllers.push_back({UiText(id), UiText(name)});
+  const bool changed = incoming_controllers_changed_.exchange(false);
+  if (changed) {
+    std::vector<ui::ControllerEntry> controllers;
+    {
+      std::shared_lock lock(connection_status_mutex_);
+      controllers.reserve(connection_status_.size());
+      for (const auto& [id, status] : connection_status_) {
+        if (status != MiniRtcConnectionStatus::MiniRtcConnectionConnected) continue;
+        const auto host = connection_host_names_.find(id);
+        const std::string name =
+            host != connection_host_names_.end() && !host->second.empty()
+                ? host->second : id;
+        controllers.push_back({UiText(id), UiText(name)});
+      }
     }
-  }
-  // Stable ordering and model identity preserve radio selection, hover and
-  // scrolling while the 16 ms UI timer reconciles asynchronous peer events.
-  std::sort(controllers.begin(), controllers.end(), [](const auto& a, const auto& b) {
-    return std::string(a.remote_id) < std::string(b.remote_id);
-  });
-  std::vector<std::string> ids;
-  ids.reserve(controllers.size());
-  for (const auto& controller : controllers) ids.emplace_back(controller.remote_id);
-  if (ids != ui_->controller_ids) {
-    ui_->main->set_confirming_disconnect(false);
-    // Never redirect an unfinished choice when a peer leaves or joins.
-    ui_->pending_drops.clear();
-    ui_->main->set_pending_drop_count(0);
-    const std::string recipient(ui_->main->get_drop_default());
-    if (!recipient.empty() && std::find(ids.begin(), ids.end(), recipient) == ids.end()) {
-      ui_->main->set_drop_default({});
-      ui_->confirm_next_drop = !ids.empty();
+    // Stable ordering and model identity preserve radio selection, hover and
+    // scrolling while the 16 ms UI timer reconciles asynchronous peer events.
+    std::sort(controllers.begin(), controllers.end(), [](const auto& a, const auto& b) {
+      return std::string(a.remote_id) < std::string(b.remote_id);
+    });
+    std::vector<std::string> ids;
+    ids.reserve(controllers.size());
+    for (const auto& controller : controllers) ids.emplace_back(controller.remote_id);
+    if (ids != ui_->controller_ids) {
+      ui_->main->set_confirming_disconnect(false);
+      ui_->wall->set_confirming_disconnect(false);
+      // Never redirect an unfinished choice when a peer leaves or joins.
+      ui_->pending_drops.clear();
+      ui_->main->set_pending_drop_count(0);
+      ui_->wall->set_pending_drop_count(0);
+      const std::string recipient(ui_->main->get_drop_default());
+      if (!recipient.empty() && std::find(ids.begin(), ids.end(), recipient) == ids.end()) {
+        ui_->main->set_drop_default({});
+        ui_->wall->set_drop_default({});
+        ui_->confirm_next_drop = !ids.empty();
+      }
+      if (ids.empty()) ui_->confirm_next_drop = false;
     }
-    if (ids.empty()) ui_->confirm_next_drop = false;
+    if (ids.empty()) {
+      ui_->main->set_controller_panel_open(false);
+      ui_->wall->set_controller_panel_open(false);
+    }
+    ui_->controller_ids = std::move(ids);
+    ui::UpdateModelRows(*ui_->controller_model, std::move(controllers));
+    const int selected = server_window_state::ReconcileSelectedController(
+        ui_->controller_ids, &selected_server_remote_id_);
+    ui_->main->set_selected_controller(selected);
+    ui_->wall->set_selected_controller(selected);
   }
-  if (ids.empty()) ui_->main->set_controller_panel_open(false);
-  ui_->controller_ids = std::move(ids);
-  ui::UpdateModelRows(*ui_->controller_model, std::move(controllers));
-  const int selected = server_window_state::ReconcileSelectedController(
-      ui_->controller_ids, &selected_server_remote_id_);
-  ui_->main->set_selected_controller(selected);
 
-  // Auto-deliver any files dropped into the desktop workspace as soon as a
-  // mobile/controller connects and its file transfer channel settles.
+  // Run on EVERY UI tick (not only on controller-list change!) so staged
+  // workspace files auto-deliver as soon as the newly connected peer completes
+  // device-trust admission and its file transfer channel settles.
   if (!ui_->staged_mobile_drops.empty()) {
-    if (ui_->controller_ids.empty()) {
+    std::string best_target;
+    uint64_t best_epoch = 0;
+    {
+      std::shared_lock lock(connection_status_mutex_);
+      for (const auto& cid : ui_->controller_ids) {
+        const auto eit = controller_connection_epochs_.find(cid);
+        const uint64_t ep = (eit != controller_connection_epochs_.end()) ? eit->second : 0;
+        if (best_target.empty() || ep >= best_epoch) {
+          best_epoch = ep;
+          best_target = cid;
+        }
+      }
+    }
+    if (best_target.empty() || !IsAuthorizedController(best_target)) {
       ui_->staged_drop_flush_target.clear();
       ui_->staged_drop_flush_at = {};
+      ui_->staged_drop_flush_retries = 0;
     } else {
       const auto now = std::chrono::steady_clock::now();
-      if (ui_->staged_drop_flush_target.empty() ||
-          std::find(ui_->controller_ids.begin(), ui_->controller_ids.end(),
-                    ui_->staged_drop_flush_target) == ui_->controller_ids.end()) {
-        ui_->staged_drop_flush_target = ui_->controller_ids.front();
-        ui_->staged_drop_flush_at = now + std::chrono::milliseconds(900);
+      if (ui_->staged_drop_flush_target != best_target) {
+        ui_->staged_drop_flush_target = best_target;
+        ui_->staged_drop_flush_at = now + std::chrono::milliseconds(600);
+        ui_->staged_drop_flush_retries = 0;
       } else if (now >= ui_->staged_drop_flush_at) {
         const std::string target = ui_->staged_drop_flush_target;
-        auto paths = std::exchange(ui_->staged_mobile_drops, {});
-        ui_->staged_drop_flush_target.clear();
-        ui_->staged_drop_flush_at = {};
-        ui_->main->set_staged_drop_count(0);
-        ui_->main->set_staged_drop_preview({});
-        ui_->wall->set_staged_drop_count(0);
-        ui_->wall->set_staged_drop_preview({});
+        std::vector<std::string> remaining;
         LOG_INFO("Auto-delivering {} staged workspace file(s) to connected peer {}",
-                 paths.size(), target);
-        for (const auto& p : paths) {
-          if (!chat_.SendFile(target, p, "drop_paste", false)) {
-            if (!(transfers_.OpenBrowser(target) && transfers_.BrowserConnected(target) &&
-                  transfers_.ProcessSelectedFile(p, nullptr, file_label_, target))) {
-              LOG_WARN("Failed to auto-deliver staged file {} to {}", p, target);
-            }
+                 ui_->staged_mobile_drops.size(), target);
+        for (const auto& p : ui_->staged_mobile_drops) {
+          bool ok = chat_.SendFile(target, p, "drop_paste", false);
+          if (!ok) {
+            ok = transfers_.OpenBrowser(target) && transfers_.BrowserConnected(target) &&
+                 transfers_.ProcessSelectedFile(p, nullptr, file_label_, target);
           }
+          if (!ok) {
+            LOG_WARN("Deferred staged file {} for retry to {}", p, target);
+            remaining.push_back(p);
+          }
+        }
+        if (!remaining.empty() && ++ui_->staged_drop_flush_retries < 8) {
+          ui_->staged_mobile_drops = std::move(remaining);
+          ui_->staged_drop_flush_at = now + std::chrono::milliseconds(600);
+          const int cnt = static_cast<int>(ui_->staged_mobile_drops.size());
+          ui_->main->set_staged_drop_count(cnt);
+          ui_->wall->set_staged_drop_count(cnt);
+        } else {
+          ui_->staged_mobile_drops.clear();
+          ui_->staged_drop_flush_target.clear();
+          ui_->staged_drop_flush_at = {};
+          ui_->staged_drop_flush_retries = 0;
+          ui_->main->set_staged_drop_count(0);
+          ui_->main->set_staged_drop_preview({});
+          ui_->wall->set_staged_drop_count(0);
+          ui_->wall->set_staged_drop_preview({});
         }
       }
     }

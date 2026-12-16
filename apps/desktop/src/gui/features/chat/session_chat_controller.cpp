@@ -490,6 +490,26 @@ bool SessionChatController::SendFile(const std::string& remote_id,
   if (remote_id.empty() || local_path.empty()) return false;
   std::error_code ec;
   const auto fs_path = PathFromUtf8(local_path);
+  if (std::filesystem::is_directory(fs_path, ec)) {
+    bool any_sent = false;
+    size_t count = 0;
+    for (std::filesystem::recursive_directory_iterator it(fs_path, ec), end;
+         !ec && it != end && count < 64; it.increment(ec)) {
+      std::error_code entry_ec;
+      if (!it->is_regular_file(entry_ec)) continue;
+      const auto fname = it->path().filename().u8string();
+      const std::string fname_str(fname.begin(), fname.end());
+      if (fname_str == ".DS_Store" || fname_str == "Thumbs.db") continue;
+      const auto u8 = it->path().u8string();
+      if (SendFile(remote_id, std::string(u8.begin(), u8.end()), kind_hint,
+                   auto_paste, has_drop_point, drop_x, drop_y)) {
+        any_sent = true;
+        ++count;
+      }
+    }
+    return any_sent;
+  }
+  ec.clear();
   if (!std::filesystem::is_regular_file(fs_path, ec)) return false;
   const uint64_t size = std::filesystem::file_size(fs_path, ec);
   if (ec) return false;
@@ -500,7 +520,7 @@ bool SessionChatController::SendFile(const std::string& remote_id,
     return false;
   }
 
-  const std::string file_name = BaseNameUtf8(local_path);
+  const std::string file_name = file_transfer::Session::SafeName(BaseNameUtf8(local_path));
   const std::string resolved_kind = kind_hint.empty() ? DetectKind(file_name) : kind_hint;
 
   RemoteAction action{};
@@ -610,10 +630,12 @@ void SessionChatController::OnRemoteMessage(const std::string& remote_id,
 
   // Image, file, video, or drop_paste
   std::lock_guard lock(mutex_);
+  const std::string safe_msg_name =
+      msg.file_name.empty() ? std::string{} : file_transfer::Session::SafeName(msg.file_name);
   std::string matched_path;
   auto& recent = recent_received_[remote_id];
   for (auto it = recent.begin(); it != recent.end(); ++it) {
-    if (it->file_name == msg.file_name) {
+    if (it->file_name == msg.file_name || (!safe_msg_name.empty() && it->file_name == safe_msg_name)) {
       matched_path = it->saved_path;
       recent.erase(it);
       break;
@@ -624,7 +646,8 @@ void SessionChatController::OnRemoteMessage(const std::string& remote_id,
   if (!is_silent_paste) {
     auto& list = history_[remote_id];
     list.push_back(SessionChatItem{
-        id, remote_id, false, msg.kind, msg.text, msg.file_name,
+        id, remote_id, false, msg.kind, msg.text,
+        safe_msg_name.empty() ? msg.file_name : safe_msg_name,
         matched_path, msg.file_size, CurrentTimeLabel(), !matched_path.empty()});
     if (list.size() > kMaxHistoryPerPeer) list.erase(list.begin());
     unread_[remote_id] += 1;
@@ -647,10 +670,10 @@ void SessionChatController::OnRemoteMessage(const std::string& remote_id,
         pending_pastes_.push_back(std::move(task));
       }
     }
-  } else if (!msg.file_name.empty()) {
+  } else if (!safe_msg_name.empty()) {
     auto& pending = pending_files_[remote_id];
     pending.push_back(PendingFileExpectation{
-        id, msg.kind, msg.file_name, msg.auto_paste,
+        id, msg.kind, safe_msg_name, msg.auto_paste,
         msg.has_drop_point, msg.drop_x, msg.drop_y});
     if (pending.size() > 64) pending.pop_front();
   }
@@ -666,8 +689,9 @@ void SessionChatController::OnFileReceived(const std::string& remote_id,
     std::lock_guard lock(mutex_);
     auto& pending = pending_files_[remote_id];
     bool matched = false;
+    const std::string safe_file_name = file_transfer::Session::SafeName(file_name);
     for (auto it = pending.begin(); it != pending.end(); ++it) {
-      if (it->file_name == file_name) {
+      if (it->file_name == file_name || file_transfer::Session::SafeName(it->file_name) == safe_file_name) {
         matched = true;
         if (it->kind != "drop_paste" && it->kind != "drag_out_paste") {
           auto& list = history_[remote_id];
@@ -862,7 +886,7 @@ void SessionChatController::Poll() {
             gy < drag_out_.win_top - kMargin || gy > drag_out_.win_bottom + kMargin;
         if (outside) {
           drag_out_.phase = DragOutState::Phase::WaitingDrop;
-          drag_out_.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+          drag_out_.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
           trigger_export_remote = drag_out_.remote_id;
           LOG_INFO("Drag-out detected at ({},{}) outside [{},{}..{},{}], requesting export from {}",
                    gx, gy, drag_out_.win_left, drag_out_.win_top,
@@ -880,7 +904,9 @@ void SessionChatController::Poll() {
         drag_out_.drop_x = gx;
         drag_out_.drop_y = gy;
         drag_out_.phase = DragOutState::Phase::DropReady;
-        drag_out_.deadline = now + std::chrono::seconds(15);
+        // Keep drop target alive for up to 10 minutes so large APKs/videos/zips
+        // finished over slower links still auto-paste at the drop location.
+        drag_out_.deadline = now + std::chrono::minutes(10);
         LOG_INFO("Drag-out released at ({},{}), flushing {} deferred paste(s)",
                  gx, gy, drag_out_deferred_pastes_.size());
         while (!drag_out_deferred_pastes_.empty()) {

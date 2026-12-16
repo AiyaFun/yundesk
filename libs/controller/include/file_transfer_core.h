@@ -114,6 +114,8 @@ class Session {
     std::vector<FileTransferAck> expired;
     std::vector<char> chunk;
     uint32_t id = 0;
+    uint64_t chunk_offset = 0;
+    uint32_t chunk_size = 0;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (closed_) return false;
@@ -125,7 +127,9 @@ class Session {
       // files and slow weak-network transfers can run to completion indefinitely.
       if (outgoing_) {
         auto& file = *outgoing_;
-        if (!file.last && file.sent - file.acked < 1024 * 1024) {
+        if (file.next_retry_at > now) {
+          // Backing off after transient KCP/ICE backpressure; yield briefly.
+        } else if (!file.last && file.sent - file.acked < 1024 * 1024) {
           std::array<char, kFileChunkSize> payload{};
           const auto size = static_cast<uint32_t>((std::min<uint64_t>)(payload.size(), file.total - file.sent));
           if (size) file.input.read(payload.data(), size);
@@ -138,6 +142,8 @@ class Session {
             if (chunk.empty()) FinishSend(false);
             else {
               id = file.id;
+              chunk_offset = file.sent;
+              chunk_size = size;
               // Reserve before calling transport: an ACK can arrive before Send returns.
               file.sent += size; file.last = last;
             }
@@ -146,9 +152,38 @@ class Session {
       }
     }
     for (const auto& ack : expired) SendAck(ack);
-    if (!chunk.empty() && send_(kFileStream, chunk.data(), chunk.size()) != 0) {
+    if (!chunk.empty()) {
+      if (send_(kFileStream, chunk.data(), chunk.size()) != 0) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (outgoing_ && outgoing_->id == id) {
+          auto& file = *outgoing_;
+          if (!file.send_blocked_since.has_value()) {
+            file.send_blocked_since = now;
+          }
+          // Transient KCP backpressure, ICE nomination switch, or post-connect
+          // device-trust handshake can briefly reject a frame. Roll back and
+          // retry for up to 20s before failing the transfer.
+          if (now - *file.send_blocked_since >= std::chrono::seconds(20) ||
+              file.acked > chunk_offset || file.sent != chunk_offset + chunk_size) {
+            FinishSend(false);
+          } else {
+            file.sent = chunk_offset;
+            file.last = false;
+            file.input.clear();
+            file.input.seekg(static_cast<std::streamoff>(chunk_offset));
+            if (!file.input) {
+              FinishSend(false);
+            } else {
+              file.next_retry_at = now + std::chrono::milliseconds(20);
+            }
+          }
+        }
+        return false;
+      }
       std::lock_guard<std::mutex> lock(mutex_);
-      if (outgoing_ && outgoing_->id == id) FinishSend(false);
+      if (outgoing_ && outgoing_->id == id) {
+        outgoing_->send_blocked_since.reset();
+      }
     }
     return !chunk.empty();
   }
@@ -241,6 +276,16 @@ class Session {
     Clear();
   }
 
+  static std::string SafeName(std::string name) {
+    const auto slash = name.find_last_of("/\\");
+    if (slash != std::string::npos) name.erase(0, slash + 1);
+    for (auto& ch : name)
+      if (static_cast<unsigned char>(ch) < 32 || std::string(":*?\"<>|").find(ch) != std::string::npos) ch = '_';
+    while (!name.empty() && (name.back() == '.' || name.back() == ' ')) name.pop_back();
+    if (name.empty() || name == ".partial" || name.size() > 240) return "received_file";
+    return name;
+  }
+
  private:
   struct Outgoing {
     uint32_t id = 0;
@@ -251,6 +296,8 @@ class Session {
     bool last = false;
     int percent = -1;
     Clock::time_point updated;
+    std::optional<Clock::time_point> send_blocked_since;
+    Clock::time_point next_retry_at{};
   };
   struct Incoming {
     std::string name;
@@ -437,15 +484,6 @@ class Session {
 #else
     return std::filesystem::u8path(name);
 #endif
-  }
-  static std::string SafeName(std::string name) {
-    const auto slash = name.find_last_of("/\\");
-    if (slash != std::string::npos) name.erase(0, slash + 1);
-    for (auto& ch : name)
-      if (static_cast<unsigned char>(ch) < 32 || std::string(":*?\"<>|").find(ch) != std::string::npos) ch = '_';
-    while (!name.empty() && (name.back() == '.' || name.back() == ' ')) name.pop_back();
-    if (name.empty() || name == ".partial" || name.size() > 240) return "received_file";
-    return name;
   }
   static void Remove(Incoming& file) {
     if (file.output.is_open()) file.output.close();

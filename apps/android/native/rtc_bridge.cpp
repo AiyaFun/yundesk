@@ -898,7 +898,7 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nPumpFiles)(JNIEnv*, jclass, jl
     s->files.KeepAlive();
     return s->files.Sending();
   }
-  s->files.Pump();
+  for (int i = 0; i < 8 && s->files.Pump(); ++i) {}
   return s->files.Sending();
 }
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nSetTransferPaused)(JNIEnv*, jclass, jlong handle, jboolean paused) {

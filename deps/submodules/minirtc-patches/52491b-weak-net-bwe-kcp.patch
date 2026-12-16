@@ -14,16 +14,19 @@ index 38d7076..7e1a86a 100644
        DataRate::BitsPerSec(kDefaultMaxNetworkBitrateBps);
    constraints.starting_rate =
 diff --git a/src/transport/channel/data_channel_send.cpp b/src/transport/channel/data_channel_send.cpp
-index e95475e..8f46be8 100644
+index e95475e..cc0547d 100644
 --- a/src/transport/channel/data_channel_send.cpp
 +++ b/src/transport/channel/data_channel_send.cpp
-@@ -75,6 +75,13 @@ int DataChannelSend::SendReliableData(const char* data, size_t size) {
+@@ -75,6 +75,16 @@ int DataChannelSend::SendReliableData(const char* data, size_t size) {
        size > static_cast<size_t>(std::numeric_limits<int>::max()))
      return -1;
  
-+  if (weak_network_mode_ &&
-+      ikcp_waitsnd(kcp_) > static_cast<int>(kcp_->snd_wnd) * 4) {
-+    LOG_WARN("KCP weak-network backpressure active, waitsnd={}, channel={}",
++  // KCP's snd_wnd + cwnd already pace wire emission, so reliable callers
++  // (such as file_transfer_core's 1 MiB flight window) must not be rejected
++  // at a tiny segment threshold. Only apply backpressure as an OOM guard.
++  constexpr int kMaxKcpQueuedSegments = 16384;
++  if (ikcp_waitsnd(kcp_) > kMaxKcpQueuedSegments) {
++    LOG_WARN("KCP queue backpressure active, waitsnd={}, channel={}",
 +             ikcp_waitsnd(kcp_), channel_name_);
 +    return -2;
 +  }
@@ -31,7 +34,7 @@ index e95475e..8f46be8 100644
    int ret = ikcp_send(kcp_, data, static_cast<int>(size));
    if (ret < 0) {
      LOG_ERROR("ikcp_send failed, ret={}", ret);
-@@ -107,6 +114,10 @@ bool DataChannelSend::InitKcpLocked() {
+@@ -107,6 +117,10 @@ bool DataChannelSend::InitKcpLocked() {
  
    ikcp_nodelay(kcp_, 1, 10, 2, 1);
    ikcp_wndsize(kcp_, 256, 256);
@@ -42,7 +45,7 @@ index e95475e..8f46be8 100644
    if (ikcp_setmtu(kcp_, kReliableDataKcpMtu) != 0) {
      LOG_ERROR("Failed to set KCP MTU for data channel [{}], mtu={}",
                channel_name_, kReliableDataKcpMtu);
-@@ -171,12 +182,37 @@ int DataChannelSend::OnReceiveRtpPacket(const char* data, size_t size) {
+@@ -171,12 +185,37 @@ int DataChannelSend::OnReceiveRtpPacket(const char* data, size_t size) {
      return -1;
    }
  
@@ -58,7 +61,7 @@ index e95475e..8f46be8 100644
 +  const int32_t srtt = kcp_->rx_srtt;
 +  if (srtt <= 0) return;
 +  if (static_cast<int32_t>(now - last_mode_switch_ms_) < 5000) return;
-+  if (!weak_network_mode_ && srtt > 150) {
++  if (!weak_network_mode_ && srtt > 180) {
 +    // Enable KCP congestion control (nc=0) and narrow snd_wnd on high-RTT links
 +    // so bulk clipboard/file transfers never starve ICE STUN consent checks.
 +    ikcp_nodelay(kcp_, 1, 20, 2, 0);
@@ -67,7 +70,7 @@ index e95475e..8f46be8 100644
 +    last_mode_switch_ms_ = now;
 +    LOG_INFO("KCP switched to WEAK profile (srtt={}ms, nc=0, snd_wnd=64) for [{}]",
 +             srtt, channel_name_);
-+  } else if (weak_network_mode_ && srtt < 40) {
++  } else if (weak_network_mode_ && srtt < 100) {
 +    ikcp_nodelay(kcp_, 1, 10, 2, 1);
 +    ikcp_wndsize(kcp_, 256, 256);
 +    weak_network_mode_ = false;

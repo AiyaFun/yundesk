@@ -119,12 +119,14 @@ final class NativeSession implements AutoCloseable {
     private volatile AudioPlayer audio;
     private final SessionDocuments documents;
     private boolean sendingFile;
+    private final java.util.concurrent.atomic.AtomicInteger uploadEpoch =
+            new java.util.concurrent.atomic.AtomicInteger(0);
     // Only the last queued file in a drop carries its batch's grant for release after staging.
     private record Upload(Uri uri, DragAndDropPermissions releaseAfterRead) {}
     private final ArrayDeque<Upload> uploadQueue = new ArrayDeque<>();
     private final Set<DragAndDropPermissions> activeDropPermissions = new HashSet<>();
     private final Runnable fileTick=new Runnable(){public void run(){
-        execute(()->{boolean sending=connected&&handle!=0&&nPumpFiles(handle);if(!closed)main.postDelayed(this,sending?10:1000);});
+        execute(()->{boolean sending=connected&&handle!=0&&nPumpFiles(handle);if(!closed)main.postDelayed(this,sending?6:1000);});
     }};
     private final RemoteNetworkStatistics networkStatistics=new RemoteNetworkStatistics();
     private final Runnable statisticsTick=new Runnable(){public void run(){
@@ -380,8 +382,15 @@ final class NativeSession implements AutoCloseable {
                 } else if(type==10){
                     String name=event.getString("name"),path=event.optString("path");
                     double progress=event.getDouble("progress");boolean sending=event.getBoolean("sending");
+                    final int eventEpoch = uploadEpoch.get();
                     ui(()->{
-                        if(sending&&(progress<0||progress>=1)){sendingFile=false;pumpUploadQueue();}
+                        if (sending) {
+                            if (eventEpoch != uploadEpoch.get()) return;
+                            if (progress < 0 || progress >= 1) {
+                                sendingFile = false;
+                                pumpUploadQueue();
+                            }
+                        }
                         listener.fileTransfer(name,progress,sending,path.isEmpty()?null:new File(path));
                     });
                 } else if (type == 12) {
@@ -655,25 +664,42 @@ final class NativeSession implements AutoCloseable {
     private void pumpUploadQueue() {
         if (closed || viewOnly || sendingFile || uploadQueue.isEmpty()) return;
         Upload next = uploadQueue.removeFirst();
+        final int myEpoch = uploadEpoch.incrementAndGet();
         sendingFile = true;
         listener.fileTransfer(L10n.tr("正在读取所选文件…"), 0, true, null);
         documents.prepare(next.uri(), new SessionDocuments.Prepared() {
             public void ready(File file, String name) {
                 if (next.releaseAfterRead() != null) ui(() -> releaseDropPermission(next));
+                if (closed || viewOnly || uploadEpoch.get() != myEpoch) {
+                    file.delete();
+                    return;
+                }
                 execute(() -> {
+                    if (uploadEpoch.get() != myEpoch) {
+                        file.delete();
+                        return;
+                    }
                     if (viewOnly || !connected || !nSendFile(handle, file.getAbsolutePath(), name.getBytes(StandardCharsets.UTF_8))) {
                         file.delete();
                         ui(() -> {
+                            if (uploadEpoch.get() != myEpoch) return;
                             sendingFile = false;
                             listener.fileTransfer(name, -1, true, null);
                             pumpUploadQueue();
                         });
+                        return;
                     }
+                    nPumpFiles(handle);
+                    ui(() -> {
+                        main.removeCallbacks(fileTick);
+                        main.postDelayed(fileTick, 5);
+                    });
                 });
             }
             public void failed() {
                 ui(() -> {
                     releaseDropPermission(next);
+                    if (uploadEpoch.get() != myEpoch) return;
                     sendingFile = false;
                     listener.fileTransfer(L10n.tr("所选文件（无法读取或空间不足）"), -1, true, null);
                     pumpUploadQueue();
@@ -687,6 +713,7 @@ final class NativeSession implements AutoCloseable {
     }
     void cancelTransfers() {
         if (closed) return;
+        uploadEpoch.incrementAndGet();
         main.post(() -> {
             uploadQueue.clear();
             for (DragAndDropPermissions permissions : activeDropPermissions) permissions.release();
