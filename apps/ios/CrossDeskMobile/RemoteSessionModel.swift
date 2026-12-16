@@ -1061,6 +1061,16 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         cancelVideoRecovery()
         bridge.disconnect()
         connect()
+        // Watchdog: if this silent reconnect attempt stalls in connecting for 12s,
+        // retry automatically so the screen never stays frozen after network return.
+        reconnectTask?.cancel()
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            guard !Task.isCancelled, let self, self.isReconnectingInPlace, !self.isConnected else { return }
+            await MainActor.run {
+                self.enterInPlaceReconnect(reason: NSLocalizedString("连接超时，正在重试", comment: ""))
+            }
+        }
     }
 
     func dismissRemoteUpdate() {

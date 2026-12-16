@@ -687,6 +687,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private int reconnectAttempts = 0;
     private static final long[] RECONNECT_BACKOFF_MS = {1000L, 2000L, 4000L, 8000L, 12000L, 15000L};
     private Runnable pendingReconnectTask;
+    private Runnable reconnectStallWatchdog;
 
     private void cancelInPlaceReconnect() {
         inPlaceReconnecting = false;
@@ -695,6 +696,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if (pendingReconnectTask != null) {
             mainHandler.removeCallbacks(pendingReconnectTask);
             pendingReconnectTask = null;
+        }
+        if (reconnectStallWatchdog != null) {
+            mainHandler.removeCallbacks(reconnectStallWatchdog);
+            reconnectStallWatchdog = null;
         }
     }
 
@@ -757,6 +762,19 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if (signalState == 1 && !connectedRemote.contains(":")) {
             session.connectAs(localIdentity);
         }
+        // Watchdog: if this silent reconnect attempt stalls in connecting for 12s
+        // without becoming ready, close it and schedule the next retry so the
+        // screen never stays frozen after network recovery.
+        final NativeSession attempted = session;
+        if (reconnectStallWatchdog != null) mainHandler.removeCallbacks(reconnectStallWatchdog);
+        reconnectStallWatchdog = () -> {
+            reconnectStallWatchdog = null;
+            if (!inPlaceReconnecting || ready || session != attempted) return;
+            reconnectAttempts++;
+            long delay = RECONNECT_BACKOFF_MS[Math.min(reconnectAttempts, RECONNECT_BACKOFF_MS.length - 1)];
+            scheduleInPlaceReconnect(delay);
+        };
+        mainHandler.postDelayed(reconnectStallWatchdog, 12000L);
     }
 
     private void begin(String id,String secret){begin(id,secret,false);}
@@ -2724,12 +2742,25 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(identitySummary!=null)identitySummary.setText(!consent?L10n.tr("完成隐私授权后登记本机身份"):!localIdentity.isEmpty()?L10n.format("本机 ID  {0}",localIdentity):!signalError.isEmpty()?signalError:L10n.tr("正在获取本机 ID…"));
     }
     @Override public void signaling(int state,String deviceId){
+        int prevState=signalState;
         signalState=state;localIdentity=deviceId;signalError="";renderSignaling();
         if(state==1&&inPlaceReconnecting&&waitingForNetworkReconnect){
             waitingForNetworkReconnect=false;
             reconnectAttempts=0;
             attemptInPlaceReconnect();
-        } else if(state==1&&session!=null&&!ready)session.connectAs(deviceId);
+        } else if(state==1&&session!=null&&!ready){
+            session.connectAs(deviceId);
+        } else if(state==1&&prevState!=1&&ready&&"session".equals(page)&&!connectedRemote.contains(":")){
+            // Network/signaling just recovered while ICE still thinks it is ready;
+            // verify live frames advance within 3s or trigger immediate silent reconnect.
+            final NativeSession checked = session;
+            final long beforeMs = lastLiveFrameMs;
+            mainHandler.postDelayed(() -> {
+                if (ready && session == checked && "session".equals(page) && lastLiveFrameMs <= beforeMs) {
+                    startInPlaceReconnect(L10n.tr("网络已恢复，正在重连…"), L10n.tr("画面已保留，正在恢复连接"));
+                }
+            }, 3000L);
+        }
         if(state==1&&headlessTerminalSession!=null)headlessTerminalSession.connectAs(deviceId);
         long now=android.os.SystemClock.elapsedRealtime();recentPresence.watch(history.list(serverKey()),now);
         recentPresence.setConnected(foreground&&preferences.getBoolean("networkConsent",false)&&state==1&&!deviceId.isEmpty(),now);

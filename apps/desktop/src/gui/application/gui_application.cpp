@@ -1416,9 +1416,12 @@ struct GuiApplication::SlintUi {
   struct AutoReconnectBudget {
     int attempts = 0;
     std::chrono::steady_clock::time_point connected_since{};
+    std::chrono::steady_clock::time_point connecting_since{};
     std::chrono::steady_clock::time_point next_attempt_at{};
+    std::chrono::steady_clock::time_point signal_recovered_at{};
     bool exhausted = false;
   };
+  bool last_signal_connected = false;
   std::unordered_map<std::string, AutoReconnectBudget> auto_reconnect_budgets;
   std::set<std::string> in_place_reconnect_ids;
   std::string chat_remote_id;
@@ -5745,6 +5748,7 @@ void GuiApplication::SyncStreamWindows() {
         // Seamlessly bind the replacement session into the existing StreamWindow
         // so the user stays in-place without flashing back to the main window.
         it->second.session = session->second;
+        it->second.session->stream_window_open_ = true;
         it->second.auto_reconnect_triggered = false;
         it->second.session->SetVideoRenderer(it->second.renderer);
         {
@@ -5761,6 +5765,7 @@ void GuiApplication::SyncStreamWindows() {
                 });
               };
         }
+        SyncStreamWindow(it->second);
         ++it;
         continue;
       }
@@ -5796,15 +5801,26 @@ void GuiApplication::SyncStreamWindows() {
   }
   std::vector<std::string> auto_reconnect_ids;
   const auto now = std::chrono::steady_clock::now();
+  const bool sig_now = signal_connected_.load();
+  const bool sig_just_recovered = sig_now && !ui_->last_signal_connected;
+  ui_->last_signal_connected = sig_now;
   for (const auto& [id, session] : open) {
     auto [it, created] = ui_->streams.try_emplace(id, session);
     if (created) InitializeStreamWindow(it->second);
     SyncStreamWindow(it->second);
     const auto status = session->connection_status_.load();
     auto& budget = ui_->auto_reconnect_budgets[id];
+    if (sig_just_recovered && !session->lan_session_) {
+      budget.signal_recovered_at = now;
+      budget.attempts = 0;
+      if (budget.next_attempt_at != std::chrono::steady_clock::time_point{}) {
+        budget.next_attempt_at = now;
+      }
+    }
     if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
       ui_->in_place_reconnect_ids.erase(id);
       budget.next_attempt_at = {};
+      budget.connecting_since = {};
       it->second.window->set_status_text({});
       if (budget.connected_since == std::chrono::steady_clock::time_point{}) {
         budget.connected_since = now;
@@ -5813,14 +5829,57 @@ void GuiApplication::SyncStreamWindows() {
         budget.attempts = 0;
         budget.exhausted = false;
       }
+      // If signaling just recovered after a network flap while ICE still thinks
+      // it is Connected (before the 30s consent timeout), check if media stats
+      // went stale for >3s and trigger an immediate silent reconnect so the
+      // screen never stays frozen.
+      if (!session->lan_session_ && !it->second.auto_reconnect_triggered &&
+          !session->closing_ && !session->remote_close_pending_ &&
+          budget.signal_recovered_at != std::chrono::steady_clock::time_point{} &&
+          now - budget.signal_recovered_at >= std::chrono::seconds(3)) {
+        budget.signal_recovered_at = {};
+        if (!session->net_traffic_stats_.HasRecentReport(now)) {
+          LOG_INFO("Network recovered but media path is stale; triggering silent reconnect for {}", id);
+          it->second.auto_reconnect_triggered = true;
+          auto_reconnect_ids.push_back(id);
+        }
+      }
+    } else if (!it->second.auto_reconnect_triggered &&
+               !session->closing_ &&
+               !session->remote_close_pending_ &&
+               (status == MiniRtcConnectionStatus::MiniRtcConnectionConnecting ||
+                ui_->in_place_reconnect_ids.count(id)) &&
+               status != MiniRtcConnectionStatus::MiniRtcConnectionDisconnected &&
+               status != MiniRtcConnectionStatus::MiniRtcConnectionFailed) {
+      // Connecting-stall watchdog: if a silent reconnect attempt hangs in
+      // Connecting for >=12s (e.g. lost offer/answer right after network return),
+      // tear it down and retry instead of freezing forever.
+      budget.connected_since = {};
+      if (it->second.window->get_has_frame()) {
+        it->second.window->set_status_text({});
+      }
+      const bool network_ready =
+          session->lan_session_ ? LanAvailable() : sig_now;
+      if (!network_ready) {
+        budget.connecting_since = {};
+      } else if (budget.connecting_since == std::chrono::steady_clock::time_point{}) {
+        budget.connecting_since = now;
+      } else if (now - budget.connecting_since >= std::chrono::seconds(12)) {
+        LOG_WARN("Silent reconnect stalled in Connecting for 12s; retrying {}", id);
+        budget.connecting_since = {};
+        ++budget.attempts;
+        it->second.auto_reconnect_triggered = true;
+        auto_reconnect_ids.push_back(id);
+      }
     } else if (!it->second.auto_reconnect_triggered &&
                !session->closing_ &&
                !session->remote_close_pending_ &&
                (status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
                 status == MiniRtcConnectionStatus::MiniRtcConnectionFailed)) {
       budget.connected_since = {};
+      budget.connecting_since = {};
       const bool network_ready =
-          session->lan_session_ ? LanAvailable() : signal_connected_.load();
+          session->lan_session_ ? LanAvailable() : sig_now;
       // Never pop a blocking reconnect overlay over an existing remote frame.
       if (it->second.window->get_has_frame()) {
         it->second.window->set_status_text({});
