@@ -550,7 +550,7 @@ void FileTransferManager::CancelAllActive() {
     }
     for (auto& [handler, peers] : receivers_) {
       for (auto& [remote, receiver] : peers) {
-        if (receiver.session) receiver.session->Cancel();
+        if (receiver.session) receiver.session->CancelActive();
       }
     }
   }

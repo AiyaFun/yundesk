@@ -215,6 +215,22 @@ class Session {
     const auto packet = EncodeFileCancel(id, total);
     Receive(packet.data(), packet.size());
   }
+  // Cancel all currently active outgoing and incoming transfers WITHOUT closing
+  // the session, so subsequent transfers on the same connection succeed.
+  void CancelActive() {
+    CancelSend();
+    std::vector<std::pair<uint32_t, uint64_t>> active_in;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      for (const auto& [id, file] : incoming_) {
+        active_in.emplace_back(id, file.total);
+      }
+    }
+    for (const auto& [id, total] : active_in) {
+      const auto packet = EncodeFileCancel(id, total);
+      Receive(packet.data(), packet.size());
+    }
+  }
   // A cancelled connection cannot be restarted by a late data callback.
   void Cancel() {
     std::lock_guard<std::mutex> lock(mutex_);

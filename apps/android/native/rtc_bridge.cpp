@@ -909,8 +909,7 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nCancelTransfers)(JNIEnv*, jclass, 
   auto* s = From(handle);
   if (!s || s->stopping) return;
   s->transfer_paused.store(false, std::memory_order_release);
-  s->files.CancelSend();
-  s->files.Cancel();
+  s->files.CancelActive();
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nFileBrowserList)(
     JNIEnv* env, jclass, jlong handle, jint req_id, jstring path) {
