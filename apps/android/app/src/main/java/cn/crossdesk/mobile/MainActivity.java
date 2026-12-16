@@ -2059,9 +2059,20 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }
     }
     private void saveReceivedFile(){
-        if(!ready||session==null||receivedFile==null)return;
-        documentToSave=receivedFile;
-        openDocument(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,receivedFile.getName()),SAVE_FILE);
+        saveReceivedFile(receivedFile, lastReceivedFileName);
+    }
+    private void saveReceivedFile(java.io.File target, String displayName){
+        if(!ready||session==null||target==null||!target.isFile())return;
+        String saveName = (displayName != null && !displayName.isEmpty()) ? displayName : target.getName();
+        String mime = UpdateApkProvider.mimeForName(saveName);
+        if (mime == null || mime.isEmpty() || "application/octet-stream".equalsIgnoreCase(mime)) {
+            mime = "*/*";
+        }
+        documentToSave = target;
+        openDocument(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(mime)
+                .putExtra(Intent.EXTRA_TITLE, saveName), SAVE_FILE);
     }
     private void openDocument(Intent intent,int request){
         if(documentSession!=null)return;
@@ -2204,6 +2215,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private String lastReceivedFileName = "";
     private java.io.File lastReceivedFileObj;
     private AlertDialog activeShareDialog;
+    private static final class ReceivedFileEntry {
+        final String name;
+        final java.io.File file;
+        final android.net.Uri uri;
+        final String mime;
+        ReceivedFileEntry(String name, java.io.File file, android.net.Uri uri, String mime) {
+            this.name = name; this.file = file; this.uri = uri; this.mime = mime;
+        }
+    }
+    private final java.util.ArrayList<ReceivedFileEntry> receivedFiles = new java.util.ArrayList<>();
 
     private void showRemoteDesktop() {
         if (!ready || session == null || session.isViewOnly()) return;
@@ -2234,6 +2255,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             lastReceivedFileObj = received;
             android.net.Uri uri = UpdateApkProvider.stageReceivedFile(this, received, name);
             String mime = UpdateApkProvider.mimeForName(name);
+            for (int i = receivedFiles.size() - 1; i >= 0; i--) {
+                if (receivedFiles.get(i).file.equals(received)) receivedFiles.remove(i);
+            }
+            receivedFiles.add(0, new ReceivedFileEntry(name, received, uri, mime));
+            while (receivedFiles.size() > 20) receivedFiles.remove(receivedFiles.size() - 1);
             ClipboardManager cm = getSystemService(ClipboardManager.class);
             if (cm != null) {
                 try {
@@ -2252,25 +2278,75 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 }
                 LinearLayout card = ui.dialogCard();
                 final AlertDialog[] ref = new AlertDialog[1];
+                int totalCount = receivedFiles.size();
+                String headerTitle = totalCount > 1
+                        ? L10n.format("已收到 {0} 个桌面文件", totalCount)
+                        : L10n.tr("已收到桌面文件");
+                String headerSub = totalCount > 1
+                        ? L10n.tr("保持原始格式，可逐个保存或一键分享")
+                        : formatBytesHuman(received.length()) + " · " + L10n.tr("已复制 URI，可多次分享到不同应用");
                 card.addView(ui.dialogHeader(
                         ui.iconBadge(fileVectorIcon(name), 44, 14, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, BLUE),
-                        44, L10n.tr("已收到桌面文件"),
-                        formatBytesHuman(received.length()) + " · " + L10n.tr("已复制 URI，可多次分享到不同应用"),
+                        44, headerTitle, headerSub,
                         () -> { if (ref[0] != null) ref[0].dismiss(); }));
                 ui.gap(card, 12);
 
-                // Filename preview box
-                LinearLayout fileBox = ui.row();
-                fileBox.setPadding(dp(12), dp(10), dp(12), dp(10));
-                GradientDrawable fileBoxBg = ui.background(MobileUi.SURFACE_CARD_ALT, 13);
-                fileBoxBg.setStroke(Math.max(1, dp(0.75f)), LINE);
-                fileBox.setBackground(fileBoxBg);
-                TextView fileNameView = ui.text(name, 13, true);
-                fileNameView.setTextColor(INK);
-                fileNameView.setMaxLines(2);
-                fileNameView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-                fileBox.addView(fileNameView, new LinearLayout.LayoutParams(0, -2, 1f));
-                card.addView(fileBox, new LinearLayout.LayoutParams(-1, -2));
+                if (totalCount == 1) {
+                    // Single file preview box
+                    LinearLayout fileBox = ui.row();
+                    fileBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+                    GradientDrawable fileBoxBg = ui.background(MobileUi.SURFACE_CARD_ALT, 13);
+                    fileBoxBg.setStroke(Math.max(1, dp(0.75f)), LINE);
+                    fileBox.setBackground(fileBoxBg);
+                    TextView fileNameView = ui.text(name, 13, true);
+                    fileNameView.setTextColor(INK);
+                    fileNameView.setMaxLines(2);
+                    fileNameView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                    fileBox.addView(fileNameView, new LinearLayout.LayoutParams(0, -2, 1f));
+                    card.addView(fileBox, new LinearLayout.LayoutParams(-1, -2));
+                } else {
+                    // Multi-file list (e.g. desktop workspace auto-delivery batch)
+                    android.widget.ScrollView listScroll = new android.widget.ScrollView(this);
+                    LinearLayout listWrap = ui.column();
+                    int shown = Math.min(totalCount, 12);
+                    for (int i = 0; i < shown; i++) {
+                        final ReceivedFileEntry entry = receivedFiles.get(i);
+                        LinearLayout row = ui.row();
+                        row.setPadding(dp(10), dp(8), dp(10), dp(8));
+                        GradientDrawable rowBg = ui.background(MobileUi.SURFACE_CARD_ALT, 11);
+                        rowBg.setStroke(Math.max(1, dp(0.75f)), LINE);
+                        row.setBackground(rowBg);
+                        LinearLayout infoCol = ui.column();
+                        TextView fn = ui.text(entry.name, 12, true);
+                        fn.setTextColor(INK);
+                        fn.setMaxLines(1);
+                        fn.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                        TextView fs = ui.text(formatBytesHuman(entry.file.length()), 11, false);
+                        fs.setTextColor(SECONDARY);
+                        infoCol.addView(fn);
+                        infoCol.addView(fs);
+                        row.addView(infoCol, new LinearLayout.LayoutParams(0, -2, 1f));
+                        TextView rowSave = ui.pillChip(L10n.tr("保存"), null, INK, Color.WHITE, LINE, () -> {
+                            saveReceivedFile(entry.file, entry.name);
+                        });
+                        row.addView(rowSave, new LinearLayout.LayoutParams(-2, -2));
+                        row.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+                        TextView rowShare = ui.pillChip(L10n.tr("分享"), null, BLUE, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, () -> {
+                            Intent s = new Intent(Intent.ACTION_SEND);
+                            s.setType(entry.mime);
+                            s.putExtra(Intent.EXTRA_STREAM, entry.uri);
+                            s.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            Intent c = Intent.createChooser(s, L10n.tr("分享到任意应用"));
+                            c.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            try { startActivity(c); } catch (Exception ignored) {}
+                        });
+                        row.addView(rowShare, new LinearLayout.LayoutParams(-2, -2));
+                        listWrap.addView(row, new LinearLayout.LayoutParams(-1, -2));
+                        if (i + 1 < shown) ui.gap(listWrap, 6);
+                    }
+                    listScroll.addView(listWrap, new LinearLayout.LayoutParams(-1, -2));
+                    card.addView(listScroll, new LinearLayout.LayoutParams(-1, Math.min(dp(220), dp(56 * shown))));
+                }
                 ui.gap(card, 14);
 
                 // Primary gradient share button with vector icon
@@ -2282,7 +2358,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 shareGrad.setStroke(Math.max(1, dp(0.5f)), 0x33FFFFFF);
                 shareBtnWrap.setBackground(shareGrad);
                 shareBtnWrap.addView(ui.icon("share", Color.WHITE), ui.size(18, 18));
-                TextView shareLbl = ui.text(L10n.tr("分享到微信 / 小红书 / 飞书 / 任意应用"), 14, true);
+                TextView shareLbl = ui.text(totalCount > 1
+                        ? L10n.format("一键分享全部 {0} 个文件", totalCount)
+                        : L10n.tr("分享到微信 / 小红书 / 飞书 / 任意应用"), 14, true);
                 shareLbl.setTextColor(Color.WHITE);
                 LinearLayout.LayoutParams sllp = new LinearLayout.LayoutParams(-2, -2);
                 sllp.leftMargin = dp(8);
@@ -2295,7 +2373,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 LinearLayout secRow = ui.row();
                 TextView saveBtn = ui.secondaryButton(L10n.tr("保存到本地"), INK, () -> {
                     if (ref[0] != null) ref[0].dismiss();
-                    saveReceivedFile();
+                    saveReceivedFile(received, name);
                 });
                 saveBtn.setMinHeight(dp(42));
                 secRow.addView(saveBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
@@ -2310,7 +2388,21 @@ public final class MainActivity extends Activity implements NativeSession.Listen
 
                 // Keep card open after sharing so user can come back and share to another app without re-transferring!
                 shareBtnWrap.setOnClickListener(v -> {
-                    try { startActivity(chooser); } catch (Exception ignored) {}
+                    try {
+                        if (receivedFiles.size() > 1) {
+                            java.util.ArrayList<android.net.Uri> allUris = new java.util.ArrayList<>();
+                            for (ReceivedFileEntry e : receivedFiles) allUris.add(e.uri);
+                            Intent multi = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                            multi.setType("*/*");
+                            multi.putParcelableArrayListExtra(Intent.EXTRA_STREAM, allUris);
+                            multi.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            Intent mc = Intent.createChooser(multi, L10n.tr("分享全部文件"));
+                            mc.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            startActivity(mc);
+                        } else {
+                            startActivity(chooser);
+                        }
+                    } catch (Exception ignored) {}
                 });
                 AlertDialog dlg = ui.showCardDialog(this, card, true);
                 ref[0] = dlg;

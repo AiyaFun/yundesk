@@ -601,6 +601,9 @@ export component MainWindow inherits Window {
     in-out property <bool> controller-panel-open: false;
     in-out property <string> drop-default;
     in-out property <int> pending-drop-count;
+    in-out property <int> staged-drop-count: 0;
+    in-out property <string> staged-drop-preview;
+    callback clear-staged-drops();
     private property <bool> remember-drop: true;
     private property <bool> drop-zh: GalleryStrings.language == 0 || GalleryStrings.language == 3;
     callback resolve-drop(string, bool);
@@ -4764,6 +4767,54 @@ export component MainWindow inherits Window {
         }
     }
 
+
+    if root.staged-drop-count > 0 && root.controllers.length == 0: Rectangle {
+        z: 305;
+        width: min(460px, root.width - 32px);
+        height: 54px;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 16px;
+        background: #0f172a;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #3b82f680;
+        drop-shadow-blur: 14px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000040;
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 10px;
+            spacing: 10px;
+            alignment: space-between;
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.drop-zh
+                        ? "待投递工作区 · 已暂存 " + root.staged-drop-count + " 个文件（移动端连上自动接收）"
+                        : "Drop Inbox · " + root.staged-drop-count + " staged (auto-sends on mobile connect)";
+                    color: #f8fafc;
+                    font-size: 12px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.staged-drop-preview;
+                    color: #93c5fd;
+                    font-size: 11px;
+                    overflow: elide;
+                }
+            }
+            WorkbenchButton {
+                width: 56px;
+                height: 28px;
+                y: (parent.height - self.height) / 2;
+                text: root.drop-zh ? "清空" : "Clear";
+                clicked => { root.clear-staged-drops(); }
+            }
+        }
+    }
 
     if root.pending-drop-count > 0: Rectangle {
         z: 310; background: #16243a50;

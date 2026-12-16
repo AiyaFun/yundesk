@@ -111,18 +111,16 @@ std::string Clipboard::GetImagePngBase64(size_t max_raw_bytes) {
     }
     NSData* data = [pasteboard dataForType:NSPasteboardTypePNG];
     if (!data) {
-      NSData* tiff = [pasteboard dataForType:NSPasteboardTypeTIFF];
-      if (tiff) {
-        NSBitmapImageRep* rep = [NSBitmapImageRep imageRepWithData:tiff];
-        if (rep) {
-          data = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-        }
+      // Preserve original JPEG bytes directly without re-encoding to PNG.
+      NSData* jpg = [pasteboard dataForType:@"public.jpeg"];
+      if (jpg && jpg.length > 0) {
+        data = jpg;
       }
     }
     if (!data) {
-      NSData* jpg = [pasteboard dataForType:@"public.jpeg"];
-      if (jpg) {
-        NSBitmapImageRep* rep = [NSBitmapImageRep imageRepWithData:jpg];
+      NSData* tiff = [pasteboard dataForType:NSPasteboardTypeTIFF];
+      if (tiff) {
+        NSBitmapImageRep* rep = [NSBitmapImageRep imageRepWithData:tiff];
         if (rep) {
           data = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
         }
@@ -183,17 +181,17 @@ bool Clipboard::SetImagePngBase64(const std::string& base64) {
     const uint8_t* bytes = static_cast<const uint8_t*>(data.bytes);
     const bool is_png = (bytes[0] == 0x89 && bytes[1] == 0x50 &&
                          bytes[2] == 0x4E && bytes[3] == 0x47);
+    const bool is_jpg = (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF);
     NSData* png_data = is_png ? data : nil;
     NSBitmapImageRep* rep = [NSBitmapImageRep imageRepWithData:data];
-    if (!png_data && rep) {
+    if (!png_data && !is_jpg && rep) {
       png_data = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     }
 
-    // Materialize a real .png file in /tmp/yundesk_clipboard so SetImageFile
-    // publishes FileURL + PNG + TIFF simultaneously — accepted by 100% of chat
-    // boxes (WeChat, Feishu, Antigravity, Cursor, browsers, and Finder).
-    NSData* file_payload = png_data ?: data;
-    const char* ext = png_data ? ".png" : ".jpg";
+    // Materialize a real file in /tmp/yundesk_clipboard preserving original
+    // PNG/JPG bytes so SetImageFile publishes FileURL + image data together.
+    NSData* file_payload = is_jpg ? data : (png_data ?: data);
+    const char* ext = is_jpg ? ".jpg" : (png_data ? ".png" : ".jpg");
     std::error_code ec;
     const auto dir = std::filesystem::temp_directory_path(ec) / "yundesk_clipboard";
     if (!ec) {

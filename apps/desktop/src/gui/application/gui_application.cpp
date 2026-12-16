@@ -1512,6 +1512,9 @@ struct GuiApplication::SlintUi {
       std::make_shared<slint::VectorModel<ui::ControllerEntry>>();
   std::vector<std::string> controller_ids;
   std::vector<std::string> pending_drops;
+  std::vector<std::string> staged_mobile_drops;
+  std::string staged_drop_flush_target;
+  std::chrono::steady_clock::time_point staged_drop_flush_at{};
   bool confirm_next_drop = false;
   std::chrono::steady_clock::time_point last_stream_input_at{};
   std::map<std::string, std::pair<int, std::chrono::steady_clock::time_point>> relay_direct_retries;
@@ -2160,15 +2163,44 @@ void GuiApplication::InitializeUi() {
     ui_->main->set_selected_controller(server_window_state::ReconcileSelectedController(
         ui_->controller_ids, &selected_server_remote_id_));
   });
+  ui_->main->on_clear_staged_drops([this] {
+    ui_->staged_mobile_drops.clear();
+    ui_->staged_drop_flush_target.clear();
+    ui_->staged_drop_flush_at = {};
+    ui_->main->set_staged_drop_count(0);
+    ui_->main->set_staged_drop_preview({});
+  });
   ui_->main->window().on_file_dropped([this, send_drop](const slint::SharedString& path) {
-    if (ui_->controller_ids.empty() || ui_->main->get_confirming_disconnect()) return;
+    if (ui_->main->get_confirming_disconnect()) return;
+    const std::string dropped(path);
+    if (dropped.empty()) return;
+    if (ui_->controller_ids.empty()) {
+      if (std::find(ui_->staged_mobile_drops.begin(), ui_->staged_mobile_drops.end(), dropped) ==
+          ui_->staged_mobile_drops.end()) {
+        ui_->staged_mobile_drops.push_back(dropped);
+      }
+      ui_->main->set_staged_drop_count(static_cast<int>(ui_->staged_mobile_drops.size()));
+      std::string preview;
+      try {
+        preview = std::filesystem::path(ui_->staged_mobile_drops.front()).filename().string();
+      } catch (...) {
+        preview = ui_->staged_mobile_drops.front();
+      }
+      if (ui_->staged_mobile_drops.size() > 1) {
+        preview += " 等 " + std::to_string(ui_->staged_mobile_drops.size()) + " 个文件";
+      }
+      ui_->main->set_staged_drop_preview(UiText(preview));
+      LOG_INFO("Staged dropped file for next mobile/controller connection: {} (total={})",
+               dropped, ui_->staged_mobile_drops.size());
+      return;
+    }
     const std::string remote(ui_->main->invoke_controller_file_drop_target());
     if (remote.empty() || (ui_->confirm_next_drop && ui_->main->get_drop_default().empty())) {
-      ui_->pending_drops.emplace_back(path);
+      ui_->pending_drops.emplace_back(dropped);
       ui_->main->set_pending_drop_count(static_cast<int>(ui_->pending_drops.size()));
       return;
     }
-    if (!send_drop(remote, std::string(path))) {
+    if (!send_drop(remote, dropped)) {
       LOG_WARN("Could not queue a dropped file for the selected controller");
     }
   });
@@ -7027,6 +7059,40 @@ void GuiApplication::SyncIncomingControllers() {
   const int selected = server_window_state::ReconcileSelectedController(
       ui_->controller_ids, &selected_server_remote_id_);
   ui_->main->set_selected_controller(selected);
+
+  // Auto-deliver any files dropped into the desktop workspace as soon as a
+  // mobile/controller connects and its file transfer channel settles.
+  if (!ui_->staged_mobile_drops.empty()) {
+    if (ui_->controller_ids.empty()) {
+      ui_->staged_drop_flush_target.clear();
+      ui_->staged_drop_flush_at = {};
+    } else {
+      const auto now = std::chrono::steady_clock::now();
+      if (ui_->staged_drop_flush_target.empty() ||
+          std::find(ui_->controller_ids.begin(), ui_->controller_ids.end(),
+                    ui_->staged_drop_flush_target) == ui_->controller_ids.end()) {
+        ui_->staged_drop_flush_target = ui_->controller_ids.front();
+        ui_->staged_drop_flush_at = now + std::chrono::milliseconds(900);
+      } else if (now >= ui_->staged_drop_flush_at) {
+        const std::string target = ui_->staged_drop_flush_target;
+        auto paths = std::exchange(ui_->staged_mobile_drops, {});
+        ui_->staged_drop_flush_target.clear();
+        ui_->staged_drop_flush_at = {};
+        ui_->main->set_staged_drop_count(0);
+        ui_->main->set_staged_drop_preview({});
+        LOG_INFO("Auto-delivering {} staged workspace file(s) to connected peer {}",
+                 paths.size(), target);
+        for (const auto& p : paths) {
+          if (!chat_.SendFile(target, p, "drop_paste", false)) {
+            if (!(transfers_.OpenBrowser(target) && transfers_.BrowserConnected(target) &&
+                  transfers_.ProcessSelectedFile(p, nullptr, file_label_, target))) {
+              LOG_WARN("Failed to auto-deliver staged file {} to {}", p, target);
+            }
+          }
+        }
+      }
+    }
+  }
 }
 
 void GuiApplication::CancelFileTransfer(uint32_t file_id) {

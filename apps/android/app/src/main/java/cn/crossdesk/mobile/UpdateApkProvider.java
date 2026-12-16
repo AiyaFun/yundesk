@@ -123,8 +123,38 @@ public final class UpdateApkProvider extends ContentProvider {
         int dot = name.lastIndexOf('.');
         if (dot >= 0 && dot + 1 < name.length()) {
             String ext = name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+            switch (ext) {
+                case "jpg":
+                case "jpeg": return "image/jpeg";
+                case "png": return "image/png";
+                case "webp": return "image/webp";
+                case "gif": return "image/gif";
+                case "bmp": return "image/bmp";
+                case "heic": return "image/heic";
+                case "heif": return "image/heif";
+                case "svg": return "image/svg+xml";
+                case "mp4": return "video/mp4";
+                case "mov": return "video/quicktime";
+                case "mkv": return "video/x-matroska";
+                case "webm": return "video/webm";
+                case "mp3": return "audio/mpeg";
+                case "wav": return "audio/wav";
+                case "m4a": return "audio/mp4";
+                case "flac": return "audio/flac";
+                case "pdf": return "application/pdf";
+                case "zip": return "application/zip";
+                case "apk": return APK_MIME;
+                case "txt":
+                case "md":
+                case "log": return "text/plain";
+                case "json": return "application/json";
+                case "csv": return "text/csv";
+                default: break;
+            }
             String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
-            if (mime != null && !mime.isEmpty()) return mime;
+            if (mime != null && !mime.isEmpty() && !"application/octet-stream".equalsIgnoreCase(mime)) {
+                return mime;
+            }
         }
         return "*/*";
     }
