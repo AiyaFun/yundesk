@@ -208,8 +208,7 @@ final class MobileUi {
                     origWinX = lp.x;
                     origWinY = lp.y;
                     dragging = false;
-                    eligible = (ev.getY() <= headerZonePx) ||
-                            !hitsScrollableOrEditable(this, startRawX, startRawY);
+                    eligible = !hitsScrollableOrEditable(this, startRawX, startRawY);
                     break;
                 case MotionEvent.ACTION_MOVE:
                     if (eligible && Math.hypot(ev.getRawX() - startRawX, ev.getRawY() - startRawY) > slop) {

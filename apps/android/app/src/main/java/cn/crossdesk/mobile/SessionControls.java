@@ -168,6 +168,30 @@ final class SessionControls extends FrameLayout {
     private boolean menuCustomPos;
     private float menuCustomX, menuCustomY;
 
+    private static boolean hitsGestureOrScrollableChild(View root, float rawX, float rawY) {
+        if (root == null || root.getVisibility() != VISIBLE) return false;
+        int[] loc = new int[2];
+        root.getLocationOnScreen(loc);
+        if (rawX < loc[0] || rawX >= loc[0] + root.getWidth() ||
+            rawY < loc[1] || rawY >= loc[1] + root.getHeight()) {
+            return false;
+        }
+        if (root instanceof VirtualMouseBar || root instanceof EditText || root instanceof AbsSeekBar) {
+            return true;
+        }
+        if ((root instanceof ScrollView || root instanceof HorizontalScrollView || root instanceof AbsListView) &&
+            (root.canScrollVertically(1) || root.canScrollVertically(-1) ||
+             root.canScrollHorizontally(1) || root.canScrollHorizontally(-1))) {
+            return true;
+        }
+        if (root instanceof ViewGroup vg) {
+            for (int i = vg.getChildCount() - 1; i >= 0; i--) {
+                if (hitsGestureOrScrollableChild(vg.getChildAt(i), rawX, rawY)) return true;
+            }
+        }
+        return false;
+    }
+
     private LinearLayout makeInterceptDraggableColumn(int maxDragStartY, java.util.function.BiConsumer<Float, Float> onDelta, Runnable onBegin) {
         final int slop = Math.max(ui.dp(8), ViewConfiguration.get(getContext()).getScaledTouchSlop());
         return new LinearLayout(getContext()) {
@@ -182,7 +206,8 @@ final class SessionControls extends FrameLayout {
                         downRawX = lastRawX = ev.getRawX();
                         downRawY = lastRawY = ev.getRawY();
                         dragging = false;
-                        eligible = maxDragStartY <= 0 || ev.getY() <= maxDragStartY;
+                        eligible = (maxDragStartY <= 0 || ev.getY() <= maxDragStartY) &&
+                                !hitsGestureOrScrollableChild(this, downRawX, downRawY);
                         if (eligible && onBegin != null) onBegin.run();
                         break;
                     case MotionEvent.ACTION_MOVE:
@@ -1209,6 +1234,9 @@ final class SessionControls extends FrameLayout {
             @Override public boolean onTouch(View v, MotionEvent event) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
+                        if (v.getParent() != null) {
+                            v.getParent().requestDisallowInterceptTouchEvent(true);
+                        }
                         if (movesQuickDock) {
                             originX = quickDockX;
                             originY = quickDockY;

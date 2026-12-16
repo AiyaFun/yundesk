@@ -67,6 +67,15 @@ final class VirtualMouseBar extends LinearLayout {
         }
     }
 
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            android.view.ViewParent parent = getParent();
+            if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
     private View spacer(int dp) {
         View v = new View(ui.context);
         v.setLayoutParams(new LayoutParams(ui.dp(dp), 1));
