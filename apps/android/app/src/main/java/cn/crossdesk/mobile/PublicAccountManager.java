@@ -9,30 +9,53 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import javax.net.ssl.HttpsURLConnection;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class PublicAccountManager {
     static final String OFFICIAL_HOST = "yundesk-pub.iyunci.cn";
     static final int OFFICIAL_PORT = 443;
-    private static final String BASE_URL = "https://yundesk-pub.iyunci.cn";
+    static final String IYUNCI_ISSUER = "https://id.iyunci.cn";
+    static final String IYUNCI_APP_ID = "yundesk";
+
+    private static final String PUBLIC_NODE_URL = "https://yundesk-pub.iyunci.cn";
     private static final String PREFS_NAME = "public_account";
+    private static final String KEY_UID = "uid";
     private static final String KEY_EMAIL = "email";
+    private static final String KEY_EXPIRES_AT = "expires_at";
+    private static final String KEY_DEVICE_ID = "device_id";
     private static final String KEY_FALLBACK_TOKEN = "token_fallback";
+    private static final String KEY_FALLBACK_REFRESH = "refresh_fallback";
     private static final String SECRET_SCOPE = "public_auth.session_token";
+    private static final String SECRET_REFRESH_SCOPE = "public_auth.refresh_token";
 
     private final Context appContext;
     private final SharedPreferences prefs;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
+    private String signedInUid = "";
     private String signedInEmail = "";
     private String token = "";
+    private String refreshToken = "";
+    private long expiresAtSec = 0L;
+    private String deviceId = "";
+
+    private String ssoCandidateToken = "";
+    private String ssoCandidateLabel = "";
+    private boolean lastSendWasPhone = false;
+
     private int cooldownSeconds = 0;
     private boolean busy = false;
     private Runnable onChange;
@@ -52,18 +75,52 @@ final class PublicAccountManager {
     PublicAccountManager(Context context) {
         this.appContext = context.getApplicationContext();
         this.prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this.signedInUid = prefs.getString(KEY_UID, "");
         String savedEmail = prefs.getString(KEY_EMAIL, "");
-        String savedToken = "";
-        try {
-            savedToken = new SecretStore(appContext).get(SECRET_SCOPE);
-        } catch (Exception ignored) {
+        this.expiresAtSec = prefs.getLong(KEY_EXPIRES_AT, 0L);
+        String devId = prefs.getString(KEY_DEVICE_ID, "");
+        if (devId == null || devId.length() < 12) {
+            devId = "yd-" + UUID.randomUUID().toString();
+            prefs.edit().putString(KEY_DEVICE_ID, devId).apply();
         }
-        if (savedToken.isEmpty()) {
-            savedToken = prefs.getString(KEY_FALLBACK_TOKEN, "");
-        }
-        if (!savedEmail.isEmpty() && !savedToken.isEmpty()) {
+        this.deviceId = devId;
+
+        String savedToken = readSecret(SECRET_SCOPE, KEY_FALLBACK_TOKEN);
+        String savedRefresh = readSecret(SECRET_REFRESH_SCOPE, KEY_FALLBACK_REFRESH);
+        if (!savedEmail.isEmpty() && (!savedToken.isEmpty() || !savedRefresh.isEmpty())) {
             this.signedInEmail = savedEmail;
             this.token = savedToken;
+            this.refreshToken = savedRefresh;
+        }
+    }
+
+    private String readSecret(String secretKey, String fallbackKey) {
+        String v = "";
+        try {
+            String s = new SecretStore(appContext).get(secretKey);
+            if (s != null) v = s;
+        } catch (Exception ignored) {
+        }
+        if (v.isEmpty()) {
+            v = prefs.getString(fallbackKey, "");
+        }
+        return v != null ? v : "";
+    }
+
+    private void writeSecret(SharedPreferences.Editor editor, String secretKey, String fallbackKey, String value) {
+        if (value == null || value.isEmpty()) {
+            try {
+                new SecretStore(appContext).remove(secretKey);
+            } catch (Exception ignored) {
+            }
+            editor.remove(fallbackKey);
+            return;
+        }
+        try {
+            new SecretStore(appContext).put(secretKey, value);
+            editor.remove(fallbackKey);
+        } catch (Exception e) {
+            editor.putString(fallbackKey, value);
         }
     }
 
@@ -76,11 +133,23 @@ final class PublicAccountManager {
     }
 
     boolean isSignedIn() {
-        return !signedInEmail.isEmpty() && !token.isEmpty();
+        return !signedInEmail.isEmpty() && (!token.isEmpty() || !refreshToken.isEmpty());
     }
 
     String signedInEmail() {
         return signedInEmail;
+    }
+
+    boolean hasSsoCandidate() {
+        return !isSignedIn() && !ssoCandidateToken.isEmpty() && !ssoCandidateLabel.isEmpty();
+    }
+
+    String ssoCandidateLabel() {
+        return ssoCandidateLabel;
+    }
+
+    boolean lastSendWasPhone() {
+        return lastSendWasPhone;
     }
 
     int cooldownSeconds() {
@@ -91,29 +160,44 @@ final class PublicAccountManager {
         return busy;
     }
 
-    private void saveSession(String email, String tok) {
-        this.signedInEmail = email;
-        this.token = tok;
-        SharedPreferences.Editor editor = prefs.edit().putString(KEY_EMAIL, email);
-        try {
-            new SecretStore(appContext).put(SECRET_SCOPE, tok);
-            editor.remove(KEY_FALLBACK_TOKEN);
-        } catch (Exception e) {
-            editor.putString(KEY_FALLBACK_TOKEN, tok);
+    String buildManageAccountUrl() {
+        if (token != null && token.startsWith("eyJ")) {
+            try {
+                return IYUNCI_ISSUER + "/account?token=" + URLEncoder.encode(token, "UTF-8") + "&app_id=" + IYUNCI_APP_ID;
+            } catch (Exception ignored) {
+            }
         }
-        editor.apply();
-        notifyChanged();
+        return IYUNCI_ISSUER + "/account";
     }
 
-    private void clearSession() {
+    private synchronized void saveSession(String uid, String label, String accessTok, String refreshTok, long expSec) {
+        this.signedInUid = uid != null ? uid : "";
+        this.signedInEmail = label != null ? label : "";
+        this.token = accessTok != null ? accessTok : "";
+        this.refreshToken = refreshTok != null ? refreshTok : "";
+        this.expiresAtSec = expSec;
+        SharedPreferences.Editor editor = prefs.edit()
+                .putString(KEY_UID, this.signedInUid)
+                .putString(KEY_EMAIL, this.signedInEmail)
+                .putLong(KEY_EXPIRES_AT, this.expiresAtSec);
+        writeSecret(editor, SECRET_SCOPE, KEY_FALLBACK_TOKEN, this.token);
+        writeSecret(editor, SECRET_REFRESH_SCOPE, KEY_FALLBACK_REFRESH, this.refreshToken);
+        editor.apply();
+    }
+
+    private synchronized void clearSession() {
+        this.signedInUid = "";
         this.signedInEmail = "";
         this.token = "";
-        try {
-            new SecretStore(appContext).remove(SECRET_SCOPE);
-        } catch (Exception ignored) {
-        }
-        prefs.edit().remove(KEY_EMAIL).remove(KEY_FALLBACK_TOKEN).apply();
-        notifyChanged();
+        this.refreshToken = "";
+        this.expiresAtSec = 0L;
+        SharedPreferences.Editor editor = prefs.edit()
+                .remove(KEY_UID)
+                .remove(KEY_EMAIL)
+                .remove(KEY_EXPIRES_AT);
+        writeSecret(editor, SECRET_SCOPE, KEY_FALLBACK_TOKEN, "");
+        writeSecret(editor, SECRET_REFRESH_SCOPE, KEY_FALLBACK_REFRESH, "");
+        editor.apply();
     }
 
     private void startCooldown(int seconds) {
@@ -125,13 +209,104 @@ final class PublicAccountManager {
         }
     }
 
-    private static String localizeReason(String reason, String fallback) {
+    private static final class ClassifiedAccount {
+        final boolean valid;
+        final boolean isPhone;
+        final String normalized;
+        ClassifiedAccount(boolean valid, boolean isPhone, String normalized) {
+            this.valid = valid;
+            this.isPhone = isPhone;
+            this.normalized = normalized;
+        }
+    }
+
+    private static ClassifiedAccount classifyInput(String raw) {
+        if (raw == null) return new ClassifiedAccount(false, false, "");
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return new ClassifiedAccount(false, false, "");
+        if (trimmed.contains("@")) {
+            String lower = trimmed.toLowerCase(Locale.ROOT);
+            int at = lower.indexOf('@');
+            int dot = lower.lastIndexOf('.');
+            if (at > 0 && dot > at + 1 && dot + 1 < lower.length()) {
+                return new ClassifiedAccount(true, false, lower);
+            }
+            return new ClassifiedAccount(false, false, "");
+        }
+        boolean hasPlus = trimmed.startsWith("+");
+        StringBuilder digits = new StringBuilder();
+        for (int i = hasPlus ? 1 : 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (Character.isDigit(c)) {
+                digits.append(c);
+            } else if (c == ' ' || c == '-') {
+                continue;
+            } else {
+                return new ClassifiedAccount(false, false, "");
+            }
+        }
+        String d = digits.toString();
+        if (hasPlus) {
+            if (d.length() >= 7 && d.length() <= 15) {
+                if (d.length() == 13 && d.startsWith("861")) {
+                    return new ClassifiedAccount(true, true, d.substring(2));
+                }
+                return new ClassifiedAccount(true, true, "+" + d);
+            }
+            return new ClassifiedAccount(false, false, "");
+        }
+        if (d.length() == 11 && d.startsWith("1")) {
+            return new ClassifiedAccount(true, true, d);
+        }
+        return new ClassifiedAccount(false, false, "");
+    }
+
+    private static String extractUserLabel(JSONObject userObj, String fallback) {
+        if (userObj != null) {
+            String pm = userObj.optString("phone_masked", "").trim();
+            boolean preferEmail = fallback != null && fallback.contains("@");
+            if (!pm.isEmpty() && !preferEmail) return pm;
+            JSONArray ids = userObj.optJSONArray("identities");
+            if (ids != null) {
+                String phoneDisp = "";
+                String emailDisp = "";
+                String anyDisp = "";
+                for (int i = 0; i < ids.length(); i++) {
+                    JSONObject item = ids.optJSONObject(i);
+                    if (item == null) continue;
+                    String prov = item.optString("provider", "");
+                    String disp = item.optString("display", "").trim();
+                    if (disp.isEmpty()) continue;
+                    if (anyDisp.isEmpty()) anyDisp = disp;
+                    if ("phone".equals(prov) && phoneDisp.isEmpty()) phoneDisp = disp;
+                    if ("email".equals(prov) && emailDisp.isEmpty()) emailDisp = disp;
+                }
+                if (preferEmail && !emailDisp.isEmpty()) return emailDisp;
+                if (!phoneDisp.isEmpty()) return phoneDisp;
+                if (!emailDisp.isEmpty()) return emailDisp;
+                if (!anyDisp.isEmpty() && (fallback == null || fallback.isEmpty())) return anyDisp;
+            }
+            if (fallback != null && !fallback.isEmpty()) return fallback;
+            String nick = userObj.optString("nickname", "").trim();
+            if (!nick.isEmpty()) return nick;
+            if (!pm.isEmpty()) return pm;
+            String uid = userObj.optString("uid", "").trim();
+            if (uid.length() >= 8) return "UID:" + uid.substring(0, 8);
+        }
+        return (fallback != null && !fallback.isEmpty()) ? fallback : L10n.tr("云磁统一账户");
+    }
+
+    private static String localizeReason(String reason, String serverMsg, String fallback) {
+        if (serverMsg != null && !serverMsg.trim().isEmpty()) {
+            return serverMsg.trim();
+        }
         if (reason == null) return fallback;
         switch (reason) {
             case "INVALID_EMAIL":
-                return L10n.tr("请输入有效的邮箱地址");
+            case "INVALID_ACCOUNT":
+                return L10n.tr("请输入有效的手机号或邮箱地址");
             case "DISPOSABLE_EMAIL":
-                return L10n.tr("不支持临时邮箱，请使用常用邮箱登录");
+                return L10n.tr("不支持临时邮箱，请使用常用邮箱或手机号登录");
             case "COOLDOWN":
                 return L10n.tr("发送过于频繁，请稍后再试");
             case "RATE_LIMITED":
@@ -141,8 +316,6 @@ final class PublicAccountManager {
                 return L10n.tr("验证码已过期，请重新获取");
             case "INVALID_CODE":
                 return L10n.tr("验证码不正确，请核对后重试");
-            case "EMAIL_SEND_FAILED":
-                return L10n.tr("验证码邮件发送失败，请稍后重试");
             default:
                 return fallback;
         }
@@ -157,21 +330,32 @@ final class PublicAccountManager {
         }
     }
 
-    private static HttpResult postJson(String path, JSONObject payload, String bearerToken, int timeoutMs) throws Exception {
-        HttpsURLConnection conn = (HttpsURLConnection) new URL(BASE_URL + path).openConnection();
+    private static HttpResult requestJson(String method, String fullUrl, JSONObject payload,
+                                          String bearerToken, String langHdr, String accountLabel,
+                                          int timeoutMs) throws Exception {
+        HttpsURLConnection conn = (HttpsURLConnection) new URL(fullUrl).openConnection();
         try {
-            conn.setRequestMethod("POST");
+            conn.setRequestMethod(method);
             conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("Accept", "application/json");
+            if (langHdr != null && !langHdr.isEmpty()) {
+                conn.setRequestProperty("X-Lang", langHdr);
+            }
             if (bearerToken != null && !bearerToken.isEmpty()) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }
-            byte[] bodyBytes = (payload != null ? payload.toString() : "{}").getBytes(StandardCharsets.UTF_8);
-            conn.setFixedLengthStreamingMode(bodyBytes.length);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(bodyBytes);
+            if (accountLabel != null && !accountLabel.isEmpty()) {
+                conn.setRequestProperty("X-Account-Label", accountLabel);
+            }
+            if (payload != null && !"GET".equals(method)) {
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                byte[] bodyBytes = payload.toString().getBytes(StandardCharsets.UTF_8);
+                conn.setFixedLengthStreamingMode(bodyBytes.length);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(bodyBytes);
+                }
             }
             int code = conn.getResponseCode();
             InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
@@ -192,29 +376,201 @@ final class PublicAccountManager {
         }
     }
 
-    void sendCode(String rawEmail, Consumer<String> onResult) {
-        final String email = rawEmail == null ? "" : rawEmail.trim().toLowerCase(Locale.ROOT);
-        if (!email.contains("@") || !email.contains(".")) {
-            onResult.accept(L10n.tr("请输入有效的邮箱地址"));
+    private String langHeader() {
+        return Locale.getDefault().getLanguage().startsWith("zh") ? "zh" : "en";
+    }
+
+    private String ensureFreshAccessTokenSync(boolean forceRefresh) {
+        String curTok;
+        String curRefresh;
+        long exp;
+        String uid;
+        String email;
+        synchronized (this) {
+            curTok = this.token;
+            curRefresh = this.refreshToken;
+            exp = this.expiresAtSec;
+            uid = this.signedInUid;
+            email = this.signedInEmail;
+        }
+        long now = System.currentTimeMillis() / 1000L;
+        if (curRefresh == null || curRefresh.isEmpty()) {
+            return curTok;
+        }
+        if (!forceRefresh && !curTok.isEmpty() && exp > now + 300L) {
+            return curTok;
+        }
+        try {
+            JSONObject req = new JSONObject();
+            req.put("refresh_token", curRefresh);
+            HttpResult res = requestJson("POST", IYUNCI_ISSUER + "/v1/auth/refresh", req, null, langHeader(), null, 12000);
+            if (res.status == 401 || res.status == 403) {
+                return null;
+            }
+            if (res.status == 200 && res.json != null) {
+                JSONObject data = res.json.optJSONObject("data");
+                if (data != null) {
+                    String newAt = data.optString("access_token", "");
+                    String newRt = data.optString("refresh_token", curRefresh);
+                    int ttl = Math.max(60, data.optInt("expires_in", 7200));
+                    if (!newAt.isEmpty()) {
+                        saveSession(uid, email, newAt, newRt, (System.currentTimeMillis() / 1000L) + ttl);
+                        return newAt;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return curTok;
+    }
+
+    void probeCrossAppSso() {
+        if (isSignedIn()) return;
+        executor.execute(() -> {
+            LinkedHashSet<String> candidates = new LinkedHashSet<>(IyunciSsoShare.readAllFromOtherApps(appContext));
+            String local = IyunciSsoShare.localToken(appContext);
+            if (local != null && !local.isEmpty()) {
+                candidates.add(local);
+            }
+            String foundTok = "";
+            String foundLabel = "";
+            for (String cand : candidates) {
+                if (cand == null || cand.length() < 20) continue;
+                try {
+                    String url = IYUNCI_ISSUER + "/v1/auth/sso/peek?token=" + URLEncoder.encode(cand, "UTF-8");
+                    HttpResult res = requestJson("GET", url, null, null, langHeader(), null, 8000);
+                    if (res.status == 200 && res.json != null) {
+                        JSONObject d = res.json.optJSONObject("data");
+                        if (d != null && d.optBoolean("valid", false)) {
+                            String label = d.optString("phone_masked", "").trim();
+                            if (label.isEmpty()) label = d.optString("nickname", "").trim();
+                            if (label.isEmpty()) label = L10n.tr("云磁已登录账号");
+                            foundTok = cand;
+                            foundLabel = label;
+                            break;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            final String fTok = foundTok;
+            final String fLabel = foundLabel;
+            mainHandler.post(() -> {
+                ssoCandidateToken = fTok;
+                ssoCandidateLabel = fLabel;
+                notifyChanged();
+            });
+        });
+    }
+
+    void loginWithSso(Consumer<String> onResult) {
+        final String candTok = this.ssoCandidateToken;
+        final String candLbl = this.ssoCandidateLabel;
+        if (candTok == null || candTok.isEmpty()) {
+            onResult.accept(L10n.tr("本机免登凭证已失效，请使用验证码登录"));
+            return;
+        }
+        if (busy) return;
+        busy = true;
+        notifyChanged();
+        final String devName = (Build.MANUFACTURER + " " + Build.MODEL).trim();
+        executor.execute(() -> {
+            String err = null;
+            String uid = "";
+            String label = candLbl;
+            String newAt = "";
+            String newRt = "";
+            long expSec = 0L;
+            try {
+                JSONObject dev = new JSONObject();
+                dev.put("device_id", deviceId);
+                dev.put("device_group", IyunciSsoShare.deviceGroup(appContext));
+                dev.put("device_name", devName.isEmpty() ? "YunDesk Android" : devName);
+                dev.put("platform", "android");
+
+                JSONObject req = new JSONObject();
+                req.put("device_sso_token", candTok);
+                req.put("app_id", IYUNCI_APP_ID);
+                req.put("device", dev);
+
+                HttpResult res = requestJson("POST", IYUNCI_ISSUER + "/v1/auth/sso/exchange", req, null, langHeader(), null, 15000);
+                if (res.status == 200 && res.json != null && res.json.optJSONObject("data") != null) {
+                    JSONObject d = res.json.optJSONObject("data");
+                    newAt = d.optString("access_token", "");
+                    newRt = d.optString("refresh_token", "");
+                    int ttl = Math.max(60, d.optInt("expires_in", 7200));
+                    expSec = (System.currentTimeMillis() / 1000L) + ttl;
+                    JSONObject userObj = d.optJSONObject("user");
+                    uid = userObj != null ? userObj.optString("uid", "") : "";
+                    label = extractUserLabel(userObj, candLbl);
+                    if (!newAt.isEmpty()) {
+                        IyunciSsoShare.publish(appContext, candTok);
+                        try {
+                            JSONObject hb = new JSONObject().put("account", label);
+                            requestJson("POST", PUBLIC_NODE_URL + "/api/auth/heartbeat", hb, newAt, langHeader(), label, 10000);
+                        } catch (Exception ignored) {
+                        }
+                    } else {
+                        err = L10n.tr("免登授权失败，请使用验证码登录");
+                    }
+                } else {
+                    String reason = res.json != null ? res.json.optString("reason", "") : "";
+                    String msg = res.json != null ? res.json.optString("message", "") : "";
+                    err = localizeReason(reason, msg, L10n.tr("免登凭证已过期，请使用验证码登录"));
+                }
+            } catch (Exception e) {
+                err = L10n.tr("网络请求失败，请检查网络连接");
+            }
+            final String fErr = err;
+            final String fUid = uid;
+            final String fLabel = label;
+            final String fAt = newAt;
+            final String fRt = newRt;
+            final long fExp = expSec;
+            mainHandler.post(() -> {
+                busy = false;
+                if (fErr == null && !fAt.isEmpty()) {
+                    saveSession(fUid, fLabel, fAt, fRt, fExp);
+                } else {
+                    ssoCandidateToken = "";
+                    ssoCandidateLabel = "";
+                }
+                notifyChanged();
+                onResult.accept(fErr);
+            });
+        });
+    }
+
+    void sendCode(String rawInput, Consumer<String> onResult) {
+        final ClassifiedAccount acc = classifyInput(rawInput);
+        if (!acc.valid) {
+            onResult.accept(L10n.tr("请输入有效的手机号或邮箱地址"));
             return;
         }
         if (busy || cooldownSeconds > 0) return;
         busy = true;
+        lastSendWasPhone = acc.isPhone;
         notifyChanged();
-        final String lang = Locale.getDefault().getLanguage().startsWith("zh") ? "zh-Hans" : "en-US";
+        final String lang = langHeader();
         executor.execute(() -> {
             String err = null;
             int cd = 60;
             try {
                 JSONObject req = new JSONObject();
-                req.put("email", email);
-                req.put("lang", lang);
-                HttpResult res = postJson("/api/auth/send-code", req, null, 15000);
-                if (res.status == 200 && res.json != null && res.json.optBoolean("ok", false)) {
-                    cd = res.json.optInt("cooldown", 60);
+                req.put("app_id", IYUNCI_APP_ID);
+                if (acc.isPhone) {
+                    req.put("phone", acc.normalized);
+                } else {
+                    req.put("email", acc.normalized);
+                }
+                String path = acc.isPhone ? "/v1/auth/sms/send" : "/v1/auth/email/send";
+                HttpResult res = requestJson("POST", IYUNCI_ISSUER + path, req, null, lang, null, 15000);
+                if (res.status == 200 && res.json != null && res.json.optInt("code", 0) == 200) {
+                    cd = 60;
                 } else {
                     String reason = res.json != null ? res.json.optString("reason", "") : "";
-                    err = localizeReason(reason, L10n.tr("验证码邮件发送失败，请稍后重试"));
+                    String msg = res.json != null ? res.json.optString("message", "") : "";
+                    err = localizeReason(reason, msg, L10n.tr("验证码发送失败，请稍后重试"));
                 }
             } catch (Exception e) {
                 err = L10n.tr("网络请求失败，请检查网络连接");
@@ -233,33 +589,60 @@ final class PublicAccountManager {
         });
     }
 
-    void verifyCode(String rawEmail, String rawCode, Consumer<String> onResult) {
-        final String email = rawEmail == null ? "" : rawEmail.trim().toLowerCase(Locale.ROOT);
+    void verifyCode(String rawInput, String rawCode, Consumer<String> onResult) {
+        final ClassifiedAccount acc = classifyInput(rawInput);
         final String code = rawCode == null ? "" : rawCode.replaceAll("[^0-9]", "");
-        if (!email.contains("@") || code.length() != 6) {
-            onResult.accept(L10n.tr("请输入邮箱和 6 位数字验证码"));
+        if (!acc.valid || code.length() != 6) {
+            onResult.accept(L10n.tr("请输入手机号/邮箱和 6 位数字验证码"));
             return;
         }
         if (busy) return;
         busy = true;
         notifyChanged();
         final String devName = (Build.MANUFACTURER + " " + Build.MODEL).trim();
+        final String lang = langHeader();
         executor.execute(() -> {
             String err = null;
-            String newToken = "";
-            String verifiedEmail = email;
+            String uid = "";
+            String newAt = "";
+            String newRt = "";
+            long expSec = 0L;
+            String verifiedLabel = acc.normalized;
             try {
+                JSONObject dev = new JSONObject();
+                dev.put("device_id", deviceId);
+                dev.put("device_group", IyunciSsoShare.deviceGroup(appContext));
+                dev.put("device_name", devName.isEmpty() ? "YunDesk Android" : devName);
+                dev.put("platform", "android");
+
                 JSONObject req = new JSONObject();
-                req.put("email", email);
+                req.put("app_id", IYUNCI_APP_ID);
                 req.put("code", code);
-                req.put("device_name", devName.isEmpty() ? "YunDesk Android" : devName);
-                HttpResult res = postJson("/api/auth/verify-code", req, null, 15000);
-                if (res.status == 200 && res.json != null && res.json.optBoolean("ok", false)) {
-                    newToken = res.json.optString("token", "");
-                    verifiedEmail = res.json.optString("email", email);
-                    if (!newToken.isEmpty()) {
+                req.put("device", dev);
+                if (acc.isPhone) {
+                    req.put("phone", acc.normalized);
+                } else {
+                    req.put("email", acc.normalized);
+                }
+                String path = acc.isPhone ? "/v1/auth/login/phone" : "/v1/auth/login/email";
+                HttpResult res = requestJson("POST", IYUNCI_ISSUER + path, req, null, lang, null, 15000);
+                if (res.status == 200 && res.json != null && res.json.optJSONObject("data") != null) {
+                    JSONObject d = res.json.optJSONObject("data");
+                    newAt = d.optString("access_token", "");
+                    newRt = d.optString("refresh_token", "");
+                    String ssoTok = d.optString("device_sso_token", "");
+                    int ttl = Math.max(60, d.optInt("expires_in", 7200));
+                    expSec = (System.currentTimeMillis() / 1000L) + ttl;
+                    JSONObject userObj = d.optJSONObject("user");
+                    uid = userObj != null ? userObj.optString("uid", "") : "";
+                    verifiedLabel = extractUserLabel(userObj, acc.normalized);
+                    if (!newAt.isEmpty()) {
+                        if (!ssoTok.isEmpty()) {
+                            IyunciSsoShare.publish(appContext, ssoTok);
+                        }
                         try {
-                            postJson("/api/auth/heartbeat", new JSONObject(), newToken, 10000);
+                            JSONObject hb = new JSONObject().put("account", verifiedLabel);
+                            requestJson("POST", PUBLIC_NODE_URL + "/api/auth/heartbeat", hb, newAt, lang, verifiedLabel, 10000);
                         } catch (Exception ignored) {
                         }
                     } else {
@@ -267,52 +650,68 @@ final class PublicAccountManager {
                     }
                 } else {
                     String reason = res.json != null ? res.json.optString("reason", "") : "";
-                    err = localizeReason(reason, L10n.tr("验证码不正确，请核对后重试"));
+                    String msg = res.json != null ? res.json.optString("message", "") : "";
+                    err = localizeReason(reason, msg, L10n.tr("验证码不正确，请核对后重试"));
                 }
             } catch (Exception e) {
                 err = L10n.tr("网络请求失败，请检查网络连接");
             }
             final String finalErr = err;
-            final String finalTok = newToken;
-            final String finalEmail = verifiedEmail;
+            final String finalUid = uid;
+            final String finalAt = newAt;
+            final String finalRt = newRt;
+            final long finalExp = expSec;
+            final String finalLabel = verifiedLabel;
             mainHandler.post(() -> {
                 busy = false;
-                if (finalErr == null && !finalTok.isEmpty()) {
-                    saveSession(finalEmail, finalTok);
-                } else {
-                    notifyChanged();
+                if (finalErr == null && !finalAt.isEmpty()) {
+                    saveSession(finalUid, finalLabel, finalAt, finalRt, finalExp);
                 }
+                notifyChanged();
                 onResult.accept(finalErr);
             });
         });
     }
 
     void heartbeat(Consumer<Boolean> onResult) {
-        final String currentToken = this.token;
-        if (currentToken.isEmpty()) {
+        if (!isSignedIn()) {
             if (onResult != null) onResult.accept(false);
             return;
         }
         executor.execute(() -> {
             boolean ok = true;
             boolean unauthorized = false;
-            try {
-                HttpResult res = postJson("/api/auth/heartbeat", new JSONObject(), currentToken, 10000);
-                if (res.status == 401) {
-                    unauthorized = true;
-                    ok = false;
-                } else {
-                    ok = (res.status == 200);
+            String label = this.signedInEmail;
+            String tok = ensureFreshAccessTokenSync(false);
+            if (tok == null) {
+                unauthorized = true;
+                ok = false;
+            } else if (!tok.isEmpty()) {
+                try {
+                    JSONObject hb = new JSONObject().put("account", label);
+                    HttpResult res = requestJson("POST", PUBLIC_NODE_URL + "/api/auth/heartbeat", hb, tok, langHeader(), label, 10000);
+                    if (res.status == 401) {
+                        String retried = ensureFreshAccessTokenSync(true);
+                        if (retried != null && !retried.isEmpty() && !retried.equals(tok)) {
+                            res = requestJson("POST", PUBLIC_NODE_URL + "/api/auth/heartbeat", hb, retried, langHeader(), label, 10000);
+                        }
+                        if (res.status == 401 && (this.refreshToken == null || this.refreshToken.isEmpty() || retried == null)) {
+                            unauthorized = true;
+                            ok = false;
+                        }
+                    } else {
+                        ok = (res.status == 200);
+                    }
+                } catch (Exception ignored) {
+                    ok = true;
                 }
-            } catch (Exception ignored) {
-                // Keep session across transient network drops.
-                ok = true;
             }
             final boolean finalOk = ok;
             final boolean finalUnauthorized = unauthorized;
             mainHandler.post(() -> {
-                if (finalUnauthorized && currentToken.equals(token)) {
+                if (finalUnauthorized) {
                     clearSession();
+                    notifyChanged();
                 }
                 if (onResult != null) onResult.accept(finalOk);
             });
@@ -321,22 +720,32 @@ final class PublicAccountManager {
 
     void signOut(Runnable onDone) {
         final String currentToken = this.token;
+        final String currentRefresh = this.refreshToken;
         clearSession();
+        notifyChanged();
         executor.execute(() -> {
             if (!currentToken.isEmpty()) {
                 try {
-                    postJson("/api/auth/logout", new JSONObject(), currentToken, 8000);
+                    requestJson("POST", PUBLIC_NODE_URL + "/api/auth/logout", new JSONObject(), currentToken, langHeader(), null, 8000);
                 } catch (Exception ignored) {
                 }
             }
+            if (!currentToken.isEmpty() && !currentRefresh.isEmpty()) {
+                try {
+                    JSONObject req = new JSONObject().put("refresh_token", currentRefresh);
+                    requestJson("POST", IYUNCI_ISSUER + "/v1/auth/logout", req, currentToken, langHeader(), null, 8000);
+                } catch (Exception ignored) {
+                }
+            }
+            probeCrossAppSso();
             if (onDone != null) mainHandler.post(onDone);
         });
     }
 
     void deleteAccount(Consumer<Boolean> onResult) {
-        final String currentToken = this.token;
-        if (currentToken.isEmpty()) {
+        if (!isSignedIn()) {
             clearSession();
+            notifyChanged();
             if (onResult != null) onResult.accept(true);
             return;
         }
@@ -345,9 +754,22 @@ final class PublicAccountManager {
         notifyChanged();
         executor.execute(() -> {
             boolean ok = false;
+            String tok = ensureFreshAccessTokenSync(false);
+            if (tok == null) tok = this.token;
             try {
-                HttpResult res = postJson("/api/auth/delete-account", new JSONObject(), currentToken, 12000);
-                ok = (res.status == 200 || res.status == 401);
+                if (tok != null && tok.startsWith("eyJ")) {
+                    HttpResult acRes = requestJson("DELETE", IYUNCI_ISSUER + "/v1/me/apps/" + IYUNCI_APP_ID,
+                            null, tok, langHeader(), null, 12000);
+                    ok = (acRes.status == 200 || acRes.status == 401 || acRes.status == 404);
+                } else {
+                    ok = true;
+                }
+                if (ok && tok != null && !tok.isEmpty()) {
+                    try {
+                        requestJson("POST", PUBLIC_NODE_URL + "/api/auth/delete-account", new JSONObject(), tok, langHeader(), null, 10000);
+                    } catch (Exception ignored) {
+                    }
+                }
             } catch (Exception ignored) {
             }
             final boolean finalOk = ok;
@@ -355,9 +777,8 @@ final class PublicAccountManager {
                 busy = false;
                 if (finalOk) {
                     clearSession();
-                } else {
-                    notifyChanged();
                 }
+                notifyChanged();
                 if (onResult != null) onResult.accept(finalOk);
             });
         });

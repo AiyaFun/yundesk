@@ -173,80 +173,225 @@ func NSLocalizedString(_ key: String,
 final class PublicAccountManager: ObservableObject {
     static let shared = PublicAccountManager()
 
-    private static let baseURL = URL(string: "https://yundesk-pub.iyunci.cn")!
+    private static let publicNodeURL = URL(string: "https://yundesk-pub.iyunci.cn")!
+    private static let iyunciIssuerURL = URL(string: "https://id.iyunci.cn")!
+    private static let iyunciAppID = "yundesk"
+    private static let sharedKeychainGroup = "8639VLTT9H.cn.iyunci.shared"
+    private static let sharedSsoService = "cn.iyunci.account.sso"
+
     private static let emailDefaultsKey = "CrossDeskPublicAuthEmail"
+    private static let uidDefaultsKey = "CrossDeskPublicAuthUID"
+    private static let expiresAtDefaultsKey = "CrossDeskPublicAuthExpiresAt"
+    private static let deviceIdDefaultsKey = "CrossDeskPublicAuthDeviceID"
     private static let keychainService = "cn.iyunci.yundesk.public-auth"
     private static let keychainAccount = "session-token"
+    private static let keychainRefreshAccount = "refresh-token"
 
+    @Published private(set) var signedInUID: String?
     @Published private(set) var signedInEmail: String?
     @Published private(set) var token: String?
+    @Published private(set) var ssoCandidateLabel: String?
+    @Published private(set) var lastSendWasPhone = false
     @Published private(set) var isSendingCode = false
     @Published private(set) var isVerifyingCode = false
     @Published private(set) var isDeletingAccount = false
     @Published private(set) var cooldownSeconds = 0
 
+    private var refreshToken: String?
+    private var expiresAtEpoch: Int64 = 0
+    private var ssoCandidateToken: String?
+
     var isSignedIn: Bool {
-        guard let token, !token.isEmpty, let signedInEmail, !signedInEmail.isEmpty else { return false }
-        return true
+        guard let signedInEmail, !signedInEmail.isEmpty else { return false }
+        let hasTok = !(token ?? "").isEmpty || !(refreshToken ?? "").isEmpty
+        return hasTok
+    }
+
+    var manageAccountURL: URL {
+        if let token, token.hasPrefix("eyJ"),
+           let encoded = token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let u = URL(string: "https://id.iyunci.cn/account?token=\(encoded)&app_id=\(Self.iyunciAppID)") {
+            return u
+        }
+        return URL(string: "https://id.iyunci.cn/account")!
     }
 
     private var cooldownTimer: Timer?
     var onAuthStateChanged: (() -> Void)?
 
     private init() {
-        let savedToken = Self.loadTokenFromKeychain()
+        let savedToken = Self.loadKeychainValue(service: Self.keychainService, account: Self.keychainAccount, accessGroup: nil)
+        let savedRefresh = Self.loadKeychainValue(service: Self.keychainService, account: Self.keychainRefreshAccount, accessGroup: nil)
         let savedEmail = UserDefaults.standard.string(forKey: Self.emailDefaultsKey)
-        if let savedToken, !savedToken.isEmpty, let savedEmail, !savedEmail.isEmpty {
+        let savedUID = UserDefaults.standard.string(forKey: Self.uidDefaultsKey)
+        let savedExp = UserDefaults.standard.object(forKey: Self.expiresAtDefaultsKey) as? Int64 ?? 0
+        if let savedEmail, !savedEmail.isEmpty,
+           (!(savedToken ?? "").isEmpty || !(savedRefresh ?? "").isEmpty) {
             self.token = savedToken
+            self.refreshToken = savedRefresh
             self.signedInEmail = savedEmail
+            self.signedInUID = savedUID
+            self.expiresAtEpoch = savedExp
+        } else {
+            Task { await probeSharedSso() }
         }
     }
 
-    private static func loadTokenFromKeychain() -> String? {
-        let query: [String: Any] = [
+    enum ClassifiedInput {
+        case email(String)
+        case phone(String)
+        case invalid
+    }
+
+    static func classifyInput(_ raw: String) -> ClassifiedInput {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .invalid }
+        if trimmed.contains("@") {
+            let lower = trimmed.lowercased()
+            let parts = lower.split(separator: "@", omittingEmptySubsequences: false)
+            if parts.count == 2, !parts[0].isEmpty, parts[1].contains("."), !parts[1].hasSuffix(".") {
+                return .email(lower)
+            }
+            return .invalid
+        }
+        let hasPlus = trimmed.hasPrefix("+")
+        let body = hasPlus ? String(trimmed.dropFirst()) : trimmed
+        var digits = ""
+        for ch in body {
+            if ch.isNumber {
+                digits.append(ch)
+            } else if ch == " " || ch == "-" {
+                continue
+            } else {
+                return .invalid
+            }
+        }
+        if hasPlus {
+            guard (7...15).contains(digits.count) else { return .invalid }
+            if digits.count == 13, digits.hasPrefix("861") {
+                return .phone(String(digits.dropFirst(2)))
+            }
+            return .phone("+" + digits)
+        }
+        if digits.count == 11, digits.hasPrefix("1") {
+            return .phone(digits)
+        }
+        return .invalid
+    }
+
+    static func isValidAccountInput(_ raw: String) -> Bool {
+        switch classifyInput(raw) {
+        case .email, .phone: return true
+        case .invalid: return false
+        }
+    }
+
+    private static func currentDevicePayload() -> [String: String] {
+        let vendorId = UIDevice.current.identifierForVendor?.uuidString
+        let persisted: String = {
+            if let existing = UserDefaults.standard.string(forKey: deviceIdDefaultsKey), existing.count >= 12 {
+                return existing
+            }
+            let generated = UUID().uuidString
+            UserDefaults.standard.set(generated, forKey: deviceIdDefaultsKey)
+            return generated
+        }()
+        return [
+            "device_id": vendorId ?? persisted,
+            "device_name": String(UIDevice.current.name.prefix(64)),
+            "platform": "ios",
+        ]
+    }
+
+    private static func loadKeychainValue(service: String, account: String?, accessGroup: String?) -> String? {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
+            kSecAttrService as String: service,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
+        if let account { query[kSecAttrAccount as String] = account }
+        if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
               let data = item as? Data,
-              let str = String(data: data, encoding: .utf8) else {
+              let str = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !str.isEmpty else {
             return nil
         }
         return str
     }
 
-    private static func saveTokenToKeychain(_ token: String?) {
-        let baseQuery: [String: Any] = [
+    @discardableResult
+    private static func saveKeychainValue(_ value: String?, service: String, account: String?, accessGroup: String?) -> Bool {
+        var baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
+            kSecAttrService as String: service,
         ]
+        if let account { baseQuery[kSecAttrAccount as String] = account }
+        if let accessGroup { baseQuery[kSecAttrAccessGroup as String] = accessGroup }
         SecItemDelete(baseQuery as CFDictionary)
-        guard let token, !token.isEmpty, let data = token.data(using: .utf8) else { return }
+        guard let value, !value.isEmpty, let data = value.data(using: .utf8) else { return true }
         var attrs = baseQuery
         attrs[kSecValueData as String] = data
         attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(attrs as CFDictionary, nil)
+        return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
+    }
+
+    private static func readSharedSsoCandidates() -> [String] {
+        var out: [String] = []
+        if let shared = loadKeychainValue(service: sharedSsoService, account: nil, accessGroup: sharedKeychainGroup),
+           shared.count >= 20 {
+            out.append(shared)
+        }
+        if let local = loadKeychainValue(service: sharedSsoService, account: nil, accessGroup: nil),
+           local.count >= 20, !out.contains(local) {
+            out.append(local)
+        }
+        return out
+    }
+
+    private static func publishSharedSso(_ token: String?) {
+        guard let token, token.count >= 20 else { return }
+        if !saveKeychainValue(token, service: sharedSsoService, account: nil, accessGroup: sharedKeychainGroup) {
+            _ = saveKeychainValue(token, service: sharedSsoService, account: nil, accessGroup: nil)
+        }
+    }
+
+    private func persistSession(uid: String?, label: String, accessToken: String, refreshToken: String?, expiresAt: Int64) {
+        self.signedInUID = uid
+        self.signedInEmail = label
+        self.token = accessToken
+        self.refreshToken = refreshToken
+        self.expiresAtEpoch = expiresAt
+        self.ssoCandidateLabel = nil
+        self.ssoCandidateToken = nil
+        Self.saveKeychainValue(accessToken, service: Self.keychainService, account: Self.keychainAccount, accessGroup: nil)
+        Self.saveKeychainValue(refreshToken, service: Self.keychainService, account: Self.keychainRefreshAccount, accessGroup: nil)
+        UserDefaults.standard.set(label, forKey: Self.emailDefaultsKey)
+        if let uid, !uid.isEmpty {
+            UserDefaults.standard.set(uid, forKey: Self.uidDefaultsKey)
+        }
+        UserDefaults.standard.set(expiresAt, forKey: Self.expiresAtDefaultsKey)
+        onAuthStateChanged?()
     }
 
     private func clearLocalSession() {
         token = nil
+        refreshToken = nil
+        signedInUID = nil
         signedInEmail = nil
-        Self.saveTokenToKeychain(nil)
+        expiresAtEpoch = 0
+        Self.saveKeychainValue(nil, service: Self.keychainService, account: Self.keychainAccount, accessGroup: nil)
+        Self.saveKeychainValue(nil, service: Self.keychainService, account: Self.keychainRefreshAccount, accessGroup: nil)
         UserDefaults.standard.removeObject(forKey: Self.emailDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: Self.uidDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: Self.expiresAtDefaultsKey)
         onAuthStateChanged?()
     }
 
     func setSessionForTesting(email: String, token: String) {
-        self.token = token
-        self.signedInEmail = email
-        Self.saveTokenToKeychain(token)
-        UserDefaults.standard.set(email, forKey: Self.emailDefaultsKey)
-        onAuthStateChanged?()
+        persistSession(uid: nil, label: email, accessToken: token, refreshToken: nil, expiresAt: 0)
     }
 
     private func startCooldown(_ seconds: Int) {
@@ -266,12 +411,53 @@ final class PublicAccountManager: ObservableObject {
         }
     }
 
-    private static func localizedError(for reason: String?, fallback: String) -> String {
+    private static var langHeader: String {
+        AppLanguageManager.shared.resolvedLanguageCode.lowercased().hasPrefix("zh") ? "zh" : "en"
+    }
+
+    private static func extractUserLabel(user: [String: Any]?, fallback: String) -> String {
+        if let user {
+            let preferEmail = fallback.contains("@")
+            let pm = (user["phone_masked"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !pm.isEmpty && !preferEmail { return pm }
+            if let ids = user["identities"] as? [[String: Any]] {
+                var phoneDisp = ""
+                var emailDisp = ""
+                var anyDisp = ""
+                for item in ids {
+                    let prov = (item["provider"] as? String) ?? ""
+                    let disp = (item["display"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    guard !disp.isEmpty else { continue }
+                    if anyDisp.isEmpty { anyDisp = disp }
+                    if prov == "phone" && phoneDisp.isEmpty { phoneDisp = disp }
+                    if prov == "email" && emailDisp.isEmpty { emailDisp = disp }
+                }
+                if preferEmail && !emailDisp.isEmpty { return emailDisp }
+                if !phoneDisp.isEmpty { return phoneDisp }
+                if !emailDisp.isEmpty { return emailDisp }
+                if !anyDisp.isEmpty && fallback.isEmpty { return anyDisp }
+            }
+            if !fallback.isEmpty { return fallback }
+            if let nick = (user["nickname"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !nick.isEmpty {
+                return nick
+            }
+            if !pm.isEmpty { return pm }
+            if let uid = user["uid"] as? String, uid.count >= 8 {
+                return "UID:" + String(uid.prefix(8))
+            }
+        }
+        return fallback.isEmpty ? NSLocalizedString("云磁统一账户", comment: "") : fallback
+    }
+
+    private static func localizedError(for reason: String?, message: String?, fallback: String) -> String {
+        if let message = message?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty {
+            return message
+        }
         switch reason {
-        case "INVALID_EMAIL":
-            return NSLocalizedString("请输入有效的邮箱地址", comment: "")
+        case "INVALID_EMAIL", "INVALID_ACCOUNT":
+            return NSLocalizedString("请输入有效的手机号或邮箱地址", comment: "")
         case "DISPOSABLE_EMAIL":
-            return NSLocalizedString("不支持临时邮箱，请使用常用邮箱登录", comment: "")
+            return NSLocalizedString("不支持临时邮箱，请使用常用邮箱或手机号登录", comment: "")
         case "COOLDOWN":
             return NSLocalizedString("发送过于频繁，请稍后再试", comment: "")
         case "RATE_LIMITED", "TOO_MANY_ATTEMPTS":
@@ -280,41 +466,138 @@ final class PublicAccountManager: ObservableObject {
             return NSLocalizedString("验证码已过期，请重新获取", comment: "")
         case "INVALID_CODE":
             return NSLocalizedString("验证码不正确，请核对后重试", comment: "")
-        case "EMAIL_SEND_FAILED":
-            return NSLocalizedString("验证码邮件发送失败，请稍后重试", comment: "")
         default:
             return fallback
         }
     }
 
+    private static func authorizePublicNode(accessToken: String, label: String) async {
+        var hb = URLRequest(url: publicNodeURL.appendingPathComponent("/api/auth/heartbeat"))
+        hb.httpMethod = "POST"
+        hb.timeoutInterval = 10
+        hb.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        hb.setValue(label, forHTTPHeaderField: "X-Account-Label")
+        hb.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        hb.httpBody = try? JSONSerialization.data(withJSONObject: ["account": label])
+        _ = try? await URLSession.shared.data(for: hb)
+    }
+
     @MainActor
-    func sendCode(to rawEmail: String) async -> String? {
-        let email = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard email.contains("@"), email.contains(".") else {
-            return NSLocalizedString("请输入有效的邮箱地址", comment: "")
+    private func ensureFreshAccessToken(force: Bool = false) async -> String? {
+        guard let rt = refreshToken, !rt.isEmpty else {
+            return token
         }
-        isSendingCode = true
-        defer { isSendingCode = false }
-        var req = URLRequest(url: Self.baseURL.appendingPathComponent("/api/auth/send-code"))
+        let now = Int64(Date().timeIntervalSince1970)
+        if !force, let cur = token, !cur.isEmpty, expiresAtEpoch > now + 300 {
+            return cur
+        }
+        var req = URLRequest(url: Self.iyunciIssuerURL.appendingPathComponent("/v1/auth/refresh"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 12
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(Self.langHeader, forHTTPHeaderField: "X-Lang")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["refresh_token": rt])
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 401 || status == 403 {
+                clearLocalSession()
+                return nil
+            }
+            if status == 200,
+               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               let d = json["data"] as? [String: Any],
+               let newAt = d["access_token"] as? String, !newAt.isEmpty {
+                let newRt = (d["refresh_token"] as? String) ?? rt
+                let ttl = Int64(max(60, (d["expires_in"] as? Int) ?? 7200))
+                let exp = Int64(Date().timeIntervalSince1970) + ttl
+                self.token = newAt
+                self.refreshToken = newRt
+                self.expiresAtEpoch = exp
+                Self.saveKeychainValue(newAt, service: Self.keychainService, account: Self.keychainAccount, accessGroup: nil)
+                Self.saveKeychainValue(newRt, service: Self.keychainService, account: Self.keychainRefreshAccount, accessGroup: nil)
+                UserDefaults.standard.set(exp, forKey: Self.expiresAtDefaultsKey)
+                return newAt
+            }
+        } catch {
+        }
+        return token
+    }
+
+    @MainActor
+    func probeSharedSso() async {
+        guard !isSignedIn else { return }
+        let candidates = Self.readSharedSsoCandidates()
+        guard !candidates.isEmpty else {
+            ssoCandidateToken = nil
+            ssoCandidateLabel = nil
+            return
+        }
+        for cand in candidates {
+            guard let enc = cand.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                  let url = URL(string: "https://id.iyunci.cn/v1/auth/sso/peek?token=\(enc)") else { continue }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 8
+            req.setValue(Self.langHeader, forHTTPHeaderField: "X-Lang")
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               let d = json["data"] as? [String: Any],
+               (d["valid"] as? Bool) == true {
+                let pm = (d["phone_masked"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let nick = (d["nickname"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let label = !pm.isEmpty ? pm : (!nick.isEmpty ? nick : NSLocalizedString("云磁已登录账号", comment: ""))
+                ssoCandidateToken = cand
+                ssoCandidateLabel = label
+                return
+            }
+        }
+        ssoCandidateToken = nil
+        ssoCandidateLabel = nil
+    }
+
+    @MainActor
+    func loginWithSso() async -> String? {
+        guard let cand = ssoCandidateToken, !cand.isEmpty else {
+            return NSLocalizedString("本机免登凭证已失效，请使用验证码登录", comment: "")
+        }
+        let fallbackLabel = ssoCandidateLabel ?? ""
+        isVerifyingCode = true
+        defer { isVerifyingCode = false }
+
+        var req = URLRequest(url: Self.iyunciIssuerURL.appendingPathComponent("/v1/auth/sso/exchange"))
         req.httpMethod = "POST"
         req.timeoutInterval = 15
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(Self.langHeader, forHTTPHeaderField: "X-Lang")
         req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "email": email,
-            "lang": AppLanguageManager.shared.resolvedLanguageCode,
+            "device_sso_token": cand,
+            "app_id": Self.iyunciAppID,
+            "device": Self.currentDevicePayload(),
         ])
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            if status == 200, (json?["ok"] as? Bool) == true {
-                let cd = (json?["cooldown"] as? Int) ?? 60
-                startCooldown(cd)
+            if status == 200,
+               let d = json?["data"] as? [String: Any],
+               let newAt = d["access_token"] as? String, !newAt.isEmpty {
+                let newRt = d["refresh_token"] as? String
+                let ttl = Int64(max(60, (d["expires_in"] as? Int) ?? 7200))
+                let userObj = d["user"] as? [String: Any]
+                let uid = userObj?["uid"] as? String
+                let label = Self.extractUserLabel(user: userObj, fallback: fallbackLabel)
+                Self.publishSharedSso(cand)
+                await Self.authorizePublicNode(accessToken: newAt, label: label)
+                persistSession(uid: uid, label: label, accessToken: newAt, refreshToken: newRt, expiresAt: Int64(Date().timeIntervalSince1970) + ttl)
                 return nil
             }
+            ssoCandidateToken = nil
+            ssoCandidateLabel = nil
             return Self.localizedError(
                 for: json?["reason"] as? String,
-                fallback: NSLocalizedString("验证码邮件发送失败，请稍后重试", comment: "")
+                message: json?["message"] as? String,
+                fallback: NSLocalizedString("免登凭证已过期，请使用验证码登录", comment: "")
             )
         } catch {
             return NSLocalizedString("网络请求失败，请检查网络连接", comment: "")
@@ -322,41 +605,106 @@ final class PublicAccountManager: ObservableObject {
     }
 
     @MainActor
-    func verifyCode(email rawEmail: String, code rawCode: String) async -> String? {
-        let email = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let code = rawCode.filter(\.isNumber)
-        guard email.contains("@"), code.count == 6 else {
-            return NSLocalizedString("请输入邮箱和 6 位数字验证码", comment: "")
+    func sendCode(to rawInput: String) async -> String? {
+        let classified = Self.classifyInput(rawInput)
+        let path: String
+        let body: [String: Any]
+        switch classified {
+        case .phone(let phone):
+            lastSendWasPhone = true
+            path = "/v1/auth/sms/send"
+            body = ["phone": phone, "app_id": Self.iyunciAppID]
+        case .email(let email):
+            lastSendWasPhone = false
+            path = "/v1/auth/email/send"
+            body = ["email": email, "app_id": Self.iyunciAppID]
+        case .invalid:
+            return NSLocalizedString("请输入有效的手机号或邮箱地址", comment: "")
         }
-        isVerifyingCode = true
-        defer { isVerifyingCode = false }
-        var req = URLRequest(url: Self.baseURL.appendingPathComponent("/api/auth/verify-code"))
+        isSendingCode = true
+        defer { isSendingCode = false }
+        var req = URLRequest(url: Self.iyunciIssuerURL.appendingPathComponent(path))
         req.httpMethod = "POST"
         req.timeoutInterval = 15
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "email": email,
+        req.setValue(Self.langHeader, forHTTPHeaderField: "X-Lang")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            if status == 200, (json?["code"] as? Int) == 200 {
+                startCooldown(60)
+                return nil
+            }
+            return Self.localizedError(
+                for: json?["reason"] as? String,
+                message: json?["message"] as? String,
+                fallback: NSLocalizedString("验证码发送失败，请稍后重试", comment: "")
+            )
+        } catch {
+            return NSLocalizedString("网络请求失败，请检查网络连接", comment: "")
+        }
+    }
+
+    @MainActor
+    func verifyCode(email rawInput: String, code rawCode: String) async -> String? {
+        let classified = Self.classifyInput(rawInput)
+        let code = rawCode.filter(\.isNumber)
+        guard code.count == 6 else {
+            return NSLocalizedString("请输入手机号/邮箱和 6 位数字验证码", comment: "")
+        }
+        let path: String
+        let normalized: String
+        var body: [String: Any] = [
+            "app_id": Self.iyunciAppID,
             "code": code,
-            "device_name": UIDevice.current.name,
-        ])
+            "device": Self.currentDevicePayload(),
+        ]
+        switch classified {
+        case .phone(let phone):
+            path = "/v1/auth/login/phone"
+            normalized = phone
+            body["phone"] = phone
+        case .email(let email):
+            path = "/v1/auth/login/email"
+            normalized = email
+            body["email"] = email
+        case .invalid:
+            return NSLocalizedString("请输入有效的手机号或邮箱地址", comment: "")
+        }
+
+        isVerifyingCode = true
+        defer { isVerifyingCode = false }
+        var req = URLRequest(url: Self.iyunciIssuerURL.appendingPathComponent(path))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(Self.langHeader, forHTTPHeaderField: "X-Lang")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             if status == 200,
-               (json?["ok"] as? Bool) == true,
-               let newToken = json?["token"] as? String,
-               !newToken.isEmpty {
-                let verifiedEmail = (json?["email"] as? String) ?? email
-                self.token = newToken
-                self.signedInEmail = verifiedEmail
-                Self.saveTokenToKeychain(newToken)
-                UserDefaults.standard.set(verifiedEmail, forKey: Self.emailDefaultsKey)
-                onAuthStateChanged?()
+               let d = json?["data"] as? [String: Any],
+               let newAt = d["access_token"] as? String,
+               !newAt.isEmpty {
+                let newRt = d["refresh_token"] as? String
+                if let sso = d["device_sso_token"] as? String, !sso.isEmpty {
+                    Self.publishSharedSso(sso)
+                }
+                let ttl = Int64(max(60, (d["expires_in"] as? Int) ?? 7200))
+                let userObj = d["user"] as? [String: Any]
+                let uid = userObj?["uid"] as? String
+                let label = Self.extractUserLabel(user: userObj, fallback: normalized)
+                await Self.authorizePublicNode(accessToken: newAt, label: label)
+                persistSession(uid: uid, label: label, accessToken: newAt, refreshToken: newRt, expiresAt: Int64(Date().timeIntervalSince1970) + ttl)
                 return nil
             }
             return Self.localizedError(
                 for: json?["reason"] as? String,
+                message: json?["message"] as? String,
                 fallback: NSLocalizedString("验证码不正确，请核对后重试", comment: "")
             )
         } catch {
@@ -367,63 +715,100 @@ final class PublicAccountManager: ObservableObject {
     @MainActor
     @discardableResult
     func heartbeat() async -> Bool {
-        guard let currentToken = token, !currentToken.isEmpty else { return false }
-        var req = URLRequest(url: Self.baseURL.appendingPathComponent("/api/auth/heartbeat"))
-        req.httpMethod = "POST"
-        req.timeoutInterval = 10
-        req.setValue("Bearer \(currentToken)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Data("{}".utf8)
-        do {
+        guard isSignedIn else { return false }
+        guard var activeToken = await ensureFreshAccessToken(force: false), !activeToken.isEmpty else {
+            return false
+        }
+        let label = signedInEmail ?? ""
+        func sendHeartbeat(tok: String) async throws -> Int {
+            var req = URLRequest(url: Self.publicNodeURL.appendingPathComponent("/api/auth/heartbeat"))
+            req.httpMethod = "POST"
+            req.timeoutInterval = 10
+            req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+            req.setValue(label, forHTTPHeaderField: "X-Account-Label")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["account": label])
             let (_, resp) = try await URLSession.shared.data(for: req)
-            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if status == 401 {
+            return (resp as? HTTPURLResponse)?.statusCode ?? 0
+        }
+        do {
+            var status = try await sendHeartbeat(tok: activeToken)
+            if status == 401, !(refreshToken ?? "").isEmpty {
+                if let refreshed = await ensureFreshAccessToken(force: true), !refreshed.isEmpty, refreshed != activeToken {
+                    activeToken = refreshed
+                    status = try await sendHeartbeat(tok: activeToken)
+                }
+            }
+            if status == 401 && (refreshToken ?? "").isEmpty {
                 clearLocalSession()
                 return false
             }
             return status == 200
         } catch {
-            // Keep existing local session across transient offline moments.
             return true
         }
     }
 
     @MainActor
     func signOut() async {
-        if let currentToken = token, !currentToken.isEmpty {
-            var req = URLRequest(url: Self.baseURL.appendingPathComponent("/api/auth/logout"))
+        let curToken = token
+        let curRefresh = refreshToken
+        clearLocalSession()
+        if let curToken, !curToken.isEmpty {
+            var req = URLRequest(url: Self.publicNodeURL.appendingPathComponent("/api/auth/logout"))
             req.httpMethod = "POST"
             req.timeoutInterval = 8
-            req.setValue("Bearer \(currentToken)", forHTTPHeaderField: "Authorization")
+            req.setValue("Bearer \(curToken)", forHTTPHeaderField: "Authorization")
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = Data("{}".utf8)
             _ = try? await URLSession.shared.data(for: req)
+
+            if let curRefresh, !curRefresh.isEmpty {
+                var acReq = URLRequest(url: Self.iyunciIssuerURL.appendingPathComponent("/v1/auth/logout"))
+                acReq.httpMethod = "POST"
+                acReq.timeoutInterval = 8
+                acReq.setValue("Bearer \(curToken)", forHTTPHeaderField: "Authorization")
+                acReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                acReq.httpBody = try? JSONSerialization.data(withJSONObject: ["refresh_token": curRefresh])
+                _ = try? await URLSession.shared.data(for: acReq)
+            }
         }
-        clearLocalSession()
+        await probeSharedSso()
     }
 
     @MainActor
     func deleteAccount() async -> Bool {
-        guard let currentToken = token, !currentToken.isEmpty else {
+        guard isSignedIn else {
             clearLocalSession()
             return true
         }
         isDeletingAccount = true
         defer { isDeletingAccount = false }
-        var req = URLRequest(url: Self.baseURL.appendingPathComponent("/api/auth/delete-account"))
-        req.httpMethod = "POST"
-        req.timeoutInterval = 12
-        req.setValue("Bearer \(currentToken)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Data("{}".utf8)
+        let activeToken = await ensureFreshAccessToken(force: false) ?? token ?? ""
         do {
-            let (_, resp) = try await URLSession.shared.data(for: req)
-            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if status == 200 || status == 401 {
-                clearLocalSession()
-                return true
+            if activeToken.hasPrefix("eyJ") {
+                var acReq = URLRequest(url: Self.iyunciIssuerURL.appendingPathComponent("/v1/me/apps/\(Self.iyunciAppID)"))
+                acReq.httpMethod = "DELETE"
+                acReq.timeoutInterval = 12
+                acReq.setValue("Bearer \(activeToken)", forHTTPHeaderField: "Authorization")
+                let (_, acResp) = try await URLSession.shared.data(for: acReq)
+                let acStatus = (acResp as? HTTPURLResponse)?.statusCode ?? 0
+                if acStatus != 200 && acStatus != 401 && acStatus != 404 {
+                    return false
+                }
             }
-            return false
+            if !activeToken.isEmpty {
+                var req = URLRequest(url: Self.publicNodeURL.appendingPathComponent("/api/auth/delete-account"))
+                req.httpMethod = "POST"
+                req.timeoutInterval = 10
+                req.setValue("Bearer \(activeToken)", forHTTPHeaderField: "Authorization")
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.httpBody = Data("{}".utf8)
+                _ = try? await URLSession.shared.data(for: req)
+            }
+            clearLocalSession()
+            await probeSharedSso()
+            return true
         } catch {
             return false
         }

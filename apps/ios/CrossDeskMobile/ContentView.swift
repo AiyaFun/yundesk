@@ -1236,10 +1236,32 @@ private struct CustomServerQuickSheet: View {
                                 .multilineTextAlignment(.trailing)
                         }
                     } else if !publicAccount.isSignedIn {
+                        if let ssoLabel = publicAccount.ssoCandidateLabel {
+                            Button {
+                                authMessage = nil
+                                Task {
+                                    if let err = await publicAccount.loginWithSso() {
+                                        authIsError = true
+                                        authMessage = err
+                                    } else {
+                                        session.setNetworkSettings(server: nil, proxy: session.signalingProxy)
+                                        dismiss()
+                                    }
+                                }
+                            } label: {
+                                HStack {
+                                    Image(systemName: "person.badge.key.fill")
+                                    Text("以 \(ssoLabel) 继续（免验证码）")
+                                        .font(.subheadline.weight(.bold))
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(publicAccount.isVerifyingCode)
+                        }
                         HStack(spacing: 8) {
-                            TextField(NSLocalizedString("输入邮箱地址", comment: ""), text: $email)
+                            TextField(NSLocalizedString("输入手机号或邮箱地址", comment: ""), text: $email)
                                 .keyboardType(.emailAddress)
-                                .textContentType(.emailAddress)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                             Button {
@@ -1250,7 +1272,9 @@ private struct CustomServerQuickSheet: View {
                                         authMessage = err
                                     } else {
                                         authIsError = false
-                                        authMessage = NSLocalizedString("验证码已发送至邮箱，请查收", comment: "")
+                                        authMessage = publicAccount.lastSendWasPhone
+                                            ? NSLocalizedString("短信验证码已发送，请注意查收", comment: "")
+                                            : NSLocalizedString("验证码已发送至邮箱，请查收", comment: "")
                                     }
                                 }
                             } label: {
@@ -1260,7 +1284,7 @@ private struct CustomServerQuickSheet: View {
                                     .font(.caption.weight(.semibold))
                             }
                             .buttonStyle(.borderedProminent)
-                            .disabled(publicAccount.isSendingCode || publicAccount.cooldownSeconds > 0 || !email.contains("@"))
+                            .disabled(publicAccount.isSendingCode || publicAccount.cooldownSeconds > 0 || !PublicAccountManager.isValidAccountInput(email))
                         }
                         TextField(NSLocalizedString("6 位验证码", comment: ""), text: Binding(
                             get: { code },
@@ -1270,7 +1294,7 @@ private struct CustomServerQuickSheet: View {
                         .textContentType(.oneTimeCode)
                         .monospacedDigit()
                     } else if let signedInEmail = publicAccount.signedInEmail {
-                        LabeledContent(NSLocalizedString("当前账号", comment: ""), value: signedInEmail)
+                        LabeledContent(NSLocalizedString("云磁统一账户", comment: ""), value: signedInEmail)
                     }
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
@@ -1312,11 +1336,11 @@ private struct CustomServerQuickSheet: View {
                                 }
                             }
                         } label: {
-                            Text(NSLocalizedString("邮箱登录", comment: ""))
+                            Text(NSLocalizedString("统一账户登录", comment: ""))
                                 .font(.subheadline.weight(.bold))
                                 .frame(maxWidth: .infinity)
                         }
-                        .disabled(publicAccount.isVerifyingCode || code.count != 6 || !email.contains("@"))
+                        .disabled(publicAccount.isVerifyingCode || code.count != 6 || !PublicAccountManager.isValidAccountInput(email))
                     }
                 } else {
                     Section {
@@ -1330,21 +1354,27 @@ private struct CustomServerQuickSheet: View {
                                     .frame(maxWidth: .infinity)
                             }
                         }
+                        Link(NSLocalizedString("管理统一账户", comment: ""), destination: publicAccount.manageAccountURL)
                         Button(NSLocalizedString("退出登录", comment: "")) {
                             Task {
                                 await publicAccount.signOut()
                                 dismiss()
                             }
                         }
-                        Button(NSLocalizedString("注销并删除账号", comment: ""), role: .destructive) {
+                        Button(NSLocalizedString("移除本应用授权", comment: ""), role: .destructive) {
                             confirmDelete = true
                         }
                         .disabled(publicAccount.isDeletingAccount)
                     }
                 }
             }
-            .navigationTitle(NSLocalizedString("邮箱登录", comment: ""))
+            .navigationTitle(NSLocalizedString("云磁统一账户", comment: ""))
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                if !publicAccount.isSignedIn {
+                    await publicAccount.probeSharedSso()
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(NSLocalizedString("取消", comment: "")) { dismiss() }
@@ -1441,10 +1471,31 @@ private struct DeploymentAuthCard: View {
                 }
 
                 VStack(spacing: 10) {
+                    if let ssoLabel = publicAccount.ssoCandidateLabel {
+                        Button {
+                            authMessage = nil
+                            Task {
+                                if let err = await publicAccount.loginWithSso() {
+                                    authIsError = true
+                                    authMessage = err
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "person.badge.key.fill")
+                                Text("以 \(ssoLabel) 继续（本机已登录免验证码）")
+                                    .font(.subheadline.weight(.bold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(publicAccount.isVerifyingCode)
+                    }
+
                     HStack(spacing: 8) {
-                        TextField(NSLocalizedString("输入邮箱地址", comment: ""), text: $email)
+                        TextField(NSLocalizedString("输入手机号或邮箱地址", comment: ""), text: $email)
                             .keyboardType(.emailAddress)
-                            .textContentType(.emailAddress)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .padding(.horizontal, 12)
@@ -1459,7 +1510,9 @@ private struct DeploymentAuthCard: View {
                                     authMessage = err
                                 } else {
                                     authIsError = false
-                                    authMessage = NSLocalizedString("验证码已发送至邮箱，请查收", comment: "")
+                                    authMessage = publicAccount.lastSendWasPhone
+                                        ? NSLocalizedString("短信验证码已发送，请注意查收", comment: "")
+                                        : NSLocalizedString("验证码已发送至邮箱，请查收", comment: "")
                                 }
                             }
                         } label: {
@@ -1471,7 +1524,7 @@ private struct DeploymentAuthCard: View {
                                 .frame(height: 44)
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(publicAccount.isSendingCode || publicAccount.cooldownSeconds > 0 || !email.contains("@"))
+                        .disabled(publicAccount.isSendingCode || publicAccount.cooldownSeconds > 0 || !PublicAccountManager.isValidAccountInput(email))
                     }
 
                     HStack(spacing: 8) {
@@ -1495,13 +1548,18 @@ private struct DeploymentAuthCard: View {
                                 }
                             }
                         } label: {
-                            Text(NSLocalizedString("邮箱登录", comment: ""))
+                            Text(NSLocalizedString("统一账户登录", comment: ""))
                                 .font(.subheadline.weight(.bold))
                                 .padding(.horizontal, 16)
                                 .frame(height: 44)
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(publicAccount.isVerifyingCode || code.count != 6 || !email.contains("@"))
+                        .disabled(publicAccount.isVerifyingCode || code.count != 6 || !PublicAccountManager.isValidAccountInput(email))
+                    }
+                }
+                .task {
+                    if !publicAccount.isSignedIn {
+                        await publicAccount.probeSharedSso()
                     }
                 }
 
@@ -1740,17 +1798,18 @@ private struct ServerSettingsView: View {
         }
         Section {
             if publicAccount.isSignedIn, let signedInEmail = publicAccount.signedInEmail {
-                LabeledContent(NSLocalizedString("当前账号", comment: ""), value: signedInEmail)
+                LabeledContent(NSLocalizedString("云磁统一账户", comment: ""), value: signedInEmail)
                 if session.customServer != nil {
                     Button(NSLocalizedString("官方公共服务", comment: "")) {
                         usesCustomServer = false
                         session.setNetworkSettings(server: nil, proxy: session.signalingProxy)
                     }
                 }
+                Link(NSLocalizedString("管理统一账户", comment: ""), destination: publicAccount.manageAccountURL)
                 Button(NSLocalizedString("退出登录", comment: "")) {
                     Task { await publicAccount.signOut() }
                 }
-                Button(NSLocalizedString("注销并删除账号", comment: ""), role: .destructive) {
+                Button(NSLocalizedString("移除本应用授权", comment: ""), role: .destructive) {
                     confirmDeleteAccount = true
                 }
                 .disabled(publicAccount.isDeletingAccount)
@@ -1759,7 +1818,7 @@ private struct ServerSettingsView: View {
                     accountLoginSheetVisible = true
                 } label: {
                     HStack {
-                        Text(NSLocalizedString("邮箱登录", comment: ""))
+                        Text(NSLocalizedString("云磁统一账户登录", comment: ""))
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
@@ -1768,9 +1827,9 @@ private struct ServerSettingsView: View {
                 }
             }
         } header: {
-            Text(NSLocalizedString("公共服务账号", comment: ""))
+            Text(NSLocalizedString("云磁统一账户", comment: ""))
         } footer: {
-            Text(NSLocalizedString("注销后将立即清除服务端邮箱账号记录与当前设备授权。", comment: ""))
+            Text(NSLocalizedString("支持与开口鸭、月季、玩梗单词等同设备共享钥匙串免验证码一键登录。", comment: ""))
         }
         .sheet(isPresented: $accountLoginSheetVisible) {
             CustomServerQuickSheet(session: session)

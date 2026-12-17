@@ -177,6 +177,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if (accountDialogRefresh != null) accountDialogRefresh.run();
             renderSignaling();
         });
+        if (!publicAccount.isSignedIn()) {
+            publicAccount.probeCrossAppSso();
+        }
         physicalKeyboard.setRightCtrlAsWin(preferences.getBoolean(RIGHT_CTRL_AS_WIN, false));
         physicalKeyboard.setAltCapsAsAltTab(preferences.getBoolean(ALT_CAPS_AS_ALT_TAB, false));
         recentPresence.sender=ids->{if(signaling!=null&&!signaling.isClosed())signaling.presenceRequest(ids);};
@@ -2984,7 +2987,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         left.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(left, new LinearLayout.LayoutParams(0, -2, 1));
 
-        TextView right = text(signedIn ? L10n.tr("账号/切换 ›") : L10n.tr("邮箱登录/切换 ›"), 12, true);
+        TextView right = text(signedIn ? L10n.tr("账号/切换 ›") : L10n.tr("统一账户/切换 ›"), 12, true);
         right.setTextColor(BLUE);
         right.setPadding(dp(8), 0, 0, 0);
         bar.addView(right);
@@ -3008,12 +3011,15 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if (accountModeDialog != null && accountModeDialog.isShowing()) {
             accountModeDialog.dismiss();
         }
+        if (publicAccount != null && !publicAccount.isSignedIn()) {
+            publicAccount.probeCrossAppSso();
+        }
         LinearLayout card = ui.dialogCard();
         final AlertDialog[] ref = new AlertDialog[1];
         card.addView(ui.dialogHeader(
                 ui.iconBadge("key", 38, 12, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, BLUE),
-                38, L10n.tr("账号登录与服务模式"),
-                L10n.tr("官方公共邮箱登录 / 自有服务器免登录"),
+                38, L10n.tr("云磁统一账户与服务模式"),
+                L10n.tr("统一账户跨应用一键免登 / 自有服务器免登录"),
                 () -> {
                     accountDialogRefresh = null;
                     if (ref[0] != null) ref[0].dismiss();
@@ -3076,9 +3082,17 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             feedback.setVisibility(View.GONE);
 
             if (!publicAccount.isSignedIn()) {
+                LinearLayout ssoSlot = column();
+                slot.addView(ssoSlot, ui.size(-1, -2));
+
+                TextView ssoHint = text(L10n.tr("云磁统一账户（与开口鸭、月季、玩梗单词共用账号）"), 12, true);
+                ssoHint.setTextColor(SECONDARY);
+                slot.addView(ssoHint, ui.size(-1, -2));
+                ui.gap(slot, 8);
+
                 LinearLayout emailRow = row();
                 emailRow.setGravity(Gravity.CENTER_VERTICAL);
-                EditText emailInput = field(L10n.tr("输入常用邮箱地址"),
+                EditText emailInput = field(L10n.tr("输入手机号或常用邮箱"),
                         InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
                 GradientDrawable efBg = ui.background(MobileUi.SURFACE_SUBTLE, 12);
                 efBg.setStroke(dp(1), LINE);
@@ -3101,7 +3115,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 codeInput.setBackground(cfBg);
                 codeRow.addView(codeInput, new LinearLayout.LayoutParams(0, dp(46), 1f));
 
-                TextView loginBtn = ui.primary(L10n.tr("邮箱登录"), () -> {});
+                TextView loginBtn = ui.primary(L10n.tr("验证码登录"), () -> {});
                 LinearLayout.LayoutParams lbp = ui.size(-2, 46);
                 lbp.leftMargin = dp(8);
                 loginBtn.setPadding(dp(16), 0, dp(16), 0);
@@ -3111,11 +3125,35 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 Runnable refreshControls = () -> {
                     int cd = publicAccount.cooldownSeconds();
                     boolean busy = publicAccount.isBusy();
+                    ssoSlot.removeAllViews();
+                    if (publicAccount.hasSsoCandidate()) {
+                        String btnLabel = L10n.tr("以 ") + publicAccount.ssoCandidateLabel() + L10n.tr(" 继续（本机免验证码）");
+                        TextView ssoBtn = ui.primary(busy ? L10n.tr("请稍候…") : btnLabel, () -> {
+                            hideKeyboard();
+                            feedback.setVisibility(View.GONE);
+                            publicAccount.loginWithSso(err -> {
+                                if (err == null) {
+                                    applyServiceEndpoint(PublicAccountManager.OFFICIAL_HOST, PublicAccountManager.OFFICIAL_PORT);
+                                    toast(L10n.tr("已通过云磁统一账户一键登录"));
+                                    if (afterApply != null) afterApply.run();
+                                } else {
+                                    feedback.setVisibility(View.VISIBLE);
+                                    feedback.setTextColor(RED);
+                                    feedback.setText(err);
+                                }
+                            });
+                        });
+                        ssoBtn.setMinHeight(dp(46));
+                        ssoBtn.setEnabled(!busy);
+                        ssoBtn.setAlpha(!busy ? 1f : 0.5f);
+                        ssoSlot.addView(ssoBtn, ui.size(-1, 46));
+                        ui.gap(ssoSlot, 12);
+                    }
                     sendBtn.setText(cd > 0 ? (cd + "s") : L10n.tr("获取验证码"));
                     boolean canSend = !busy && cd <= 0;
                     sendBtn.setEnabled(canSend);
                     sendBtn.setAlpha(canSend ? 1f : 0.5f);
-                    loginBtn.setText(busy ? L10n.tr("请稍候…") : L10n.tr("邮箱登录"));
+                    loginBtn.setText(busy ? L10n.tr("请稍候…") : L10n.tr("验证码登录"));
                     loginBtn.setEnabled(!busy);
                     loginBtn.setAlpha(!busy ? 1f : 0.5f);
                 };
@@ -3129,7 +3167,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                         feedback.setVisibility(View.VISIBLE);
                         if (err == null) {
                             feedback.setTextColor(GREEN);
-                            feedback.setText(L10n.tr("验证码已发送至邮箱，请查收"));
+                            feedback.setText(publicAccount.lastSendWasPhone()
+                                    ? L10n.tr("短信验证码已发送，请注意查收")
+                                    : L10n.tr("验证码已发送至邮箱，请查收"));
                         } else {
                             feedback.setTextColor(RED);
                             feedback.setText(err);
@@ -3143,7 +3183,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                     publicAccount.verifyCode(emailInput.getText().toString(), codeInput.getText().toString(), err -> {
                         if (err == null) {
                             applyServiceEndpoint(PublicAccountManager.OFFICIAL_HOST, PublicAccountManager.OFFICIAL_PORT);
-                            toast(L10n.tr("邮箱登录成功，已启用官方公共服务"));
+                            toast(L10n.tr("云磁统一账户登录成功，已启用官方公共服务"));
                             if (afterApply != null) afterApply.run();
                         } else {
                             feedback.setVisibility(View.VISIBLE);
@@ -3158,7 +3198,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 GradientDrawable ibBg = ui.background(MobileUi.BLUE_SOFT, 12);
                 ibBg.setStroke(Math.max(1, dp(0.75f)), MobileUi.BLUE_BORDER);
                 infoBox.setBackground(ibBg);
-                TextView emTitle = text(L10n.tr("当前账号：") + publicAccount.signedInEmail(), 14, true);
+                TextView emTitle = text(L10n.tr("云磁统一账户：") + publicAccount.signedInEmail(), 14, true);
                 emTitle.setTextColor(INK);
                 infoBox.addView(emTitle);
                 ui.gap(infoBox, 4);
@@ -3181,6 +3221,15 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 }
 
                 ui.gap(slot, 10);
+                TextView manageBtn = ui.secondaryButton(L10n.tr("管理统一账户（绑定手机/邮箱/完整注销）"), BLUE, () -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(publicAccount.buildManageAccountUrl())));
+                    } catch (Exception ignored) {
+                    }
+                });
+                slot.addView(manageBtn, ui.size(-1, 42));
+
+                ui.gap(slot, 10);
                 LinearLayout actRow = row();
                 TextView outBtn = ui.secondaryButton(L10n.tr("退出登录"), INK, () -> {
                     publicAccount.signOut(() -> {
@@ -3191,17 +3240,17 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 });
                 actRow.addView(outBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
                 actRow.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
-                TextView delBtn = ui.secondaryButton(L10n.tr("注销并删除账号"), RED, () -> {
-                    ui.showConfirmCard(this, "close", true, L10n.tr("注销并删除账号？"),
-                            L10n.tr("删除后，您在官方公共服务登记的邮箱账号与所有登录会话将被立即永久清除，不可恢复。"),
-                            null, null, L10n.tr("取消"), null, L10n.tr("确认永久注销"), () -> {
+                TextView delBtn = ui.secondaryButton(L10n.tr("移除本应用授权"), RED, () -> {
+                    ui.showConfirmCard(this, "close", true, L10n.tr("移除 YunDesk 应用授权？"),
+                            L10n.tr("移除后将立即清除您在 YunDesk 公共节点的所有会话与 IP 授权记录。如需注销整个云磁统一账户，请点击「管理统一账户」。"),
+                            null, null, L10n.tr("取消"), null, L10n.tr("确认移除"), () -> {
                                 publicAccount.deleteAccount(ok -> {
                                     if (ok) {
                                         if (isUsingOfficialPublicService()) stopSignaling();
-                                        toast(L10n.tr("账号已永久注销"));
+                                        toast(L10n.tr("已移除 YunDesk 应用授权"));
                                         if (afterApply != null) afterApply.run();
                                     } else {
-                                        toast(L10n.tr("注销请求失败，请检查网络后重试"));
+                                        toast(L10n.tr("请求失败，请检查网络后重试"));
                                     }
                                 });
                             });

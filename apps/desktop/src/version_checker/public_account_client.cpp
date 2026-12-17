@@ -4,12 +4,25 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <chrono>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <ctime>
 #include <fstream>
 #include <functional>
 #include <initializer_list>
+#include <random>
+#include <sstream>
 #include <utility>
+#include <vector>
+
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#include <Security/Security.h>
+#endif
 
 #include "rd_log.h"
 
@@ -17,19 +30,25 @@ namespace crossdesk {
 
 namespace {
 
-std::string TrimLower(const std::string& raw) {
+std::string Trim(const std::string& raw) {
   size_t start = 0;
-  while (start < raw.size() && std::isspace(static_cast<unsigned char>(raw[start]))) {
+  while (start < raw.size() &&
+         std::isspace(static_cast<unsigned char>(raw[start]))) {
     ++start;
   }
   size_t end = raw.size();
-  while (end > start && std::isspace(static_cast<unsigned char>(raw[end - 1]))) {
+  while (end > start &&
+         std::isspace(static_cast<unsigned char>(raw[end - 1]))) {
     --end;
   }
-  std::string out = raw.substr(start, end - start);
-  std::transform(out.begin(), out.end(), out.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return out;
+  return raw.substr(start, end - start);
+}
+
+std::string ToLowerAscii(std::string s) {
+  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
+  return s;
 }
 
 std::string DigitsOnly(const std::string& raw) {
@@ -39,6 +58,383 @@ std::string DigitsOnly(const std::string& raw) {
     if (std::isdigit(c)) out.push_back(static_cast<char>(c));
   }
   return out;
+}
+
+struct ClassifiedAccount {
+  enum class Kind { kInvalid, kEmail, kPhone };
+  Kind kind = Kind::kInvalid;
+  std::string normalized;
+};
+
+ClassifiedAccount ClassifyAccountInput(const std::string& raw) {
+  const std::string trimmed = Trim(raw);
+  if (trimmed.empty()) return {};
+  if (trimmed.find('@') != std::string::npos) {
+    const std::string lower = ToLowerAscii(trimmed);
+    const auto at = lower.find('@');
+    const auto dot = lower.rfind('.');
+    if (at > 0 && dot != std::string::npos && dot > at + 1 &&
+        dot + 1 < lower.size()) {
+      return {ClassifiedAccount::Kind::kEmail, lower};
+    }
+    return {};
+  }
+  bool has_plus = !trimmed.empty() && trimmed[0] == '+';
+  std::string digits;
+  for (size_t i = has_plus ? 1 : 0; i < trimmed.size(); ++i) {
+    const unsigned char c = static_cast<unsigned char>(trimmed[i]);
+    if (std::isdigit(c)) {
+      digits.push_back(static_cast<char>(c));
+    } else if (c == ' ' || c == '-') {
+      continue;
+    } else {
+      return {};
+    }
+  }
+  if (has_plus) {
+    if (digits.size() >= 7 && digits.size() <= 15) {
+      if (digits.size() == 13 && digits.rfind("861", 0) == 0) {
+        return {ClassifiedAccount::Kind::kPhone, digits.substr(2)};
+      }
+      return {ClassifiedAccount::Kind::kPhone, "+" + digits};
+    }
+    return {};
+  }
+  if (digits.size() == 11 && digits[0] == '1') {
+    return {ClassifiedAccount::Kind::kPhone, digits};
+  }
+  return {};
+}
+
+std::string DesktopPlatformKey() {
+#if defined(__APPLE__)
+  return "macos";
+#elif defined(_WIN32)
+  return "windows";
+#else
+  return "linux";
+#endif
+}
+
+std::string LangHeaderFor(const std::string& lang_code) {
+  const std::string low = ToLowerAscii(lang_code);
+  if (low.empty() || low.rfind("zh", 0) == 0) return "zh";
+  return "en";
+}
+
+// Portable FIPS 180-4 SHA-256 for OAuth2 PKCE S256
+std::array<std::uint8_t, 32> Sha256Bytes(const std::string& input) {
+  static constexpr std::uint32_t kK[64] = {
+      0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu,
+      0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u, 0xd807aa98u, 0x12835b01u,
+      0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u,
+      0xc19bf174u, 0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
+      0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau, 0x983e5152u,
+      0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u,
+      0x06ca6351u, 0x14292967u, 0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu,
+      0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+      0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u,
+      0xd6990624u, 0xf40e3585u, 0x106aa070u, 0x19a4c116u, 0x1e376c08u,
+      0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu,
+      0x682e6ff3u, 0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
+      0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
+
+  auto rotr = [](std::uint32_t x, std::uint32_t n) -> std::uint32_t {
+    return (x >> n) | (x << (32u - n));
+  };
+
+  std::uint32_t h[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+                        0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
+
+  std::vector<std::uint8_t> msg(input.begin(), input.end());
+  const std::uint64_t bit_len = static_cast<std::uint64_t>(msg.size()) * 8u;
+  msg.push_back(0x80u);
+  while ((msg.size() % 64u) != 56u) {
+    msg.push_back(0x00u);
+  }
+  for (int i = 7; i >= 0; --i) {
+    msg.push_back(static_cast<std::uint8_t>((bit_len >> (i * 8)) & 0xffu));
+  }
+
+  for (size_t chunk = 0; chunk < msg.size(); chunk += 64u) {
+    std::uint32_t w[64]{};
+    for (int i = 0; i < 16; ++i) {
+      const size_t j = chunk + static_cast<size_t>(i) * 4u;
+      w[i] = (static_cast<std::uint32_t>(msg[j]) << 24u) |
+             (static_cast<std::uint32_t>(msg[j + 1]) << 16u) |
+             (static_cast<std::uint32_t>(msg[j + 2]) << 8u) |
+             static_cast<std::uint32_t>(msg[j + 3]);
+    }
+    for (int i = 16; i < 64; ++i) {
+      const std::uint32_t s0 =
+          rotr(w[i - 15], 7u) ^ rotr(w[i - 15], 18u) ^ (w[i - 15] >> 3u);
+      const std::uint32_t s1 =
+          rotr(w[i - 2], 17u) ^ rotr(w[i - 2], 19u) ^ (w[i - 2] >> 10u);
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    std::uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+    std::uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+    for (int i = 0; i < 64; ++i) {
+      const std::uint32_t S1 = rotr(e, 6u) ^ rotr(e, 11u) ^ rotr(e, 25u);
+      const std::uint32_t ch = (e & f) ^ ((~e) & g);
+      const std::uint32_t temp1 = hh + S1 + ch + kK[i] + w[i];
+      const std::uint32_t S0 = rotr(a, 2u) ^ rotr(a, 13u) ^ rotr(a, 22u);
+      const std::uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+      const std::uint32_t temp2 = S0 + maj;
+      hh = g;
+      g = f;
+      f = e;
+      e = d + temp1;
+      d = c;
+      c = b;
+      b = a;
+      a = temp1 + temp2;
+    }
+    h[0] += a;
+    h[1] += b;
+    h[2] += c;
+    h[3] += d;
+    h[4] += e;
+    h[5] += f;
+    h[6] += g;
+    h[7] += hh;
+  }
+
+  std::array<std::uint8_t, 32> out{};
+  for (int i = 0; i < 8; ++i) {
+    out[i * 4] = static_cast<std::uint8_t>((h[i] >> 24u) & 0xffu);
+    out[i * 4 + 1] = static_cast<std::uint8_t>((h[i] >> 16u) & 0xffu);
+    out[i * 4 + 2] = static_cast<std::uint8_t>((h[i] >> 8u) & 0xffu);
+    out[i * 4 + 3] = static_cast<std::uint8_t>(h[i] & 0xffu);
+  }
+  return out;
+}
+
+std::string Base64UrlEncode(const std::uint8_t* data, size_t len) {
+  static constexpr char kTable[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  std::string out;
+  out.reserve((len * 4 + 2) / 3);
+  for (size_t i = 0; i < len; i += 3) {
+    const std::uint32_t b0 = data[i];
+    const std::uint32_t b1 = (i + 1 < len) ? data[i + 1] : 0u;
+    const std::uint32_t b2 = (i + 2 < len) ? data[i + 2] : 0u;
+    const std::uint32_t triple = (b0 << 16u) | (b1 << 8u) | b2;
+    out.push_back(kTable[(triple >> 18u) & 0x3fu]);
+    out.push_back(kTable[(triple >> 12u) & 0x3fu]);
+    if (i + 1 < len) out.push_back(kTable[(triple >> 6u) & 0x3fu]);
+    if (i + 2 < len) out.push_back(kTable[triple & 0x3fu]);
+  }
+  return out;
+}
+
+std::vector<std::uint8_t> RandomBytes(size_t n) {
+  std::random_device rd;
+  std::vector<std::uint8_t> buf(n);
+  for (size_t i = 0; i < n; ++i) {
+    buf[i] = static_cast<std::uint8_t>(rd() & 0xffu);
+  }
+  return buf;
+}
+
+std::string RandomHex(size_t num_bytes) {
+  static constexpr char kHex[] = "0123456789abcdef";
+  const auto bytes = RandomBytes(num_bytes);
+  std::string out;
+  out.reserve(num_bytes * 2);
+  for (std::uint8_t b : bytes) {
+    out.push_back(kHex[(b >> 4u) & 0x0fu]);
+    out.push_back(kHex[b & 0x0fu]);
+  }
+  return out;
+}
+
+std::string UrlEncode(const std::string& s) {
+  static constexpr char kHex[] = "0123456789ABCDEF";
+  std::string out;
+  out.reserve(s.size() * 2);
+  for (unsigned char c : s) {
+    if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+      out.push_back(static_cast<char>(c));
+    } else {
+      out.push_back('%');
+      out.push_back(kHex[(c >> 4u) & 0x0fu]);
+      out.push_back(kHex[c & 0x0fu]);
+    }
+  }
+  return out;
+}
+
+std::filesystem::path GetSharedSsoFilePath() {
+#ifdef _WIN32
+  const char* home = std::getenv("USERPROFILE");
+#else
+  const char* home = std::getenv("HOME");
+#endif
+  if (!home || !*home) return {};
+  return std::filesystem::path(home) / ".iyunci" / "sso.json";
+}
+
+#ifdef __APPLE__
+std::string ReadMacKeychainItem(CFStringRef service, CFStringRef access_group) {
+  CFMutableDictionaryRef query = CFDictionaryCreateMutable(
+      kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
+      &kCFTypeDictionaryValueCallBacks);
+  CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword);
+  CFDictionarySetValue(query, kSecAttrService, service);
+  if (access_group) {
+    CFDictionarySetValue(query, kSecAttrAccessGroup, access_group);
+  }
+  CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue);
+  CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne);
+
+  CFTypeRef result = nullptr;
+  const OSStatus st = SecItemCopyMatching(query, &result);
+  CFRelease(query);
+  if (st != errSecSuccess || !result) return {};
+
+  std::string out;
+  if (CFGetTypeID(result) == CFDataGetTypeID()) {
+    CFDataRef data = static_cast<CFDataRef>(result);
+    const CFIndex len = CFDataGetLength(data);
+    const UInt8* ptr = CFDataGetBytePtr(data);
+    if (ptr && len > 0) {
+      out.assign(reinterpret_cast<const char*>(ptr), static_cast<size_t>(len));
+    }
+  }
+  CFRelease(result);
+  return Trim(out);
+}
+
+void WriteMacKeychainItem(const std::string& token) {
+  if (token.empty()) return;
+  CFDataRef data = CFDataCreate(
+      kCFAllocatorDefault, reinterpret_cast<const UInt8*>(token.data()),
+      static_cast<CFIndex>(token.size()));
+  if (!data) return;
+
+  auto try_write = [&](CFStringRef group) -> bool {
+    CFMutableDictionaryRef del_q = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
+        &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(del_q, kSecClass, kSecClassGenericPassword);
+    CFDictionarySetValue(del_q, kSecAttrService, CFSTR("cn.iyunci.account.sso"));
+    if (group) CFDictionarySetValue(del_q, kSecAttrAccessGroup, group);
+    SecItemDelete(del_q);
+    CFRelease(del_q);
+
+    CFMutableDictionaryRef add_q = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
+        &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(add_q, kSecClass, kSecClassGenericPassword);
+    CFDictionarySetValue(add_q, kSecAttrService, CFSTR("cn.iyunci.account.sso"));
+    if (group) CFDictionarySetValue(add_q, kSecAttrAccessGroup, group);
+    CFDictionarySetValue(add_q, kSecAttrAccessible,
+                         kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly);
+    CFDictionarySetValue(add_q, kSecValueData, data);
+    const OSStatus st = SecItemAdd(add_q, nullptr);
+    CFRelease(add_q);
+    return st == errSecSuccess;
+  };
+
+  if (!try_write(CFSTR("8639VLTT9H.cn.iyunci.shared"))) {
+    (void)try_write(nullptr);
+  }
+  CFRelease(data);
+}
+#endif
+
+std::vector<std::string> ReadLocalSsoCandidates() {
+  std::vector<std::string> out;
+  auto push_unique = [&](const std::string& t) {
+    if (t.size() < 20) return;
+    if (std::find(out.begin(), out.end(), t) == out.end()) {
+      out.push_back(t);
+    }
+  };
+#ifdef __APPLE__
+  push_unique(ReadMacKeychainItem(CFSTR("cn.iyunci.account.sso"),
+                                  CFSTR("8639VLTT9H.cn.iyunci.shared")));
+  push_unique(ReadMacKeychainItem(CFSTR("cn.iyunci.account.sso"), nullptr));
+#endif
+  const auto p = GetSharedSsoFilePath();
+  std::error_code ec;
+  if (!p.empty() && std::filesystem::exists(p, ec)) {
+    std::ifstream in(p, std::ios::binary);
+    if (in) {
+      try {
+        const auto j = nlohmann::json::parse(in);
+        push_unique(Trim(j.value("device_sso_token", "")));
+      } catch (...) {
+      }
+    }
+  }
+  return out;
+}
+
+void WriteLocalSsoToken(const std::string& token) {
+  if (token.size() < 20) return;
+#ifdef __APPLE__
+  WriteMacKeychainItem(token);
+#endif
+  const auto p = GetSharedSsoFilePath();
+  if (p.empty()) return;
+  std::error_code ec;
+  if (p.has_parent_path()) {
+    std::filesystem::create_directories(p.parent_path(), ec);
+  }
+  std::ofstream out(p, std::ios::binary | std::ios::trunc);
+  if (!out) return;
+  out << nlohmann::json{{"device_sso_token", token}}.dump();
+  out.close();
+#ifndef _WIN32
+  std::filesystem::permissions(
+      p,
+      std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+      std::filesystem::perm_options::replace, ec);
+#endif
+}
+
+std::string JsonStr(const nlohmann::json& obj, const char* key) {
+  if (!obj.is_object()) return {};
+  const auto it = obj.find(key);
+  if (it == obj.end() || !it->is_string()) return {};
+  return Trim(it->get<std::string>());
+}
+
+std::string ExtractUserDisplayLabel(const nlohmann::json& user_obj,
+                                    const std::string& fallback) {
+  if (user_obj.is_object()) {
+    const std::string pm = JsonStr(user_obj, "phone_masked");
+    if (!pm.empty() && fallback.find('@') == std::string::npos) return pm;
+
+    const auto id_it = user_obj.find("identities");
+    if (id_it != user_obj.end() && id_it->is_array()) {
+      const bool prefer_email = fallback.find('@') != std::string::npos;
+      std::string phone_disp;
+      std::string email_disp;
+      std::string any_disp;
+      for (const auto& item : *id_it) {
+        const std::string prov = JsonStr(item, "provider");
+        const std::string disp = JsonStr(item, "display");
+        if (disp.empty()) continue;
+        if (any_disp.empty()) any_disp = disp;
+        if (prov == "phone" && phone_disp.empty()) phone_disp = disp;
+        if (prov == "email" && email_disp.empty()) email_disp = disp;
+      }
+      if (prefer_email && !email_disp.empty()) return email_disp;
+      if (!phone_disp.empty()) return phone_disp;
+      if (!email_disp.empty()) return email_disp;
+      if (!any_disp.empty() && fallback.empty()) return any_disp;
+    }
+    if (!fallback.empty()) return fallback;
+    const std::string nick = JsonStr(user_obj, "nickname");
+    if (!nick.empty()) return nick;
+    if (!pm.empty()) return pm;
+    const std::string uid = JsonStr(user_obj, "uid");
+    if (!uid.empty()) return "UID:" + uid.substr(0, 8);
+  }
+  return fallback.empty() ? std::string("云磁统一账户") : fallback;
 }
 
 #if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(__linux__)
@@ -83,6 +479,26 @@ void PrepareHttpsClient(httplib::Client& cli, int timeout_sec = 15) {
 #endif
 }
 
+std::int64_t NowEpochSec() {
+  return static_cast<std::int64_t>(std::time(nullptr));
+}
+
+void AuthorizePublicNodeIp(const std::string& access_token,
+                           const std::string& account_label,
+                           const std::string& device_name) {
+  if (access_token.empty()) return;
+  httplib::Client pub_cli(kOfficialPublicHttpsOrigin);
+  PrepareHttpsClient(pub_cli, 10);
+  httplib::Headers hb_headers = {
+      {"Authorization", "Bearer " + access_token},
+      {"X-Account-Label", account_label},
+      {"X-Device-Name", device_name.empty() ? "YunDesk Desktop" : device_name},
+  };
+  const nlohmann::json hb_body{{"account", account_label}};
+  (void)pub_cli.Post("/api/auth/heartbeat", hb_headers, hb_body.dump(),
+                     "application/json");
+}
+
 }  // namespace
 
 PublicAccountClient::PublicAccountClient(std::filesystem::path storage_file)
@@ -92,40 +508,64 @@ PublicAccountClient::PublicAccountClient(std::filesystem::path storage_file)
 
 PublicAccountClient::~PublicAccountClient() {
   stopping_.store(true);
+  CancelBrowserOAuth();
   if (worker_.joinable()) worker_.join();
   if (heartbeat_worker_.joinable()) heartbeat_worker_.join();
+  if (sso_worker_.joinable()) sso_worker_.join();
 }
 
 void PublicAccountClient::LoadFromDisk() {
+  std::string generated_dev_id;
   std::error_code ec;
-  if (!std::filesystem::exists(storage_file_, ec)) return;
-  std::ifstream in(storage_file_, std::ios::binary);
-  if (!in) return;
-  try {
-    const auto j = nlohmann::json::parse(in);
-    const std::string em = j.value("email", "");
-    const std::string tk = j.value("token", "");
-    if (!em.empty() && !tk.empty()) {
-      std::lock_guard<std::mutex> lock(mutex_);
-      email_ = em;
-      token_ = tk;
+  if (std::filesystem::exists(storage_file_, ec)) {
+    std::ifstream in(storage_file_, std::ios::binary);
+    if (in) {
+      try {
+        const auto j = nlohmann::json::parse(in);
+        std::lock_guard<std::mutex> lock(mutex_);
+        uid_ = JsonStr(j, "uid");
+        email_ = JsonStr(j, "email");
+        token_ = JsonStr(j, "token");
+        refresh_token_ = JsonStr(j, "refresh_token");
+        if (j.contains("expires_at") && j["expires_at"].is_number_integer()) {
+          expires_at_ = j["expires_at"].get<std::int64_t>();
+        }
+        device_id_ = JsonStr(j, "device_id");
+        if (device_id_.size() < 16) {
+          device_id_ = "yd-" + RandomHex(16);
+          SaveToDiskLocked();
+        }
+        return;
+      } catch (const std::exception& e) {
+        LOG_WARN("Failed to load public_account.json: {}", e.what());
+      }
     }
-  } catch (const std::exception& e) {
-    LOG_WARN("Failed to load public_account.json: {}", e.what());
   }
+  std::lock_guard<std::mutex> lock(mutex_);
+  device_id_ = "yd-" + RandomHex(16);
+  SaveToDiskLocked();
 }
 
-void PublicAccountClient::SaveToDiskLocked(const std::string& email,
-                                           const std::string& token) {
+void PublicAccountClient::SaveToDiskLocked() {
   std::error_code ec;
   if (storage_file_.has_parent_path()) {
     std::filesystem::create_directories(storage_file_.parent_path(), ec);
+  }
+  if (device_id_.size() < 16) {
+    device_id_ = "yd-" + RandomHex(16);
   }
   const auto tmp = storage_file_.string() + ".tmp";
   {
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     if (!out) return;
-    const nlohmann::json j{{"email", email}, {"token", token}};
+    const nlohmann::json j{
+        {"uid", uid_},
+        {"email", email_},
+        {"token", token_},
+        {"refresh_token", refresh_token_},
+        {"expires_at", expires_at_},
+        {"device_id", device_id_},
+    };
     out << j.dump();
   }
 #ifndef _WIN32
@@ -136,26 +576,54 @@ void PublicAccountClient::SaveToDiskLocked(const std::string& email,
 #endif
   std::filesystem::rename(tmp, storage_file_, ec);
   if (ec) {
-    std::filesystem::copy_file(tmp, storage_file_,
-                               std::filesystem::copy_options::overwrite_existing,
-                               ec);
+    std::filesystem::copy_file(
+        tmp, storage_file_, std::filesystem::copy_options::overwrite_existing,
+        ec);
     std::filesystem::remove(tmp, ec);
   }
 }
 
-void PublicAccountClient::ClearDiskLocked() {
-  std::error_code ec;
-  std::filesystem::remove(storage_file_, ec);
+void PublicAccountClient::ClearSessionLocked() {
+  uid_.clear();
+  email_.clear();
+  token_.clear();
+  refresh_token_.clear();
+  expires_at_ = 0;
+  SaveToDiskLocked();
 }
 
 bool PublicAccountClient::IsSignedIn() const {
   std::lock_guard<std::mutex> lock(mutex_);
-  return !email_.empty() && !token_.empty();
+  return !email_.empty() && (!token_.empty() || !refresh_token_.empty());
 }
 
 std::string PublicAccountClient::SignedInEmail() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return email_;
+}
+
+std::string PublicAccountClient::SignedInUid() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return uid_;
+}
+
+bool PublicAccountClient::HasSsoCandidate() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return !sso_candidate_token_.empty() && !sso_candidate_label_.empty();
+}
+
+std::string PublicAccountClient::SsoCandidateLabel() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return sso_candidate_label_;
+}
+
+std::string PublicAccountClient::BuildManageAccountUrl() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!token_.empty() && token_.rfind("eyJ", 0) == 0) {
+    return std::string(kIyunciAccountIssuer) + "/account?token=" +
+           UrlEncode(token_) + "&app_id=" + kIyunciAppId;
+  }
+  return std::string(kIyunciAccountIssuer) + "/account";
 }
 
 int PublicAccountClient::CooldownSeconds() const {
@@ -175,10 +643,17 @@ void PublicAccountClient::JoinFinishedWorker() {
   if (!heartbeat_inflight_.load() && heartbeat_worker_.joinable()) {
     heartbeat_worker_.join();
   }
+  if (!sso_probing_.load() && sso_worker_.joinable()) {
+    sso_worker_.join();
+  }
 }
 
 void PublicAccountClient::StartWorker(std::function<void()> task) {
   if (stopping_.load()) return;
+  if (oauth_waiting_.load()) {
+    CancelBrowserOAuth();
+    if (worker_.joinable()) worker_.join();
+  }
   if (busy_.exchange(true)) return;
   if (worker_.joinable()) worker_.join();
   worker_ = std::thread([this, task = std::move(task)]() {
@@ -187,115 +662,596 @@ void PublicAccountClient::StartWorker(std::function<void()> task) {
   });
 }
 
-void PublicAccountClient::SendCodeAsync(const std::string& raw_email,
-                                        const std::string& lang_code) {
-  const std::string email = TrimLower(raw_email);
-  if (email.find('@') == std::string::npos || email.find('.') == std::string::npos) {
+bool PublicAccountClient::RefreshAccessToken(std::string* out_access_token) {
+  std::string rt;
+  std::string cur_tok;
+  std::int64_t exp = 0;
+  {
     std::lock_guard<std::mutex> lock(mutex_);
-    pending_event_ = {EventKind::kError, "INVALID_EMAIL", {}};
+    rt = refresh_token_;
+    cur_tok = token_;
+    exp = expires_at_;
+  }
+  const std::int64_t now = NowEpochSec();
+  if (rt.empty()) {
+    if (out_access_token) *out_access_token = cur_tok;
+    return !cur_tok.empty();
+  }
+  if (!cur_tok.empty() && exp > now + 300) {
+    if (out_access_token) *out_access_token = cur_tok;
+    return true;
+  }
+
+  httplib::Client cli(kIyunciAccountIssuer);
+  PrepareHttpsClient(cli, 12);
+  const nlohmann::json body{{"refresh_token", rt}};
+  const auto res = cli.Post("/v1/auth/refresh", body.dump(), "application/json");
+  if (!res) {
+    if (out_access_token) *out_access_token = cur_tok;
+    return !cur_tok.empty();
+  }
+  if (res->status == 401 || res->status == 403) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (refresh_token_ == rt) {
+      ClearSessionLocked();
+      pending_event_ = {EventKind::kSessionExpired, "SESSION_EXPIRED", {}, {}};
+    }
+    return false;
+  }
+  try {
+    const auto j = nlohmann::json::parse(res->body);
+    if (res->status == 200 && j.contains("data") && j["data"].is_object()) {
+      const auto& d = j["data"];
+      const std::string new_at = JsonStr(d, "access_token");
+      const std::string new_rt = JsonStr(d, "refresh_token");
+      const int ttl = d.value("expires_in", 7200);
+      if (!new_at.empty()) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        token_ = new_at;
+        if (!new_rt.empty()) refresh_token_ = new_rt;
+        expires_at_ = NowEpochSec() + std::max(60, ttl);
+        SaveToDiskLocked();
+        if (out_access_token) *out_access_token = new_at;
+        return true;
+      }
+    }
+  } catch (...) {
+  }
+  if (out_access_token) *out_access_token = cur_tok;
+  return !cur_tok.empty();
+}
+
+void PublicAccountClient::ProbeLocalSsoAsync() {
+  if (stopping_.load() || IsSignedIn()) return;
+  if (sso_probing_.exchange(true)) return;
+  if (sso_worker_.joinable()) sso_worker_.join();
+
+  sso_worker_ = std::thread([this]() {
+    const auto candidates = ReadLocalSsoCandidates();
+    if (candidates.empty()) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      sso_candidate_token_.clear();
+      sso_candidate_label_.clear();
+      sso_probing_.store(false);
+      return;
+    }
+
+    httplib::Client cli(kIyunciAccountIssuer);
+    PrepareHttpsClient(cli, 8);
+    for (const auto& cand : candidates) {
+      if (stopping_.load()) break;
+      const std::string path = "/v1/auth/sso/peek?token=" + UrlEncode(cand);
+      const auto res = cli.Get(path.c_str());
+      if (!res || res->status != 200) continue;
+      try {
+        const auto j = nlohmann::json::parse(res->body);
+        if (j.contains("data") && j["data"].is_object()) {
+          const auto& d = j["data"];
+          if (d.value("valid", false)) {
+            std::string label = JsonStr(d, "phone_masked");
+            if (label.empty()) label = JsonStr(d, "nickname");
+            if (label.empty()) label = "云磁已登录账号";
+            std::lock_guard<std::mutex> lock(mutex_);
+            sso_candidate_token_ = cand;
+            sso_candidate_label_ = label;
+            pending_event_ = {EventKind::kSsoReady, {}, label, {}};
+            sso_probing_.store(false);
+            return;
+          }
+        }
+      } catch (...) {
+      }
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    sso_candidate_token_.clear();
+    sso_candidate_label_.clear();
+    sso_probing_.store(false);
+  });
+}
+
+void PublicAccountClient::LoginWithLocalSsoAsync(const std::string& device_name) {
+  std::string sso_tok;
+  std::string sso_lbl;
+  std::string dev_id;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sso_tok = sso_candidate_token_;
+    sso_lbl = sso_candidate_label_;
+    dev_id = device_id_;
+  }
+  if (sso_tok.empty()) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    pending_event_ = {EventKind::kError, "SSO_EXPIRED", {}, "本机免登凭证已失效，请使用验证码或浏览器登录"};
     return;
   }
-  if (CooldownSeconds() > 0) return;
 
-  StartWorker([this, email, lang_code]() {
-    httplib::Client cli(kOfficialPublicHttpsOrigin);
+  StartWorker([this, sso_tok, sso_lbl, dev_id, device_name]() {
+    httplib::Client cli(kIyunciAccountIssuer);
     PrepareHttpsClient(cli, 15);
-    const nlohmann::json body{{"email", email},
-                              {"lang", lang_code.empty() ? "zh-Hans" : lang_code}};
-    const auto res = cli.Post("/api/auth/send-code", body.dump(), "application/json");
-    std::lock_guard<std::mutex> lock(mutex_);
+    const std::string dev_name =
+        device_name.empty() ? "YunDesk Desktop" : device_name;
+    const nlohmann::json body{
+        {"device_sso_token", sso_tok},
+        {"app_id", kIyunciAppId},
+        {"device",
+         {{"device_id", dev_id},
+          {"device_name", dev_name},
+          {"platform", DesktopPlatformKey()}}},
+    };
+    const auto res =
+        cli.Post("/v1/auth/sso/exchange", body.dump(), "application/json");
     if (!res) {
-      pending_event_ = {EventKind::kError, "NETWORK_ERROR", {}};
+      std::lock_guard<std::mutex> lock(mutex_);
+      pending_event_ = {EventKind::kError, "NETWORK_ERROR", {}, {}};
       return;
     }
     try {
       const auto j = nlohmann::json::parse(res->body);
-      if (res->status == 200 && j.value("ok", false)) {
-        const int cd = std::clamp(j.value("cooldown", 60), 5, 300);
-        cooldown_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(cd);
-        pending_event_ = {EventKind::kCodeSent, {}, email};
-        return;
+      if (res->status == 200 && j.contains("data") && j["data"].is_object()) {
+        const auto& d = j["data"];
+        const std::string at = JsonStr(d, "access_token");
+        const std::string rt = JsonStr(d, "refresh_token");
+        const int ttl = d.value("expires_in", 7200);
+        const auto user_obj =
+            d.contains("user") ? d["user"] : nlohmann::json::object();
+        const std::string uid = JsonStr(user_obj, "uid");
+        const std::string disp = ExtractUserDisplayLabel(user_obj, sso_lbl);
+        if (!at.empty()) {
+          WriteLocalSsoToken(sso_tok);
+          AuthorizePublicNodeIp(at, disp, dev_name);
+          std::lock_guard<std::mutex> lock(mutex_);
+          uid_ = uid;
+          email_ = disp;
+          token_ = at;
+          refresh_token_ = rt;
+          expires_at_ = NowEpochSec() + std::max(60, ttl);
+          SaveToDiskLocked();
+          pending_event_ = {EventKind::kVerified, {}, email_, {}};
+          return;
+        }
       }
-      pending_event_ = {EventKind::kError, j.value("reason", "EMAIL_SEND_FAILED"), {}};
+      std::lock_guard<std::mutex> lock(mutex_);
+      sso_candidate_token_.clear();
+      sso_candidate_label_.clear();
+      pending_event_ = {EventKind::kError, JsonStr(j, "reason"), {},
+                        JsonStr(j, "message")};
     } catch (...) {
-      pending_event_ = {EventKind::kError, "EMAIL_SEND_FAILED", {}};
+      std::lock_guard<std::mutex> lock(mutex_);
+      pending_event_ = {EventKind::kError, "SSO_EXPIRED", {}, {}};
     }
   });
 }
 
-void PublicAccountClient::VerifyCodeAsync(const std::string& raw_email,
-                                          const std::string& raw_code,
-                                          const std::string& device_name) {
-  const std::string email = TrimLower(raw_email);
-  const std::string code = DigitsOnly(raw_code);
-  if (email.find('@') == std::string::npos || code.size() != 6) {
+void PublicAccountClient::CancelBrowserOAuth() {
+  oauth_cancel_.store(true);
+  std::shared_ptr<httplib::Server> svr;
+  {
+    std::lock_guard<std::mutex> lock(oauth_mutex_);
+    svr = oauth_server_;
+  }
+  if (svr) {
+    svr->stop();
+  }
+}
+
+void PublicAccountClient::StartBrowserOAuthAsync(
+    std::function<bool(const std::string&)> open_url,
+    const std::string& device_name) {
+  if (!open_url) return;
+  StartWorker([this, open_url = std::move(open_url), device_name]() {
+    auto svr = std::make_shared<httplib::Server>();
+    int bound_port = 0;
+    for (int port : {29876, 29877, 29878}) {
+      if (svr->bind_to_port("127.0.0.1", port)) {
+        bound_port = port;
+        break;
+      }
+    }
+    if (bound_port == 0) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      pending_event_ = {EventKind::kError, "OAUTH_PORT_BUSY", {},
+                        "本地授权回调端口被占用，请使用手机号或邮箱验证码登录"};
+      return;
+    }
+
+    const auto verifier_raw = RandomBytes(32);
+    const std::string code_verifier =
+        Base64UrlEncode(verifier_raw.data(), verifier_raw.size());
+    const auto challenge_sha = Sha256Bytes(code_verifier);
+    const std::string code_challenge =
+        Base64UrlEncode(challenge_sha.data(), challenge_sha.size());
+    const std::string state = RandomHex(16);
+    const std::string redirect_uri =
+        "http://127.0.0.1:" + std::to_string(bound_port) + "/auth/callback";
+
+    std::mutex cb_mu;
+    std::string auth_code;
+    std::string cb_error;
+    std::atomic<bool> got_callback{false};
+
+    svr->Get("/auth/callback",
+             [&](const httplib::Request& req, httplib::Response& res) {
+               const std::string got_state = req.get_param_value("state");
+               const std::string got_code = req.get_param_value("code");
+               {
+                 std::lock_guard<std::mutex> lk(cb_mu);
+                 if (got_state != state || got_code.empty()) {
+                   cb_error = "OAUTH_STATE_MISMATCH";
+                 } else {
+                   auth_code = got_code;
+                 }
+               }
+               got_callback.store(true);
+               const bool ok = (got_state == state && !got_code.empty());
+               res.set_content(
+                   ok ? "<!doctype html><html><head><meta charset='utf-8'>"
+                        "<title>YunDesk 登录成功</title></head>"
+                        "<body style='font-family:system-ui,-apple-system,sans-serif;"
+                        "padding:48px;text-align:center;color:#0f172a'>"
+                        "<h2>云磁统一账户授权成功</h2>"
+                        "<p style='color:#475569'>已自动登录 YunDesk 客户端，您现在可以关闭此浏览器标签页。</p>"
+                        "<script>setTimeout(()=>window.close(),1200);</script></body></html>"
+                      : "<!doctype html><html><head><meta charset='utf-8'>"
+                        "<title>YunDesk 授权失败</title></head>"
+                        "<body style='font-family:system-ui,sans-serif;padding:48px;text-align:center'>"
+                        "<h2>授权校验未通过</h2><p>请返回 YunDesk 重新发起登录。</p></body></html>",
+                   "text/html; charset=utf-8");
+             });
+
+    {
+      std::lock_guard<std::mutex> lock(oauth_mutex_);
+      oauth_server_ = svr;
+    }
+    oauth_cancel_.store(false);
+    oauth_waiting_.store(true);
+
+    const std::string authorize_url =
+        std::string(kIyunciAccountIssuer) + "/authorize?client_id=" +
+        kIyunciAppId + "&redirect_uri=" + UrlEncode(redirect_uri) +
+        "&state=" + UrlEncode(state) +
+        "&code_challenge=" + UrlEncode(code_challenge) +
+        "&code_challenge_method=S256";
+
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      pending_event_ = {
+          EventKind::kOAuthPending, {}, {},
+          "已在浏览器打开云磁统一账户授权页（若浏览器已登录将自动免输验证码完成）"};
+    }
+
+    if (!open_url(authorize_url)) {
+      oauth_waiting_.store(false);
+      {
+        std::lock_guard<std::mutex> lock(oauth_mutex_);
+        oauth_server_.reset();
+      }
+      svr->stop();
+      std::lock_guard<std::mutex> lock(mutex_);
+      pending_event_ = {EventKind::kError, "BROWSER_OPEN_FAILED", {},
+                        "无法打开系统浏览器，请直接使用手机号或邮箱验证码登录"};
+      return;
+    }
+
+    std::thread stopper([this, svr, &got_callback]() {
+      const auto deadline =
+          std::chrono::steady_clock::now() + std::chrono::seconds(180);
+      while (!stopping_.load() && !oauth_cancel_.load() &&
+             std::chrono::steady_clock::now() < deadline) {
+        if (got_callback.load()) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(150));
+          break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+      }
+      svr->stop();
+    });
+
+    (void)svr->listen_after_bind();
+    if (stopper.joinable()) stopper.join();
+    oauth_waiting_.store(false);
+    {
+      std::lock_guard<std::mutex> lock(oauth_mutex_);
+      oauth_server_.reset();
+    }
+
+    if (stopping_.load() || oauth_cancel_.load()) {
+      return;
+    }
+    std::string final_code;
+    std::string final_err;
+    {
+      std::lock_guard<std::mutex> lk(cb_mu);
+      final_code = auth_code;
+      final_err = cb_error;
+    }
+    if (final_code.empty()) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      pending_event_ = {
+          EventKind::kError,
+          final_err.empty() ? "OAUTH_TIMEOUT" : final_err,
+          {},
+          final_err.empty() ? "浏览器授权超时，请重试或使用验证码登录"
+                            : "浏览器授权校验失败，请重试"};
+      return;
+    }
+
+    httplib::Client cli(kIyunciAccountIssuer);
+    PrepareHttpsClient(cli, 15);
+    const nlohmann::json tok_req{
+        {"grant_type", "authorization_code"},
+        {"code", final_code},
+        {"code_verifier", code_verifier},
+        {"client_id", kIyunciAppId},
+        {"redirect_uri", redirect_uri},
+    };
+    const auto tok_res =
+        cli.Post("/v1/oauth/token", tok_req.dump(), "application/json");
+    if (!tok_res) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      pending_event_ = {EventKind::kError, "NETWORK_ERROR", {}, {}};
+      return;
+    }
+    try {
+      const auto tj = nlohmann::json::parse(tok_res->body);
+      if (tok_res->status != 200 || !tj.contains("data") ||
+          !tj["data"].is_object()) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        pending_event_ = {EventKind::kError, JsonStr(tj, "reason"), {},
+                          JsonStr(tj, "message")};
+        return;
+      }
+      const auto& td = tj["data"];
+      const std::string at = JsonStr(td, "access_token");
+      const std::string rt = JsonStr(td, "refresh_token");
+      const int ttl = td.value("expires_in", 7200);
+      if (at.empty()) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        pending_event_ = {EventKind::kError, "OAUTH_TOKEN_EMPTY", {}, {}};
+        return;
+      }
+
+      std::string uid;
+      std::string disp = "云磁统一账户";
+      httplib::Headers me_headers = {{"Authorization", "Bearer " + at}};
+      if (const auto me_res = cli.Get("/v1/me", me_headers)) {
+        if (me_res->status == 200) {
+          const auto mj = nlohmann::json::parse(me_res->body);
+          if (mj.contains("data") && mj["data"].is_object()) {
+            uid = JsonStr(mj["data"], "uid");
+            disp = ExtractUserDisplayLabel(mj["data"], {});
+          }
+        }
+      }
+
+      const std::string dev_name =
+          device_name.empty() ? "YunDesk Desktop" : device_name;
+      AuthorizePublicNodeIp(at, disp, dev_name);
+
+      std::lock_guard<std::mutex> lock(mutex_);
+      uid_ = uid;
+      email_ = disp;
+      token_ = at;
+      refresh_token_ = rt;
+      expires_at_ = NowEpochSec() + std::max(60, ttl);
+      SaveToDiskLocked();
+      pending_event_ = {EventKind::kVerified, {}, email_, {}};
+    } catch (...) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      pending_event_ = {EventKind::kError, "OAUTH_FAILED", {},
+                        "统一账户令牌交换失败，请重试"};
+    }
+  });
+}
+
+void PublicAccountClient::SendCodeAsync(const std::string& raw_input,
+                                        const std::string& lang_code) {
+  const auto classified = ClassifyAccountInput(raw_input);
+  if (classified.kind == ClassifiedAccount::Kind::kInvalid) {
     std::lock_guard<std::mutex> lock(mutex_);
-    pending_event_ = {EventKind::kError, "MISSING_EMAIL_OR_CODE", {}};
+    pending_event_ = {EventKind::kError, "INVALID_ACCOUNT", {},
+                      "请输入有效的手机号（11位或含+国家码）或邮箱地址"};
     return;
   }
+  if (CooldownSeconds() > 0) return;
 
-  StartWorker([this, email, code, device_name]() {
-    httplib::Client cli(kOfficialPublicHttpsOrigin);
+  StartWorker([this, classified, lang_code]() {
+    httplib::Client cli(kIyunciAccountIssuer);
     PrepareHttpsClient(cli, 15);
-    const nlohmann::json body{
-        {"email", email},
-        {"code", code},
-        {"device_name", device_name.empty() ? "YunDesk Desktop" : device_name},
-    };
-    const auto res = cli.Post("/api/auth/verify-code", body.dump(), "application/json");
+    httplib::Headers headers = {{"X-Lang", LangHeaderFor(lang_code)}};
+    const bool is_phone =
+        (classified.kind == ClassifiedAccount::Kind::kPhone);
+    const nlohmann::json body =
+        is_phone ? nlohmann::json{{"phone", classified.normalized},
+                                  {"app_id", kIyunciAppId}}
+                 : nlohmann::json{{"email", classified.normalized},
+                                  {"app_id", kIyunciAppId}};
+    const char* path =
+        is_phone ? "/v1/auth/sms/send" : "/v1/auth/email/send";
+    const auto res = cli.Post(path, headers, body.dump(), "application/json");
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!res) {
-      std::lock_guard<std::mutex> lock(mutex_);
-      pending_event_ = {EventKind::kError, "NETWORK_ERROR", {}};
+      pending_event_ = {EventKind::kError, "NETWORK_ERROR", {}, {}};
       return;
     }
     try {
       const auto j = nlohmann::json::parse(res->body);
-      const std::string tok = j.value("token", "");
-      if (res->status == 200 && j.value("ok", false) && !tok.empty()) {
-        const std::string verified_email = j.value("email", email);
-        // Immediately authorize this device's public IP before signaling connects.
-        httplib::Headers hb_headers = {{"Authorization", "Bearer " + tok}};
-        (void)cli.Post("/api/auth/heartbeat", hb_headers, "{}", "application/json");
-
-        std::lock_guard<std::mutex> lock(mutex_);
-        email_ = verified_email;
-        token_ = tok;
-        SaveToDiskLocked(email_, token_);
-        pending_event_ = {EventKind::kVerified, {}, email_};
+      if (res->status == 200 && j.value("code", 0) == 200) {
+        cooldown_until_ =
+            std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        pending_event_ = {
+            EventKind::kCodeSent,
+            is_phone ? "PHONE" : "EMAIL",
+            classified.normalized,
+            JsonStr(j, "message"),
+        };
         return;
       }
+      pending_event_ = {EventKind::kError,
+                        JsonStr(j, "reason").empty() ? "SEND_CODE_FAILED"
+                                                     : JsonStr(j, "reason"),
+                        {}, JsonStr(j, "message")};
+    } catch (...) {
+      pending_event_ = {EventKind::kError, "SEND_CODE_FAILED", {}, {}};
+    }
+  });
+}
+
+void PublicAccountClient::VerifyCodeAsync(const std::string& raw_input,
+                                          const std::string& raw_code,
+                                          const std::string& device_name) {
+  const auto classified = ClassifyAccountInput(raw_input);
+  const std::string code = DigitsOnly(raw_code);
+  if (classified.kind == ClassifiedAccount::Kind::kInvalid ||
+      code.size() != 6) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    pending_event_ = {EventKind::kError, "MISSING_ACCOUNT_OR_CODE", {},
+                      "请输入手机号/邮箱以及 6 位数字验证码"};
+    return;
+  }
+
+  std::string dev_id;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    dev_id = device_id_;
+  }
+
+  StartWorker([this, classified, code, dev_id, device_name]() {
+    httplib::Client cli(kIyunciAccountIssuer);
+    PrepareHttpsClient(cli, 15);
+    const std::string dev_name =
+        device_name.empty() ? "YunDesk Desktop" : device_name;
+    const bool is_phone =
+        (classified.kind == ClassifiedAccount::Kind::kPhone);
+    nlohmann::json body{
+        {"app_id", kIyunciAppId},
+        {"code", code},
+        {"device",
+         {{"device_id", dev_id},
+          {"device_name", dev_name},
+          {"platform", DesktopPlatformKey()}}},
+    };
+    if (is_phone) {
+      body["phone"] = classified.normalized;
+    } else {
+      body["email"] = classified.normalized;
+    }
+    const char* path =
+        is_phone ? "/v1/auth/login/phone" : "/v1/auth/login/email";
+    const auto res = cli.Post(path, body.dump(), "application/json");
+    if (!res) {
       std::lock_guard<std::mutex> lock(mutex_);
-      pending_event_ = {EventKind::kError, j.value("reason", "INVALID_CODE"), {}};
+      pending_event_ = {EventKind::kError, "NETWORK_ERROR", {}, {}};
+      return;
+    }
+    try {
+      const auto j = nlohmann::json::parse(res->body);
+      if (res->status == 200 && j.contains("data") && j["data"].is_object()) {
+        const auto& d = j["data"];
+        const std::string at = JsonStr(d, "access_token");
+        const std::string rt = JsonStr(d, "refresh_token");
+        const std::string sso = JsonStr(d, "device_sso_token");
+        const int ttl = d.value("expires_in", 7200);
+        const auto user_obj =
+            d.contains("user") ? d["user"] : nlohmann::json::object();
+        const std::string uid = JsonStr(user_obj, "uid");
+        const std::string disp =
+            ExtractUserDisplayLabel(user_obj, classified.normalized);
+        if (!at.empty()) {
+          if (!sso.empty()) WriteLocalSsoToken(sso);
+          AuthorizePublicNodeIp(at, disp, dev_name);
+
+          std::lock_guard<std::mutex> lock(mutex_);
+          uid_ = uid;
+          email_ = disp;
+          token_ = at;
+          refresh_token_ = rt;
+          expires_at_ = NowEpochSec() + std::max(60, ttl);
+          SaveToDiskLocked();
+          pending_event_ = {EventKind::kVerified, {}, email_, {}};
+          return;
+        }
+      }
+      std::lock_guard<std::mutex> lock(mutex_);
+      pending_event_ = {EventKind::kError,
+                        JsonStr(j, "reason").empty() ? "INVALID_CODE"
+                                                     : JsonStr(j, "reason"),
+                        {}, JsonStr(j, "message")};
     } catch (...) {
       std::lock_guard<std::mutex> lock(mutex_);
-      pending_event_ = {EventKind::kError, "INVALID_CODE", {}};
+      pending_event_ = {EventKind::kError, "INVALID_CODE", {}, {}};
     }
   });
 }
 
 void PublicAccountClient::HeartbeatAsync() {
   if (stopping_.load()) return;
-  std::string tok;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    tok = token_;
-  }
-  if (tok.empty()) return;
+  if (!IsSignedIn()) return;
   if (heartbeat_inflight_.exchange(true)) return;
   if (heartbeat_worker_.joinable()) heartbeat_worker_.join();
 
-  heartbeat_worker_ = std::thread([this, tok]() {
+  heartbeat_worker_ = std::thread([this]() {
+    std::string tok;
+    if (!RefreshAccessToken(&tok) || tok.empty()) {
+      heartbeat_inflight_.store(false);
+      return;
+    }
+    std::string label;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      label = email_;
+    }
     httplib::Client cli(kOfficialPublicHttpsOrigin);
     PrepareHttpsClient(cli, 10);
-    httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
-    const auto res = cli.Post("/api/auth/heartbeat", headers, "{}", "application/json");
+    httplib::Headers headers = {
+        {"Authorization", "Bearer " + tok},
+        {"X-Account-Label", label},
+    };
+    const nlohmann::json hb_body{{"account", label}};
+    auto res = cli.Post("/api/auth/heartbeat", headers, hb_body.dump(),
+                        "application/json");
     if (res && res->status == 401) {
-      std::lock_guard<std::mutex> lock(mutex_);
-      if (token_ == tok) {
-        email_.clear();
-        token_.clear();
-        ClearDiskLocked();
-        pending_event_ = {EventKind::kSessionExpired, "SESSION_EXPIRED", {}};
+      // Force one refresh attempt if access token expired ahead of clock
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        expires_at_ = 0;
+      }
+      std::string refreshed;
+      if (RefreshAccessToken(&refreshed) && !refreshed.empty() &&
+          refreshed != tok) {
+        httplib::Headers retry_headers = {
+            {"Authorization", "Bearer " + refreshed},
+            {"X-Account-Label", label},
+        };
+        res = cli.Post("/api/auth/heartbeat", retry_headers, hb_body.dump(),
+                       "application/json");
+      }
+      if (res && res->status == 401) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (refresh_token_.empty()) {
+          ClearSessionLocked();
+          pending_event_ = {EventKind::kSessionExpired, "SESSION_EXPIRED", {},
+                            {}};
+        }
       }
     }
     heartbeat_inflight_.store(false);
@@ -305,47 +1261,66 @@ void PublicAccountClient::HeartbeatAsync() {
 void PublicAccountClient::SignOutAsync() {
   StartWorker([this]() {
     std::string tok;
+    std::string rt;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       tok = token_;
-      email_.clear();
-      token_.clear();
-      ClearDiskLocked();
+      rt = refresh_token_;
+      ClearSessionLocked();
     }
     if (!tok.empty()) {
-      httplib::Client cli(kOfficialPublicHttpsOrigin);
-      PrepareHttpsClient(cli, 8);
+      httplib::Client pub_cli(kOfficialPublicHttpsOrigin);
+      PrepareHttpsClient(pub_cli, 8);
       httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
-      (void)cli.Post("/api/auth/logout", headers, "{}", "application/json");
+      (void)pub_cli.Post("/api/auth/logout", headers, "{}", "application/json");
+    }
+    if (!tok.empty() && !rt.empty()) {
+      httplib::Client ac_cli(kIyunciAccountIssuer);
+      PrepareHttpsClient(ac_cli, 8);
+      httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
+      const nlohmann::json body{{"refresh_token", rt}};
+      (void)ac_cli.Post("/v1/auth/logout", headers, body.dump(),
+                        "application/json");
     }
     std::lock_guard<std::mutex> lock(mutex_);
-    pending_event_ = {EventKind::kSignedOut, {}, {}};
+    pending_event_ = {EventKind::kSignedOut, {}, {}, {}};
   });
 }
 
 void PublicAccountClient::DeleteAccountAsync() {
   StartWorker([this]() {
     std::string tok;
+    (void)RefreshAccessToken(&tok);
+    bool has_refresh = false;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      tok = token_;
+      if (tok.empty()) tok = token_;
+      has_refresh = !refresh_token_.empty();
     }
-    if (!tok.empty()) {
-      httplib::Client cli(kOfficialPublicHttpsOrigin);
-      PrepareHttpsClient(cli, 12);
+    if (!tok.empty() && (has_refresh || tok.rfind("eyJ", 0) == 0)) {
+      httplib::Client ac_cli(kIyunciAccountIssuer);
+      PrepareHttpsClient(ac_cli, 12);
       httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
-      const auto res = cli.Post("/api/auth/delete-account", headers, "{}", "application/json");
-      if (!res || (res->status != 200 && res->status != 401)) {
+      const auto ac_res =
+          ac_cli.Delete("/v1/me/apps/yundesk", headers, "{}", "application/json");
+      if (!ac_res ||
+          (ac_res->status != 200 && ac_res->status != 401 &&
+           ac_res->status != 404)) {
         std::lock_guard<std::mutex> lock(mutex_);
-        pending_event_ = {EventKind::kError, "DELETE_FAILED", {}};
+        pending_event_ = {EventKind::kError, "DELETE_FAILED", {}, {}};
         return;
       }
     }
+    if (!tok.empty()) {
+      httplib::Client pub_cli(kOfficialPublicHttpsOrigin);
+      PrepareHttpsClient(pub_cli, 10);
+      httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
+      (void)pub_cli.Post("/api/auth/delete-account", headers, "{}",
+                         "application/json");
+    }
     std::lock_guard<std::mutex> lock(mutex_);
-    email_.clear();
-    token_.clear();
-    ClearDiskLocked();
-    pending_event_ = {EventKind::kAccountDeleted, {}, {}};
+    ClearSessionLocked();
+    pending_event_ = {EventKind::kAccountDeleted, {}, {}, {}};
   });
 }
 

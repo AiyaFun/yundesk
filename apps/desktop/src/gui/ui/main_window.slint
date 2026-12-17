@@ -1074,6 +1074,9 @@ export component MainWindow inherits Window {
     in-out property <bool> account-using-public-service: false;
     in-out property <bool> account-signed-in: false;
     in-out property <string> account-signed-in-email: "";
+    in-out property <bool> account-has-sso-candidate: false;
+    in-out property <string> account-sso-label: "";
+    in-out property <bool> account-oauth-waiting: false;
     in-out property <string> account-email-input: "";
     in-out property <string> account-code-input: "";
     in-out property <int> account-cooldown-seconds: 0;
@@ -1086,6 +1089,10 @@ export component MainWindow inherits Window {
     callback open-account-dialog();
     callback account-send-code(string);
     callback account-verify-code(string, string);
+    callback account-sso-continue();
+    callback account-browser-login();
+    callback account-cancel-browser-login();
+    callback account-open-manage();
     callback account-use-public-service();
     callback account-sign-out();
     callback account-delete-account();
@@ -1716,7 +1723,7 @@ export component MainWindow inherits Window {
             text-color: (root.account-using-public-service && !root.account-signed-in) ? #1d4ed8 : WorkbenchStyle.text;
             text-size: 12px;
             text: self.pill-label;
-            tooltip: "邮箱验证码登录官方公共服务，或配置免登录自有服务器";
+            tooltip: "云磁统一账户登录官方公共服务，或配置免登录自有服务器";
             z: 8;
             clicked => { root.open-account-dialog(); }
         }
@@ -3733,7 +3740,7 @@ export component MainWindow inherits Window {
                                 account-mode-btn := SettingsButton {
                                     x: parent.width - self.width - 12px; y: 4px;
                                     width: 138px; height: 28px;
-                                    text: root.account-signed-in ? "账号与模式管理" : "邮箱登录 / 切换";
+                                    text: root.account-signed-in ? "账号与模式管理" : "统一账户 / 切换";
                                     enabled: !root.settings-session-active;
                                     clicked => { root.open-account-dialog(); }
                                 }
@@ -4025,9 +4032,9 @@ export component MainWindow inherits Window {
         DialogSurface {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: min(parent.width - 32px, 448px);
+            width: min(parent.width - 32px, 456px);
             height: root.account-dialog-tab == 0
-                ? (root.account-signed-in ? 326px : 374px)
+                ? (root.account-signed-in ? 356px : (root.account-has-sso-candidate ? 468px : 424px))
                 : 332px;
             border-radius: UiRadius.surface;
             outline-color: UiSurface.edge;
@@ -4036,7 +4043,7 @@ export component MainWindow inherits Window {
 
             Text {
                 x: 20px; y: 16px; width: parent.width - 72px; height: 24px;
-                text: "账号登录与服务模式";
+                text: "云磁统一账户与服务模式";
                 font-size: 16px; font-weight: 600; color: #1e293b;
                 vertical-alignment: center;
             }
@@ -4044,6 +4051,9 @@ export component MainWindow inherits Window {
                 x: parent.width - 80px; y: 14px; width: 60px; height: 28px;
                 text: "关闭";
                 clicked => {
+                    if root.account-oauth-waiting {
+                        root.account-cancel-browser-login();
+                    }
                     root.account-confirm-delete = false;
                     root.account-dialog-open = false;
                 }
@@ -4116,54 +4126,93 @@ export component MainWindow inherits Window {
                 }
 
                 if !root.account-signed-in: Rectangle {
-                    x: 0px; y: 66px; width: parent.width; height: 152px;
+                    x: 0px; y: 64px; width: parent.width; height: root.account-has-sso-candidate ? 244px : 200px;
+
+                    if root.account-has-sso-candidate: SettingsButton {
+                        x: 0px; y: 0px; width: parent.width; height: 34px;
+                        primary: true;
+                        text: "以 " + root.account-sso-label + " 继续（本机已登录免验证码）";
+                        enabled: !root.account-busy;
+                        clicked => { root.account-sso-continue(); }
+                    }
+
+                    SettingsButton {
+                        x: 0px;
+                        y: root.account-has-sso-candidate ? 44px : 0px;
+                        width: parent.width; height: 32px;
+                        primary: !root.account-has-sso-candidate && !root.account-oauth-waiting;
+                        text: root.account-oauth-waiting
+                            ? "等待浏览器统一账户授权中…（点击取消）"
+                            : "云磁统一账户一键登录（浏览器已登录免输验证码）";
+                        enabled: root.account-oauth-waiting || !root.account-busy;
+                        clicked => {
+                            if root.account-oauth-waiting {
+                                root.account-cancel-browser-login();
+                            } else {
+                                root.account-browser-login();
+                            }
+                        }
+                    }
+
                     Text {
-                        x: 0px; y: 0px; width: parent.width; height: 18px;
-                        text: "邮箱验证码登录"; font-size: 12px; font-weight: 600; color: #334155;
+                        x: 0px;
+                        y: root.account-has-sso-candidate ? 88px : 44px;
+                        width: parent.width; height: 18px;
+                        text: "或使用手机号 / 邮箱验证码登录（与开口鸭、月季、玩梗单词共用账号）";
+                        font-size: 11px; font-weight: 600; color: #334155;
+                        overflow: elide;
                     }
                     RoundedLineEdit {
-                        x: 0px; y: 24px; width: parent.width - 114px; height: 32px;
+                        x: 0px;
+                        y: root.account-has-sso-candidate ? 112px : 68px;
+                        width: parent.width - 114px; height: 32px;
                         surrounding-background: #f8fafc;
                         normal-outline-color: UiSurface.edge;
-                        placeholder-text: "输入常用邮箱地址";
-                        enabled: !root.account-busy;
+                        placeholder-text: "输入手机号或常用邮箱";
+                        enabled: !root.account-busy || root.account-oauth-waiting;
                         text <=> root.account-email-input;
                     }
                     SettingsButton {
-                        x: parent.width - 106px; y: 24px; width: 106px; height: 32px;
+                        x: parent.width - 106px;
+                        y: root.account-has-sso-candidate ? 112px : 68px;
+                        width: 106px; height: 32px;
                         text: root.account-cooldown-seconds > 0
                             ? (root.account-cooldown-seconds + "s 后重发")
                             : "获取验证码";
-                        enabled: !root.account-busy && root.account-cooldown-seconds <= 0 && root.account-email-input != "";
+                        enabled: (!root.account-busy || root.account-oauth-waiting) && root.account-cooldown-seconds <= 0 && root.account-email-input != "";
                         clicked => { root.account-send-code(root.account-email-input); }
                     }
 
                     RoundedLineEdit {
-                        x: 0px; y: 66px; width: parent.width - 126px; height: 32px;
+                        x: 0px;
+                        y: root.account-has-sso-candidate ? 154px : 110px;
+                        width: parent.width - 126px; height: 32px;
                         surrounding-background: #f8fafc;
                         normal-outline-color: UiSurface.edge;
-                        placeholder-text: "输入 6 位邮箱验证码";
-                        enabled: !root.account-busy;
+                        placeholder-text: "输入 6 位数字验证码";
+                        enabled: !root.account-busy || root.account-oauth-waiting;
                         text <=> root.account-code-input;
                     }
                     SettingsButton {
-                        x: parent.width - 118px; y: 66px; width: 118px; height: 32px;
+                        x: parent.width - 118px;
+                        y: root.account-has-sso-candidate ? 154px : 110px;
+                        width: 118px; height: 32px;
                         primary: true;
-                        text: root.account-busy ? "登录中…" : "邮箱登录并连接";
-                        enabled: !root.account-busy && root.account-email-input != "" && root.account-code-input != "";
+                        text: (root.account-busy && !root.account-oauth-waiting) ? "登录中…" : "验证码登录";
+                        enabled: (!root.account-busy || root.account-oauth-waiting) && root.account-email-input != "" && root.account-code-input != "";
                         clicked => { root.account-verify-code(root.account-email-input, root.account-code-input); }
                     }
                 }
 
                 if root.account-signed-in: Rectangle {
-                    x: 0px; y: 66px; width: parent.width; height: 118px;
+                    x: 0px; y: 64px; width: parent.width; height: 150px;
                     Rectangle {
                         x: 0px; y: 0px; width: parent.width; height: 58px;
                         border-radius: 8px; background: #eff6ff;
                         border-width: 1px; border-color: #bfdbfe;
                         Text {
                             x: 12px; y: 8px; width: parent.width - 24px; height: 20px;
-                            text: "当前账号：" + root.account-signed-in-email;
+                            text: "云磁统一账户：" + root.account-signed-in-email;
                             font-size: 13px; font-weight: 600; color: #1e3a8a;
                             overflow: elide;
                         }
@@ -4176,15 +4225,24 @@ export component MainWindow inherits Window {
                     }
 
                     if !root.account-using-public-service: SettingsButton {
-                        x: 0px; y: 70px; width: 148px; height: 32px;
+                        x: 0px; y: 68px; width: parent.width; height: 30px;
                         primary: true;
                         text: "切换至官方公共服务";
                         enabled: !root.account-busy && !root.settings-session-active;
                         clicked => { root.account-use-public-service(); }
                     }
                     SettingsButton {
-                        x: root.account-using-public-service ? 0px : 156px;
-                        y: 70px; width: 92px; height: 32px;
+                        x: 0px;
+                        y: root.account-using-public-service ? 70px : 106px;
+                        width: 112px; height: 32px;
+                        text: "管理统一账户";
+                        enabled: !root.account-busy;
+                        clicked => { root.account-open-manage(); }
+                    }
+                    SettingsButton {
+                        x: 120px;
+                        y: root.account-using-public-service ? 70px : 106px;
+                        width: 92px; height: 32px;
                         text: "退出登录";
                         enabled: !root.account-busy;
                         clicked => {
@@ -4194,8 +4252,9 @@ export component MainWindow inherits Window {
                     }
                     SettingsButton {
                         x: parent.width - self.width;
-                        y: 70px; width: root.account-confirm-delete ? 136px : 118px; height: 32px;
-                        text: root.account-confirm-delete ? "确认永久注销？" : "注销并删除账号";
+                        y: root.account-using-public-service ? 70px : 106px;
+                        width: root.account-confirm-delete ? 136px : 124px; height: 32px;
+                        text: root.account-confirm-delete ? "确认移除本应用？" : "移除本应用授权";
                         enabled: !root.account-busy;
                         clicked => {
                             if root.account-confirm-delete {
@@ -4203,7 +4262,7 @@ export component MainWindow inherits Window {
                                 root.account-delete-account();
                             } else {
                                 root.account-confirm-delete = true;
-                                root.account-feedback = "再次点击「确认永久注销？」将立即清除服务端邮箱账号记录";
+                                root.account-feedback = "再次点击「确认移除本应用？」将注销 YunDesk 会话（完整注销统一账户请点「管理统一账户」）";
                                 root.account-feedback-error = true;
                             }
                         }

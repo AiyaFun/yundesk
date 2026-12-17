@@ -1,5 +1,6 @@
 {
   "zh-CN": [
+    "接入云磁统一账户与本机跨应用一键免登（v3.5.0）：全面打通 id.iyunci.cn 云磁统一账户中心（与开口鸭、月季、玩梗单词、方块生活共用同一账号），支持手机号与邮箱同框验证码登录、旋转令牌无感续期及统一账户管理；iOS / macOS 支持共享钥匙串免验证码一键继续，Android 支持跨应用证书互信一键免登，桌面端支持浏览器 OAuth2+PKCE 一键免登。",
     "全端账号登录与官方公共 / 自有部署双模式互通（v3.4.12）：Mac / Windows / Linux 桌面端、Android 与 iOS 全面接入邮箱验证码账号登录（60 秒冷却、心跳鉴权保活、一键退出与永久注销账号）及「官方公共服务（限流体验节点） / 自有服务器部署（免登录高速直连）」双模式自由切换，首页顶栏与设置页均提供常驻入口；同步包含全端文本剪贴板 2 MiB 分片与富文本深度修复。",
     "全端悬浮面板自由拖拽、原格式无损传输与工作区直投（v3.4.5 – v3.4.10）：桌面与移动端所有悬浮工具栏、状态卡片与弹窗支持自由拖拽摆放并隔离虚拟鼠标滚轮手势冲突；完整保留跨端文件传输原始格式与扩展名，桌面主窗口支持拖拽文件/图片直投移动端工作区，MiniRTC KCP 发送队列扩容至 16384 段。",
     "动车弱网无感静默重连、Windows 一键升级彻底修复与局域网直连标识（v3.4.3）：三端断网/波动不再弹出重连遮罩，保留冻结画面后台无限退避静默重连；MiniRTC 弱网码率下限调至 120 kbps 并启用 KCP 弱网自适应拥塞控制；修复剪贴板复制图片识别成 [图片] 与弱网断线补发，取消 3 分钟传输时长限制；修复 Windows 一键升级 NSIS 临时目录权限报错；新增「局域网直连」连接模式显示与 Tailscale 国内 DERP 一键部署方案。",
@@ -20,6 +21,7 @@
     "修复 Windows 中文目录无法安装/升级与静默 OTA 直接升级失败：NSIS 切换原生 Unicode 并补充防火墙直连放行、静默弹窗保护与占用进程/DLL 无缝覆盖；移除桌面端冗余消息页面。"
   ],
   "en-US": [
+    "Iyunci Unified Account & 1-Tap Cross-App Passwordless SSO (v3.5.0): Integrated id.iyunci.cn Unified Account across Desktop, Android, and iOS with unified Phone/Email OTP login, rotating refresh tokens, and unified account management; added 1-tap cross-app passwordless sign-in via Shared Keychain on iOS/macOS, certificate-verified ContentProvider SSO on Android, and OAuth2+PKCE browser 1-click sign-in on Desktop.",
     "Unified Account Login & Official Public / Self-Hosted Dual Mode Across All Platforms (v3.4.12): Added Email OTP verification login (60s cooldown, IP heartbeat keepalive, sign-out & account deletion) and seamless switching between Official Public Service (rate-limited micro node) and passwordless Self-Hosted Server across macOS, Windows, Linux, Android, and iOS with persistent Home & Settings entry points; includes all cross-platform 2 MiB chunked & rich-text clipboard fixes.",
     "Free-Drag Floating Panels, Lossless File Transfers & Workspace Direct Drop (v3.4.5 – v3.4.10): Enabled free dragging for all floating toolbars, status cards, and modals across Desktop, Android, and iOS while isolating virtual mouse wheel gestures; preserved original file formats/extensions end-to-end, added direct drag-and-drop to mobile workspaces on desktop, and raised MiniRTC KCP send queue to 16384 segments.",
     "Silent Weak-Network Reconnect, Windows OTA Fix & LAN Mode Display (v3.4.3): Keep the last frame cleanly without blocking reconnect overlays across Desktop/Android/iOS with uncapped backoff silent reconnect; lower MiniRTC weak-network min bitrate to 120 kbps with adaptive KCP congestion control; fix clipboard image '[图片]' placeholder shadowing, add reconnect replay, and remove the 3-minute transfer duration cap; fix Windows one-click upgrade NSIS temp directory error; add explicit LAN direct mode indicator and Tailscale one-click DERP deployment script.",

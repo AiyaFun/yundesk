@@ -1751,6 +1751,8 @@ int GuiApplication::Run(bool login_launch) {
     }
     public_account_->HeartbeatAsync();
     next_public_account_heartbeat_ = std::chrono::steady_clock::now() + std::chrono::minutes(4);
+  } else if (!public_account_->IsSignedIn()) {
+    public_account_->ProbeLocalSsoAsync();
   }
 #if CROSSDESK_HAS_UPDATER
   updater_ = std::make_unique<updater::Controller>(path_manager_->GetCachePath());
@@ -3099,6 +3101,9 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       main->set_account_signed_in_email(UiText(public_account_->SignedInEmail()));
     } else {
       main->set_account_signed_in(false);
+      if (public_account_) {
+        public_account_->ProbeLocalSsoAsync();
+      }
     }
     std::string prefill_host = config_center_->IsSelfHosted()
         ? config_center_->GetSignalServerHost()
@@ -3137,6 +3142,48 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
 #endif
     public_account_->VerifyCodeAsync(std::string(email), std::string(code), dev_name);
     SyncMainWindow();
+  });
+  main->on_account_sso_continue([this, main] {
+    if (!public_account_) return;
+    main->set_account_feedback("");
+    main->set_account_feedback_error(false);
+    std::string dev_name = "YunDesk Desktop";
+#if defined(__APPLE__)
+    dev_name = "YunDesk Mac";
+#elif defined(_WIN32)
+    dev_name = "YunDesk Windows";
+#elif defined(__linux__)
+    dev_name = "YunDesk Linux";
+#endif
+    public_account_->LoginWithLocalSsoAsync(dev_name);
+    SyncMainWindow();
+  });
+  main->on_account_browser_login([this, main] {
+    if (!public_account_) return;
+    main->set_account_feedback("");
+    main->set_account_feedback_error(false);
+    std::string dev_name = "YunDesk Desktop";
+#if defined(__APPLE__)
+    dev_name = "YunDesk Mac";
+#elif defined(_WIN32)
+    dev_name = "YunDesk Windows";
+#elif defined(__linux__)
+    dev_name = "YunDesk Linux";
+#endif
+    public_account_->StartBrowserOAuthAsync(
+        [this](const std::string& url) { return OpenUrl(url); }, dev_name);
+    SyncMainWindow();
+  });
+  main->on_account_cancel_browser_login([this, main] {
+    if (!public_account_) return;
+    public_account_->CancelBrowserOAuth();
+    main->set_account_feedback(UiText("已取消浏览器授权登录"));
+    main->set_account_feedback_error(false);
+    SyncMainWindow();
+  });
+  main->on_account_open_manage([this] {
+    if (!public_account_) return;
+    OpenUrl(public_account_->BuildManageAccountUrl());
   });
   main->on_account_use_public_service([this, main] {
     if (HasActiveSession()) {
@@ -4713,16 +4760,19 @@ void GuiApplication::PollPublicAccount() {
   const auto ev = public_account_->PollEvent();
   if (ev.kind == PublicAccountClient::EventKind::kIdle) return;
 
-  auto localize_reason = [](const std::string& r) -> std::string {
-    if (r == "INVALID_EMAIL") return "请输入有效的邮箱地址";
-    if (r == "DISPOSABLE_EMAIL") return "不支持临时邮箱，请使用常用邮箱登录";
+  auto localize_reason = [](const std::string& r, const std::string& msg) -> std::string {
+    if (!msg.empty()) return msg;
+    if (r == "INVALID_EMAIL" || r == "INVALID_ACCOUNT") return "请输入有效的手机号或邮箱地址";
+    if (r == "DISPOSABLE_EMAIL") return "不支持临时邮箱，请使用常用邮箱或手机号登录";
     if (r == "COOLDOWN") return "发送过于频繁，请稍后再试";
     if (r == "RATE_LIMITED" || r == "TOO_MANY_ATTEMPTS") return "尝试次数过多，请稍后再试";
     if (r == "CODE_EXPIRED") return "验证码已过期，请重新获取";
     if (r == "INVALID_CODE") return "验证码不正确，请核对后重试";
-    if (r == "MISSING_EMAIL_OR_CODE") return "请输入邮箱和 6 位数字验证码";
-    if (r == "EMAIL_SEND_FAILED") return "验证码邮件发送失败，请稍后重试";
-    if (r == "DELETE_FAILED") return "注销账号请求失败，请检查网络后重试";
+    if (r == "MISSING_EMAIL_OR_CODE" || r == "MISSING_ACCOUNT_OR_CODE") return "请输入手机号/邮箱和 6 位数字验证码";
+    if (r == "EMAIL_SEND_FAILED" || r == "SEND_CODE_FAILED") return "验证码发送失败，请稍后重试";
+    if (r == "SSO_EXPIRED") return "本机免登凭证已过期，请使用浏览器或验证码登录";
+    if (r == "OAUTH_TIMEOUT") return "浏览器授权超时，请重试或使用验证码登录";
+    if (r == "DELETE_FAILED") return "移除应用授权失败，请检查网络后重试";
     if (r == "NETWORK_ERROR") return "网络请求失败，请检查网络连接";
     return "操作失败，请稍后重试";
   };
@@ -4731,34 +4781,43 @@ void GuiApplication::PollPublicAccount() {
     for (const auto& main : {ui_->main, ui_->wall}) {
       switch (ev.kind) {
         case PublicAccountClient::EventKind::kCodeSent:
-          main->set_account_feedback(UiText("验证码已发送至邮箱，请查收"));
+          main->set_account_feedback(UiText(
+              ev.reason == "PHONE" ? "短信验证码已发送，请注意查收"
+                                   : "验证码已发送至邮箱，请查收"));
           main->set_account_feedback_error(false);
           break;
         case PublicAccountClient::EventKind::kVerified:
           main->set_account_code_input("");
-          main->set_account_feedback(UiText("邮箱登录成功，已连接官方公共服务"));
+          main->set_account_feedback(UiText("云磁统一账户登录成功，已连接官方公共服务"));
           main->set_account_feedback_error(false);
           break;
         case PublicAccountClient::EventKind::kSignedOut:
-          main->set_account_feedback(UiText("已退出登录"));
+          main->set_account_feedback(UiText("已退出统一账户登录"));
           main->set_account_feedback_error(false);
           break;
         case PublicAccountClient::EventKind::kAccountDeleted:
-          main->set_account_feedback(UiText("账号已永久注销并清除"));
+          main->set_account_feedback(UiText("已移除 YunDesk 应用授权并退出登录"));
           main->set_account_feedback_error(false);
           break;
         case PublicAccountClient::EventKind::kSessionExpired:
-          main->set_account_feedback(UiText("登录状态已过期，请重新获取验证码登录"));
+          main->set_account_feedback(UiText("登录状态已失效，请重新登录云磁统一账户"));
           main->set_account_feedback_error(true);
           break;
+        case PublicAccountClient::EventKind::kSsoReady:
+          break;
+        case PublicAccountClient::EventKind::kOAuthPending:
+          main->set_account_feedback(UiText(ev.message));
+          main->set_account_feedback_error(false);
+          break;
         case PublicAccountClient::EventKind::kError:
-          main->set_account_feedback(UiText(localize_reason(ev.reason)));
+          main->set_account_feedback(UiText(localize_reason(ev.reason, ev.message)));
           main->set_account_feedback_error(true);
           break;
         case PublicAccountClient::EventKind::kIdle:
           break;
       }
     }
+    SyncMainWindow();
   }
 
   if (ev.kind == PublicAccountClient::EventKind::kVerified) {
@@ -5518,6 +5577,12 @@ void GuiApplication::SyncMainWindow() {
     main->set_account_signed_in(signed_in);
     main->set_account_signed_in_email(
         UiText(signed_in ? public_account_->SignedInEmail() : std::string{}));
+    const bool has_sso = !signed_in && public_account_ && public_account_->HasSsoCandidate();
+    main->set_account_has_sso_candidate(has_sso);
+    main->set_account_sso_label(
+        UiText(has_sso ? public_account_->SsoCandidateLabel() : std::string{}));
+    main->set_account_oauth_waiting(
+        public_account_ && public_account_->IsOAuthWaiting());
     main->set_account_cooldown_seconds(
         public_account_ ? public_account_->CooldownSeconds() : 0);
     main->set_account_busy(public_account_ && public_account_->IsBusy());
