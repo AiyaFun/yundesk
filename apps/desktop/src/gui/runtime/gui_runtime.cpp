@@ -291,6 +291,13 @@ bool GuiRuntime::PublishSharedIdentity(bool include_config) {
 int GuiRuntime::CreateConnectionPeer() {
   // The managed frontend peer is a local IPC proxy and never calls MiniRtcInit.
   if (!managed_host_frontend_ && !IdConnectionsAllowed()) return 0;
+  const std::string configured_signal_host = config_center_->IsSelfHosted()
+      ? config_center_->GetSignalServerHost()
+      : config_center_->GetDefaultServerHost();
+  if (!managed_host_frontend_ &&
+      (configured_signal_host.empty() || public_account_login_required_.load())) {
+    return 0;
+  }
   if (!managed_host_frontend_ && !config_center_->HasValidSignalingProxy()) {
     signal_status_ = MiniRtcSignalStatus::MiniRtcSignalFailed;
     return -1;

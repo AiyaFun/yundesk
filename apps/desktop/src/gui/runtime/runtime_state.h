@@ -158,6 +158,7 @@ struct UserSettingsState {
   char signal_server_ip_[256] = "";
   char signal_server_port_[6] = "9099";
   bool enable_self_hosted_ = false;
+  std::atomic<bool> public_account_login_required_{false};
   int language_button_value_last_ = 0;
   int video_encode_format_button_value_last_ = 0;
   bool enable_self_hosted_last_ = false;

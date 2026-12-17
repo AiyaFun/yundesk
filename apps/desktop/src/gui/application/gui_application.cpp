@@ -1,6 +1,7 @@
 #include "application/gui_application.h"
 #include "application/login_launch_policy.h"
 #include "network/lan/lan_transport.h"
+#include "public_account_client.h"
 #ifdef __APPLE__
 #include "runtime/mac_voice_input_panel.h"
 namespace crossdesk {
@@ -1740,10 +1741,26 @@ int GuiApplication::Run(bool login_launch) {
 #endif
   InitializeModules();
   update_checker_ = std::make_unique<UpdateChecker>(CROSSDESK_VERSION);
+  public_account_ = std::make_unique<PublicAccountClient>(
+      std::filesystem::path(path_manager_->GetCachePath()) / "public_account.json");
+  SyncPublicAccountGate();
+  if (IsUsingOfficialPublicService() && public_account_->IsSignedIn()) {
+    if (config_center_->GetDefaultServerHost().empty() && !config_center_->IsSelfHosted()) {
+      config_center_->SetServerEndpoint(kOfficialPublicSignalHost, kOfficialPublicSignalPort);
+      config_center_->SetSelfHosted(true);
+    }
+    public_account_->HeartbeatAsync();
+    next_public_account_heartbeat_ = std::chrono::steady_clock::now() + std::chrono::minutes(4);
+  }
 #if CROSSDESK_HAS_UPDATER
   updater_ = std::make_unique<updater::Controller>(path_manager_->GetCachePath());
 #endif
   InitializeUi();
+  if (!login_launch && IsUsingOfficialPublicService() && !public_account_->IsSignedIn() &&
+      !config_center_->IsIpDirectOnly()) {
+    ui_->main->set_account_dialog_tab(0);
+    ui_->main->set_account_dialog_open(true);
+  }
 #ifdef _WIN32
   if (!autostart_migration_error.empty()) {
     const auto& reason = localization::Literal(autostart_migration_error, localization_language_index_);
@@ -3070,6 +3087,96 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     update_checker_->RequestCheck();
     SyncMainWindow();
   });
+  main->on_open_account_dialog([this, main] {
+    const bool using_pub = IsUsingOfficialPublicService();
+    main->set_account_using_public_service(using_pub);
+    main->set_account_dialog_tab(using_pub ? 0 : 1);
+    main->set_account_feedback("");
+    main->set_account_feedback_error(false);
+    main->set_account_confirm_delete(false);
+    if (public_account_ && public_account_->IsSignedIn()) {
+      main->set_account_signed_in(true);
+      main->set_account_signed_in_email(UiText(public_account_->SignedInEmail()));
+    } else {
+      main->set_account_signed_in(false);
+    }
+    std::string prefill_host = config_center_->IsSelfHosted()
+        ? config_center_->GetSignalServerHost()
+        : config_center_->GetDefaultServerHost();
+    int prefill_port = config_center_->IsSelfHosted()
+        ? config_center_->GetSignalServerPort()
+        : config_center_->GetDefaultSignalServerPort();
+    if (prefill_host == kOfficialPublicSignalHost) {
+      prefill_host = config_center_->GetDefaultServerHost();
+      prefill_port = config_center_->GetDefaultSignalServerPort();
+    }
+    if (prefill_port <= 0 || prefill_port > 65535) prefill_port = 9099;
+    main->set_account_custom_host(UiText(prefill_host));
+    main->set_account_custom_port(UiText(std::to_string(prefill_port)));
+    main->set_account_dialog_open(true);
+  });
+  main->on_account_send_code([this, main](slint::SharedString email) {
+    if (!public_account_) return;
+    main->set_account_feedback("");
+    main->set_account_feedback_error(false);
+    const std::string lang = (localization_language_index_ == 1) ? "en-US" : "zh-Hans";
+    public_account_->SendCodeAsync(std::string(email), lang);
+    SyncMainWindow();
+  });
+  main->on_account_verify_code([this, main](slint::SharedString email, slint::SharedString code) {
+    if (!public_account_) return;
+    main->set_account_feedback("");
+    main->set_account_feedback_error(false);
+    std::string dev_name = "YunDesk Desktop";
+#if defined(__APPLE__)
+    dev_name = "YunDesk Mac";
+#elif defined(_WIN32)
+    dev_name = "YunDesk Windows";
+#elif defined(__linux__)
+    dev_name = "YunDesk Linux";
+#endif
+    public_account_->VerifyCodeAsync(std::string(email), std::string(code), dev_name);
+    SyncMainWindow();
+  });
+  main->on_account_use_public_service([this, main] {
+    if (HasActiveSession()) {
+      main->set_account_feedback(UiText(localization::console_settings_busy[localization_language_index_]));
+      main->set_account_feedback_error(true);
+      return;
+    }
+    if (SwitchToOfficialPublicService()) {
+      main->set_account_feedback(UiText("已切换至官方公共服务"));
+      main->set_account_feedback_error(false);
+      SyncMainWindow();
+    } else {
+      main->set_account_feedback(UiText("保存服务配置失败，请重试"));
+      main->set_account_feedback_error(true);
+    }
+  });
+  main->on_account_sign_out([this, main] {
+    if (!public_account_) return;
+    main->set_account_feedback("");
+    public_account_->SignOutAsync();
+    SyncMainWindow();
+  });
+  main->on_account_delete_account([this, main] {
+    if (!public_account_) return;
+    main->set_account_feedback("");
+    public_account_->DeleteAccountAsync();
+    SyncMainWindow();
+  });
+  main->on_account_save_self_hosted([this, main](slint::SharedString raw_host, slint::SharedString raw_port) -> bool {
+    std::string err;
+    if (!SwitchToSelfHostedServer(std::string(raw_host), std::string(raw_port), &err)) {
+      main->set_account_feedback(UiText(err));
+      main->set_account_feedback_error(true);
+      return false;
+    }
+    main->set_account_feedback("");
+    main->set_account_feedback_error(false);
+    SyncMainWindow();
+    return true;
+  });
   main->on_connection_cancel([this] {
     const auto props = FindRemoteSession(ui_->connection_dialog_remote_id);
     if (!props) {
@@ -4137,6 +4244,7 @@ void GuiApplication::Tick() {
                                : lan_error_;
   lan_dialog->set_lan_message(UiText(lan_message));
   PollUpdateCheck();
+  PollPublicAccount();
   HandleSessionCleanup();
   HandlePasswordChangeResult();
   HandleCredentialRecovery();
@@ -4499,6 +4607,170 @@ void GuiApplication::Tick() {
   if (ui_->tray && !ui_->mac_main_activation_attempts) ui_->tray->SyncDockVisibility();
 #endif
   UpdateTickInterval();
+}
+
+bool GuiApplication::IsUsingOfficialPublicService() const {
+  const std::string active_host = config_center_->IsSelfHosted()
+      ? config_center_->GetSignalServerHost()
+      : config_center_->GetDefaultServerHost();
+  return active_host.empty() || active_host == kOfficialPublicSignalHost;
+}
+
+void GuiApplication::SyncPublicAccountGate() {
+  const bool need_login = IsUsingOfficialPublicService() &&
+                          (!public_account_ || !public_account_->IsSignedIn());
+  public_account_login_required_.store(need_login);
+}
+
+bool GuiApplication::SwitchToOfficialPublicService() {
+  if (HasActiveSession()) return false;
+  const auto previous_route = GetSignalingRoute(*config_center_);
+  if (config_center_->SetServerEndpoint(kOfficialPublicSignalHost,
+                                        kOfficialPublicSignalPort) != 0 ||
+      config_center_->SetSelfHosted(true) != 0) {
+    return false;
+  }
+  SyncPublicAccountGate();
+  if (public_account_ && public_account_->IsSignedIn()) {
+    public_account_->HeartbeatAsync();
+    next_public_account_heartbeat_ =
+        std::chrono::steady_clock::now() + std::chrono::minutes(4);
+  }
+  (void)PublishSharedIdentity(true);
+  const bool route_changed = previous_route != GetSignalingRoute(*config_center_);
+  ApplySettingsFromConfig(route_changed || !peer_);
+  return true;
+}
+
+bool GuiApplication::SwitchToSelfHostedServer(const std::string& raw_host,
+                                              const std::string& raw_port,
+                                              std::string* error_out) {
+  if (HasActiveSession()) {
+    if (error_out) {
+      *error_out = localization::console_settings_busy[localization_language_index_];
+    }
+    return false;
+  }
+  MiniRtcSignalServerAddress address{};
+  if (MiniRtcParseSignalServerAddress(raw_host.data(), raw_host.size(), &address) != 0) {
+    if (error_out) {
+      *error_out = localization::self_hosted_address_invalid[localization_language_index_];
+    }
+    return false;
+  }
+  std::optional<int> parsed_port;
+  if (address.port) {
+    parsed_port = address.port;
+  } else {
+    parsed_port = ParsePort(UiText(raw_port));
+  }
+  if (!parsed_port || *parsed_port < 1 || *parsed_port > 65535) {
+    if (error_out) {
+      *error_out = localization::self_hosted_port_invalid[localization_language_index_];
+    }
+    return false;
+  }
+  const std::string normalized_host = std::string(address.host) + address.target;
+  if (normalized_host == kOfficialPublicSignalHost) {
+    if (error_out) {
+      *error_out = "官方公共服务请切回左侧「官方公共服务」通过邮箱验证码登录";
+    }
+    return false;
+  }
+  const auto previous_route = GetSignalingRoute(*config_center_);
+  const bool matches_default =
+      !config_center_->GetDefaultServerHost().empty() &&
+      normalized_host == config_center_->GetDefaultServerHost() &&
+      *parsed_port == config_center_->GetDefaultSignalServerPort();
+  if (matches_default) {
+    if (config_center_->SetSelfHosted(false) != 0) {
+      if (error_out) *error_out = localization::self_hosted_save_failed[localization_language_index_];
+      return false;
+    }
+  } else {
+    if (config_center_->SetServerEndpoint(normalized_host, *parsed_port) != 0 ||
+        config_center_->SetSelfHosted(true) != 0) {
+      if (error_out) *error_out = localization::self_hosted_save_failed[localization_language_index_];
+      return false;
+    }
+  }
+  SyncPublicAccountGate();
+  (void)PublishSharedIdentity(true);
+  const bool route_changed = previous_route != GetSignalingRoute(*config_center_);
+  ApplySettingsFromConfig(route_changed || !peer_);
+  return true;
+}
+
+void GuiApplication::PollPublicAccount() {
+  SyncPublicAccountGate();
+  if (!public_account_) return;
+  const auto now = std::chrono::steady_clock::now();
+  if (IsUsingOfficialPublicService() && public_account_->IsSignedIn() &&
+      now >= next_public_account_heartbeat_) {
+    public_account_->HeartbeatAsync();
+    next_public_account_heartbeat_ = now + std::chrono::minutes(4);
+  }
+  const auto ev = public_account_->PollEvent();
+  if (ev.kind == PublicAccountClient::EventKind::None) return;
+
+  auto localize_reason = [](const std::string& r) -> std::string {
+    if (r == "INVALID_EMAIL") return "请输入有效的邮箱地址";
+    if (r == "DISPOSABLE_EMAIL") return "不支持临时邮箱，请使用常用邮箱登录";
+    if (r == "COOLDOWN") return "发送过于频繁，请稍后再试";
+    if (r == "RATE_LIMITED" || r == "TOO_MANY_ATTEMPTS") return "尝试次数过多，请稍后再试";
+    if (r == "CODE_EXPIRED") return "验证码已过期，请重新获取";
+    if (r == "INVALID_CODE") return "验证码不正确，请核对后重试";
+    if (r == "MISSING_EMAIL_OR_CODE") return "请输入邮箱和 6 位数字验证码";
+    if (r == "EMAIL_SEND_FAILED") return "验证码邮件发送失败，请稍后重试";
+    if (r == "DELETE_FAILED") return "注销账号请求失败，请检查网络后重试";
+    if (r == "NETWORK_ERROR") return "网络请求失败，请检查网络连接";
+    return "操作失败，请稍后重试";
+  };
+
+  if ( ui_ ) {
+    for (const auto& main : {ui_->main, ui_->wall}) {
+      switch (ev.kind) {
+        case PublicAccountClient::EventKind::CodeSent:
+          main->set_account_feedback(UiText("验证码已发送至邮箱，请查收"));
+          main->set_account_feedback_error(false);
+          break;
+        case PublicAccountClient::EventKind::Verified:
+          main->set_account_code_input("");
+          main->set_account_feedback(UiText("邮箱登录成功，已连接官方公共服务"));
+          main->set_account_feedback_error(false);
+          break;
+        case PublicAccountClient::EventKind::SignedOut:
+          main->set_account_feedback(UiText("已退出登录"));
+          main->set_account_feedback_error(false);
+          break;
+        case PublicAccountClient::EventKind::AccountDeleted:
+          main->set_account_feedback(UiText("账号已永久注销并清除"));
+          main->set_account_feedback_error(false);
+          break;
+        case PublicAccountClient::EventKind::SessionExpired:
+          main->set_account_feedback(UiText("登录状态已过期，请重新获取验证码登录"));
+          main->set_account_feedback_error(true);
+          break;
+        case PublicAccountClient::EventKind::Error:
+          main->set_account_feedback(UiText(localize_reason(ev.reason)));
+          main->set_account_feedback_error(true);
+          break;
+        case PublicAccountClient::EventKind::None:
+          break;
+      }
+    }
+  }
+
+  if (ev.kind == PublicAccountClient::EventKind::Verified) {
+    SwitchToOfficialPublicService();
+  } else if (ev.kind == PublicAccountClient::EventKind::SignedOut ||
+             ev.kind == PublicAccountClient::EventKind::AccountDeleted ||
+             ev.kind == PublicAccountClient::EventKind::SessionExpired) {
+    SyncPublicAccountGate();
+    if (IsUsingOfficialPublicService()) {
+      StopIdConnections();
+    }
+  }
 }
 
 void GuiApplication::PollUpdateCheck() {
@@ -5240,6 +5512,15 @@ void GuiApplication::SyncMainWindow() {
     main->set_release_name(UiText(release_name_));
     main->set_release_date(UiText(release_date_));
     main->set_settings_session_active(HasActiveSession());
+    const bool using_pub = IsUsingOfficialPublicService();
+    const bool signed_in = public_account_ && public_account_->IsSignedIn();
+    main->set_account_using_public_service(using_pub);
+    main->set_account_signed_in(signed_in);
+    main->set_account_signed_in_email(
+        UiText(signed_in ? public_account_->SignedInEmail() : std::string{}));
+    main->set_account_cooldown_seconds(
+        public_account_ ? public_account_->CooldownSeconds() : 0);
+    main->set_account_busy(public_account_ && public_account_->IsBusy());
   }
   if (show_offline_warning_window_) {
     ui_->main->set_offline_warning(UiText(offline_warning_text_));
@@ -10994,6 +11275,7 @@ void GuiApplication::Cleanup() {
   if (update_checker_) {
     update_checker_->Stop();
   }
+  public_account_.reset();
 #if CROSSDESK_HAS_UPDATER
   updater_.reset();
 #endif

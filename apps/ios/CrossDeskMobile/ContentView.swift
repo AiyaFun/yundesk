@@ -354,7 +354,7 @@ private struct ConnectionHomeView: View {
         }
         .sheet(isPresented: $serverQuickConfigVisible) {
             CustomServerQuickSheet(session: session)
-                .presentationDetents([.height(380), .medium])
+                .presentationDetents([.height(480), .large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $passwordPromptVisible) {
@@ -481,10 +481,27 @@ private struct ConnectionHomeView: View {
 
     private var remoteConnectionPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(NSLocalizedString("连接远程设备", comment: ""))
                     .font(.headline.weight(.bold))
                 Spacer()
+                Button {
+                    remoteIDFocused = false
+                    serverQuickConfigVisible = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: publicAccount.isSignedIn ? "person.crop.circle.fill.badge.checkmark" : "person.crop.circle")
+                            .font(.caption.weight(.semibold))
+                        Text(publicAccount.signedInEmail ?? NSLocalizedString("账号登录", comment: ""))
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(connectionAccent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(connectionAccent.opacity(0.1), in: Capsule())
+                }
+                .buttonStyle(.plain)
             }
 
             HStack(spacing: 10) {
@@ -1172,6 +1189,7 @@ struct VideoSettingSegments: UIViewRepresentable {
 }
 
 private struct CustomServerQuickSheet: View {
+    @EnvironmentObject private var publicAccount: PublicAccountManager
     @ObservedObject var session: RemoteSessionModel
     @Environment(\.dismiss) private var dismiss
 
@@ -1180,10 +1198,16 @@ private struct CustomServerQuickSheet: View {
     @State private var port: String
     @State private var errorText: String?
 
+    @State private var email = ""
+    @State private var code = ""
+    @State private var authMessage: String?
+    @State private var authIsError = false
+    @State private var confirmDelete = false
+
     init(session: RemoteSessionModel) {
         self.session = session
         let current = session.customServer
-        _usesCustom = State(initialValue: current != nil ? true : true)
+        _usesCustom = State(initialValue: current != nil)
         _host = State(initialValue: current?.host ?? "")
         _port = State(initialValue: current.map { String($0.signalPort) } ?? "9099")
     }
@@ -1211,6 +1235,42 @@ private struct CustomServerQuickSheet: View {
                                 .keyboardType(.numberPad)
                                 .multilineTextAlignment(.trailing)
                         }
+                    } else if !publicAccount.isSignedIn {
+                        HStack(spacing: 8) {
+                            TextField(NSLocalizedString("输入邮箱地址", comment: ""), text: $email)
+                                .keyboardType(.emailAddress)
+                                .textContentType(.emailAddress)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            Button {
+                                authMessage = nil
+                                Task {
+                                    if let err = await publicAccount.sendCode(to: email) {
+                                        authIsError = true
+                                        authMessage = err
+                                    } else {
+                                        authIsError = false
+                                        authMessage = NSLocalizedString("验证码已发送至邮箱，请查收", comment: "")
+                                    }
+                                }
+                            } label: {
+                                Text(publicAccount.cooldownSeconds > 0
+                                     ? "\(publicAccount.cooldownSeconds)s"
+                                     : NSLocalizedString("获取验证码", comment: ""))
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(publicAccount.isSendingCode || publicAccount.cooldownSeconds > 0 || !email.contains("@"))
+                        }
+                        TextField(NSLocalizedString("6 位验证码", comment: ""), text: Binding(
+                            get: { code },
+                            set: { code = String($0.filter(\.isNumber).prefix(6)) }
+                        ))
+                        .keyboardType(.numberPad)
+                        .textContentType(.oneTimeCode)
+                        .monospacedDigit()
+                    } else if let signedInEmail = publicAccount.signedInEmail {
+                        LabeledContent(NSLocalizedString("当前账号", comment: ""), value: signedInEmail)
                     }
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
@@ -1222,25 +1282,85 @@ private struct CustomServerQuickSheet: View {
                         if let errorText {
                             Text(errorText).foregroundStyle(.red)
                         }
+                        if let authMessage {
+                            Text(authMessage).foregroundStyle(authIsError ? .red : .green)
+                        }
                     }
                 }
 
-                Section {
-                    Button {
-                        applyAndClose()
-                    } label: {
-                        Text(NSLocalizedString("保存并直连", comment: ""))
-                            .font(.subheadline.weight(.bold))
-                            .frame(maxWidth: .infinity)
+                if usesCustom {
+                    Section {
+                        Button {
+                            applyAndClose()
+                        } label: {
+                            Text(NSLocalizedString("保存并直连", comment: ""))
+                                .font(.subheadline.weight(.bold))
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                } else if !publicAccount.isSignedIn {
+                    Section {
+                        Button {
+                            authMessage = nil
+                            Task {
+                                if let err = await publicAccount.verifyCode(email: email, code: code) {
+                                    authIsError = true
+                                    authMessage = err
+                                } else {
+                                    session.setNetworkSettings(server: nil, proxy: session.signalingProxy)
+                                    dismiss()
+                                }
+                            }
+                        } label: {
+                            Text(NSLocalizedString("邮箱登录", comment: ""))
+                                .font(.subheadline.weight(.bold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .disabled(publicAccount.isVerifyingCode || code.count != 6 || !email.contains("@"))
+                    }
+                } else {
+                    Section {
+                        if session.customServer != nil {
+                            Button {
+                                session.setNetworkSettings(server: nil, proxy: session.signalingProxy)
+                                dismiss()
+                            } label: {
+                                Text(NSLocalizedString("官方公共服务", comment: ""))
+                                    .font(.subheadline.weight(.bold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                        Button(NSLocalizedString("退出登录", comment: "")) {
+                            Task {
+                                await publicAccount.signOut()
+                                dismiss()
+                            }
+                        }
+                        Button(NSLocalizedString("注销并删除账号", comment: ""), role: .destructive) {
+                            confirmDelete = true
+                        }
+                        .disabled(publicAccount.isDeletingAccount)
                     }
                 }
             }
-            .navigationTitle(NSLocalizedString("配置自有服务器", comment: ""))
+            .navigationTitle(NSLocalizedString("邮箱登录", comment: ""))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(NSLocalizedString("取消", comment: "")) { dismiss() }
                 }
+            }
+            .alert(NSLocalizedString("注销并删除账号", comment: ""), isPresented: $confirmDelete) {
+                Button(NSLocalizedString("注销并删除账号", comment: ""), role: .destructive) {
+                    Task {
+                        if await publicAccount.deleteAccount() {
+                            dismiss()
+                        }
+                    }
+                }
+                Button(NSLocalizedString("取消", comment: ""), role: .cancel) {}
+            } message: {
+                Text(NSLocalizedString("删除后，您在官方公共服务登记的邮箱账号与所有登录会话将被立即永久清除，不可恢复。", comment: ""))
             }
         }
     }
@@ -1459,6 +1579,7 @@ private struct ServerSettingsView: View {
     @ObservedObject var session: RemoteSessionModel
     @State private var confirmDeleteAccount = false
     @State private var deleteAccountFailed = false
+    @State private var accountLoginSheetVisible = false
     @State private var profileDeviceID = ""
     @State private var serverConfigurationExpanded = false
     @State private var usesCustomServer: Bool
@@ -1617,9 +1738,15 @@ private struct ServerSettingsView: View {
                 }
             }
         }
-        if publicAccount.isSignedIn, let signedInEmail = publicAccount.signedInEmail {
-            Section {
+        Section {
+            if publicAccount.isSignedIn, let signedInEmail = publicAccount.signedInEmail {
                 LabeledContent(NSLocalizedString("当前账号", comment: ""), value: signedInEmail)
+                if session.customServer != nil {
+                    Button(NSLocalizedString("官方公共服务", comment: "")) {
+                        usesCustomServer = false
+                        session.setNetworkSettings(server: nil, proxy: session.signalingProxy)
+                    }
+                }
                 Button(NSLocalizedString("退出登录", comment: "")) {
                     Task { await publicAccount.signOut() }
                 }
@@ -1627,11 +1754,28 @@ private struct ServerSettingsView: View {
                     confirmDeleteAccount = true
                 }
                 .disabled(publicAccount.isDeletingAccount)
-            } header: {
-                Text(NSLocalizedString("公共服务账号", comment: ""))
-            } footer: {
-                Text(NSLocalizedString("注销后将立即清除服务端邮箱账号记录与当前设备授权。", comment: ""))
+            } else {
+                Button {
+                    accountLoginSheetVisible = true
+                } label: {
+                    HStack {
+                        Text(NSLocalizedString("邮箱登录", comment: ""))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
+        } header: {
+            Text(NSLocalizedString("公共服务账号", comment: ""))
+        } footer: {
+            Text(NSLocalizedString("注销后将立即清除服务端邮箱账号记录与当前设备授权。", comment: ""))
+        }
+        .sheet(isPresented: $accountLoginSheetVisible) {
+            CustomServerQuickSheet(session: session)
+                .presentationDetents([.height(480), .large])
+                .presentationDragIndicator(.visible)
         }
         Section {
             NavigationLink(NSLocalizedString("本机配对信息", comment: "")) {

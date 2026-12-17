@@ -108,6 +108,23 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private String pendingConnectionMessage="";
     private AlertDialog remoteUpdateDialog;
     private AlertDialog privacyUnlockDialog;
+    private AlertDialog accountModeDialog;
+    private Runnable accountDialogRefresh;
+    private PublicAccountManager publicAccount;
+    private final Runnable publicHeartbeatTick = new Runnable() {
+        @Override public void run() {
+            if (foreground && publicAccount != null && isUsingOfficialPublicService() && publicAccount.isSignedIn()) {
+                publicAccount.heartbeat(ok -> {
+                    if (!ok) {
+                        stopSignaling();
+                        if ("home".equals(page)) home("");
+                        else renderSignaling();
+                    }
+                });
+                mainHandler.postDelayed(this, 240_000L);
+            }
+        }
+    };
     private RemoteVersionCheck remoteVersionCheck;
     private String host, connectedRemote="", hostPlatform="", remoteClipboard="", lastAutoSyncedLocalClip="", pendingPassword="", page="home";
     private int port,selectedDisplay;
@@ -151,6 +168,15 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             pageHost.getViewTreeObserver().addOnGlobalFocusChangeListener((old, next) -> syncKeyboardCapture());
         }
         preferences=getSharedPreferences("settings",MODE_PRIVATE);if(!preferences.getBoolean("networkConsent",false))preferences.edit().putBoolean("networkConsent",true).apply();host=preferences.getString("host","signal.example.com");port=preferences.getInt("port",9099);
+        if (host == null || host.isEmpty() || "signal.example.com".equals(host)) {
+            host = PublicAccountManager.OFFICIAL_HOST;
+            port = PublicAccountManager.OFFICIAL_PORT;
+        }
+        publicAccount = new PublicAccountManager(this);
+        publicAccount.setOnChange(() -> {
+            if (accountDialogRefresh != null) accountDialogRefresh.run();
+            renderSignaling();
+        });
         physicalKeyboard.setRightCtrlAsWin(preferences.getBoolean(RIGHT_CTRL_AS_WIN, false));
         physicalKeyboard.setAltCapsAsAltTab(preferences.getBoolean(ALT_CAPS_AS_ALT_TAB, false));
         recentPresence.sender=ids->{if(signaling!=null&&!signaling.isClosed())signaling.presenceRequest(ids);};
@@ -299,6 +325,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         signalBadge.setOnClickListener(v->{
             brandOrb.triggerBurst();
             if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);
+            else if(isUsingOfficialPublicService() && !publicAccount.isSignedIn())showAccountAndModeDialog();
             else if(signalState==1)toast(L10n.tr("已连接 ")+serverKey());
             else {stopSignaling();ensureSignaling();}
         });renderSignaling();toolbar.addView(signalBadge,ui.size(-2,26));toolbar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
@@ -319,6 +346,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         toolbar.addView(settingsButton,ui.size(40,40));renderAppUpdates();
         HomeLayout layout=new HomeLayout(ui);root.addView(layout,new LinearLayout.LayoutParams(-1,0,1));LinearLayout content=layout.panels;
         LinearLayout connection=column();connection.setPadding(dp(20),dp(18),dp(20),dp(20));content.addView(ui.shadowCard(connection,22));
+        addHomeAccountModeBar(connection);
+        ui.gap(connection,12);
+        if (isUsingOfficialPublicService() && !publicAccount.isSignedIn()) {
+            buildInlineDeploymentAuthCard(connection);
+        } else {
         TextView eyebrow=text(L10n.tr("快速连接"),11,true);eyebrow.setTextColor(BLUE);eyebrow.setLetterSpacing(0.06f);connection.addView(eyebrow);ui.gap(connection,3);
         connection.addView(text(L10n.tr("远程桌面"),20,true));ui.gap(connection,14);
         LinearLayout entry=row();connection.addView(entry,ui.size(-1,54));
@@ -345,6 +377,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         connection.addView(termBar,ui.size(-1,38));
         Runnable update=()->{boolean ok=!id().isEmpty();connect.setEnabled(ok);connect.setAlpha(ok?1f:.45f);termBar.setEnabled(ok);termBar.setAlpha(ok?1f:.5f);};update.run();
         remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String formatted=formatId(value.toString());if(!formatted.equals(value.toString())){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
+        }
         LinearLayout recent=column();recent.setPadding(dp(2),dp(6),dp(2),0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(18);content.addView(recent,p);
         JSONArray records=history.list(serverKey());recentPresence.watch(records,android.os.SystemClock.elapsedRealtime());LinearLayout heading=row();heading.setPadding(dp(2),0,dp(2),0);heading.addView(text(L10n.tr("最近设备"),17,true),new LinearLayout.LayoutParams(0,-2,1));
         if(!serverKey().equals(recentFilterServer)){recentFilter=null;recentFilterServer=serverKey();}
@@ -1269,6 +1302,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void settings(){
         LinearLayout content=formPage("settings",L10n.tr("设置"),()->home(""));
         sessionSettings(content, preferences);
+        ui.gap(content, 12);
+        LinearLayout acctCard = section(content, "", MobileUi.SETTINGS_CARD_RADIUS);
+        String acctDetail = isUsingOfficialPublicService()
+                ? (publicAccount.isSignedIn() ? publicAccount.signedInEmail() : L10n.tr("官方公共 · 未登录"))
+                : (publicAccount.isSignedIn() ? L10n.tr("自有部署 · ") + publicAccount.signedInEmail() : L10n.tr("自有部署（免登录）"));
+        link(acctCard, L10n.tr("账号与服务模式"), acctDetail, () -> showAccountAndModeDialog(this::settings));
         ui.gap(content, 12);
         serverSettings(content);
         ui.gap(content, 12);
@@ -2905,16 +2944,351 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             }
         });root.addView(paragraphs,new LinearLayout.LayoutParams(-1,0,1));
     }
+    private boolean isUsingOfficialPublicService() {
+        return host == null || host.isEmpty() || "signal.example.com".equals(host)
+                || PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(host);
+    }
+
+    private void applyServiceEndpoint(String nextHost, int nextPort) {
+        host = nextHost;
+        port = nextPort;
+        preferences.edit().putString("host", host).putInt("port", port).apply();
+        stopSignaling();
+        ensureSignaling();
+    }
+
+    private void addHomeAccountModeBar(LinearLayout parent) {
+        LinearLayout bar = row();
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(12), dp(8), dp(12), dp(8));
+        boolean usingPub = isUsingOfficialPublicService();
+        boolean signedIn = publicAccount != null && publicAccount.isSignedIn();
+        GradientDrawable bg = ui.background(usingPub && !signedIn ? 0xFFFFF7ED : MobileUi.SURFACE_SUBTLE, 12);
+        bg.setStroke(Math.max(1, dp(0.75f)), usingPub && !signedIn ? 0xFFFED7AA : LINE);
+        bar.setBackground(bg);
+        bar.setClickable(true);
+        bar.setFocusable(true);
+        ui.attachSpringTouch(bar);
+
+        String statusStr;
+        if (usingPub) {
+            statusStr = signedIn ? (L10n.tr("官方公共 · ") + publicAccount.signedInEmail())
+                                 : L10n.tr("官方公共服务 · 未登录");
+        } else {
+            statusStr = signedIn ? (L10n.tr("自有部署 · ") + publicAccount.signedInEmail())
+                                 : L10n.tr("自有服务器部署 · 免登录直连");
+        }
+        TextView left = text(statusStr, 12, true);
+        left.setTextColor(usingPub && !signedIn ? 0xFF9A3412 : INK);
+        left.setSingleLine(true);
+        left.setEllipsize(TextUtils.TruncateAt.END);
+        bar.addView(left, new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView right = text(signedIn ? L10n.tr("账号/切换 ›") : L10n.tr("邮箱登录/切换 ›"), 12, true);
+        right.setTextColor(BLUE);
+        right.setPadding(dp(8), 0, 0, 0);
+        bar.addView(right);
+
+        bar.setOnClickListener(v -> showAccountAndModeDialog(() -> home("")));
+        parent.addView(bar, ui.size(-1, -2));
+    }
+
+    private void buildInlineDeploymentAuthCard(LinearLayout container) {
+        buildAccountModeBody(container, () -> home(""), null);
+    }
+
+    private void showAccountAndModeDialog() {
+        showAccountAndModeDialog(() -> {
+            if ("settings".equals(page)) settings();
+            else if ("home".equals(page)) home("");
+        });
+    }
+
+    private void showAccountAndModeDialog(Runnable onUpdated) {
+        if (accountModeDialog != null && accountModeDialog.isShowing()) {
+            accountModeDialog.dismiss();
+        }
+        LinearLayout card = ui.dialogCard();
+        final AlertDialog[] ref = new AlertDialog[1];
+        card.addView(ui.dialogHeader(
+                ui.iconBadge("key", 38, 12, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, BLUE),
+                38, L10n.tr("账号登录与服务模式"),
+                L10n.tr("官方公共邮箱登录 / 自有服务器免登录"),
+                () -> {
+                    accountDialogRefresh = null;
+                    if (ref[0] != null) ref[0].dismiss();
+                }));
+        ui.gap(card, 12);
+        LinearLayout body = column();
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        card.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+
+        buildAccountModeBody(body, () -> {
+            accountDialogRefresh = null;
+            if (ref[0] != null) ref[0].dismiss();
+            if (onUpdated != null) onUpdated.run();
+        }, ref);
+
+        AlertDialog dlg = ui.showCardDialog(this, card, true);
+        dlg.setOnDismissListener(d -> {
+            if (accountModeDialog == dlg) {
+                accountModeDialog = null;
+                accountDialogRefresh = null;
+            }
+        });
+        ref[0] = dlg;
+        accountModeDialog = dlg;
+    }
+
+    private void buildAccountModeBody(LinearLayout rootBox, Runnable afterApply, AlertDialog[] dialogRef) {
+        final int[] activeTab = { isUsingOfficialPublicService() ? 0 : 1 };
+        LinearLayout modeSlot = column();
+        SegmentedControl seg = segments(
+                new String[]{ L10n.tr("官方公共服务"), L10n.tr("自有服务器部署") },
+                activeTab[0], true, idx -> {
+                    activeTab[0] = idx;
+                    renderAccountTab(modeSlot, idx, afterApply, dialogRef);
+                });
+        rootBox.addView(seg, ui.size(-1, -2));
+        ui.gap(rootBox, 12);
+        rootBox.addView(modeSlot, ui.size(-1, -2));
+        renderAccountTab(modeSlot, activeTab[0], afterApply, dialogRef);
+    }
+
+    private void renderAccountTab(LinearLayout slot, int tab, Runnable afterApply, AlertDialog[] dialogRef) {
+        slot.removeAllViews();
+        accountDialogRefresh = null;
+        if (tab == 0) {
+            LinearLayout warn = column();
+            warn.setPadding(dp(12), dp(10), dp(12), dp(10));
+            GradientDrawable warnBg = ui.background(0xFFFFF7ED, 12);
+            warnBg.setStroke(Math.max(1, dp(0.75f)), 0xFFFED7AA);
+            warn.setBackground(warnBg);
+            TextView warnTxt = text(L10n.tr("提示：官方公共服务采用小规格限流服务器，连接、画面与文件传输较慢，仅供基础连通体验。如需高速流畅远控，请切换至「自有服务器部署」。"), 12, false);
+            warnTxt.setTextColor(0xFF9A3412);
+            warnTxt.setLineSpacing(dp(2), 1f);
+            warn.addView(warnTxt);
+            slot.addView(warn, ui.size(-1, -2));
+            ui.gap(slot, 12);
+
+            TextView feedback = text("", 12, false);
+            feedback.setVisibility(View.GONE);
+
+            if (!publicAccount.isSignedIn()) {
+                LinearLayout emailRow = row();
+                emailRow.setGravity(Gravity.CENTER_VERTICAL);
+                EditText emailInput = field(L10n.tr("输入常用邮箱地址"),
+                        InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+                GradientDrawable efBg = ui.background(MobileUi.SURFACE_SUBTLE, 12);
+                efBg.setStroke(dp(1), LINE);
+                emailInput.setBackground(efBg);
+                emailRow.addView(emailInput, new LinearLayout.LayoutParams(0, dp(46), 1f));
+
+                TextView sendBtn = ui.secondaryButton(L10n.tr("获取验证码"), BLUE, () -> {});
+                LinearLayout.LayoutParams sbp = ui.size(-2, 46);
+                sbp.leftMargin = dp(8);
+                sendBtn.setPadding(dp(12), 0, dp(12), 0);
+                emailRow.addView(sendBtn, sbp);
+                slot.addView(emailRow, ui.size(-1, -2));
+                ui.gap(slot, 10);
+
+                LinearLayout codeRow = row();
+                codeRow.setGravity(Gravity.CENTER_VERTICAL);
+                EditText codeInput = field(L10n.tr("6 位数字验证码"), InputType.TYPE_CLASS_NUMBER);
+                GradientDrawable cfBg = ui.background(MobileUi.SURFACE_SUBTLE, 12);
+                cfBg.setStroke(dp(1), LINE);
+                codeInput.setBackground(cfBg);
+                codeRow.addView(codeInput, new LinearLayout.LayoutParams(0, dp(46), 1f));
+
+                TextView loginBtn = ui.primary(L10n.tr("邮箱登录"), () -> {});
+                LinearLayout.LayoutParams lbp = ui.size(-2, 46);
+                lbp.leftMargin = dp(8);
+                loginBtn.setPadding(dp(16), 0, dp(16), 0);
+                codeRow.addView(loginBtn, lbp);
+                slot.addView(codeRow, ui.size(-1, -2));
+
+                Runnable refreshControls = () -> {
+                    int cd = publicAccount.cooldownSeconds();
+                    boolean busy = publicAccount.isBusy();
+                    sendBtn.setText(cd > 0 ? (cd + "s") : L10n.tr("获取验证码"));
+                    boolean canSend = !busy && cd <= 0;
+                    sendBtn.setEnabled(canSend);
+                    sendBtn.setAlpha(canSend ? 1f : 0.5f);
+                    loginBtn.setText(busy ? L10n.tr("请稍候…") : L10n.tr("邮箱登录"));
+                    loginBtn.setEnabled(!busy);
+                    loginBtn.setAlpha(!busy ? 1f : 0.5f);
+                };
+                accountDialogRefresh = refreshControls;
+                refreshControls.run();
+
+                sendBtn.setOnClickListener(v -> {
+                    hideKeyboard();
+                    feedback.setVisibility(View.GONE);
+                    publicAccount.sendCode(emailInput.getText().toString(), err -> {
+                        feedback.setVisibility(View.VISIBLE);
+                        if (err == null) {
+                            feedback.setTextColor(GREEN);
+                            feedback.setText(L10n.tr("验证码已发送至邮箱，请查收"));
+                        } else {
+                            feedback.setTextColor(RED);
+                            feedback.setText(err);
+                        }
+                    });
+                });
+
+                loginBtn.setOnClickListener(v -> {
+                    hideKeyboard();
+                    feedback.setVisibility(View.GONE);
+                    publicAccount.verifyCode(emailInput.getText().toString(), codeInput.getText().toString(), err -> {
+                        if (err == null) {
+                            applyServiceEndpoint(PublicAccountManager.OFFICIAL_HOST, PublicAccountManager.OFFICIAL_PORT);
+                            toast(L10n.tr("邮箱登录成功，已启用官方公共服务"));
+                            if (afterApply != null) afterApply.run();
+                        } else {
+                            feedback.setVisibility(View.VISIBLE);
+                            feedback.setTextColor(RED);
+                            feedback.setText(err);
+                        }
+                    });
+                });
+            } else {
+                LinearLayout infoBox = column();
+                infoBox.setPadding(dp(14), dp(12), dp(14), dp(12));
+                GradientDrawable ibBg = ui.background(MobileUi.BLUE_SOFT, 12);
+                ibBg.setStroke(Math.max(1, dp(0.75f)), MobileUi.BLUE_BORDER);
+                infoBox.setBackground(ibBg);
+                TextView emTitle = text(L10n.tr("当前账号：") + publicAccount.signedInEmail(), 14, true);
+                emTitle.setTextColor(INK);
+                infoBox.addView(emTitle);
+                ui.gap(infoBox, 4);
+                TextView emState = text(isUsingOfficialPublicService()
+                        ? L10n.tr("当前状态：正在使用官方公共服务")
+                        : L10n.tr("当前状态：已登录（当前正在使用自有服务器）"), 12, false);
+                emState.setTextColor(BLUE);
+                infoBox.addView(emState);
+                slot.addView(infoBox, ui.size(-1, -2));
+
+                if (!isUsingOfficialPublicService()) {
+                    ui.gap(slot, 10);
+                    TextView switchPub = ui.primary(L10n.tr("切换并使用官方公共服务"), () -> {
+                        applyServiceEndpoint(PublicAccountManager.OFFICIAL_HOST, PublicAccountManager.OFFICIAL_PORT);
+                        toast(L10n.tr("已切换至官方公共服务"));
+                        if (afterApply != null) afterApply.run();
+                    });
+                    switchPub.setMinHeight(dp(44));
+                    slot.addView(switchPub, ui.size(-1, 44));
+                }
+
+                ui.gap(slot, 10);
+                LinearLayout actRow = row();
+                TextView outBtn = ui.secondaryButton(L10n.tr("退出登录"), INK, () -> {
+                    publicAccount.signOut(() -> {
+                        if (isUsingOfficialPublicService()) stopSignaling();
+                        toast(L10n.tr("已退出登录"));
+                        if (afterApply != null) afterApply.run();
+                    });
+                });
+                actRow.addView(outBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+                actRow.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
+                TextView delBtn = ui.secondaryButton(L10n.tr("注销并删除账号"), RED, () -> {
+                    ui.showConfirmCard(this, "close", true, L10n.tr("注销并删除账号？"),
+                            L10n.tr("删除后，您在官方公共服务登记的邮箱账号与所有登录会话将被立即永久清除，不可恢复。"),
+                            null, null, L10n.tr("取消"), null, L10n.tr("确认永久注销"), () -> {
+                                publicAccount.deleteAccount(ok -> {
+                                    if (ok) {
+                                        if (isUsingOfficialPublicService()) stopSignaling();
+                                        toast(L10n.tr("账号已永久注销"));
+                                        if (afterApply != null) afterApply.run();
+                                    } else {
+                                        toast(L10n.tr("注销请求失败，请检查网络后重试"));
+                                    }
+                                });
+                            });
+                });
+                actRow.addView(delBtn, new LinearLayout.LayoutParams(0, dp(42), 1.15f));
+                slot.addView(actRow, ui.size(-1, -2));
+            }
+            ui.gap(slot, 8);
+            slot.addView(feedback, ui.size(-1, -2));
+        } else {
+            TextView desc = text(L10n.tr("使用您自行部署的信令与中转服务器，无需登录、不限速、低延迟高速直连。"), 12, false);
+            desc.setTextColor(SECONDARY);
+            desc.setLineSpacing(dp(2), 1f);
+            slot.addView(desc, ui.size(-1, -2));
+            ui.gap(slot, 10);
+
+            int addrType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
+            EditText hostField = serverField(slot, L10n.tr("服务器地址"), "server.example.com", addrType);
+            String prefillHost = isUsingOfficialPublicService() ? "" : host;
+            hostField.setText(prefillHost);
+            ui.gap(slot, 10);
+            EditText portField = serverField(slot, L10n.tr("服务器端口"), "9099", InputType.TYPE_CLASS_NUMBER);
+            portField.setText(isUsingOfficialPublicService() ? "9099" : String.valueOf(port));
+            ui.gap(slot, 14);
+
+            TextView saveSelf = ui.primary(L10n.tr("保存并免登录直连"), () -> {
+                String h = hostField.getText().toString().trim();
+                if (h.isEmpty() || h.length() > 253 || !h.matches("[A-Za-z0-9.-]+") || h.startsWith(".") || h.endsWith(".")) {
+                    hostField.setError(L10n.tr("填写主机名或 IPv4 地址，不含协议和路径"));
+                    return;
+                }
+                if (PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(h)) {
+                    hostField.setError(L10n.tr("官方公共服务请切回左侧通过邮箱验证码登录"));
+                    return;
+                }
+                int p;
+                try { p = Integer.parseInt(portField.getText().toString().trim()); }
+                catch (NumberFormatException e) { portField.setError(L10n.tr("请输入 1–65535 范围内的端口")); return; }
+                if (p < 1 || p > 65535) { portField.setError(L10n.tr("端口范围为 1–65535")); return; }
+                hideKeyboard();
+                applyServiceEndpoint(h, p);
+                toast(L10n.tr("已切换至自有服务器：") + h + ":" + p);
+                if (afterApply != null) afterApply.run();
+            });
+            saveSelf.setMinHeight(dp(46));
+            slot.addView(saveSelf, ui.size(-1, 46));
+        }
+    }
+
     private void ensureSignaling(){
+        mainHandler.removeCallbacks(publicHeartbeatTick);
         if(!foreground||!preferences.getBoolean("networkConsent",false))return;
+        if(isUsingOfficialPublicService() && (publicAccount == null || !publicAccount.isSignedIn())){
+            stopSignaling();
+            return;
+        }
         if(signaling!=null&&!signaling.isClosed()&&signalingServer.equals(serverKey())
-                && signaling.signalingProxy.equals(preferences.getString(NativeSession.PROXY_PREFERENCE, ""))) return;
+                && signaling.signalingProxy.equals(preferences.getString(NativeSession.PROXY_PREFERENCE, ""))) {
+            if (isUsingOfficialPublicService()) mainHandler.postDelayed(publicHeartbeatTick, 240_000L);
+            return;
+        }
+        if (isUsingOfficialPublicService()) {
+            stopSignaling();
+            signalState = 0;
+            signalError = "";
+            renderSignaling();
+            publicAccount.heartbeat(ok -> {
+                if (!ok || !foreground || !isUsingOfficialPublicService() || !publicAccount.isSignedIn()) {
+                    stopSignaling();
+                    if ("home".equals(page)) home("");
+                    return;
+                }
+                startSignalingSession();
+                mainHandler.postDelayed(publicHeartbeatTick, 240_000L);
+            });
+            return;
+        }
+        startSignalingSession();
+    }
+    private void startSignalingSession(){
         if(!announcementServer.equals(serverKey())){announcementInbox.reset();announcementServer=serverKey();}
         stopSignaling();signalState=0;signalError="";signalingServer=serverKey();
         signaling=new NativeSession(this,host,port,"","",this);
         renderSignaling();signaling.start();
     }
     private void stopSignaling(){
+        mainHandler.removeCallbacks(publicHeartbeatTick);
         mainHandler.removeCallbacks(presenceTick);recentPresence.setConnected(false,android.os.SystemClock.elapsedRealtime());
         announcementInbox.setConnected(false);
         if(signaling!=null)signaling.close();
@@ -2922,9 +3296,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private void renderSignaling(){
         boolean consent=preferences.getBoolean("networkConsent",false);
-        boolean connected=consent&&signalError.isEmpty()&&signalState==1;
+        boolean needLogin=consent&&isUsingOfficialPublicService()&&(publicAccount==null||!publicAccount.isSignedIn());
+        boolean connected=consent&&!needLogin&&signalError.isEmpty()&&signalState==1;
         String label;int tint,background;
         if(!consent){label=L10n.tr("等待隐私授权");tint=0xFFB76A00;background=0xFFFFEBD2;}
+        else if(needLogin){label=L10n.tr("请先邮箱登录或配置自有部署");tint=BLUE;background=MobileUi.BLUE_SOFT;}
         else if(!signalError.isEmpty()){label=signalError.contains("TLS")?L10n.tr("证书校验失败 · 点击重试"):L10n.tr("连接失败 · 点击重试");tint=RED;background=0xFFFFE8E6;}
         else if(connected){label=L10n.tr("已连接服务器");tint=GREEN;background=0xFFE5F4E8;}
         else{label=signalState==0?L10n.tr("正在连接服务器…"):signalState==4?L10n.tr("正在重连服务器…"):L10n.tr("未连接服务器 · 点击重试");tint=0xFFB76A00;background=0xFFFFEBD2;}
@@ -2934,7 +3310,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             signalBadge.setCompoundDrawablesRelative(icon,null,null,null);signalBadge.setCompoundDrawablePadding(dp(6));
             signalBadge.setText(label);signalBadge.setTextColor(tint);signalBadge.setBackground(ui.background(background,20));signalBadge.setContentDescription(signalError.isEmpty()?label:signalError+L10n.tr("，点击重试"));
         }
-        if(identitySummary!=null)identitySummary.setText(!consent?L10n.tr("完成隐私授权后登记本机身份"):!localIdentity.isEmpty()?L10n.format("本机 ID  {0}",localIdentity):!signalError.isEmpty()?signalError:L10n.tr("正在获取本机 ID…"));
+        if(identitySummary!=null)identitySummary.setText(!consent?L10n.tr("完成隐私授权后登记本机身份"):needLogin?L10n.tr("请先登录官方公共服务或配置自有服务器"):!localIdentity.isEmpty()?L10n.format("本机 ID  {0}",localIdentity):!signalError.isEmpty()?signalError:L10n.tr("正在获取本机 ID…"));
     }
     @Override public void signaling(int state,String deviceId){
         int prevState=signalState;

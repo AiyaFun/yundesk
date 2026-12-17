@@ -26,6 +26,7 @@
 namespace crossdesk {
 
 class UpdateChecker;
+class PublicAccountClient;
 namespace updater { class Controller; }
 
 // Slint application shell. GuiRuntime remains the owner of transport, media,
@@ -77,6 +78,13 @@ private:
   bool service_host_in_other_session_ = false;
 #endif
   void PollUpdateCheck();
+  bool IsUsingOfficialPublicService() const;
+  bool SwitchToOfficialPublicService();
+  bool SwitchToSelfHostedServer(const std::string& raw_host,
+                                const std::string& raw_port,
+                                std::string* error_out);
+  void SyncPublicAccountGate();
+  void PollPublicAccount();
   void ExportDiagnosticLogs();
   void PollDiagnosticExport();
   void ShareLocalCursorState();
@@ -207,6 +215,8 @@ private:
 
   std::unique_ptr<SlintUi> ui_;
   std::unique_ptr<UpdateChecker> update_checker_;
+  std::unique_ptr<PublicAccountClient> public_account_;
+  std::chrono::steady_clock::time_point next_public_account_heartbeat_{};
 #if CROSSDESK_HAS_UPDATER
   std::unique_ptr<updater::Controller> updater_;
 #endif

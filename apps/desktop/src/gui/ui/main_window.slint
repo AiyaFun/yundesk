@@ -1069,6 +1069,28 @@ export component MainWindow inherits Window {
     in-out property <string> self-host-settings-error: "";
     in property <bool> settings-session-active: false;
 
+    in-out property <bool> account-dialog-open: false;
+    in-out property <int> account-dialog-tab: 0;
+    in-out property <bool> account-using-public-service: false;
+    in-out property <bool> account-signed-in: false;
+    in-out property <string> account-signed-in-email: "";
+    in-out property <string> account-email-input: "";
+    in-out property <string> account-code-input: "";
+    in-out property <int> account-cooldown-seconds: 0;
+    in-out property <bool> account-busy: false;
+    in-out property <string> account-feedback: "";
+    in-out property <bool> account-feedback-error: false;
+    in-out property <bool> account-confirm-delete: false;
+    in-out property <string> account-custom-host: "";
+    in-out property <string> account-custom-port: "9099";
+    callback open-account-dialog();
+    callback account-send-code(string);
+    callback account-verify-code(string, string);
+    callback account-use-public-service();
+    callback account-sign-out();
+    callback account-delete-account();
+    callback account-save-self-hosted(string, string) -> bool;
+
     callback copy-local-id() -> bool;
     callback copy-password(string) -> bool;
     callback toggle-password-visibility;
@@ -1597,6 +1619,13 @@ export component MainWindow inherits Window {
                     if event.text == Key.Escape { root.dismiss-release-welcome(); }
                     return accept;
                 }
+                if root.account-dialog-open {
+                    if event.text == Key.Escape {
+                        root.account-confirm-delete = false;
+                        root.account-dialog-open = false;
+                    }
+                    return accept;
+                }
                 if root.messages-open {
                     if event.text == Key.Escape { root.messages-open = false; }
                     return accept;
@@ -1667,6 +1696,29 @@ export component MainWindow inherits Window {
             tooltip: UiStrings.check-for-updates;
             z: 8;
             clicked => { root.check-for-updates(); }
+        }
+        account-toolbar-button := WorkbenchButton {
+            visible: !root.gallery-mode;
+            x: check-update-toolbar-button.x + check-update-toolbar-button.width + 8px;
+            y: open-gallery-button.y;
+            private property <string> pill-label:
+                root.account-using-public-service
+                    ? (root.account-signed-in ? ("公共服务 · " + root.account-signed-in-email) : "账号登录 · 公共服务")
+                    : (root.account-signed-in ? ("自有部署 · " + root.account-signed-in-email) : "账号登录 / 服务模式");
+            account-pill-metrics := Text {
+                visible: false; accessible-role: none;
+                text: parent.pill-label; font-size: 12px;
+            }
+            width: min(230px, max(126px, account-pill-metrics.preferred-width + 24px));
+            height: 28px;
+            normal-background: (root.account-using-public-service && !root.account-signed-in) ? #eff6ff : white;
+            normal-outline-color: (root.account-using-public-service && !root.account-signed-in) ? #93c5fd : UiSurface.edge;
+            text-color: (root.account-using-public-service && !root.account-signed-in) ? #1d4ed8 : WorkbenchStyle.text;
+            text-size: 12px;
+            text: self.pill-label;
+            tooltip: "邮箱验证码登录官方公共服务，或配置免登录自有服务器";
+            z: 8;
+            clicked => { root.open-account-dialog(); }
         }
         controlled-button := WorkbenchButton {
             visible: !root.gallery-mode && root.controllers.length > 0;
@@ -3669,6 +3721,24 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
+                        SettingsGroup {
+                            title: "账号与服务模式";
+                            rows: 1;
+                            SettingsRow {
+                                label: root.account-using-public-service
+                                    ? (root.account-signed-in ? ("官方公共服务 · " + root.account-signed-in-email) : "官方公共服务（未登录）")
+                                    : "自有服务器部署（免登录直连）";
+                                divider: false;
+                                label-reserve: account-mode-btn.width + 24px;
+                                account-mode-btn := SettingsButton {
+                                    x: parent.width - self.width - 12px; y: 4px;
+                                    width: 138px; height: 28px;
+                                    text: root.account-signed-in ? "账号与模式管理" : "邮箱登录 / 切换";
+                                    enabled: !root.settings-session-active;
+                                    clicked => { root.open-account-dialog(); }
+                                }
+                            }
+                        }
                         if root.show-advanced-settings && root.swap-macos-ctrl-cmd-available: SettingsGroup {
                             title: UiStrings.keyboard-settings; rows: 1;
                             SettingsHintToggleRow {
@@ -3946,6 +4016,262 @@ export component MainWindow inherits Window {
         pairing-input <=> root.trust-pairing-input;
         close => { root.trust-action("close", "", ""); root.trusted-devices-open = false; }
         action(action, id, key) => { root.trust-action(action, id, key); }
+    }
+
+    if root.account-dialog-open: Rectangle {
+        background: #15223845;
+        z: 52;
+        TouchArea { clicked => { focus-sink.focus(); } }
+        DialogSurface {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(parent.width - 32px, 448px);
+            height: root.account-dialog-tab == 0
+                ? (root.account-signed-in ? 326px : 374px)
+                : 332px;
+            border-radius: UiRadius.surface;
+            outline-color: UiSurface.edge;
+            background: #f8fafc;
+            TouchArea { clicked => { focus-sink.focus(); } }
+
+            Text {
+                x: 20px; y: 16px; width: parent.width - 72px; height: 24px;
+                text: "账号登录与服务模式";
+                font-size: 16px; font-weight: 600; color: #1e293b;
+                vertical-alignment: center;
+            }
+            SettingsButton {
+                x: parent.width - 80px; y: 14px; width: 60px; height: 28px;
+                text: "关闭";
+                clicked => {
+                    root.account-confirm-delete = false;
+                    root.account-dialog-open = false;
+                }
+            }
+
+            // Segmented mode selector
+            Rectangle {
+                x: 20px; y: 50px; width: parent.width - 40px; height: 34px;
+                border-radius: 8px; background: #e2e8f0;
+                Rectangle {
+                    x: root.account-dialog-tab == 0 ? 3px : (parent.width / 2) + 1px;
+                    y: 3px; width: (parent.width / 2) - 4px; height: 28px;
+                    border-radius: 6px; background: white;
+                    animate x { duration: 140ms; }
+                }
+                HorizontalLayout {
+                    width: parent.width; height: parent.height;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        Text {
+                            text: "官方公共服务";
+                            font-size: 12px;
+                            font-weight: root.account-dialog-tab == 0 ? 600 : 500;
+                            color: root.account-dialog-tab == 0 ? #1d4ed8 : #475569;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.account-dialog-tab = 0;
+                                root.account-feedback = "";
+                                root.account-confirm-delete = false;
+                            }
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        Text {
+                            text: "自有服务器部署";
+                            font-size: 12px;
+                            font-weight: root.account-dialog-tab == 1 ? 600 : 500;
+                            color: root.account-dialog-tab == 1 ? #1d4ed8 : #475569;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.account-dialog-tab = 1;
+                                root.account-feedback = "";
+                                root.account-confirm-delete = false;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.account-dialog-tab == 0: Rectangle {
+                x: 20px; y: 94px; width: parent.width - 40px; height: parent.height - 108px;
+                // Rate-limited public server warning banner
+                Rectangle {
+                    x: 0px; y: 0px; width: parent.width; height: 54px;
+                    border-radius: 8px; background: #fff7ed;
+                    border-width: 1px; border-color: #fed7aa;
+                    Text {
+                        x: 10px; y: 6px; width: parent.width - 20px; height: parent.height - 12px;
+                        text: "提示：官方公共服务采用小规格限流服务器，连接、画面与文件传输较慢，仅供基础连通体验。如需高速流畅远控，请切换至「自有服务器部署」。";
+                        font-size: 11px; color: #9a3412; wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if !root.account-signed-in: Rectangle {
+                    x: 0px; y: 66px; width: parent.width; height: 152px;
+                    Text {
+                        x: 0px; y: 0px; width: parent.width; height: 18px;
+                        text: "邮箱验证码登录"; font-size: 12px; font-weight: 600; color: #334155;
+                    }
+                    RoundedLineEdit {
+                        x: 0px; y: 24px; width: parent.width - 114px; height: 32px;
+                        surrounding-background: #f8fafc;
+                        normal-outline-color: UiSurface.edge;
+                        placeholder-text: "输入常用邮箱地址";
+                        enabled: !root.account-busy;
+                        text <=> root.account-email-input;
+                    }
+                    SettingsButton {
+                        x: parent.width - 106px; y: 24px; width: 106px; height: 32px;
+                        text: root.account-cooldown-seconds > 0
+                            ? (root.account-cooldown-seconds + "s 后重发")
+                            : "获取验证码";
+                        enabled: !root.account-busy && root.account-cooldown-seconds <= 0 && root.account-email-input != "";
+                        clicked => { root.account-send-code(root.account-email-input); }
+                    }
+
+                    RoundedLineEdit {
+                        x: 0px; y: 66px; width: parent.width - 126px; height: 32px;
+                        surrounding-background: #f8fafc;
+                        normal-outline-color: UiSurface.edge;
+                        placeholder-text: "输入 6 位邮箱验证码";
+                        enabled: !root.account-busy;
+                        text <=> root.account-code-input;
+                    }
+                    SettingsButton {
+                        x: parent.width - 118px; y: 66px; width: 118px; height: 32px;
+                        primary: true;
+                        text: root.account-busy ? "登录中…" : "邮箱登录并连接";
+                        enabled: !root.account-busy && root.account-email-input != "" && root.account-code-input != "";
+                        clicked => { root.account-verify-code(root.account-email-input, root.account-code-input); }
+                    }
+                }
+
+                if root.account-signed-in: Rectangle {
+                    x: 0px; y: 66px; width: parent.width; height: 118px;
+                    Rectangle {
+                        x: 0px; y: 0px; width: parent.width; height: 58px;
+                        border-radius: 8px; background: #eff6ff;
+                        border-width: 1px; border-color: #bfdbfe;
+                        Text {
+                            x: 12px; y: 8px; width: parent.width - 24px; height: 20px;
+                            text: "当前账号：" + root.account-signed-in-email;
+                            font-size: 13px; font-weight: 600; color: #1e3a8a;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: 12px; y: 30px; width: parent.width - 24px; height: 18px;
+                            text: root.account-using-public-service ? "状态：已启用官方公共服务" : "状态：已登录（当前正在使用自有服务器）";
+                            font-size: 11px; color: #3b82f6;
+                            overflow: elide;
+                        }
+                    }
+
+                    if !root.account-using-public-service: SettingsButton {
+                        x: 0px; y: 70px; width: 148px; height: 32px;
+                        primary: true;
+                        text: "切换至官方公共服务";
+                        enabled: !root.account-busy && !root.settings-session-active;
+                        clicked => { root.account-use-public-service(); }
+                    }
+                    SettingsButton {
+                        x: root.account-using-public-service ? 0px : 156px;
+                        y: 70px; width: 92px; height: 32px;
+                        text: "退出登录";
+                        enabled: !root.account-busy;
+                        clicked => {
+                            root.account-confirm-delete = false;
+                            root.account-sign-out();
+                        }
+                    }
+                    SettingsButton {
+                        x: parent.width - self.width;
+                        y: 70px; width: root.account-confirm-delete ? 136px : 118px; height: 32px;
+                        text: root.account-confirm-delete ? "确认永久注销？" : "注销并删除账号";
+                        enabled: !root.account-busy;
+                        clicked => {
+                            if root.account-confirm-delete {
+                                root.account-confirm-delete = false;
+                                root.account-delete-account();
+                            } else {
+                                root.account-confirm-delete = true;
+                                root.account-feedback = "再次点击「确认永久注销？」将立即清除服务端邮箱账号记录";
+                                root.account-feedback-error = true;
+                            }
+                        }
+                    }
+                }
+
+                if root.account-feedback != "": Text {
+                    x: 0px; y: parent.height - 44px; width: parent.width; height: 36px;
+                    text: root.account-feedback;
+                    font-size: 12px;
+                    color: root.account-feedback-error ? #dc2626 : #16a34a;
+                    wrap: word-wrap;
+                }
+            }
+
+            if root.account-dialog-tab == 1: Rectangle {
+                x: 20px; y: 94px; width: parent.width - 40px; height: parent.height - 108px;
+                Text {
+                    x: 0px; y: 0px; width: parent.width; height: 34px;
+                    text: "使用您自行部署的信令与中转服务器，无需登录、不限速、低延迟高速直连。";
+                    font-size: 12px; color: #475569; wrap: word-wrap;
+                }
+                Text {
+                    x: 0px; y: 40px; width: parent.width; height: 18px;
+                    text: UiStrings.server-host; font-size: 12px; color: #334155;
+                }
+                RoundedLineEdit {
+                    x: 0px; y: 62px; width: parent.width; height: 32px;
+                    surrounding-background: #f8fafc;
+                    normal-outline-color: UiSurface.edge;
+                    placeholder-text: "填写服务器域名或 IP 地址";
+                    enabled: !root.settings-session-active;
+                    text <=> root.account-custom-host;
+                }
+                Text {
+                    x: 0px; y: 102px; width: parent.width; height: 18px;
+                    text: UiStrings.server-port; font-size: 12px; color: #334155;
+                }
+                RoundedLineEdit {
+                    x: 0px; y: 124px; width: parent.width; height: 32px;
+                    surrounding-background: #f8fafc;
+                    normal-outline-color: UiSurface.edge;
+                    placeholder-text: "9099";
+                    input-type: InputType.number;
+                    enabled: !root.settings-session-active;
+                    text <=> root.account-custom-port;
+                }
+                if root.account-feedback != "": Text {
+                    x: 0px; y: 162px; width: parent.width; height: 24px;
+                    text: root.account-feedback;
+                    font-size: 12px;
+                    color: root.account-feedback-error ? #dc2626 : #16a34a;
+                    overflow: elide;
+                }
+                SettingsButton {
+                    x: parent.width - 144px; y: parent.height - 38px;
+                    width: 144px; height: 32px;
+                    primary: true;
+                    text: "保存并免登录直连";
+                    enabled: !root.settings-session-active;
+                    clicked => {
+                        if root.account-save-self-hosted(root.account-custom-host, root.account-custom-port) {
+                            root.account-dialog-open = false;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if root.self-host-settings-open: Rectangle {
