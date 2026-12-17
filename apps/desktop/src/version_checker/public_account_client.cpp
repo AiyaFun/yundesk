@@ -192,7 +192,7 @@ void PublicAccountClient::SendCodeAsync(const std::string& raw_email,
   const std::string email = TrimLower(raw_email);
   if (email.find('@') == std::string::npos || email.find('.') == std::string::npos) {
     std::lock_guard<std::mutex> lock(mutex_);
-    pending_event_ = {EventKind::Error, "INVALID_EMAIL", {}};
+    pending_event_ = {EventKind::kError, "INVALID_EMAIL", {}};
     return;
   }
   if (CooldownSeconds() > 0) return;
@@ -205,7 +205,7 @@ void PublicAccountClient::SendCodeAsync(const std::string& raw_email,
     const auto res = cli.Post("/api/auth/send-code", body.dump(), "application/json");
     std::lock_guard<std::mutex> lock(mutex_);
     if (!res) {
-      pending_event_ = {EventKind::Error, "NETWORK_ERROR", {}};
+      pending_event_ = {EventKind::kError, "NETWORK_ERROR", {}};
       return;
     }
     try {
@@ -213,12 +213,12 @@ void PublicAccountClient::SendCodeAsync(const std::string& raw_email,
       if (res->status == 200 && j.value("ok", false)) {
         const int cd = std::clamp(j.value("cooldown", 60), 5, 300);
         cooldown_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(cd);
-        pending_event_ = {EventKind::CodeSent, {}, email};
+        pending_event_ = {EventKind::kCodeSent, {}, email};
         return;
       }
-      pending_event_ = {EventKind::Error, j.value("reason", "EMAIL_SEND_FAILED"), {}};
+      pending_event_ = {EventKind::kError, j.value("reason", "EMAIL_SEND_FAILED"), {}};
     } catch (...) {
-      pending_event_ = {EventKind::Error, "EMAIL_SEND_FAILED", {}};
+      pending_event_ = {EventKind::kError, "EMAIL_SEND_FAILED", {}};
     }
   });
 }
@@ -230,7 +230,7 @@ void PublicAccountClient::VerifyCodeAsync(const std::string& raw_email,
   const std::string code = DigitsOnly(raw_code);
   if (email.find('@') == std::string::npos || code.size() != 6) {
     std::lock_guard<std::mutex> lock(mutex_);
-    pending_event_ = {EventKind::Error, "MISSING_EMAIL_OR_CODE", {}};
+    pending_event_ = {EventKind::kError, "MISSING_EMAIL_OR_CODE", {}};
     return;
   }
 
@@ -245,7 +245,7 @@ void PublicAccountClient::VerifyCodeAsync(const std::string& raw_email,
     const auto res = cli.Post("/api/auth/verify-code", body.dump(), "application/json");
     if (!res) {
       std::lock_guard<std::mutex> lock(mutex_);
-      pending_event_ = {EventKind::Error, "NETWORK_ERROR", {}};
+      pending_event_ = {EventKind::kError, "NETWORK_ERROR", {}};
       return;
     }
     try {
@@ -261,14 +261,14 @@ void PublicAccountClient::VerifyCodeAsync(const std::string& raw_email,
         email_ = verified_email;
         token_ = tok;
         SaveToDiskLocked(email_, token_);
-        pending_event_ = {EventKind::Verified, {}, email_};
+        pending_event_ = {EventKind::kVerified, {}, email_};
         return;
       }
       std::lock_guard<std::mutex> lock(mutex_);
-      pending_event_ = {EventKind::Error, j.value("reason", "INVALID_CODE"), {}};
+      pending_event_ = {EventKind::kError, j.value("reason", "INVALID_CODE"), {}};
     } catch (...) {
       std::lock_guard<std::mutex> lock(mutex_);
-      pending_event_ = {EventKind::Error, "INVALID_CODE", {}};
+      pending_event_ = {EventKind::kError, "INVALID_CODE", {}};
     }
   });
 }
@@ -295,7 +295,7 @@ void PublicAccountClient::HeartbeatAsync() {
         email_.clear();
         token_.clear();
         ClearDiskLocked();
-        pending_event_ = {EventKind::SessionExpired, "SESSION_EXPIRED", {}};
+        pending_event_ = {EventKind::kSessionExpired, "SESSION_EXPIRED", {}};
       }
     }
     heartbeat_inflight_.store(false);
@@ -319,7 +319,7 @@ void PublicAccountClient::SignOutAsync() {
       (void)cli.Post("/api/auth/logout", headers, "{}", "application/json");
     }
     std::lock_guard<std::mutex> lock(mutex_);
-    pending_event_ = {EventKind::SignedOut, {}, {}};
+    pending_event_ = {EventKind::kSignedOut, {}, {}};
   });
 }
 
@@ -337,7 +337,7 @@ void PublicAccountClient::DeleteAccountAsync() {
       const auto res = cli.Post("/api/auth/delete-account", headers, "{}", "application/json");
       if (!res || (res->status != 200 && res->status != 401)) {
         std::lock_guard<std::mutex> lock(mutex_);
-        pending_event_ = {EventKind::Error, "DELETE_FAILED", {}};
+        pending_event_ = {EventKind::kError, "DELETE_FAILED", {}};
         return;
       }
     }
@@ -345,7 +345,7 @@ void PublicAccountClient::DeleteAccountAsync() {
     email_.clear();
     token_.clear();
     ClearDiskLocked();
-    pending_event_ = {EventKind::AccountDeleted, {}, {}};
+    pending_event_ = {EventKind::kAccountDeleted, {}, {}};
   });
 }
 

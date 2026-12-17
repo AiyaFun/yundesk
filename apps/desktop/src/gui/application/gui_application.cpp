@@ -4711,7 +4711,7 @@ void GuiApplication::PollPublicAccount() {
     next_public_account_heartbeat_ = now + std::chrono::minutes(4);
   }
   const auto ev = public_account_->PollEvent();
-  if (ev.kind == PublicAccountClient::EventKind::None) return;
+  if (ev.kind == PublicAccountClient::EventKind::kIdle) return;
 
   auto localize_reason = [](const std::string& r) -> std::string {
     if (r == "INVALID_EMAIL") return "请输入有效的邮箱地址";
@@ -4730,42 +4730,42 @@ void GuiApplication::PollPublicAccount() {
   if ( ui_ ) {
     for (const auto& main : {ui_->main, ui_->wall}) {
       switch (ev.kind) {
-        case PublicAccountClient::EventKind::CodeSent:
+        case PublicAccountClient::EventKind::kCodeSent:
           main->set_account_feedback(UiText("验证码已发送至邮箱，请查收"));
           main->set_account_feedback_error(false);
           break;
-        case PublicAccountClient::EventKind::Verified:
+        case PublicAccountClient::EventKind::kVerified:
           main->set_account_code_input("");
           main->set_account_feedback(UiText("邮箱登录成功，已连接官方公共服务"));
           main->set_account_feedback_error(false);
           break;
-        case PublicAccountClient::EventKind::SignedOut:
+        case PublicAccountClient::EventKind::kSignedOut:
           main->set_account_feedback(UiText("已退出登录"));
           main->set_account_feedback_error(false);
           break;
-        case PublicAccountClient::EventKind::AccountDeleted:
+        case PublicAccountClient::EventKind::kAccountDeleted:
           main->set_account_feedback(UiText("账号已永久注销并清除"));
           main->set_account_feedback_error(false);
           break;
-        case PublicAccountClient::EventKind::SessionExpired:
+        case PublicAccountClient::EventKind::kSessionExpired:
           main->set_account_feedback(UiText("登录状态已过期，请重新获取验证码登录"));
           main->set_account_feedback_error(true);
           break;
-        case PublicAccountClient::EventKind::Error:
+        case PublicAccountClient::EventKind::kError:
           main->set_account_feedback(UiText(localize_reason(ev.reason)));
           main->set_account_feedback_error(true);
           break;
-        case PublicAccountClient::EventKind::None:
+        case PublicAccountClient::EventKind::kIdle:
           break;
       }
     }
   }
 
-  if (ev.kind == PublicAccountClient::EventKind::Verified) {
+  if (ev.kind == PublicAccountClient::EventKind::kVerified) {
     SwitchToOfficialPublicService();
-  } else if (ev.kind == PublicAccountClient::EventKind::SignedOut ||
-             ev.kind == PublicAccountClient::EventKind::AccountDeleted ||
-             ev.kind == PublicAccountClient::EventKind::SessionExpired) {
+  } else if (ev.kind == PublicAccountClient::EventKind::kSignedOut ||
+             ev.kind == PublicAccountClient::EventKind::kAccountDeleted ||
+             ev.kind == PublicAccountClient::EventKind::kSessionExpired) {
     SyncPublicAccountGate();
     if (IsUsingOfficialPublicService()) {
       StopIdConnections();

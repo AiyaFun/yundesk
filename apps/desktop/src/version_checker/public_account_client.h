@@ -18,17 +18,17 @@ inline constexpr char kOfficialPublicHttpsOrigin[] = "https://yundesk-pub.iyunci
 class PublicAccountClient {
  public:
   enum class EventKind {
-    None,
-    CodeSent,
-    Verified,
-    SignedOut,
-    AccountDeleted,
-    SessionExpired,
-    Error
+    kIdle,
+    kCodeSent,
+    kVerified,
+    kSignedOut,
+    kAccountDeleted,
+    kSessionExpired,
+    kError
   };
 
   struct Event {
-    EventKind kind = EventKind::None;
+    EventKind kind = EventKind::kIdle;
     std::string reason;
     std::string email;
   };
