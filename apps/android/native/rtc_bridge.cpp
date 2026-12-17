@@ -6,6 +6,7 @@
 #include <remote_action.h>
 #include <app_version.h>
 #include <stream_names.h>
+#include <web_clipboard_protocol.h>
 #include <display_stream_id.h>
 #include <nlohmann/json.hpp>
 #include <openssl/crypto.h>
@@ -36,6 +37,8 @@ namespace {
 using namespace crossdesk;
 using nlohmann::json;
 constexpr char kAndroidDeviceName[] = "YunDesk Android";
+constexpr size_t kMaxMobileClipboardTextBytes = 2 * 1024 * 1024;
+constexpr size_t kMaxInboundClipboardTextBytes = 4 * 1024 * 1024;
 JavaVM* vm = nullptr;
 struct Environment {
   JNIEnv* env = nullptr;
@@ -101,7 +104,8 @@ struct Session {
   std::atomic<bool> connected{false};
   std::atomic<int64_t> last_kf_req_ms{0};
   std::atomic<uint64_t> video_generation{0};
-  std::mutex render_mutex, cursor_mutex, unlock_mutex;
+  std::mutex render_mutex, cursor_mutex, unlock_mutex, clipboard_mutex;
+  web_clipboard::Assembler clipboard_assembler;
   std::optional<VideoPicture> early_picture;
   std::string pending_unlock_secret;
   mobile_controller::MobileCursorPresentation cursor;
@@ -179,7 +183,8 @@ struct Session {
       }};
 
   void Event(int type, const char* data, size_t size) {
-    if (stopping || size > 1024 * 1024) return;
+    const size_t max_bytes = (type == 6) ? kMaxInboundClipboardTextBytes : (1024 * 1024);
+    if (stopping || size > max_bytes) return;
     Environment scope;
     if (!scope.env) return;
     jbyteArray bytes = scope.env->NewByteArray(static_cast<jsize>(size));
@@ -438,7 +443,40 @@ void Data(const char* data, size_t size, const char*, size_t,
       FreeRemoteAction(action);
     }
   }
-  if (name == kClipboardStream) ctx->owner->Event(6, data, size);
+  if (name == kClipboardStream) {
+    if (size > kMaxClipboardBytes) {
+      std::lock_guard lock(ctx->owner->clipboard_mutex);
+      ctx->owner->clipboard_assembler.Cancel();
+      return;
+    }
+    constexpr std::string_view kImgPrefix = "\x01YUNDESK_IMG_PNG:";
+    if (size >= web_clipboard::kHeaderBytes &&
+        web_clipboard::Read32(data) == web_clipboard::kText) {
+      std::string assembled;
+      {
+        std::lock_guard lock(ctx->owner->clipboard_mutex);
+        assembled = ctx->owner->clipboard_assembler.ReceiveText(
+            std::string_view(data, size), kMaxInboundClipboardTextBytes);
+      }
+      if (assembled.empty() ||
+          (assembled.size() >= kImgPrefix.size() &&
+           std::memcmp(assembled.data(), kImgPrefix.data(), kImgPrefix.size()) == 0)) {
+        return;
+      }
+      ctx->owner->Event(6, assembled.data(), assembled.size());
+    } else {
+      {
+        std::lock_guard lock(ctx->owner->clipboard_mutex);
+        ctx->owner->clipboard_assembler.Cancel();
+      }
+      if (std::memchr(data, '\0', size) != nullptr) return;
+      if (size >= kImgPrefix.size() &&
+          std::memcmp(data, kImgPrefix.data(), kImgPrefix.size()) == 0) {
+        return;
+      }
+      ctx->owner->Event(6, data, size);
+    }
+  }
 }
 void Audio(const char* data, size_t size, const char*, size_t,
            const char*, size_t, void* user) {
@@ -678,6 +716,7 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nReady)(JNIEnv* env, jclass, jlong 
   auto action = MakeHostInformation(kAndroidDeviceName, {}, true, "1.6.0", HostPlatform::Android);
   action.i.supports_video_codec_status = true;
   action.i.supports_cursor_image = true;
+  action.i.supports_chunked_clipboard_text = true;
   if (preferences && env->GetArrayLength(preferences) <= 65536) {
     std::string bytes(env->GetArrayLength(preferences), '\0');
     env->GetByteArrayRegion(preferences, 0, bytes.size(), reinterpret_cast<jbyte*>(bytes.data()));
@@ -990,13 +1029,25 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nClipboard)(
   auto* s = From(handle);
   if (!s || !s->controller || s->stopping || !data) return false;
   const auto size = env->GetArrayLength(data);
-  if (!size || size > static_cast<int>(kMaxClipboardBytes)) return false;
+  if (size <= 0 || static_cast<size_t>(size) > kMaxMobileClipboardTextBytes) return false;
   std::string bytes(size, '\0');
   env->GetByteArrayRegion(data, 0, size, reinterpret_cast<jbyte*>(bytes.data()));
   if (env->ExceptionCheck() || bytes.find('\0') != std::string::npos) return false;
   const auto id = s->remote.find(':') == std::string::npos ? s->remote : s->direct.RemotePeerId();
-  return !id.empty() && MiniRtcSendReliableDataFrameToPeer(
-      s->controller, bytes.data(), bytes.size(), kClipboardStream, id.data(), id.size()) == 0;
+  if (id.empty()) return false;
+  if (bytes.size() <= web_clipboard::kChunkBytes) {
+    return MiniRtcSendReliableDataFrameToPeer(
+        s->controller, bytes.data(), bytes.size(), kClipboardStream, id.data(), id.size()) == 0;
+  }
+  return web_clipboard::SendText(
+      bytes, 0, web_clipboard::kHeaderBytes + web_clipboard::kChunkBytes,
+      [&](const std::string& frame) {
+        return !s->stopping && s->controller &&
+               MiniRtcSendReliableDataFrameToPeer(
+                   s->controller, frame.data(), frame.size(), kClipboardStream,
+                   id.data(), id.size()) == 0;
+      },
+      kMaxMobileClipboardTextBytes);
 }
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nSurface)(JNIEnv* env, jclass, jlong handle, jobject surface) {
   if (auto* s = From(handle)) {

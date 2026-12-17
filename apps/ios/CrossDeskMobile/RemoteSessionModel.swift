@@ -376,7 +376,7 @@ struct SignalServerConfiguration: Equatable {
     var historyEndpoint: String { CrossDeskRTCBridge.historyEndpoint(host, port: signalPort) }
     var history: ConnectionHistory { ConnectionHistory(endpoint: historyEndpoint) }
 
-    static let official = Self(host: "", signalPort: 9099)
+    static let official = Self(host: "yundesk-pub.iyunci.cn", signalPort: 443)
     private static let customServerKey = "crossdesk.mobile.custom-signal-server"
 
     static func loadCustom() -> Self? {
@@ -470,6 +470,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published var password = ""
     @Published private(set) var signalStatus = NSLocalizedString("等待隐私授权", comment: "")
     @Published private(set) var connectionStatus = NSLocalizedString("未连接", comment: "")
+    private var lastSignalStateCode: Int?
     @Published private(set) var localIdentity = ""
     @Published private(set) var identityStorageWarning: String?
     @Published private(set) var isConnecting = false
@@ -511,6 +512,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     @Published private(set) var clipboardStatus = ""
+    private var lastSyncedPasteboardChangeCount: Int = UIPasteboard.general.changeCount
+    private static let maxClipboardTextBytes = 2 * 1024 * 1024
     @Published private(set) var chatMessages: [SessionChatEntry] = []
     @Published var chatAutoPasteRemote = false
     @Published private(set) var chatUnreadCount = 0
@@ -636,6 +639,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         announcements.send = { [weak bridge] data, requestID in
             bridge?.sendAnnouncementRequest(data, requestID: requestID)
         }
+        PublicAccountManager.shared.onAuthStateChanged = { [weak self] in
+            self?.configureBridge()
+        }
         if !savesConnectionThumbnails { clearConnectionThumbnails() }
         if hasNetworkConsent { configureBridge() }
     }
@@ -667,6 +673,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         refreshRecentConnectionPresenceAfterForeground()
         refreshAnnouncements()
         resumeVideoAfterForeground()
+        autoSyncClipboardOnForegroundIfNeeded()
     }
 
     func applicationDidEnterBackground() {
@@ -777,9 +784,45 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @discardableResult
     func configureBridge() -> Bool {
         guard hasNetworkConsent else {
+            lastSignalStateCode = nil
             signalStatus = NSLocalizedString("等待隐私授权", comment: ""); signalHasError = false
             return false
         }
+        if customServer == nil && !PublicAccountManager.shared.isSignedIn {
+            stopPresenceMonitoring()
+            invalidatePresence()
+            cancelPendingPresenceConnection()
+            if bridgeConfiguration != nil {
+                bridge.stopNetworking()
+                bridgeConfiguration = nil
+            }
+            signalConnected = false
+            localIdentity = ""
+            announcements.reset()
+            lastSignalStateCode = nil
+            signalStatus = NSLocalizedString("请先登录或切换自有部署", comment: "")
+            signalHasError = false
+            return false
+        }
+        if customServer == nil {
+            if bridgeConfiguration == nil {
+                lastSignalStateCode = 0
+                signalStatus = NSLocalizedString("正在连接信令服务", comment: "")
+                signalHasError = false
+            }
+            Task { @MainActor [weak self] in
+                let ok = await PublicAccountManager.shared.heartbeat()
+                guard let self, ok, self.hasNetworkConsent,
+                      self.customServer == nil, PublicAccountManager.shared.isSignedIn else { return }
+                self.applySelectedBridgeConfiguration()
+            }
+            return true
+        }
+        applySelectedBridgeConfiguration()
+        return true
+    }
+
+    private func applySelectedBridgeConfiguration() {
         let selected = customServer ?? .official
         // Keep the live peer for equivalent spellings of the same endpoint.
         let configuration = bridgeConfiguration.flatMap {
@@ -790,17 +833,18 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             signalConnected = false
             localIdentity = ""
             announcements.reset()
+            lastSignalStateCode = 0
             signalStatus = NSLocalizedString("正在连接信令服务", comment: ""); signalHasError = false
             stopPresenceMonitoring()
             invalidatePresence()
             cancelPendingPresenceConnection()
         } else if signalConnected {
+            lastSignalStateCode = 1
             signalStatus = NSLocalizedString("已连接服务器", comment: ""); signalHasError = false
         }
         bridge.setVideoAdaptationPolicy(preferences.videoAdaptationPolicy.bridgeValue)
         bridge.configure(withSignalHost: configuration.host,
                          signalPort: configuration.signalPort, proxy: signalingProxy)
-        return true
     }
 
     func connectionTarget(_ input: String) -> String? {
@@ -868,6 +912,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         isConnecting = true
         isConnected = false
         sessionVisible = false
+        lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
         resetRemoteCursorState()
         connectionStatus = NSLocalizedString("正在准备连接…", comment: "")
         bridge.connect(toRemoteID: identifier, password: password, expectedKey: expectedHostKey, saved: usingSavedCredential,
@@ -1107,7 +1152,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         let generation = remoteVersionCheckGeneration
         let appVersion = remoteAppVersion
         // Only public release metadata is fetched; no peer ID or version is sent.
-        let url = URL(string: "https://github.com/AiyaFun/yundesk/releases")!
+        guard let url = URL(string: "https://api.github.com/repos/AiyaFun/yundesk/releases/latest") else { return }
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
                                  timeoutInterval: 15)
         remoteVersionCheckTask = URLSession.shared.dataTask(with: request) {
@@ -1581,26 +1626,102 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         bridge.setAudioEnabled(audioEnabled)
     }
 
+    private static func isImagePlaceholderText(_ raw: String?) -> Bool {
+        guard let raw else { return true }
+        let cleaned = raw
+            .replacingOccurrences(of: "\u{FFFC}", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.isEmpty { return true }
+        let placeholders: Set<String> = [
+            "[图片]", "[Image]", "[image]", "[图片消息]",
+            "[动画表情]", "[表情]", "[Sticker]", "[sticker]",
+            "[Photo]", "[photo]", "[截图]"
+        ]
+        return placeholders.contains(cleaned)
+    }
+
+    private static func shouldPreferPasteboardTextOverImage() -> Bool {
+        guard UIPasteboard.general.hasStrings,
+              let text = UIPasteboard.general.string,
+              !isImagePlaceholderText(text),
+              !text.hasPrefix("\u{01}YUNDESK_IMG_PNG:") else {
+            return false
+        }
+        guard UIPasteboard.general.hasImages else { return true }
+        let types = UIPasteboard.general.types
+        var textIndex: Int?
+        var imageIndex: Int?
+        var hasRichText = false
+        for (idx, identifier) in types.enumerated() {
+            let lower = identifier.lowercased()
+            if lower.contains("html") || lower.contains("rtf") {
+                hasRichText = true
+            }
+            if textIndex == nil {
+                if let ut = UTType(identifier),
+                   (ut.conforms(to: .text) || ut.conforms(to: .plainText) || ut.conforms(to: .html) || ut.conforms(to: .rtf)) {
+                    textIndex = idx
+                } else if lower.contains("text") || lower.contains("string") || lower.contains("html") || lower.contains("rtf") {
+                    textIndex = idx
+                }
+            }
+            if imageIndex == nil {
+                if let ut = UTType(identifier), ut.conforms(to: .image) {
+                    imageIndex = idx
+                } else if lower.contains("image") || lower.contains("png") || lower.contains("jpeg") || lower.contains("tiff") {
+                    imageIndex = idx
+                }
+            }
+        }
+        if hasRichText { return true }
+        if let tIdx = textIndex, let iIdx = imageIndex {
+            return tIdx <= iIdx
+        }
+        return imageIndex == nil
+    }
+
+    private func autoSyncClipboardOnForegroundIfNeeded() {
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
+        let currentCount = UIPasteboard.general.changeCount
+        guard currentCount != lastSyncedPasteboardChangeCount else { return }
+        lastSyncedPasteboardChangeCount = currentCount
+        guard UIPasteboard.general.hasStrings,
+              Self.shouldPreferPasteboardTextOverImage(),
+              let text = UIPasteboard.general.string,
+              !text.isEmpty,
+              !text.unicodeScalars.contains(where: { $0.value == 0 }),
+              text.lengthOfBytes(using: .utf8) <= Self.maxClipboardTextBytes else {
+            return
+        }
+        bridge.sendClipboardText(text)
+        clipboardStatus = NSLocalizedString("已发送本机剪贴板", comment: "")
+    }
+
     func sendClipboard() {
         guard hasNetworkConsent, isConnected, !viewOnly else { return }
-        if let image = UIPasteboard.general.image, let png = image.pngData() {
+        let preferText = Self.shouldPreferPasteboardTextOverImage()
+        if !preferText, let image = UIPasteboard.general.image, let png = image.pngData() {
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("yundesk_ios_clip", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let url = dir.appendingPathComponent("ios_img_\(Int(Date().timeIntervalSince1970 * 1000)).png")
             if (try? png.write(to: url)) != nil {
+                lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
                 sendChatFile(url, kind: "image", autoPaste: true)
                 clipboardStatus = NSLocalizedString("已发送剪贴板图片", comment: "")
                 return
             }
         }
-        guard let text = UIPasteboard.general.string, !text.isEmpty else {
+        guard let text = UIPasteboard.general.string,
+              !text.isEmpty,
+              !text.hasPrefix("\u{01}YUNDESK_IMG_PNG:") else {
             clipboardStatus = NSLocalizedString("剪贴板中没有文本或图片", comment: "")
             return
         }
-        guard text.lengthOfBytes(using: .utf8) <= 128 * 1024 else {
+        guard text.lengthOfBytes(using: .utf8) <= Self.maxClipboardTextBytes else {
             clipboardStatus = NSLocalizedString("剪贴板文本超过 128 KiB", comment: "")
             return
         }
+        lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
         bridge.sendClipboardText(text)
         clipboardStatus = NSLocalizedString("已发送本机剪贴板", comment: "")
     }
@@ -1647,16 +1768,24 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func sendChatClipboard() {
         guard hasNetworkConsent, isConnected, !viewOnly else { return }
-        if let image = UIPasteboard.general.image, let png = image.pngData() {
+        let preferText = Self.shouldPreferPasteboardTextOverImage()
+        if !preferText, let image = UIPasteboard.general.image, let png = image.pngData() {
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("yundesk_ios_clip", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let url = dir.appendingPathComponent("ios_img_\(Int(Date().timeIntervalSince1970 * 1000)).png")
             if (try? png.write(to: url)) != nil {
+                lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
                 sendChatFile(url, kind: "image")
                 return
             }
         }
-        if let text = UIPasteboard.general.string, !text.isEmpty {
+        if let text = UIPasteboard.general.string,
+           !text.isEmpty,
+           !text.hasPrefix("\u{01}YUNDESK_IMG_PNG:") {
+            lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
+            if text.lengthOfBytes(using: .utf8) <= Self.maxClipboardTextBytes {
+                bridge.sendClipboardText(text)
+            }
             sendChatText(text)
         }
     }
@@ -1670,6 +1799,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         } else if let url = item.localURL {
             UIPasteboard.general.url = url
         }
+        lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
     }
 
     func sendFile(_ url: URL, completion: (() -> Void)? = nil) {
@@ -1863,13 +1993,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             : nil
     }
 
-    func rtcBridge(_ bridge: CrossDeskRTCBridge,
-                   didChange state: CrossDeskSignalState) {
-        guard hasNetworkConsent else { return }
-        signalConnected = state.rawValue == 1
-        announcements.setConnected(signalConnected)
-        invalidatePresence()
-        switch state.rawValue {
+    private func applyLocalizedSignalStatus(for rawCode: Int) {
+        switch rawCode {
         case 0: signalStatus = NSLocalizedString("正在连接信令服务", comment: ""); signalHasError = false
         case 1: signalStatus = NSLocalizedString("已连接服务器", comment: ""); signalHasError = false
         case 2: signalStatus = NSLocalizedString("信令连接失败", comment: ""); signalHasError = true
@@ -1880,6 +2005,35 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         case 7: signalStatus = NSLocalizedString("无法访问本机登录凭据，请解锁后重试", comment: ""); signalHasError = true
         default: signalStatus = NSLocalizedString("未知信令状态", comment: ""); signalHasError = true
         }
+    }
+
+    func refreshLocalizedStatus() {
+        if !hasNetworkConsent {
+            signalStatus = NSLocalizedString("等待隐私授权", comment: "")
+            signalHasError = false
+        } else if customServer == nil && !PublicAccountManager.shared.isSignedIn {
+            signalStatus = NSLocalizedString("请先登录或切换自有部署", comment: "")
+            signalHasError = false
+        } else if let code = lastSignalStateCode {
+            applyLocalizedSignalStatus(for: code)
+        } else if signalConnected {
+            applyLocalizedSignalStatus(for: 1)
+        } else {
+            applyLocalizedSignalStatus(for: 0)
+        }
+        if !isConnecting && !isConnected {
+            connectionStatus = NSLocalizedString("未连接", comment: "")
+        }
+    }
+
+    func rtcBridge(_ bridge: CrossDeskRTCBridge,
+                   didChange state: CrossDeskSignalState) {
+        guard hasNetworkConsent else { return }
+        signalConnected = state.rawValue == 1
+        announcements.setConnected(signalConnected)
+        invalidatePresence()
+        lastSignalStateCode = Int(state.rawValue)
+        applyLocalizedSignalStatus(for: Int(state.rawValue))
         if signalConnected {
             startPresenceMonitoring()
             refreshRecentConnectionPresence()
@@ -2177,7 +2331,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveClipboardText text: String) {
         guard hasNetworkConsent, isConnected, !viewOnly else { return }
+        guard !text.hasPrefix("\u{01}YUNDESK_IMG_PNG:") else { return }
         UIPasteboard.general.string = text
+        lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
         clipboardStatus = NSLocalizedString("已接收远端剪贴板", comment: "")
     }
 
@@ -2225,6 +2381,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private func presentOrNotifyReceivedFile(_ fileURL: URL) {
         if let image = UIImage(contentsOfFile: fileURL.path) {
             UIPasteboard.general.image = image
+            lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
         }
         if UIApplication.shared.applicationState == .active {
             presentShareSheet(for: fileURL)
@@ -2274,6 +2431,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         chatUnreadCount += 1
         if autoPaste && kind == "text" && !text.isEmpty {
             UIPasteboard.general.string = text
+            lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
         }
     }
 

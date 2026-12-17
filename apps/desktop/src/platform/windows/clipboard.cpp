@@ -292,6 +292,61 @@ HWND FileClipboardOwner() {
   return owner;
 }
 
+std::string TrimAsciiWhitespace(std::string s) {
+  const auto is_ws = [](unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+  };
+  size_t start = 0;
+  while (start < s.size() && is_ws(static_cast<unsigned char>(s[start]))) ++start;
+  size_t end = s.size();
+  while (end > start && is_ws(static_cast<unsigned char>(s[end - 1]))) --end;
+  return s.substr(start, end - start);
+}
+
+bool IsImagePlaceholderText(const std::string& raw) {
+  std::string s = TrimAsciiWhitespace(raw);
+  if (s.empty()) return true;
+  // Strip UTF-8 U+FFFC (Object Replacement Character: EF BF BC) used by IM apps.
+  const std::string kObjRepl = "\xEF\xBF\xBC";
+  for (size_t pos = 0; (pos = s.find(kObjRepl, pos)) != std::string::npos;) {
+    s.erase(pos, kObjRepl.size());
+  }
+  s = TrimAsciiWhitespace(std::move(s));
+  if (s.empty()) return true;
+  static const char* const kPlaceholders[] = {
+      "[图片]",     "[Image]",   "[image]",   "[图片消息]",
+      "[动画表情]", "[表情]",    "[Sticker]", "[sticker]",
+      "[Photo]",    "[photo]",   "[截图]"};
+  for (const char* ph : kPlaceholders) {
+    if (s == ph) return true;
+  }
+  return false;
+}
+
+std::string PeekClipboardUtf8Sample(size_t max_wchars = 512) {
+  HANDLE h = GetClipboardData(CF_UNICODETEXT);
+  if (!h) return "";
+  const size_t byte_sz = GlobalSize(h);
+  if (byte_sz < sizeof(wchar_t)) return "";
+  const auto* wptr = static_cast<const wchar_t*>(GlobalLock(h));
+  if (!wptr) return "";
+  const size_t max_cap = std::min(byte_sz / sizeof(wchar_t), max_wchars);
+  size_t wlen = 0;
+  while (wlen < max_cap && wptr[wlen] != L'\0') ++wlen;
+  std::string out;
+  if (wlen > 0) {
+    const int needed = WideCharToMultiByte(
+        CP_UTF8, 0, wptr, static_cast<int>(wlen), nullptr, 0, nullptr, nullptr);
+    if (needed > 0) {
+      out.resize(static_cast<size_t>(needed));
+      WideCharToMultiByte(CP_UTF8, 0, wptr, static_cast<int>(wlen),
+                          out.data(), needed, nullptr, nullptr);
+    }
+  }
+  GlobalUnlock(h);
+  return out;
+}
+
 }  // namespace
 
 std::string Clipboard::GetImagePngBase64(size_t max_raw_bytes) {
@@ -301,7 +356,46 @@ std::string Clipboard::GetImagePngBase64(size_t max_raw_bytes) {
   const bool has_dib = IsClipboardFormatAvailable(CF_DIB) != 0;
   if (!has_png && !has_dibv5 && !has_dib) return "";
 
+  const UINT html_fmt = RegisterClipboardFormatW(L"HTML Format");
+  const UINT rtf_fmt = RegisterClipboardFormatW(L"Rich Text Format");
+  const UINT csv_fmt = RegisterClipboardFormatW(L"CSV");
+
   if (!OpenClipboard(nullptr)) return "";
+
+  // Prefer text when rich-text apps (Excel, WPS, Word, Feishu, browsers) place
+  // real text before a preview bitmap or alongside HTML/RTF/CSV, while still
+  // letting actual screenshots/photos and "[图片]" placeholders sync as images.
+  int text_rank = -1;
+  int img_rank = -1;
+  bool has_rich_doc_fmt = false;
+  int rank = 0;
+  for (UINT fmt = EnumClipboardFormats(0); fmt != 0;
+       fmt = EnumClipboardFormats(fmt), ++rank) {
+    if (text_rank < 0 &&
+        (fmt == CF_UNICODETEXT || fmt == CF_TEXT || fmt == CF_OEMTEXT)) {
+      text_rank = rank;
+    }
+    if (img_rank < 0 &&
+        ((png_fmt != 0 && fmt == png_fmt) || fmt == CF_DIBV5 ||
+         fmt == CF_DIB || fmt == CF_BITMAP)) {
+      img_rank = rank;
+    }
+    if ((html_fmt != 0 && fmt == html_fmt) ||
+        (rtf_fmt != 0 && fmt == rtf_fmt) ||
+        (csv_fmt != 0 && fmt == csv_fmt)) {
+      has_rich_doc_fmt = true;
+    }
+  }
+  if (text_rank >= 0 &&
+      (has_rich_doc_fmt || (img_rank >= 0 && text_rank < img_rank))) {
+    const std::string sample = PeekClipboardUtf8Sample();
+    constexpr std::string_view kImgPrefix = "\x01YUNDESK_IMG_PNG:";
+    if (!IsImagePlaceholderText(sample) &&
+        sample.compare(0, kImgPrefix.size(), kImgPrefix) != 0) {
+      CloseClipboard();
+      return "";
+    }
+  }
   std::vector<uint8_t> encoded;
   if (has_png) {
     if (HANDLE h = GetClipboardData(png_fmt)) {

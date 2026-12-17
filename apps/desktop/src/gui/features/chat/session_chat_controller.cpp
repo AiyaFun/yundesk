@@ -249,6 +249,49 @@ void SendLocalCopyShortcut() {
 #endif
 }
 
+void InjectLocalPasteShortcutOnly() {
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+#if defined(__APPLE__)
+  CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateCombinedSessionState);
+  if (CGEventRef cmd_down = CGEventCreateKeyboardEvent(source, 0x37, true)) {
+    CGEventSetFlags(cmd_down, kCGEventFlagMaskCommand);
+    CGEventPost(kCGHIDEventTap, cmd_down);
+    CFRelease(cmd_down);
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(15));
+  if (CGEventRef down = CGEventCreateKeyboardEvent(source, 0x09, true)) {
+    CGEventSetFlags(down, kCGEventFlagMaskCommand);
+    CGEventPost(kCGHIDEventTap, down);
+    CFRelease(down);
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(15));
+  if (CGEventRef up = CGEventCreateKeyboardEvent(source, 0x09, false)) {
+    CGEventSetFlags(up, kCGEventFlagMaskCommand);
+    CGEventPost(kCGHIDEventTap, up);
+    CFRelease(up);
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(15));
+  if (CGEventRef cmd_up = CGEventCreateKeyboardEvent(source, 0x37, false)) {
+    CGEventPost(kCGHIDEventTap, cmd_up);
+    CFRelease(cmd_up);
+  }
+  if (source) CFRelease(source);
+#elif defined(_WIN32)
+  INPUT paste[4]{};
+  paste[0].type = INPUT_KEYBOARD;
+  paste[0].ki.wVk = VK_CONTROL;
+  paste[1].type = INPUT_KEYBOARD;
+  paste[1].ki.wVk = 'V';
+  paste[2].type = INPUT_KEYBOARD;
+  paste[2].ki.wVk = 'V';
+  paste[2].ki.dwFlags = KEYEVENTF_KEYUP;
+  paste[3].type = INPUT_KEYBOARD;
+  paste[3].ki.wVk = VK_CONTROL;
+  paste[3].ki.dwFlags = KEYEVENTF_KEYUP;
+  SendInput(4, paste, sizeof(INPUT));
+#endif
+}
+
 void InjectLocalClickAndPaste(bool has_drop_point, int drop_x, int drop_y) {
 #if defined(__APPLE__)
   CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateCombinedSessionState);
@@ -740,7 +783,11 @@ void SessionChatController::ExecuteAutoPaste(const PendingAutoPaste& task) {
   if (task.kind == "text") {
     if (!task.text.empty()) {
       owner_.clipboard_.SetLocalTextWithoutSync(task.text);
-      InjectLocalClickAndPaste(task.has_drop_point, task.drop_x, task.drop_y);
+      if (task.has_drop_point) {
+        InjectLocalClickAndPaste(true, task.drop_x, task.drop_y);
+      } else {
+        InjectLocalPasteShortcutOnly();
+      }
     }
     return;
   }

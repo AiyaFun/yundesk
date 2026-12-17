@@ -178,29 +178,39 @@ private struct PrivacyAuthorizationView: View {
 
 /// Bundled policy is readable before any network consent or external request.
 private struct PrivacyPolicyDocument: View {
-    private static let text: String? = {
+    @ObservedObject private var languageManager = AppLanguageManager.shared
+
+    private static let rawMarkdown: String? = {
         guard let url = Bundle.main.url(forResource: "PRIVACY", withExtension: "md"),
               let text = try? String(contentsOf: url, encoding: .utf8),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        // Keep the published policy intact; use its English version outside Chinese locales.
-        if let start = text.range(of: "## 中文\n"),
-           let end = text.range(of: "## English", range: start.upperBound..<text.endIndex) {
-            let chinese = Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true
-            return chinese ? String(text[start.upperBound..<end.lowerBound])
-                : String(text[end.upperBound...])
-        }
         return text
     }()
-    static var isAvailable: Bool { text != nil }
-    private static let paragraphs = (text ?? NSLocalizedString("隐私政策暂时无法读取，请拒绝联网并重新安装应用。", comment: ""))
-        .components(separatedBy: "\n\n")
-        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .filter { !$0.isEmpty && $0 != "---" }
+
+    static var isAvailable: Bool { rawMarkdown != nil }
+
+    private var paragraphs: [String] {
+        let localizedText: String? = {
+            guard let text = Self.rawMarkdown else { return nil }
+            if let start = text.range(of: "## 中文\n"),
+               let end = text.range(of: "## English", range: start.upperBound..<text.endIndex) {
+                let chinese = languageManager.resolvedLanguageCode.hasPrefix("zh")
+                return chinese ? String(text[start.upperBound..<end.lowerBound])
+                    : String(text[end.upperBound...])
+            }
+            return text
+        }()
+        return (localizedText ?? NSLocalizedString("隐私政策暂时无法读取，请拒绝联网并重新安装应用。", comment: ""))
+            .components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0 != "---" }
+    }
 
     var body: some View {
+        let items = paragraphs
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(Self.paragraphs.indices, id: \.self) { index in
-                let paragraph = Self.paragraphs[index]
+            ForEach(items.indices, id: \.self) { index in
+                let paragraph = items[index]
                 if paragraph.hasPrefix("#") {
                     Text(paragraph.trimmingCharacters(in: CharacterSet(charactersIn: "# ")))
                         .font(.headline)

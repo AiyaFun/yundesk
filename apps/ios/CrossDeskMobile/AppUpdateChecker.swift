@@ -191,7 +191,8 @@ final class AppUpdateChecker: ObservableObject {
     }
 
     static func lookupURL(appStoreID: String, country: String) -> URL? {
-        return URL(string: "")
+        guard numericAppID(appStoreID) != nil else { return nil }
+        return URL(string: "https://itunes.apple.com/lookup?id=\(appStoreID)&country=\(country)")
     }
 
     // The request does not include the installed version or credentials.

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 enum MobileLayout {
-    static let twoColumnBreakpoint: CGFloat = 900
+    static let twoColumnBreakpoint: CGFloat = 720
     static let homeMaximumWidth: CGFloat = 1200
     static let readableMaximumWidth: CGFloat = 720
 }
@@ -34,16 +34,20 @@ enum HomeDestination: Hashable {
 
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var languageManager: AppLanguageManager
     @ObservedObject var session: RemoteSessionModel
+    @State private var navigationPath = NavigationPath()
 
     var body: some View {
         Group {
             if session.sessionVisible {
                 RemoteSessionView(session: session)
+                    .id(languageManager.refreshID)
                     .transition(.opacity)
             } else {
-                NavigationStack {
+                NavigationStack(path: $navigationPath) {
                     ConnectionHomeView(session: session)
+                        .id(languageManager.refreshID)
                         .navigationTitle("")
                         .navigationBarTitleDisplayMode(.inline)
                         // Keep inbox and detail in the same value-based stack.
@@ -53,10 +57,13 @@ struct ContentView: View {
                             switch destination {
                             case .settings:
                                 ServerSettingsView(session: session)
+                                    .id(languageManager.refreshID)
                             case .announcements:
                                 AnnouncementInboxView(session: session, inbox: session.announcements)
+                                    .id(languageManager.refreshID)
                             case .announcement(let selection):
                                 AnnouncementDetailView(inbox: session.announcements, selection: selection)
+                                    .id(languageManager.refreshID)
                             }
                         }
                 }
@@ -102,8 +109,18 @@ struct ContentView: View {
                 session.applicationDidBecomeActive()
             }
         }
+        .onValueChange(of: languageManager.refreshID) { _ in
+            session.refreshLocalizedStatus()
+        }
         .onValueChange(of: scenePhase) { phase in
             if phase == .active {
+                if languageManager.selectedLanguage == .system {
+                    let previousCode = languageManager.resolvedLanguageCode
+                    languageManager.updateBundle(notify: false)
+                    if languageManager.resolvedLanguageCode != previousCode {
+                        languageManager.updateBundle(notify: true)
+                    }
+                }
                 session.applicationDidBecomeActive()
             } else if phase == .background {
                 session.applicationDidEnterBackground()
@@ -194,6 +211,7 @@ private struct KeyboardDismissTapView: UIViewRepresentable {
 
 private struct ConnectionHomeView: View {
     @EnvironmentObject private var appUpdates: AppUpdateChecker
+    @EnvironmentObject private var publicAccount: PublicAccountManager
     @ObservedObject var session: RemoteSessionModel
     @FocusState private var remoteIDFocused: Bool
     @State private var passwordPromptVisible = false
@@ -204,6 +222,7 @@ private struct ConnectionHomeView: View {
     @State private var groupFilter: String?
     @State private var groupDevice: RecentConnection?
     @State private var groupToDelete: (name: String, history: ConnectionHistory)?
+    @State private var serverQuickConfigVisible = false
 
     private let connectionAccent = Color(red: 0.145, green: 0.388, blue: 0.922)
     private let connectionAccentEnd = Color(red: 0.114, green: 0.306, blue: 0.847)
@@ -279,8 +298,14 @@ private struct ConnectionHomeView: View {
 
                 ScrollView(.vertical) {
                     layout {
-                        remoteConnectionPanel
-                            .frame(width: isWide ? 360 : nil)
+                        Group {
+                            if session.hasNetworkConsent && session.customServer == nil && !publicAccount.isSignedIn {
+                                DeploymentAuthCard(session: session)
+                            } else {
+                                remoteConnectionPanel
+                            }
+                        }
+                        .frame(width: isWide ? 372 : nil)
                         recentConnectionsPanel(windowWidth: proxy.size.width)
                             .id(session.history.key)
                             .alert(NSLocalizedString("删除分组", comment: ""),
@@ -326,6 +351,11 @@ private struct ConnectionHomeView: View {
                 remoteIDFocused = false
             }
             .allowsHitTesting(false)
+        }
+        .sheet(isPresented: $serverQuickConfigVisible) {
+            CustomServerQuickSheet(session: session)
+                .presentationDetents([.height(380), .medium])
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $passwordPromptVisible) {
             PasswordPromptView(remoteID: promptRemoteID,
@@ -395,20 +425,6 @@ private struct ConnectionHomeView: View {
                 .buttonStyle(.plain)
                 .accessibilityHint(NSLocalizedString("打开隐私政策", comment: ""))
             }
-        }
-        ToolbarItem(placement: .navigationBarTrailing) {
-            Button {
-                appUpdates.checkNow()
-            } label: {
-                Text(NSLocalizedString("检查更新", comment: ""))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(connectionAccent)
-                    .padding(.horizontal, 10)
-                    .frame(height: 34)
-                    .background(connectionAccent.opacity(0.10), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(session.isConnecting)
         }
         ToolbarItem(placement: .navigationBarTrailing) {
             NavigationLink(value: HomeDestination.settings) {
@@ -518,6 +534,62 @@ private struct ConnectionHomeView: View {
                 .disabled(trimmedRemoteID.count != 9 || session.isConnecting)
                 .opacity(trimmedRemoteID.count != 9 || session.isConnecting ? 0.45 : 1)
                 .accessibilityLabel(NSLocalizedString("连接", comment: ""))
+            }
+
+            if let custom = session.customServer {
+                Button {
+                    remoteIDFocused = false
+                    serverQuickConfigVisible = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "server.rack")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(connectionAccent)
+                        Text("\(NSLocalizedString("自有服务器部署", comment: "")) · \(custom.host):\(custom.signalPort)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(connectionAccent)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(connectionAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "tortoise.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                            .padding(.top, 2)
+                        Text(NSLocalizedString("当前为官方限速公共节点，连接与传输较慢；如需高速体验可在设置中切换自有服务器部署。", comment: ""))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button {
+                        remoteIDFocused = false
+                        serverQuickConfigVisible = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "server.rack")
+                                .font(.caption2.weight(.semibold))
+                            Text(NSLocalizedString("配置自有服务器", comment: ""))
+                                .font(.caption.weight(.semibold))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                        .foregroundStyle(connectionAccent)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
         .padding(18)
@@ -1099,9 +1171,294 @@ struct VideoSettingSegments: UIViewRepresentable {
     }
 }
 
+private struct CustomServerQuickSheet: View {
+    @ObservedObject var session: RemoteSessionModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var usesCustom: Bool
+    @State private var host: String
+    @State private var port: String
+    @State private var errorText: String?
+
+    init(session: RemoteSessionModel) {
+        self.session = session
+        let current = session.customServer
+        _usesCustom = State(initialValue: current != nil ? true : true)
+        _host = State(initialValue: current?.host ?? "")
+        _port = State(initialValue: current.map { String($0.signalPort) } ?? "9099")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker(NSLocalizedString("选择服务模式", comment: ""), selection: $usesCustom) {
+                        Text(NSLocalizedString("官方公共服务", comment: "")).tag(false)
+                        Text(NSLocalizedString("自有服务器部署", comment: "")).tag(true)
+                    }
+                    .pickerStyle(.segmented)
+
+                    if usesCustom {
+                        LabeledContent(NSLocalizedString("地址", comment: "")) {
+                            TextField(NSLocalizedString("填写服务器地址", comment: ""), text: $host)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                                .multilineTextAlignment(.trailing)
+                        }
+                        LabeledContent(NSLocalizedString("端口", comment: "")) {
+                            TextField(NSLocalizedString("填写端口", comment: ""), text: $port)
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if usesCustom {
+                            Text(NSLocalizedString("使用您自行部署的信令与中转服务器，无需登录、不限速、低延迟高速直连。", comment: ""))
+                        } else {
+                            Text(NSLocalizedString("提示：官方公共服务采用小规格限流服务器，连接、画面与文件传输较慢，仅供基础连通体验。如需高速流畅远控，请切换至「自有服务器部署」。", comment: ""))
+                        }
+                        if let errorText {
+                            Text(errorText).foregroundStyle(.red)
+                        }
+                    }
+                }
+
+                Section {
+                    Button {
+                        applyAndClose()
+                    } label: {
+                        Text(NSLocalizedString("保存并直连", comment: ""))
+                            .font(.subheadline.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .navigationTitle(NSLocalizedString("配置自有服务器", comment: ""))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(NSLocalizedString("取消", comment: "")) { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func applyAndClose() {
+        if !usesCustom {
+            session.setNetworkSettings(server: nil, proxy: session.signalingProxy)
+            dismiss()
+            return
+        }
+        let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let p = port.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !h.isEmpty else {
+            errorText = NSLocalizedString("请输入服务器地址，或关闭“使用自定义服务器”。", comment: "")
+            return
+        }
+        guard let portNum = Int(p), (1...65535).contains(portNum) else {
+            errorText = NSLocalizedString("请输入 1–65535 范围内的端口，或关闭“使用自定义服务器”。", comment: "")
+            return
+        }
+        errorText = nil
+        session.setNetworkSettings(
+            server: SignalServerConfiguration(host: h, signalPort: portNum),
+            proxy: session.signalingProxy
+        )
+        dismiss()
+    }
+}
+
+private struct DeploymentAuthCard: View {
+    @EnvironmentObject private var publicAccount: PublicAccountManager
+    @ObservedObject var session: RemoteSessionModel
+
+    private enum Mode: String, CaseIterable, Identifiable {
+        case publicService
+        case selfHosted
+        var id: String { rawValue }
+    }
+
+    @State private var mode: Mode = .publicService
+    @State private var email = ""
+    @State private var code = ""
+    @State private var authMessage: String?
+    @State private var authIsError = false
+
+    @State private var customHost = ""
+    @State private var customPort = "9099"
+    @State private var customError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(NSLocalizedString("选择服务模式", comment: ""))
+                .font(.headline.weight(.bold))
+
+            Picker(NSLocalizedString("选择服务模式", comment: ""), selection: $mode) {
+                Text(NSLocalizedString("官方公共服务", comment: "")).tag(Mode.publicService)
+                Text(NSLocalizedString("自有服务器部署", comment: "")).tag(Mode.selfHosted)
+            }
+            .pickerStyle(.segmented)
+
+            if mode == .publicService {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .padding(.top, 2)
+                    Text(NSLocalizedString("提示：官方公共服务采用小规格限流服务器，连接、画面与文件传输较慢，仅供基础连通体验。如需高速流畅远控，请切换至「自有服务器部署」。", comment: ""))
+                        .font(.caption)
+                        .foregroundStyle(.primary.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(Color.orange.opacity(0.32), lineWidth: 1)
+                }
+
+                VStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        TextField(NSLocalizedString("输入邮箱地址", comment: ""), text: $email)
+                            .keyboardType(.emailAddress)
+                            .textContentType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .padding(.horizontal, 12)
+                            .frame(height: 44)
+                            .background(Color(.systemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                        Button {
+                            authMessage = nil
+                            Task {
+                                if let err = await publicAccount.sendCode(to: email) {
+                                    authIsError = true
+                                    authMessage = err
+                                } else {
+                                    authIsError = false
+                                    authMessage = NSLocalizedString("验证码已发送至邮箱，请查收", comment: "")
+                                }
+                            }
+                        } label: {
+                            Text(publicAccount.cooldownSeconds > 0
+                                 ? "\(publicAccount.cooldownSeconds)s"
+                                 : NSLocalizedString("获取验证码", comment: ""))
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .frame(height: 44)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(publicAccount.isSendingCode || publicAccount.cooldownSeconds > 0 || !email.contains("@"))
+                    }
+
+                    HStack(spacing: 8) {
+                        TextField(NSLocalizedString("6 位验证码", comment: ""), text: Binding(
+                            get: { code },
+                            set: { code = String($0.filter(\.isNumber).prefix(6)) }
+                        ))
+                        .keyboardType(.numberPad)
+                        .textContentType(.oneTimeCode)
+                        .monospacedDigit()
+                        .padding(.horizontal, 12)
+                        .frame(height: 44)
+                        .background(Color(.systemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                        Button {
+                            authMessage = nil
+                            Task {
+                                if let err = await publicAccount.verifyCode(email: email, code: code) {
+                                    authIsError = true
+                                    authMessage = err
+                                }
+                            }
+                        } label: {
+                            Text(NSLocalizedString("邮箱登录", comment: ""))
+                                .font(.subheadline.weight(.bold))
+                                .padding(.horizontal, 16)
+                                .frame(height: 44)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(publicAccount.isVerifyingCode || code.count != 6 || !email.contains("@"))
+                    }
+                }
+
+                if let authMessage {
+                    Text(authMessage)
+                        .font(.caption)
+                        .foregroundStyle(authIsError ? .red : .green)
+                }
+            } else {
+                Text(NSLocalizedString("使用您自行部署的信令与中转服务器，无需登录、不限速、低延迟高速直连。", comment: ""))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                VStack(spacing: 10) {
+                    TextField(NSLocalizedString("填写服务器地址", comment: ""), text: $customHost)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 12)
+                        .frame(height: 44)
+                        .background(Color(.systemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                    TextField(NSLocalizedString("填写端口", comment: ""), text: $customPort)
+                        .keyboardType(.numberPad)
+                        .padding(.horizontal, 12)
+                        .frame(height: 44)
+                        .background(Color(.systemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                    Button {
+                        let h = customHost.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let p = customPort.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !h.isEmpty else {
+                            customError = NSLocalizedString("请输入服务器地址，或关闭“使用自定义服务器”。", comment: "")
+                            return
+                        }
+                        guard let portNum = Int(p), (1...65535).contains(portNum) else {
+                            customError = NSLocalizedString("请输入 1–65535 范围内的端口，或关闭“使用自定义服务器”。", comment: "")
+                            return
+                        }
+                        customError = nil
+                        session.setNetworkSettings(
+                            server: SignalServerConfiguration(host: h, signalPort: portNum),
+                            proxy: session.signalingProxy
+                        )
+                    } label: {
+                        Text(NSLocalizedString("保存并直连", comment: ""))
+                            .font(.subheadline.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+
+                if let customError {
+                    Text(customError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+        .padding(18)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Color(.separator).opacity(0.28), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.055), radius: 14, y: 5)
+    }
+}
+
 private struct ServerSettingsView: View {
     @EnvironmentObject private var appUpdates: AppUpdateChecker
+    @EnvironmentObject private var languageManager: AppLanguageManager
+    @EnvironmentObject private var publicAccount: PublicAccountManager
     @ObservedObject var session: RemoteSessionModel
+    @State private var confirmDeleteAccount = false
+    @State private var deleteAccountFailed = false
     @State private var profileDeviceID = ""
     @State private var serverConfigurationExpanded = false
     @State private var usesCustomServer: Bool
@@ -1187,28 +1544,46 @@ private struct ServerSettingsView: View {
 
     @ViewBuilder private var applicationSettings: some View {
         Section {
-            DisclosureGroup(isExpanded: $serverConfigurationExpanded) {
-                Toggle(NSLocalizedString("使用自定义服务器", comment: ""), isOn: $usesCustomServer)
-                if usesCustomServer {
-                    LabeledContent(NSLocalizedString("地址", comment: "")) {
-                        TextField(NSLocalizedString("填写服务器地址", comment: ""), text: $customServerHost)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                            .multilineTextAlignment(.trailing)
-                            .focused($focusedServerField, equals: .host)
-                            .submitLabel(.next)
-                            .onSubmit { focusedServerField = .port }
-                            .accessibilityLabel(NSLocalizedString("服务器地址", comment: ""))
-                    }
-                    LabeledContent(NSLocalizedString("端口", comment: "")) {
-                        TextField(NSLocalizedString("填写端口", comment: ""), text: $customServerPort)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .focused($focusedServerField, equals: .port)
-                            .accessibilityLabel(NSLocalizedString("服务器端口", comment: ""))
-                    }
+            Picker(NSLocalizedString("语言", comment: ""), selection: $languageManager.selectedLanguage) {
+                ForEach(AppLanguage.allCases) { lang in
+                    Text(lang.displayName).tag(lang)
                 }
+            }
+        }
+        Section {
+            Picker(NSLocalizedString("选择服务模式", comment: ""), selection: $usesCustomServer) {
+                Text(NSLocalizedString("官方公共服务", comment: "")).tag(false)
+                Text(NSLocalizedString("自有服务器部署", comment: "")).tag(true)
+            }
+            if usesCustomServer {
+                LabeledContent(NSLocalizedString("地址", comment: "")) {
+                    TextField(NSLocalizedString("填写服务器地址", comment: ""), text: $customServerHost)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .multilineTextAlignment(.trailing)
+                        .focused($focusedServerField, equals: .host)
+                        .submitLabel(.next)
+                        .onSubmit { focusedServerField = .port }
+                        .accessibilityLabel(NSLocalizedString("服务器地址", comment: ""))
+                }
+                LabeledContent(NSLocalizedString("端口", comment: "")) {
+                    TextField(NSLocalizedString("填写端口", comment: ""), text: $customServerPort)
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing)
+                        .focused($focusedServerField, equals: .port)
+                        .accessibilityLabel(NSLocalizedString("服务器端口", comment: ""))
+                }
+                Button {
+                    focusedServerField = nil
+                    validateAndApplyServerConfiguration()
+                } label: {
+                    Text(NSLocalizedString("保存并直连", comment: ""))
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            DisclosureGroup(isExpanded: $serverConfigurationExpanded) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(NSLocalizedString("HTTP 代理", comment: ""))
                     TextField(NSLocalizedString("proxy:8080（留空直连）", comment: ""), text: $proxyAddress)
@@ -1221,22 +1596,54 @@ private struct ServerSettingsView: View {
                         .accessibilityLabel(NSLocalizedString("HTTP 代理", comment: ""))
                 }
             } label: {
-                HStack {
-                    Text(NSLocalizedString("服务器", comment: ""))
-                    Spacer()
-                    Text(usesCustomServer ? NSLocalizedString("自定义", comment: "") : NSLocalizedString("默认", comment: ""))
-                        .foregroundStyle(.secondary)
+                Text(NSLocalizedString("HTTP 代理", comment: ""))
+            }
+        } header: {
+            Text(NSLocalizedString("服务器", comment: ""))
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                if usesCustomServer {
+                    Text(NSLocalizedString("使用您自行部署的信令与中转服务器，无需登录、不限速、低延迟高速直连。", comment: ""))
+                } else {
+                    Text(NSLocalizedString("提示：官方公共服务采用小规格限流服务器，连接、画面与文件传输较慢，仅供基础连通体验。如需高速流畅远控，请切换至「自有服务器部署」。", comment: ""))
+                }
+                if let serverConfigurationError {
+                    Text(serverConfigurationError)
+                        .foregroundStyle(.red)
+                }
+                if let warning = session.identityStorageWarning {
+                    Text(warning)
+                        .foregroundStyle(.orange)
                 }
             }
+        }
+        if publicAccount.isSignedIn, let signedInEmail = publicAccount.signedInEmail {
+            Section {
+                LabeledContent(NSLocalizedString("当前账号", comment: ""), value: signedInEmail)
+                Button(NSLocalizedString("退出登录", comment: "")) {
+                    Task { await publicAccount.signOut() }
+                }
+                Button(NSLocalizedString("注销并删除账号", comment: ""), role: .destructive) {
+                    confirmDeleteAccount = true
+                }
+                .disabled(publicAccount.isDeletingAccount)
+            } header: {
+                Text(NSLocalizedString("公共服务账号", comment: ""))
+            } footer: {
+                Text(NSLocalizedString("注销后将立即清除服务端邮箱账号记录与当前设备授权。", comment: ""))
+            }
+        }
+        Section {
+            NavigationLink(NSLocalizedString("本机配对信息", comment: "")) {
+                DevicePairingView(deviceID: session.localIdentity)
+            }
+        }
+        PrivacySettingsSection(session: session)
+        Section {
+            NavigationLink(NSLocalizedString("关于 CrossDesk", comment: "")) {
+                ThirdPartyLicensesView(session: session)
+            }
         } footer: {
-            if let serverConfigurationError {
-                Text(serverConfigurationError)
-                    .foregroundStyle(.red)
-            }
-            if let warning = session.identityStorageWarning {
-                Text(warning)
-                    .foregroundStyle(.orange)
-            }
             VStack(spacing: 4) {
                 Text(!session.hasNetworkConsent ? NSLocalizedString("完成隐私授权后登记本机身份", comment: "") : session.localIdentity.isEmpty
                      ? NSLocalizedString("正在获取本机 ID…", comment: "")
@@ -1250,11 +1657,6 @@ private struct ServerSettingsView: View {
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .padding(.top, 16)
-        }
-        Section {
-            NavigationLink(NSLocalizedString("本机配对信息", comment: "")) {
-                DevicePairingView(deviceID: session.localIdentity)
-            }
         }
     }
 
@@ -1286,6 +1688,20 @@ private struct ServerSettingsView: View {
             get: { toggleHelp != nil }, set: { if !$0 { toggleHelp = nil } })) {
             Button(NSLocalizedString("知道了", comment: "")) { toggleHelp = nil }
         } message: { Text(toggleHelp ?? "") }
+        .alert(NSLocalizedString("确认注销并删除账号？", comment: ""), isPresented: $confirmDeleteAccount) {
+            Button(NSLocalizedString("永久删除", comment: ""), role: .destructive) {
+                Task {
+                    let ok = await publicAccount.deleteAccount()
+                    if !ok { deleteAccountFailed = true }
+                }
+            }
+            Button(NSLocalizedString("取消", comment: ""), role: .cancel) {}
+        } message: {
+            Text(NSLocalizedString("删除后，您在官方公共服务登记的邮箱账号与所有登录会话将被立即永久清除，不可恢复。", comment: ""))
+        }
+        .alert(NSLocalizedString("注销失败，请检查网络后重试", comment: ""), isPresented: $deleteAccountFailed) {
+            Button(NSLocalizedString("确定", comment: ""), role: .cancel) {}
+        }
         .readableContentWidth()
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle(NSLocalizedString("设置", comment: ""))

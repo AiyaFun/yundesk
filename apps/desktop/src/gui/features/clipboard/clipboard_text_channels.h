@@ -38,7 +38,7 @@ class ClipboardTextChannels {
   SendResult Send(const std::string& remote, std::string_view text, SendPacket send) {
     if (text.size() > kMaxTextBytes) return SendResult::TooLarge;
 
-    bool supports_chunks = true;
+    bool supports_chunks = false;
     std::weak_ptr<Peer> connection;
     {
       std::lock_guard lock(mutex_);
@@ -100,7 +100,8 @@ class ClipboardTextChannels {
       payload = sanitized;
     }
 
-    const bool sent = web_clipboard::SendText(payload, 0, web_clipboard::kChunkBytes,
+    const bool sent = web_clipboard::SendText(
+        payload, 0, web_clipboard::kHeaderBytes + web_clipboard::kChunkBytes,
         [&](const std::string& frame) { return !connection.expired() && send(frame); },
         kMaxTextBytes);
     return sent ? SendResult::Sent : SendResult::Failed;
@@ -137,7 +138,7 @@ class ClipboardTextChannels {
 
  private:
   struct Peer {
-    bool supports_chunks = true;
+    bool supports_chunks = false;
     uint64_t generation = 0, input_generation = 0;
     web_clipboard::Assembler assembler;
   };

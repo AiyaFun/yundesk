@@ -16,6 +16,14 @@ private struct LicensedComponent: Decodable, Identifiable {
     let buildSourceURL: URL?
     let documents: [LicenseDocument]
 
+    var displayName: String {
+
+        if id == "crossdesk" {
+            return "YunDesk"
+        }
+        return name
+    }
+
     var displayVersion: String {
         if id == "crossdesk" {
             return Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -97,25 +105,6 @@ struct ThirdPartyLicensesView: View {
                         }
                     }
                 }
-                if !session.hasNetworkConsent {
-                    Text(NSLocalizedString("完成隐私授权后可检查更新", comment: "")).foregroundStyle(.secondary)
-                } else if appUpdates.status == .checking {
-                    Text(NSLocalizedString("正在检查更新…", comment: "")).foregroundStyle(.secondary)
-                } else if appUpdates.status == .upToDate {
-                    Text(NSLocalizedString("App Store 暂无可用更新", comment: "")).foregroundStyle(.secondary)
-                } else if appUpdates.status == .unavailable {
-                    Text(NSLocalizedString("暂时无法在当前地区的 App Store 查询到此应用", comment: "")).foregroundStyle(.secondary)
-                } else if appUpdates.status == .requiresNewerOS {
-                    Text(String(format: NSLocalizedString("新版本需要 iOS %1$@ 或更高版本", comment: ""), appUpdates.requiredOSVersion))
-                        .foregroundStyle(.secondary)
-                } else if appUpdates.status == .failed {
-                    Text(NSLocalizedString("检查失败，请稍后重试", comment: "")).foregroundStyle(.red)
-                }
-                Button(NSLocalizedString("检查更新", comment: "")) {
-                    if session.hasNetworkConsent { appUpdates.checkNow() }
-                    else { session.showPrivacyNotice() }
-                }
-                .disabled(appUpdates.status == .checking)
             }
             switch LicenseCatalog.bundled {
             case .success(let catalog):
@@ -266,7 +255,7 @@ private struct ComponentLicenseView: View {
         }
         .readableContentWidth()
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle(component.name)
+        .navigationTitle(component.displayName)
         .navigationBarTitleDisplayMode(.inline)
     }
 

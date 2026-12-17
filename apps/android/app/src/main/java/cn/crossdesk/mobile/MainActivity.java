@@ -109,7 +109,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private AlertDialog remoteUpdateDialog;
     private AlertDialog privacyUnlockDialog;
     private RemoteVersionCheck remoteVersionCheck;
-    private String host, connectedRemote="", hostPlatform="", remoteClipboard="", pendingPassword="", page="home";
+    private String host, connectedRemote="", hostPlatform="", remoteClipboard="", lastAutoSyncedLocalClip="", pendingPassword="", page="home";
     private int port,selectedDisplay;
     private JSONArray displays=new JSONArray();
     private boolean muted,ready,rememberPassword;
@@ -580,13 +580,43 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private java.util.List<Uri> extractClipboardUris(ClipData clip) {
         java.util.List<Uri> result = new java.util.ArrayList<>();
         if (clip == null) return result;
+        String internalAuthority = getPackageName() + ".updateprovider";
         for (int i = 0; i < clip.getItemCount(); i++) {
             Uri uri = clip.getItemAt(i).getUri();
             if (uri != null) {
+                String auth = uri.getAuthority();
+                if (auth != null && (auth.equalsIgnoreCase(internalAuthority) || auth.endsWith(".updateprovider"))) {
+                    continue;
+                }
                 result.add(uri);
             }
         }
         return result;
+    }
+    private String extractPreferredClipboardText(ClipData clip, java.util.List<Uri> externalUris) {
+        if (clip == null || clip.getItemCount() == 0) return "";
+        String candidate = "";
+        for (int i = 0; i < clip.getItemCount(); i++) {
+            CharSequence cs = clip.getItemAt(i).getText();
+            if (!TextUtils.isEmpty(cs)) {
+                String s = cs.toString();
+                if (s.startsWith("\u0001YUNDESK_IMG_PNG:")) continue;
+                candidate = s;
+                break;
+            }
+        }
+        if (candidate.isEmpty()) return "";
+        if (externalUris != null && !externalUris.isEmpty()) {
+            if (isClipboardImagePlaceholder(candidate)) return "";
+            android.content.ClipDescription desc = clip.getDescription();
+            boolean hasTextMime = desc != null && (
+                    desc.hasMimeType(android.content.ClipDescription.MIMETYPE_TEXT_PLAIN) ||
+                    desc.hasMimeType(android.content.ClipDescription.MIMETYPE_TEXT_HTML));
+            if (!hasTextMime && clip.getItemAt(0).getUri() != null && TextUtils.isEmpty(clip.getItemAt(0).getText())) {
+                return "";
+            }
+        }
+        return candidate;
     }
     private void addGroupChoices(LinearLayout fields, EditText input, Set<String> selected, Set<String> groups) {
         CheckBox ungrouped = new CheckBox(this);
@@ -809,7 +839,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         sessionDefaults = defaultsForDevice(id);
         resetVideoSettings();
         previewCapture=previews.begin(serverKey(),id);previewCopying=false;previewAttempts=0;
-        connectedRemote=id;pendingPassword=rememberPassword?secret:"";ready=false;muted=false;selectedDisplay=0;hostPlatform="";remoteClipboard="";displays=new JSONArray();preferences.edit().putString("lastRemote",id).apply();
+        connectedRemote=id;pendingPassword=rememberPassword?secret:"";ready=false;muted=false;selectedDisplay=0;hostPlatform="";remoteClipboard="";lastAutoSyncedLocalClip="";displays=new JSONArray();preferences.edit().putString("lastRemote",id).apply();
         if (!id.contains(":")) {
             ensureSignaling();
             if(signaling==null){pendingPassword="";toast(L10n.tr("请先完成联网授权"));return;}
@@ -1113,7 +1143,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
         if(session!=null){session.close();session=null;}
         if(!foreground)stopSignaling();
-        pendingPassword="";remoteClipboard="";hostPlatform="";displays=new JSONArray();ready=false;video=null;controls=null;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        pendingPassword="";remoteClipboard="";lastAutoSyncedLocalClip="";hostPlatform="";displays=new JSONArray();ready=false;video=null;controls=null;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(closeWindow){finish();return;}
         home(reason);
         appUpdates.checkNow();
@@ -2594,6 +2624,21 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             ClipData cd = null;
             try { cd = cm != null ? cm.getPrimaryClip() : null; } catch (Exception ignored) {}
             java.util.List<Uri> clipUris = extractClipboardUris(cd);
+            String preferredTxt = extractPreferredClipboardText(cd, clipUris);
+            String clipTxt = preferredTxt.trim();
+            if (!clipTxt.isEmpty()) {
+                lastAutoSyncedLocalClip = preferredTxt;
+                byte[] utf8 = preferredTxt.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                if (utf8.length <= NativeSession.MAX_CLIPBOARD_BYTES && preferredTxt.indexOf('\0') < 0) {
+                    target.sendClipboardSilent(utf8);
+                }
+                target.sendSessionChat("text", clipTxt, "", 0, sessionChatAutoPaste);
+                sessionChatLines.add("我: " + clipTxt);
+                if (sessionChatLines.size() > 80) sessionChatLines.remove(0);
+                renderBubbles.run();
+                toast(sessionChatAutoPaste ? L10n.tr("已发送并直贴电脑对话框") : L10n.tr("已发送剪贴板文本"));
+                return;
+            }
             if (!clipUris.isEmpty()) {
                 target.sendFiles(clipUris);
                 for (Uri u : clipUris) {
@@ -2609,19 +2654,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 toast(sessionChatAutoPaste ? L10n.tr("已发送剪贴板图片并直贴电脑") : L10n.tr("已发送剪贴板图片"));
                 return;
             }
-            String clipTxt = "";
-            if (cd != null && cd.getItemCount() > 0 && cd.getItemAt(0).getText() != null) {
-                clipTxt = cd.getItemAt(0).getText().toString().trim();
-            }
-            if (clipTxt.isEmpty()) {
-                toast(L10n.tr("手机剪贴板暂无文本或图片"));
-                return;
-            }
-            target.sendSessionChat("text", clipTxt, "", 0, sessionChatAutoPaste);
-            sessionChatLines.add("我: " + clipTxt);
-            if (sessionChatLines.size() > 80) sessionChatLines.remove(0);
-            renderBubbles.run();
-            toast(sessionChatAutoPaste ? L10n.tr("已发送并直贴电脑对话框") : L10n.tr("已发送剪贴板文本"));
+            toast(L10n.tr("手机剪贴板暂无文本或图片"));
         });
         quickStrip.addView(sendClipPill, new LinearLayout.LayoutParams(-2, -2));
 
@@ -2825,13 +2858,14 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             }
             byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
             if (bytes.length > NativeSession.MAX_CLIPBOARD_BYTES) {
-                input.setError(L10n.tr("文本超过 128 KB"));
+                input.setError(L10n.tr("文本超过 2 MB"));
                 return;
             }
             if (text.indexOf('\0') >= 0) {
                 input.setError(L10n.tr("指令发送失败，请重试"));
                 return;
             }
+            lastAutoSyncedLocalClip = text;
             target.sendClipboard(bytes);
             if (autoPaste) {
                 target.sendSessionChat("text", text, "", 0, true);
@@ -3118,8 +3152,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                     sessionChatLines.add("对方: "+body);
                     if(sessionChatLines.size()>80)sessionChatLines.remove(0);
                     if(chat.optBoolean("auto_paste",false)&&"text".equals(kind)&&!body.isEmpty()){
+                        remoteClipboard=body;
+                        lastAutoSyncedLocalClip=body;
                         ClipboardManager cm=getSystemService(ClipboardManager.class);
-                        if(cm!=null)cm.setPrimaryClip(ClipData.newPlainText("YunDesk",body));
+                        if(cm!=null){
+                            try{cm.setPrimaryClip(ClipData.newPlainText("YunDesk",body));}catch(Exception ignored){}
+                        }
                     }
                     toast("收到消息: "+body);
                 }
@@ -3213,7 +3251,19 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         pictureInPicture.videoSize(width, height);
         updatePictureInPicture();
     }
-    @Override public void clipboard(String value){remoteClipboard=value;}
+    @Override public void clipboard(String value){
+        if (value == null || value.startsWith("\u0001YUNDESK_IMG_PNG:")) return;
+        remoteClipboard = value;
+        lastAutoSyncedLocalClip = value;
+        if (session != null && !session.isViewOnly()) {
+            ClipboardManager cm = getSystemService(ClipboardManager.class);
+            if (cm != null) {
+                try {
+                    cm.setPrimaryClip(ClipData.newPlainText("YunDesk", value));
+                } catch (Exception ignored) {}
+            }
+        }
+    }
     @Override public void statistics(RemoteNetworkStatistics.Snapshot value){
         if(value.fps>0){
             lastLiveFrameMs = android.os.SystemClock.elapsedRealtime();
@@ -3301,11 +3351,35 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         else if (backAction != null) navigateBack();
         else finish();
     }
+    private void autoSyncLocalClipboardOnFocus() {
+        final NativeSession target = session;
+        if (!foreground || !resumed || !ready || target == null || target.isClosed() ||
+                target.isViewOnly() || !"session".equals(page)) {
+            return;
+        }
+        try {
+            ClipboardManager cm = getSystemService(ClipboardManager.class);
+            ClipData clip = cm != null ? cm.getPrimaryClip() : null;
+            if (clip == null) return;
+            java.util.List<Uri> uris = extractClipboardUris(clip);
+            String str = extractPreferredClipboardText(clip, uris);
+            if (str.isEmpty() || str.equals(lastAutoSyncedLocalClip) || str.equals(remoteClipboard) || str.indexOf('\0') >= 0) {
+                return;
+            }
+            byte[] utf8 = str.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (utf8.length == 0 || utf8.length > NativeSession.MAX_CLIPBOARD_BYTES) return;
+            lastAutoSyncedLocalClip = str;
+            target.sendClipboardSilent(utf8);
+        } catch (Exception ignored) {}
+    }
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
         syncKeyboardCapture();
         if (focus) {
             applySystemBars();
+            if (ready && session != null && !session.isClosed() && !session.isViewOnly() && "session".equals(page)) {
+                getWindow().getDecorView().postDelayed(this::autoSyncLocalClipboardOnFocus, 120);
+            }
         } else {
             releaseKeys();
             if (video != null) video.releaseMouse();

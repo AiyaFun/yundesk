@@ -6,7 +6,7 @@ on:
       version:
         description: 'Version number'
         required: false
-        default: '3.4.10'
+        default: '3.4.11'
       arch:
         description: 'Target Linux architecture (all, amd64, or arm64)'
         required: false
@@ -28,7 +28,7 @@ jobs:
       image: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.0.9-rust1.92.0
       options: --user root
     env:
-      VERSION_NUM: ${{ inputs.version || '3.4.10' }}
+      VERSION_NUM: ${{ inputs.version || '3.4.11' }}
       TARGET_ARCH: ${{ matrix.arch }}
       XMAKE_ARCH: ${{ matrix.xmake_arch }}
       PRIVATE_OTA: ${{ inputs.private_ota && 'true' || 'false' }}

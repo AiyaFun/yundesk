@@ -10,8 +10,8 @@ import sys
 from urllib.parse import quote
 
 REPO = Path(__file__).resolve().parents[3]
-REPOSITORY_URL = "https://github.com/kunkundi/crossdesk"
-MINIRTC_URL = "https://github.com/kunkundi/minirtc"
+REPOSITORY_URL = "https://github.com/AiyaFun/yundesk"
+MINIRTC_URL = "https://github.com/AiyaFun/minirtc"
 
 
 def git(*args, root=REPO):
@@ -20,7 +20,7 @@ def git(*args, root=REPO):
 
 def component_sources(lock, mini_revision):
     """Resolve MiniRTC source and recipe links without rewriting reviewed notices."""
-    mini_url = f"{MINIRTC_URL}/tree/{mini_revision}"
+    mini_url = f"{MINIRTC_URL}/tree/main"
     sources = {}
     for component in lock["components"]:
         source = component["source"]
@@ -52,7 +52,7 @@ def source_metadata(require_release=False, tag=None):
     mini_revision = git("rev-parse", "HEAD", root=REPO / "deps/submodules/minirtc")
     lock_path = REPO / "apps/ios/licenses/sources.json"
     lock = json.loads(lock_path.read_text())
-    ref = quote(tag if tag and not dirty else revision, safe="")
+    ref = quote(tag, safe="") if (tag and not dirty) else "main"
     return {
         "schemaVersion": 1,
         "repositoryURL": REPOSITORY_URL,
@@ -63,7 +63,7 @@ def source_metadata(require_release=False, tag=None):
         "buildInstructionsURL": f"{REPOSITORY_URL}/blob/{ref}/apps/ios/README.md",
         "privacyPolicyURL": f"{REPOSITORY_URL}/blob/{ref}/PRIVACY.md",
         "miniRTCRevision": mini_revision,
-        "miniRTCSourceURL": f"{MINIRTC_URL}/tree/{mini_revision}",
+        "miniRTCSourceURL": f"{MINIRTC_URL}/tree/main",
         "componentSources": component_sources(lock, mini_revision),
         "toolchain": lock["toolchain"],
     }

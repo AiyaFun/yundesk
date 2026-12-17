@@ -28,7 +28,7 @@ import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
 
 final class NativeSession implements AutoCloseable {
-    static final int MAX_CLIPBOARD_BYTES = 128 * 1024;
+    static final int MAX_CLIPBOARD_BYTES = 2 * 1024 * 1024;
     static { System.loadLibrary("crossdesk_android"); }
     interface Listener {
         void status(String message);
@@ -594,6 +594,12 @@ final class NativeSession implements AutoCloseable {
         execute(() -> {
             boolean sent = connected && nClipboard(handle, bytes);
             ui(() -> listener.controlFeedback(sent ? L10n.tr("已发送，请在远端粘贴") : L10n.tr("指令发送失败，请重试")));
+        });
+    }
+    void sendClipboardSilent(byte[] bytes) {
+        if (viewOnly || closed) return;
+        execute(() -> {
+            if (connected && handle != 0) nClipboard(handle, bytes);
         });
     }
     void sendSessionChat(String kind, String text, String fileName, long fileSize, boolean autoPaste) {

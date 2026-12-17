@@ -14,11 +14,11 @@ YunDesk 重视您的个人信息与隐私保护。本政策说明 YunDesk 客户
 
 本政策适用于 YunDesk 桌面客户端（macOS、Windows、Linux）、iOS、Android 与鸿蒙移动客户端。
 
-YunDesk 面向自托管部署场景设计，所有信令协商、中继转发及版本更新服务均由您自行部署或指定的服务器提供。您所配置服务器的数据保存期限及安全策略由相应服务器运营者负责，本政策重点说明客户端本身的本地与网络数据处理方式。
+YunDesk 支持自托管部署，移动端亦提供默认公共基础节点以便开箱即用；所有信令协商与中继转发均仅与您当前启用或自行部署的服务器通信。自建服务器的数据保存期限及安全策略由相应服务器运营者负责，本政策重点说明客户端本身的本地与网络数据处理方式。
 
 ### 二、我们处理的信息及用途
 
-**设备连接与身份验证。** 为登记设备、验证连接权限、查询在线状态及建立远程连接，客户端会向您配置的自托管信令服务器传输设备 ID、认证校验信息及在线状态。
+**设备连接与身份验证。** 为登记设备、验证连接权限、查询在线状态及建立远程连接，客户端会向当前启用的信令服务器传输设备 ID、认证校验信息及在线状态。若您选择使用「官方公共服务」，客户端仅收集您输入的电子邮箱地址用于发送一次性登录验证码及执行公共限流配额管理（不发送任何营销邮件）；您可随时在「设置 → 公共服务账号 → 注销并删除账号」中一键永久删除账号记录。选择「自有服务器部署」无需注册或登录任何邮箱账号。
 
 **必要的网络信息。** 建立点对点连接（P2P）、NAT 穿透及中继转发需要处理 IP 地址、端口等网络通信信息，仅用于建立和维持连接，不会读取设备的定位权限。
 
@@ -54,7 +54,7 @@ YunDesk **不包含任何广告投放、广告追踪、第三方统计 SDK 或�
 
 如对本政策或 YunDesk 开源项目有疑问，请通过项目仓库反馈：
 
-项目主页：[https://github.com/AiyaFun/yundesk-public](https://github.com/AiyaFun/yundesk-public)
+项目主页：[https://github.com/AiyaFun/yundesk](https://github.com/AiyaFun/yundesk)
 
 ---
 
@@ -68,11 +68,11 @@ YunDesk respects your privacy. This policy explains how YunDesk clients process 
 
 This policy applies to YunDesk desktop clients (macOS, Windows, Linux) and mobile clients (iOS, Android, HarmonyOS).
 
-YunDesk is designed for self-hosted deployments. Signaling, relay forwarding, and update checks communicate solely with the server you configure and operate.
+YunDesk supports self-hosted deployments and provides a default public community node for out-of-the-box connectivity. Signaling and relay forwarding communicate solely with the server currently configured in your client.
 
 ### 2. Information Processed
 
-**Device connection and authentication.** Clients exchange device IDs, authentication credentials, and presence status with your configured signaling server to establish remote sessions.
+**Device connection and authentication.** Clients exchange device IDs, authentication credentials, and presence status with the active signaling server to establish remote sessions. If you choose the Official Public Service, your email address is used solely to send one-time login verification codes and enforce public rate-limit quotas (never for marketing or tracking), and you can permanently delete your account at any time in Settings → Public Service Account → Delete Account. Self-Hosted mode requires no email or account.
 
 **Network information.** IP addresses and ports are used solely for peer-to-peer NAT traversal and relay connectivity. Location permissions are never requested.
 
@@ -94,4 +94,4 @@ Mobile clients require explicit consent before network activity. You may review 
 
 For questions regarding this policy or the YunDesk project, please reach out via:
 
-Project repository: [https://github.com/AiyaFun/yundesk-public](https://github.com/AiyaFun/yundesk-public)
+Project repository: [https://github.com/AiyaFun/yundesk](https://github.com/AiyaFun/yundesk)

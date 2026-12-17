@@ -22,6 +22,7 @@
 #include <file_transfer_format.h>
 #include <remote_action.h>
 #include <stream_names.h>
+#include <web_clipboard_protocol.h>
 #include "minirtc.h"
 #include "../../../../libs/controller/include/mobile_game_input.h"
 #include "../../../../libs/controller/include/mobile_cursor_presentation.h"
@@ -51,6 +52,9 @@ using crossdesk::kFileStream;
 using crossdesk::kKeyboardStream;
 using crossdesk::kMaxClipboardBytes;
 using crossdesk::kMouseStream;
+
+constexpr size_t kMaxMobileClipboardTextBytes = 2 * 1024 * 1024;
+constexpr size_t kMaxInboundClipboardTextBytes = 4 * 1024 * 1024;
 
 struct IncomingFile {
   std::string name;
@@ -134,6 +138,7 @@ struct RTCState {
   bool using_saved_password = false;
   std::string transmission_id;
   std::string log_path;
+  crossdesk::web_clipboard::Assembler clipboard_assembler;
   std::unordered_map<uint32_t, IncomingFile> incoming_files;
   std::unordered_map<uint32_t, OutgoingFile> outgoing_files;
 };
@@ -578,6 +583,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   bool _videoDeliveryScheduled;
   uint64_t _videoDeliveryGeneration;
   std::mutex _fileMutex;
+  std::mutex _clipboardMutex;
   std::atomic<int> _selectedDisplay;
   std::atomic<uint64_t> _receivedVideoFrames;
   std::atomic<uint64_t> _controllerGenerationCounter;
@@ -1191,9 +1197,30 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 
 - (void)sendClipboardText:(NSString *)text {
   NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
-  if (!utf8.length || utf8.length > kMaxClipboardBytes) return;
-  const std::string bytes(static_cast<const char *>(utf8.bytes), utf8.length);
-  [self sendMessage:bytes reliable:YES stream:kClipboardStream];
+  if (!utf8.length || utf8.length > kMaxMobileClipboardTextBytes) return;
+  const auto *raw = static_cast<const char *>(utf8.bytes);
+  if (std::memchr(raw, '\0', utf8.length) != nullptr) return;
+  const std::string bytes(raw, utf8.length);
+  if (bytes.size() <= crossdesk::web_clipboard::kChunkBytes) {
+    [self sendMessage:bytes reliable:YES stream:kClipboardStream];
+    return;
+  }
+  const uint64_t generation = _activeControllerGeneration.load();
+  dispatch_async(_rtcQueue, ^{
+    if (![self isControllerGenerationActive:generation] ||
+        !self->_state->controller_peer) return;
+    crossdesk::web_clipboard::SendText(
+        bytes, 0,
+        crossdesk::web_clipboard::kHeaderBytes + crossdesk::web_clipboard::kChunkBytes,
+        [&](const std::string &frame) {
+          return [self isControllerGenerationActive:generation] &&
+                 self->_state->controller_peer &&
+                 MiniRtcSendReliableDataFrame(
+                     self->_state->controller_peer, frame.data(), frame.size(),
+                     kClipboardStream) == 0;
+        },
+        kMaxMobileClipboardTextBytes);
+  });
 }
 
 - (void)sendSessionChatKind:(NSString *)kind
@@ -1431,6 +1458,10 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   _state->cursor = {};
   _state->rendered_cursor.reset();
   _state->cursor_image = nil;
+  {
+    std::lock_guard<std::mutex> lock(_clipboardMutex);
+    _state->clipboard_assembler.Cancel();
+  }
   _state->controller_context.generation = generation;
   _activeControllerGeneration.store(generation);
   _state->controller_login = "C-" + _state->identity_base;
@@ -1522,6 +1553,10 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   }
   _state->controller_login.clear();
   _state->transmission_id.clear();
+  {
+    std::lock_guard<std::mutex> lock(_clipboardMutex);
+    _state->clipboard_assembler.Cancel();
+  }
   {
     std::lock_guard<std::mutex> lock(_fileMutex);
     for (auto &entry : _state->incoming_files) {
@@ -1775,6 +1810,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
       action.i.supports_privacy_screen = true;
       action.i.supports_video_codec_status = true;
       action.i.supports_cursor_image = true;
+      action.i.supports_chunked_clipboard_text = true;
       CopyCString(action.i.host_name, sizeof(action.i.host_name),
                   controller_name);
       action.i.host_name_size = std::strlen(action.i.host_name);
@@ -2276,11 +2312,35 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   }
 
   if (source == kClipboardStream) {
-    if (size > kMaxClipboardBytes || std::memchr(data, '\0', size)) return;
-    NSString *text = [[NSString alloc] initWithBytes:data
-                                              length:size
-                                            encoding:NSUTF8StringEncoding];
-    if (!text) return;
+    if (!data || size == 0 || size > kMaxClipboardBytes) {
+      std::lock_guard<std::mutex> lock(_clipboardMutex);
+      _state->clipboard_assembler.Cancel();
+      return;
+    }
+    NSString *text = nil;
+    if (size >= crossdesk::web_clipboard::kHeaderBytes &&
+        crossdesk::web_clipboard::Read32(data) == crossdesk::web_clipboard::kText) {
+      std::string assembled;
+      {
+        std::lock_guard<std::mutex> lock(_clipboardMutex);
+        assembled = _state->clipboard_assembler.ReceiveText(
+            std::string_view(data, size), kMaxInboundClipboardTextBytes);
+      }
+      if (assembled.empty()) return;
+      text = [[NSString alloc] initWithBytes:assembled.data()
+                                      length:assembled.size()
+                                    encoding:NSUTF8StringEncoding];
+    } else {
+      {
+        std::lock_guard<std::mutex> lock(_clipboardMutex);
+        _state->clipboard_assembler.Cancel();
+      }
+      if (std::memchr(data, '\0', size)) return;
+      text = [[NSString alloc] initWithBytes:data
+                                      length:size
+                                    encoding:NSUTF8StringEncoding];
+    }
+    if (!text || [text hasPrefix:@"\x01YUNDESK_IMG_PNG:"]) return;
     DispatchMain(^{
       if (![self isControllerGenerationActive:generation]) return;
       id<CrossDeskRTCBridgeDelegate> delegate = self.delegate;
