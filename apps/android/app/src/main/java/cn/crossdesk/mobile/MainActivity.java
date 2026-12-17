@@ -200,6 +200,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private String serverKey(){return host+":"+port;}
     private String sessionTargetHost = "";
     private int sessionTargetPort = 0;
+    private boolean sessionEphemeralPass = false;
     private LinearLayout cloudDevicesBox;
     private String effectiveSessionHost() { return (sessionTargetHost != null && !sessionTargetHost.isEmpty()) ? sessionTargetHost : host; }
     private int effectiveSessionPort() { return (sessionTargetHost != null && !sessionTargetHost.isEmpty() && sessionTargetPort > 0) ? sessionTargetPort : port; }
@@ -369,7 +370,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         TextView eyebrow=text(L10n.tr("快速连接"),11,true);eyebrow.setTextColor(BLUE);eyebrow.setLetterSpacing(0.06f);connection.addView(eyebrow);ui.gap(connection,3);
         connection.addView(text(L10n.tr("远程桌面"),20,true));ui.gap(connection,14);
         LinearLayout entry=row();connection.addView(entry,ui.size(-1,54));
-        remote=field(L10n.tr("9 位 ID 或 ID@主机:端口"), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        remote=field(L10n.tr("9 位 ID 或一次性跨服码 (YD-XXXX-XXXX)"), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         remote.setTextSize(20);remote.setLetterSpacing(0.03f);remote.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         GradientDrawable idleField=ui.background(MobileUi.SURFACE_SUBTLE,14);
         idleField.setStroke(dp(1),LINE);
@@ -391,7 +392,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         termBar.setOnClickListener(v->promptTerminalConnection(remote.getText().toString().trim()));
         connection.addView(termBar,ui.size(-1,38));
         Runnable update=()->{boolean ok=!remote.getText().toString().trim().isEmpty();connect.setEnabled(ok);connect.setAlpha(ok?1f:.45f);termBar.setEnabled(ok);termBar.setAlpha(ok?1f:.5f);};update.run();
-        remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String raw=value.toString();boolean isShare=raw.contains("@")||raw.contains(":")||raw.contains("/")||raw.contains("?");remote.setTextSize(raw.length()>12||isShare?14:20);remote.setLetterSpacing(raw.length()>12||isShare?0f:0.03f);if(isShare)return;String formatted=formatId(raw);if(!formatted.equals(raw)){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
+        remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String raw=value.toString();boolean isShare=raw.contains("@")||raw.contains(":")||raw.contains("/")||raw.contains("?")||raw.contains("-")||raw.matches(".*[A-Za-z].*");remote.setTextSize(raw.length()>12||isShare?14:20);remote.setLetterSpacing(raw.length()>12||isShare?0f:0.03f);if(isShare)return;String formatted=formatId(raw);if(!formatted.equals(raw)){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
         }
         LinearLayout recent=column();recent.setPadding(dp(2),dp(6),dp(2),0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(18);content.addView(recent,p);
         ScrollView devicesScroll=new ScrollView(this);devicesScroll.setClipToPadding(false);devicesScroll.setPadding(0,0,0,dp(16));
@@ -780,10 +781,24 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
 
     private void promptConnection(String rawInput){
+        if (PublicAccountManager.isCrossServerPassCode(rawInput)) {
+            hideKeyboard();
+            toast(L10n.tr("正在兑换一次性跨服凭证…"));
+            publicAccount.resolveCrossServerPass(rawInput, parsed -> {
+                if (parsed == null || !parsed.valid) {
+                    toast(L10n.tr("一次性跨服凭证已失效或已被使用"));
+                    return;
+                }
+                sessionEphemeralPass = true;
+                promptConnection(parsed.peerId, parsed.signalHost, parsed.signalPort);
+            });
+            return;
+        }
+        sessionEphemeralPass = false;
         PublicAccountManager.ParsedTarget parsed = PublicAccountManager.parseConnectTarget(rawInput);
         if (!parsed.valid) {
-            if (remote != null) { remote.setError(L10n.tr("请输入 9 位设备 ID 或跨服口令 (ID@主机:端口)")); remote.requestFocus(); }
-            else toast(L10n.tr("请输入 9 位设备 ID 或跨服口令"));
+            if (remote != null) { remote.setError(L10n.tr("请输入 9 位设备 ID 或一次性跨服码 (YD-XXXX-XXXX)")); remote.requestFocus(); }
+            else toast(L10n.tr("请输入 9 位设备 ID 或一次性跨服码"));
             return;
         }
         promptConnection(parsed.peerId, parsed.hasOverride ? parsed.signalHost : "", parsed.hasOverride ? parsed.signalPort : 0);
@@ -986,7 +1001,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         resetVideoSettings();
         String sk = effectiveSessionServerKey();
         previewCapture=previews.begin(sk,id);previewCopying=false;previewAttempts=0;
-        connectedRemote=id;pendingPassword=rememberPassword?secret:"";ready=false;muted=false;selectedDisplay=0;hostPlatform="";remoteClipboard="";lastAutoSyncedLocalClip="";displays=new JSONArray();preferences.edit().putString("lastRemote:"+sk,id).apply();
+        connectedRemote=id;pendingPassword=rememberPassword?secret:"";ready=false;muted=false;selectedDisplay=0;hostPlatform="";remoteClipboard="";lastAutoSyncedLocalClip="";displays=new JSONArray();
+        if (!sessionEphemeralPass) {
+            preferences.edit().putString("lastRemote:"+sk,id).apply();
+        }
         boolean crossServer = isCrossServerSession();
         if (!id.contains(":") && !crossServer) {
             ensureSignaling();
@@ -997,7 +1015,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         session.start();
         sessionScreen();
         if (controls != null) {
-            String targetLabel = id.contains(":") ? id : (crossServer ? ("ID " + formatId(id) + " · " + effectiveSessionHost()) : ("ID  " + formatId(id)));
+            String targetLabel = id.contains(":") ? id : (sessionEphemeralPass ? ("ID " + formatId(id) + " · " + L10n.tr("跨服加密直连")) : (crossServer ? ("ID " + formatId(id) + " · " + effectiveSessionHost()) : ("ID  " + formatId(id))));
             String initialStatus = L10n.tr(id.contains(":") ? "正在建立安全连接…" : (crossServer ? "正在跨服直连信令服务器…" : "正在连接信令服务器…"));
             controls.showConnecting(targetLabel, initialStatus);
         }
@@ -3587,7 +3605,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(session==null||ready)return;
         cancelInPlaceReconnect();
         ready=true;if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
-        try{history.save(effectiveSessionServerKey(),connectedRemote,connectedRemote,hostPlatform,rememberPassword,pendingPassword,session.verifiedKey);}catch(Exception error){toast(L10n.tr("密码保存失败，本次连接仍可使用"));}pendingPassword="";
+        if (!sessionEphemeralPass) {
+            try{history.save(effectiveSessionServerKey(),connectedRemote,connectedRemote,hostPlatform,rememberPassword,pendingPassword,session.verifiedKey);}catch(Exception error){toast(L10n.tr("密码保存失败，本次连接仍可使用"));}
+        }
+        pendingPassword="";
         if (controls == null || video == null || !"session".equals(page)) {
             sessionScreen();
         }
@@ -4221,6 +4242,25 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             return;
         }
         hideKeyboard();
+        if (PublicAccountManager.isCrossServerPassCode(rawId)) {
+            toast(L10n.tr("正在兑换一次性跨服凭证…"));
+            publicAccount.resolveCrossServerPass(rawId, parsed -> {
+                if (parsed == null || !parsed.valid) {
+                    toast(L10n.tr("一次性跨服凭证已失效或已被使用"));
+                    return;
+                }
+                sessionEphemeralPass = true;
+                sessionTargetHost = parsed.signalHost;
+                sessionTargetPort = parsed.signalPort;
+                if (!preferences.getBoolean("networkConsent", false)) {
+                    consent(() -> startOrPromptHeadlessTerminal(parsed.peerId));
+                    return;
+                }
+                startOrPromptHeadlessTerminal(parsed.peerId);
+            });
+            return;
+        }
+        sessionEphemeralPass = false;
         PublicAccountManager.ParsedTarget parsed = PublicAccountManager.parseConnectTarget(rawId);
         if (!parsed.valid) {
             if (remote != null) { remote.setError(L10n.tr("请输入 9 位设备 ID 或跨服口令")); remote.requestFocus(); }

@@ -999,6 +999,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         resetConnection()
     }
 
+    func showConnectionError(_ message: String) {
+        connectionFailureMessage = message
+    }
+
     private func resetConnection() {
         cancelInPlaceReconnect()
         fileTransferSessionID = UUID()

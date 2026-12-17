@@ -838,6 +838,40 @@ final class PublicAccountManager: ObservableObject {
     @Published private(set) var cloudDevices: [CloudDevice] = []
     @Published private(set) var isFetchingDevices = false
 
+    static func isCrossServerPassCode(_ raw: String) -> Bool {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if s.hasPrefix("YUNDESK://PASS/") {
+            s = String(s.dropFirst("YUNDESK://PASS/".count))
+        }
+        if s.hasPrefix("YD-") {
+            s = String(s.dropFirst(3))
+        } else if s.hasPrefix("YD") && s.count == 10 {
+            s = String(s.dropFirst(2))
+        } else {
+            return false
+        }
+        let norm = s.filter { $0.isLetter || $0.isNumber }
+        return norm.count == 8
+    }
+
+    func resolveCrossServerPass(_ rawCode: String) async -> ParsedConnectTarget? {
+        var req = URLRequest(url: Self.publicNodeURL.appendingPathComponent("/api/auth/pass/resolve"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 10
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["code": rawCode.trimmingCharacters(in: .whitespacesAndNewlines)])
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (json["ok"] as? Bool) == true,
+              let pid = (json["peer_id"] as? String)?.filter(\.isNumber), pid.count == 9,
+              let host = (json["signal_host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty,
+              let port = json["signal_port"] as? Int, (1...65535).contains(port) else {
+            return nil
+        }
+        return ParsedConnectTarget(peerId: pid, host: host, port: port)
+    }
+
     static func parseConnectTarget(_ raw: String) -> ParsedConnectTarget? {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }

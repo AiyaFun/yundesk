@@ -1863,12 +1863,12 @@ export component MainWindow inherits Window {
                 }
                 WorkbenchButton {
                     visible: !root.lan-mode && root.local-id != "";
-                    x: parent.width - 108px;
+                    x: parent.width - 112px;
                     y: 65px;
-                    width: 92px; height: 22px;
-                    quiet: true; text: "复制跨服口令";
+                    width: 96px; height: 22px;
+                    quiet: true; text: "一次性跨服码";
                     text-size: 11px; text-color: WorkbenchStyle.accent;
-                    tooltip: "复制 ID@服务器:端口，对方无论使用哪台服务器都可直接粘贴连接";
+                    tooltip: "生成 10 分钟有效、用完即焚的随机跨服凭证 (YD-XXXX-XXXX)，不暴露真实服务器 IP";
                     clicked => {
                         let copied = root.copy-share-code();
                         root.show-copy-feedback(CopyTarget.address, copied);
@@ -2132,7 +2132,7 @@ export component MainWindow inherits Window {
                 Text {
                     x: 16px; y: 135px; width: parent.width - 32px; height: 18px;
                     text: root.connection-input-error != "" ? root.connection-input-error
-                        : root.lan-mode ? GalleryStrings.texts[87] : "支持 9 位 ID 或 ID@主机:端口";
+                        : root.lan-mode ? GalleryStrings.texts[87] : "支持 9 位 ID 或一次性跨服码 (YD-XXXX-XXXX)";
                     font-size: 11px; color: root.connection-input-error != "" ? #be3d42 : WorkbenchStyle.muted;
                     overflow: elide;
                 }

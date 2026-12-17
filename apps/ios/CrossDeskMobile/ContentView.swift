@@ -233,19 +233,20 @@ private struct ConnectionHomeView: View {
 
     private var canSubmitRemoteID: Bool {
         PublicAccountManager.parseConnectTarget(trimmedRemoteID) != nil
+            || PublicAccountManager.isCrossServerPassCode(trimmedRemoteID)
     }
 
     private var groupedRemoteID: Binding<String> {
         Binding(
             get: {
                 let raw = session.remoteID
-                if raw.contains("@") || raw.contains(":") || raw.contains("/") || raw.contains("?") {
+                if raw.contains("@") || raw.contains(":") || raw.contains("/") || raw.contains("?") || raw.contains("-") || raw.contains(where: \.isLetter) {
                     return raw
                 }
                 return formatRemoteID(raw)
             },
             set: { value in
-                if value.contains("@") || value.contains(":") || value.contains("/") || value.contains("?") {
+                if value.contains("@") || value.contains(":") || value.contains("/") || value.contains("?") || value.contains("-") || value.contains(where: \.isLetter) {
                     session.remoteID = value.trimmingCharacters(in: .whitespacesAndNewlines)
                 } else {
                     session.remoteID = String(value.filter(\.isNumber).prefix(9))
@@ -529,7 +530,7 @@ private struct ConnectionHomeView: View {
             }
 
             HStack(spacing: 10) {
-                TextField(NSLocalizedString("9 位 ID 或 ID@主机:端口", comment: ""), text: groupedRemoteID)
+                TextField(NSLocalizedString("9 位 ID 或一次性跨服码", comment: ""), text: groupedRemoteID)
                     .keyboardType(.asciiCapable)
                     .textContentType(.none)
                     .textInputAutocapitalization(.never)
@@ -897,6 +898,19 @@ private struct ConnectionHomeView: View {
         guard session.hasNetworkConsent else {
             remoteIDFocused = false
             session.showPrivacyNotice()
+            return
+        }
+        if PublicAccountManager.isCrossServerPassCode(identifier) {
+            remoteIDFocused = false
+            Task { @MainActor in
+                if let resolved = await publicAccount.resolveCrossServerPass(identifier),
+                   let host = resolved.host, let port = resolved.port {
+                    let srv = SignalServerConfiguration(host: host, signalPort: port)
+                    connectOrPromptForPassword(for: resolved.peerId, overrideServer: srv, replacement: replacement)
+                } else {
+                    session.showConnectionError(NSLocalizedString("一次性跨服凭证已失效或已被使用", comment: ""))
+                }
+            }
             return
         }
         guard let parsed = PublicAccountManager.parseConnectTarget(identifier) else {

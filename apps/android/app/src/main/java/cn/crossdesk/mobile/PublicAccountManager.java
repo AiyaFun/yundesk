@@ -102,6 +102,45 @@ final class PublicAccountManager {
         }
     }
 
+    static boolean isCrossServerPassCode(String raw) {
+        if (raw == null) return false;
+        String s = raw.trim().toUpperCase(Locale.ROOT);
+        if (s.startsWith("YUNDESK://PASS/")) {
+            s = s.substring("YUNDESK://PASS/".length());
+        }
+        if (s.startsWith("YD-")) {
+            s = s.substring(3);
+        } else if (s.startsWith("YD") && s.length() == 10) {
+            s = s.substring(2);
+        } else {
+            return false;
+        }
+        String norm = s.replaceAll("[^A-Z0-9]", "");
+        return norm.length() == 8;
+    }
+
+    void resolveCrossServerPass(String rawCode, Consumer<ParsedTarget> onResult) {
+        executor.execute(() -> {
+            ParsedTarget out = new ParsedTarget("", "", 0, false, false);
+            try {
+                JSONObject req = new JSONObject().put("code", rawCode == null ? "" : rawCode.trim());
+                HttpResult res = requestJson("POST", PUBLIC_NODE_URL + "/api/auth/pass/resolve",
+                        req, null, langHeader(), null, 10000);
+                if (res.status == 200 && res.json != null && res.json.optBoolean("ok", false)) {
+                    String pid = res.json.optString("peer_id", "").replaceAll("[^0-9]", "");
+                    String host = res.json.optString("signal_host", "").trim();
+                    int port = res.json.optInt("signal_port", 0);
+                    if (pid.length() == 9 && !host.isEmpty() && port > 0 && port <= 65535) {
+                        out = new ParsedTarget(pid, host, port, true, true);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            final ParsedTarget finalOut = out;
+            if (onResult != null) mainHandler.post(() -> onResult.accept(finalOut));
+        });
+    }
+
     static ParsedTarget parseConnectTarget(String raw) {
         if (raw == null) return new ParsedTarget("", "", 0, false, false);
         String s = raw.trim();

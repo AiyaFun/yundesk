@@ -511,11 +511,14 @@ std::string FormatPeerId(const char* id) {
 }
 
 std::string FormatRemotePeerIdInput(std::string_view input) {
-  // Preserve cross-server share codes like "727741598@host:9099" or "yundesk://..."
+  // Preserve cross-server pass codes ("YD-XXXX-XXXX") or share codes ("727741598@host:9099" / "yundesk://...")
   if (input.find('@') != std::string_view::npos ||
       input.find(':') != std::string_view::npos ||
       input.find('/') != std::string_view::npos ||
-      input.find('?') != std::string_view::npos) {
+      input.find('?') != std::string_view::npos ||
+      input.find('-') != std::string_view::npos ||
+      std::any_of(input.begin(), input.end(),
+                  [](unsigned char c) { return std::isalpha(c) != 0; })) {
     return std::string(input);
   }
   std::string digits = gallery::Workspace::NormalizeId(std::string(input));
@@ -2702,7 +2705,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   });
   main->on_copy_share_code([this] {
     const std::string local_id = CompactPeerId(client_id_);
-    if (!gallery::Workspace::ValidId(local_id) || !config_center_) {
+    if (!gallery::Workspace::ValidId(local_id) || !config_center_ || !public_account_) {
       return false;
     }
     const std::string host = config_center_->GetSignalServerHost();
@@ -2711,11 +2714,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     if (port <= 0 || port > 65535) {
       port = (host == kOfficialPublicSignalHost) ? 443 : 9099;
     }
-    const std::string code = local_id + "@" + host + ":" + std::to_string(port);
-    if (!SDL_SetClipboardText(code.c_str())) {
-      LOG_WARN("Copy share code failed: {}", SDL_GetError());
-      return false;
-    }
+    public_account_->CreateCrossServerPassAsync(local_id, host, port, 600);
     return true;
   });
   main->on_copy_password([this](slint::SharedString password) {
@@ -4933,6 +4932,18 @@ void GuiApplication::PollPublicAccount() {
           break;
         case PublicAccountClient::EventKind::kDevicesUpdated:
           break;
+        case PublicAccountClient::EventKind::kPassCreated:
+          if (!ev.pass_code.empty()) {
+            SDL_SetClipboardText(ev.pass_code.c_str());
+          }
+          main->set_connection_input_error(UiText(ev.message));
+          break;
+        case PublicAccountClient::EventKind::kPassResolved:
+          main->set_connection_input_error("");
+          break;
+        case PublicAccountClient::EventKind::kPassError:
+          main->set_connection_input_error(UiText(ev.message));
+          break;
         case PublicAccountClient::EventKind::kError:
           main->set_account_feedback(UiText(localize_reason(ev.reason, ev.message)));
           main->set_account_feedback_error(true);
@@ -4947,7 +4958,24 @@ void GuiApplication::PollPublicAccount() {
     SyncMainWindow();
   }
 
-  if (ev.kind == PublicAccountClient::EventKind::kVerified) {
+  if (ev.kind == PublicAccountClient::EventKind::kPassResolved) {
+    if (!ev.peer_id.empty() && !ev.signal_host.empty() && ev.signal_port > 0) {
+      {
+        std::unique_lock<std::shared_mutex> lock(remote_sessions_mutex_);
+        remote_signal_overrides_[ev.peer_id] = {ev.signal_host, ev.signal_port};
+      }
+      if (ev.for_terminal) {
+        auto existing = FindRemoteSession(ev.peer_id);
+        const bool headless_new = !(existing && !existing->closing_ && existing->stream_window_open_);
+        if (!existing || existing->closing_) {
+          ConnectTo(ev.peer_id, "", false, /*rejoin=*/false, /*background=*/true);
+        }
+        OpenRemoteTerminal(ev.peer_id, headless_new);
+      } else {
+        ConnectTo(ev.peer_id, "", false);
+      }
+    }
+  } else if (ev.kind == PublicAccountClient::EventKind::kVerified) {
     SwitchToOfficialPublicService();
     ReportLocalDeviceToCloud(true);
     public_account_->FetchDevicesAsync();
@@ -7889,6 +7917,11 @@ void GuiApplication::SyncSessionChatUi() {
 }
 
 void GuiApplication::ConnectTerminalFromUi(const std::string& input) {
+  if (PublicAccountClient::IsCrossServerPassCode(input) && public_account_) {
+    ui_->main->set_connection_input_error(UiText("正在兑换一次性跨服凭证…"));
+    public_account_->ResolveCrossServerPassAsync(input, /*for_terminal=*/true);
+    return;
+  }
   const auto parsed = PublicAccountClient::ParseConnectTarget(input);
   if (!parsed.has_server_override && !IdConnectionsAllowed()) {
     ui_->main->set_connection_input_error(
@@ -8911,6 +8944,11 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
             UiText(lan::FormatEndpoint(recent.lan.address, recent.lan.port)), "", false);
         return;
       }
+    return;
+  }
+  if (PublicAccountClient::IsCrossServerPassCode(input) && public_account_) {
+    ui_->main->set_connection_input_error(UiText("正在兑换一次性跨服凭证…"));
+    public_account_->ResolveCrossServerPassAsync(input, /*for_terminal=*/false);
     return;
   }
   const auto parsed = PublicAccountClient::ParseConnectTarget(input);

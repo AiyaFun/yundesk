@@ -36,6 +36,9 @@ class PublicAccountClient {
     kSsoReady,
     kOAuthPending,
     kDevicesUpdated,
+    kPassCreated,
+    kPassResolved,
+    kPassError,
     kError
   };
 
@@ -60,12 +63,18 @@ class PublicAccountClient {
   };
 
   static ParsedConnectTarget ParseConnectTarget(const std::string& raw);
+  static bool IsCrossServerPassCode(const std::string& raw);
 
   struct Event {
     EventKind kind = EventKind::kIdle;
     std::string reason;
     std::string email;
     std::string message;
+    std::string pass_code;
+    std::string peer_id;
+    std::string signal_host;
+    int signal_port = 0;
+    bool for_terminal = false;
   };
 
   explicit PublicAccountClient(std::filesystem::path storage_file);
@@ -91,6 +100,11 @@ class PublicAccountClient {
                          const std::string& device_name);
   void FetchDevicesAsync();
   void RemoveDeviceAsync(const std::string& device_key);
+  void CreateCrossServerPassAsync(const std::string& peer_id,
+                                  const std::string& signal_host,
+                                  int signal_port, int ttl_sec = 600);
+  void ResolveCrossServerPassAsync(const std::string& code,
+                                   bool for_terminal = false);
 
   void ProbeLocalSsoAsync();
   void LoginWithLocalSsoAsync(const std::string& device_name);
@@ -138,6 +152,7 @@ class PublicAccountClient {
   std::atomic<bool> sso_probing_{false};
   std::atomic<bool> devices_inflight_{false};
   std::atomic<bool> report_inflight_{false};
+  std::atomic<bool> pass_inflight_{false};
 
   std::atomic<bool> busy_{false};
   std::atomic<bool> heartbeat_inflight_{false};
@@ -147,6 +162,7 @@ class PublicAccountClient {
   std::thread sso_worker_;
   std::thread devices_worker_;
   std::thread report_worker_;
+  std::thread pass_worker_;
 };
 
 }  // namespace crossdesk

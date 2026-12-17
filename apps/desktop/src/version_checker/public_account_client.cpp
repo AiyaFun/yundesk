@@ -514,6 +514,7 @@ PublicAccountClient::~PublicAccountClient() {
   if (sso_worker_.joinable()) sso_worker_.join();
   if (devices_worker_.joinable()) devices_worker_.join();
   if (report_worker_.joinable()) report_worker_.join();
+  if (pass_worker_.joinable()) pass_worker_.join();
 }
 
 void PublicAccountClient::LoadFromDisk() {
@@ -902,6 +903,136 @@ void PublicAccountClient::JoinFinishedWorker() {
   if (!report_inflight_.load() && report_worker_.joinable()) {
     report_worker_.join();
   }
+  if (!pass_inflight_.load() && pass_worker_.joinable()) {
+    pass_worker_.join();
+  }
+}
+
+bool PublicAccountClient::IsCrossServerPassCode(const std::string& raw) {
+  std::string s = Trim(raw);
+  std::string upper;
+  upper.reserve(s.size());
+  for (unsigned char c : s) {
+    upper.push_back(static_cast<char>(std::toupper(c)));
+  }
+  if (upper.rfind("YUNDESK://PASS/", 0) == 0) {
+    upper = upper.substr(15);
+  }
+  if (upper.rfind("YD-", 0) == 0) {
+    upper = upper.substr(3);
+  } else if (upper.rfind("YD", 0) == 0 && upper.size() == 10) {
+    upper = upper.substr(2);
+  } else {
+    return false;
+  }
+  std::string norm;
+  for (unsigned char c : upper) {
+    if (std::isalnum(c)) norm.push_back(static_cast<char>(c));
+  }
+  return norm.size() == 8;
+}
+
+void PublicAccountClient::CreateCrossServerPassAsync(
+    const std::string& peer_id, const std::string& signal_host,
+    int signal_port, int ttl_sec) {
+  if (stopping_.load() || peer_id.size() != 9 || signal_host.empty() ||
+      signal_port <= 0) {
+    return;
+  }
+  if (pass_inflight_.exchange(true)) return;
+  if (pass_worker_.joinable()) pass_worker_.join();
+
+  pass_worker_ = std::thread([this, peer_id, signal_host, signal_port, ttl_sec]() {
+    httplib::Client cli(kOfficialPublicHttpsOrigin);
+    PrepareHttpsClient(cli, 10);
+    const nlohmann::json body{
+        {"peer_id", peer_id},
+        {"signal_host", signal_host},
+        {"signal_port", signal_port},
+        {"ttl_sec", ttl_sec},
+    };
+    const auto res = cli.Post("/api/auth/pass/create", body.dump(), "application/json");
+    Event ev{};
+    if (res && res->status == 200) {
+      try {
+        const auto j = nlohmann::json::parse(res->body);
+        const std::string code = JsonStr(j, "code");
+        if (j.value("ok", false) && !code.empty()) {
+          ev.kind = EventKind::kPassCreated;
+          ev.pass_code = code;
+          ev.message = "已复制一次性跨服码 " + code + "（10分钟有效，用完即焚）";
+        } else {
+          ev.kind = EventKind::kPassError;
+          ev.message = JsonStr(j, "message");
+          if (ev.message.empty()) ev.message = "生成一次性跨服码失败，请重试";
+        }
+      } catch (...) {
+        ev.kind = EventKind::kPassError;
+        ev.message = "生成一次性跨服码失败，请重试";
+      }
+    } else {
+      ev.kind = EventKind::kPassError;
+      ev.message = "生成一次性跨服码失败，请检查网络连接";
+    }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      pending_event_ = std::move(ev);
+    }
+    pass_inflight_.store(false);
+  });
+}
+
+void PublicAccountClient::ResolveCrossServerPassAsync(const std::string& code,
+                                                      bool for_terminal) {
+  if (stopping_.load() || code.empty()) return;
+  if (pass_inflight_.exchange(true)) return;
+  if (pass_worker_.joinable()) pass_worker_.join();
+
+  pass_worker_ = std::thread([this, code, for_terminal]() {
+    httplib::Client cli(kOfficialPublicHttpsOrigin);
+    PrepareHttpsClient(cli, 10);
+    const nlohmann::json body{{"code", code}};
+    const auto res = cli.Post("/api/auth/pass/resolve", body.dump(), "application/json");
+    Event ev{};
+    ev.for_terminal = for_terminal;
+    if (res && res->status == 200) {
+      try {
+        const auto j = nlohmann::json::parse(res->body);
+        const std::string pid = DigitsOnly(JsonStr(j, "peer_id"));
+        const std::string host = JsonStr(j, "signal_host");
+        const int port = j.value("signal_port", 0);
+        if (j.value("ok", false) && pid.size() == 9 && !host.empty() && port > 0) {
+          ev.kind = EventKind::kPassResolved;
+          ev.peer_id = pid;
+          ev.signal_host = host;
+          ev.signal_port = port;
+        } else {
+          ev.kind = EventKind::kPassError;
+          ev.message = "一次性跨服凭证已失效或已被使用";
+        }
+      } catch (...) {
+        ev.kind = EventKind::kPassError;
+        ev.message = "一次性跨服凭证解析失败";
+      }
+    } else {
+      ev.kind = EventKind::kPassError;
+      if (res && !res->body.empty()) {
+        try {
+          const auto j = nlohmann::json::parse(res->body);
+          ev.message = JsonStr(j, "message");
+        } catch (...) {
+        }
+      }
+      if (ev.message.empty()) {
+        ev.message = "一次性跨服凭证已失效或已被使用";
+      }
+    }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      pending_event_ = std::move(ev);
+    }
+    pass_inflight_.store(false);
+  });
 }
 
 void PublicAccountClient::StartWorker(std::function<void()> task) {
