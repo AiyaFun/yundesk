@@ -320,6 +320,8 @@ final class MobileUi {
         dialog.show();
         Window w=dialog.getWindow();
         if(w!=null){
+            w.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
             w.setDimAmount(0.26f);
             android.util.DisplayMetrics dm=hostContext.getResources().getDisplayMetrics();

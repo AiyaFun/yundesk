@@ -3261,6 +3261,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             ui.gap(slot, 8);
             slot.addView(feedback, ui.size(-1, -2));
         } else {
+            if (dialogRef != null && dialogRef[0] != null && dialogRef[0].getWindow() != null) {
+                dialogRef[0].getWindow().clearFlags(
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+                dialogRef[0].getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            }
             TextView desc = text(L10n.tr("使用您自行部署的信令与中转服务器，无需登录、不限速、低延迟高速直连。"), 12, false);
             desc.setTextColor(SECONDARY);
             desc.setLineSpacing(dp(2), 1f);
@@ -3269,10 +3274,14 @@ public final class MainActivity extends Activity implements NativeSession.Listen
 
             int addrType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
             EditText hostField = serverField(slot, L10n.tr("服务器地址"), "server.example.com", addrType);
+            hostField.setFocusable(true);
+            hostField.setFocusableInTouchMode(true);
             String prefillHost = isUsingOfficialPublicService() ? "" : host;
             hostField.setText(prefillHost);
             ui.gap(slot, 10);
             EditText portField = serverField(slot, L10n.tr("服务器端口"), "9099", InputType.TYPE_CLASS_NUMBER);
+            portField.setFocusable(true);
+            portField.setFocusableInTouchMode(true);
             portField.setText(isUsingOfficialPublicService() ? "9099" : String.valueOf(port));
             ui.gap(slot, 14);
 
@@ -3283,7 +3292,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                     return;
                 }
                 if (PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(h)) {
-                    hostField.setError(L10n.tr("官方公共服务请切回左侧通过邮箱验证码登录"));
+                    hostField.setError(L10n.tr("官方公共服务请切回左侧通过统一账户登录"));
                     return;
                 }
                 int p;
