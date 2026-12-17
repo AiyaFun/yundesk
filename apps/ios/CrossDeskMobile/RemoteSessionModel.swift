@@ -467,6 +467,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var privacyClock = ProcessInfo.processInfo.systemUptime
     private var privacyTimer: Timer?
     @Published var remoteID = ""
+    @Published var sessionServerOverride: SignalServerConfiguration?
     @Published var password = ""
     @Published private(set) var signalStatus = NSLocalizedString("等待隐私授权", comment: "")
     @Published private(set) var connectionStatus = NSLocalizedString("未连接", comment: "")
@@ -788,7 +789,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             signalStatus = NSLocalizedString("等待隐私授权", comment: ""); signalHasError = false
             return false
         }
-        if customServer == nil && !PublicAccountManager.shared.isSignedIn {
+        if sessionServerOverride == nil && customServer == nil && !PublicAccountManager.shared.isSignedIn {
             stopPresenceMonitoring()
             invalidatePresence()
             cancelPendingPresenceConnection()
@@ -804,7 +805,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             signalHasError = false
             return false
         }
-        if customServer == nil {
+        if sessionServerOverride == nil && customServer == nil {
             if bridgeConfiguration == nil {
                 lastSignalStateCode = 0
                 signalStatus = NSLocalizedString("正在连接信令服务", comment: "")
@@ -813,6 +814,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             Task { @MainActor [weak self] in
                 let ok = await PublicAccountManager.shared.heartbeat()
                 guard let self, ok, self.hasNetworkConsent,
+                      self.sessionServerOverride == nil,
                       self.customServer == nil, PublicAccountManager.shared.isSignedIn else { return }
                 self.applySelectedBridgeConfiguration()
             }
@@ -823,7 +825,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func applySelectedBridgeConfiguration() {
-        let selected = customServer ?? .official
+        let selected = sessionServerOverride ?? customServer ?? .official
         // Keep the live peer for equivalent spellings of the same endpoint.
         let configuration = bridgeConfiguration.flatMap {
             $0.historyEndpoint == selected.historyEndpoint ? $0 : nil
@@ -1018,6 +1020,11 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             refreshRecentConnectionPresence()
         }
         bridge.disconnect()
+        let hadOverride = sessionServerOverride != nil
+        sessionServerOverride = nil
+        if hadOverride {
+            _ = configureBridge()
+        }
         isConnecting = false
         isConnected = false
         sessionVisible = false
@@ -1038,6 +1045,11 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         resetRemoteHostInfo()
         cancelVideoRecovery()
         bridge.disconnect()
+        let hadOverride = sessionServerOverride != nil
+        sessionServerOverride = nil
+        if hadOverride {
+            _ = configureBridge()
+        }
         connect()
     }
 
@@ -1105,6 +1117,11 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         resetRemoteHostInfo()
         cancelVideoRecovery()
         bridge.disconnect()
+        let hadOverride = sessionServerOverride != nil
+        sessionServerOverride = nil
+        if hadOverride {
+            _ = configureBridge()
+        }
         connect()
         // Watchdog: if this silent reconnect attempt stalls in connecting for 12s,
         // retry automatically so the screen never stays frozen after network return.

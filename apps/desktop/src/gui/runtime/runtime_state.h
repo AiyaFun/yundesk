@@ -172,6 +172,7 @@ struct UserSettingsState {
   char signal_server_port_self_[6] = "";
   std::string selected_current_file_path_;
   bool show_file_browser_ = true;
+  std::unordered_map<std::string, std::pair<std::string, int>> remote_signal_overrides_;
 };
 
 struct PasswordChangeState {

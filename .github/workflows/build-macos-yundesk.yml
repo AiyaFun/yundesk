@@ -6,7 +6,7 @@ on:
       version:
         description: 'Version number'
         required: false
-        default: '3.5.0'
+        default: '3.5.1'
       arch:
         description: 'Target macOS architecture (x64, arm64, or all)'
         required: false
@@ -25,7 +25,7 @@ jobs:
         include: ${{ fromJSON(inputs.arch == 'x64' && '[{"arch":"x64","xmake_arch":"x86_64","runner":"macos-26-intel","cache_key":"intel-macos26-xcode26.6-min14","pkg_script":"./apps/desktop/scripts/macos/pkg_x64.sh"}]' || inputs.arch == 'arm64' && '[{"arch":"arm64","xmake_arch":"arm64","runner":"macos-26","cache_key":"arm-macos26-xcode26.6-min14","pkg_script":"./apps/desktop/scripts/macos/pkg_arm64.sh"}]' || '[{"arch":"x64","xmake_arch":"x86_64","runner":"macos-26-intel","cache_key":"intel-macos26-xcode26.6-min14","pkg_script":"./apps/desktop/scripts/macos/pkg_x64.sh"},{"arch":"arm64","xmake_arch":"arm64","runner":"macos-26","cache_key":"arm-macos26-xcode26.6-min14","pkg_script":"./apps/desktop/scripts/macos/pkg_arm64.sh"}]') }}
     runs-on: ${{ matrix.runner }}
     env:
-      VERSION_NUM: ${{ inputs.version || '3.5.0' }}
+      VERSION_NUM: ${{ inputs.version || '3.5.1' }}
       TARGET_ARCH: ${{ matrix.arch }}
       XMAKE_ARCH: ${{ matrix.xmake_arch }}
       PRIVATE_OTA: ${{ inputs.private_ota && 'true' || 'false' }}

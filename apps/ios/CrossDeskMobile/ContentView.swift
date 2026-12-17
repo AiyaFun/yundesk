@@ -228,14 +228,28 @@ private struct ConnectionHomeView: View {
     private let connectionAccentEnd = Color(red: 0.114, green: 0.306, blue: 0.847)
 
     private var trimmedRemoteID: String {
-        String(session.remoteID.filter(\.isNumber).prefix(9))
+        session.remoteID.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canSubmitRemoteID: Bool {
+        PublicAccountManager.parseConnectTarget(trimmedRemoteID) != nil
     }
 
     private var groupedRemoteID: Binding<String> {
         Binding(
-            get: { formatRemoteID(session.remoteID) },
+            get: {
+                let raw = session.remoteID
+                if raw.contains("@") || raw.contains(":") || raw.contains("/") || raw.contains("?") {
+                    return raw
+                }
+                return formatRemoteID(raw)
+            },
             set: { value in
-                session.remoteID = String(value.filter(\.isNumber).prefix(9))
+                if value.contains("@") || value.contains(":") || value.contains("/") || value.contains("?") {
+                    session.remoteID = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                } else {
+                    session.remoteID = String(value.filter(\.isNumber).prefix(9))
+                }
             }
         )
     }
@@ -306,20 +320,25 @@ private struct ConnectionHomeView: View {
                             }
                         }
                         .frame(width: isWide ? 372 : nil)
-                        recentConnectionsPanel(windowWidth: proxy.size.width)
-                            .id(session.history.key)
-                            .alert(NSLocalizedString("删除分组", comment: ""),
-                                   isPresented: Binding(get: { groupToDelete != nil },
-                                                        set: { if !$0 { groupToDelete = nil } }),
-                                   presenting: groupToDelete) { group in
-                                Button(NSLocalizedString("删除", comment: ""), role: .destructive) {
-                                    session.deleteGroup(group.name, in: group.history)
-                                }
-                                Button(NSLocalizedString("取消", comment: ""), role: .cancel) {}
-                            } message: { group in
-                                Text(verbatim: group.name + "\n" + NSLocalizedString("组内设备和连接记录将保留。", comment: ""))
+                        VStack(alignment: .leading, spacing: 18) {
+                            if publicAccount.isSignedIn {
+                                cloudDevicesPanel
                             }
-                            .frame(maxHeight: .infinity)
+                            recentConnectionsPanel(windowWidth: proxy.size.width)
+                                .id(session.history.key)
+                                .alert(NSLocalizedString("删除分组", comment: ""),
+                                       isPresented: Binding(get: { groupToDelete != nil },
+                                                            set: { if !$0 { groupToDelete = nil } }),
+                                       presenting: groupToDelete) { group in
+                                    Button(NSLocalizedString("删除", comment: ""), role: .destructive) {
+                                        session.deleteGroup(group.name, in: group.history)
+                                    }
+                                    Button(NSLocalizedString("取消", comment: ""), role: .cancel) {}
+                                } message: { group in
+                                    Text(verbatim: group.name + "\n" + NSLocalizedString("组内设备和连接记录将保留。", comment: ""))
+                                }
+                        }
+                        .frame(maxHeight: .infinity)
                     }
                     .frame(maxWidth: MobileLayout.homeMaximumWidth)
                     // Short multitasking windows and the onscreen keyboard
@@ -356,6 +375,11 @@ private struct ConnectionHomeView: View {
             CustomServerQuickSheet(session: session)
                 .presentationDetents([.height(480), .large])
                 .presentationDragIndicator(.visible)
+        }
+        .task(id: publicAccount.isSignedIn) {
+            if publicAccount.isSignedIn {
+                await publicAccount.fetchDevices()
+            }
         }
         .sheet(isPresented: $passwordPromptVisible) {
             PasswordPromptView(remoteID: promptRemoteID,
@@ -505,12 +529,14 @@ private struct ConnectionHomeView: View {
             }
 
             HStack(spacing: 10) {
-                TextField(NSLocalizedString("输入 9 位设备 ID", comment: ""), text: groupedRemoteID)
-                    .keyboardType(.numberPad)
+                TextField(NSLocalizedString("9 位 ID 或 ID@主机:端口", comment: ""), text: groupedRemoteID)
+                    .keyboardType(.asciiCapable)
                     .textContentType(.none)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .font(.system(.title3, design: .rounded).weight(.semibold))
+                    .font(trimmedRemoteID.count > 12
+                          ? .system(.subheadline, design: .rounded).weight(.semibold)
+                          : .system(.title3, design: .rounded).weight(.semibold))
                     .monospacedDigit()
                     .focused($remoteIDFocused)
                     .padding(.horizontal, 15)
@@ -548,8 +574,8 @@ private struct ConnectionHomeView: View {
                                 radius: 8, y: 4)
                 }
                 .buttonStyle(.plain)
-                .disabled(trimmedRemoteID.count != 9 || session.isConnecting)
-                .opacity(trimmedRemoteID.count != 9 || session.isConnecting ? 0.45 : 1)
+                .disabled(!canSubmitRemoteID || session.isConnecting)
+                .opacity(!canSubmitRemoteID || session.isConnecting ? 0.45 : 1)
                 .accessibilityLabel(NSLocalizedString("连接", comment: ""))
             }
 
@@ -655,6 +681,83 @@ private struct ConnectionHomeView: View {
         }
         .accessibilityLabel(NSLocalizedString("分组", comment: ""))
         .accessibilityValue(Text(verbatim: selected))
+    }
+
+    private var cloudDevicesPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(NSLocalizedString("我的设备", comment: ""))
+                    .font(.title3.bold())
+                Spacer()
+                Button {
+                    Task { await publicAccount.fetchDevices() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.caption.weight(.semibold))
+                        Text(NSLocalizedString("刷新", comment: ""))
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(connectionAccent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(connectionAccent.opacity(0.1), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(publicAccount.isFetchingDevices)
+            }
+            if publicAccount.cloudDevices.isEmpty {
+                Text(NSLocalizedString("在电脑端登录同一云磁账号后，设备会自动同步到这里，免输 ID 一键跨服直连。", comment: ""))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(publicAccount.cloudDevices.enumerated()), id: \.element.id) { idx, dev in
+                        if idx > 0 { Divider().padding(.leading, 14) }
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(dev.online ? Color.green : Color.secondary.opacity(0.45))
+                                .frame(width: 9, height: 9)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(dev.deviceName.isEmpty ? formatRemoteID(dev.peerId) : dev.deviceName)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                let srv = dev.signalHost.lowercased() == PublicAccountManager.officialHost
+                                    ? NSLocalizedString("官方公共", comment: "")
+                                    : "\(dev.signalHost):\(dev.signalPort)"
+                                Text("\(formatRemoteID(dev.peerId)) · \(srv)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 6)
+                            Button {
+                                let overrideSrv = SignalServerConfiguration(host: dev.signalHost, signalPort: dev.signalPort)
+                                connectOrPromptForPassword(for: dev.peerId, overrideServer: overrideSrv)
+                            } label: {
+                                Text(NSLocalizedString("连接", comment: ""))
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(connectionAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                    }
+                }
+                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color(.separator).opacity(0.25), lineWidth: 1)
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -787,20 +890,31 @@ private struct ConnectionHomeView: View {
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
 
-    private func connectOrPromptForPassword(for identifier: String, replacement: String? = nil) {
+    private func connectOrPromptForPassword(for identifier: String,
+                                            overrideServer: SignalServerConfiguration? = nil,
+                                            replacement: String? = nil) {
         guard !passwordPromptVisible, session.canStartConnection else { return }
         guard session.hasNetworkConsent else {
             remoteIDFocused = false
             session.showPrivacyNotice()
             return
         }
-        let digits = String(identifier.filter(\.isNumber).prefix(9))
-        guard digits.count == 9 else {
+        guard let parsed = PublicAccountManager.parseConnectTarget(identifier) else {
             remoteIDFocused = true
             return
         }
         remoteIDFocused = false
-        let target = digits
+        let target = parsed.peerId
+        if let overrideServer {
+            let active = session.customServer ?? .official
+            session.sessionServerOverride = (overrideServer.host == active.host && overrideServer.signalPort == active.signalPort) ? nil : overrideServer
+        } else if let host = parsed.host, let port = parsed.port {
+            let parsedSrv = SignalServerConfiguration(host: host, signalPort: port)
+            let active = session.customServer ?? .official
+            session.sessionServerOverride = (parsedSrv.host == active.host && parsedSrv.signalPort == active.signalPort) ? nil : parsedSrv
+        } else {
+            session.sessionServerOverride = nil
+        }
         session.remoteID = target
         if replacement == nil, let saved = session.savedCredential(for: target) {
             session.connect(password: saved, rememberPassword: true, saved: true)
@@ -1843,9 +1957,22 @@ private struct ServerSettingsView: View {
         }
         PrivacySettingsSection(session: session)
         Section {
-            NavigationLink(NSLocalizedString("关于 CrossDesk", comment: "")) {
+            if let ghURL = URL(string: "https://github.com/AiyaFun/yundesk") {
+                Link(destination: ghURL) {
+                    HStack {
+                        Label(NSLocalizedString("GitHub 开源仓库", comment: ""), systemImage: "chevron.left.forwardslash.chevron.right")
+                        Spacer()
+                        Text("AiyaFun/yundesk")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            NavigationLink(NSLocalizedString("关于 YunDesk 与开源许可", comment: "")) {
                 ThirdPartyLicensesView(session: session)
             }
+        } header: {
+            Text(NSLocalizedString("关于", comment: ""))
         } footer: {
             VStack(spacing: 4) {
                 Text(!session.hasNetworkConsent ? NSLocalizedString("完成隐私授权后登记本机身份", comment: "") : session.localIdentity.isEmpty

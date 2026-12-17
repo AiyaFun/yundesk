@@ -154,6 +154,8 @@ struct RemoteSession {
   std::string clipboard_label_ = kClipboardStream;
   std::string local_id_;
   std::string remote_id_;
+  std::string signal_host_override_;
+  int signal_port_override_ = 0;
   // LAN uses a separate transport key for each connection to the same endpoint.
   std::string lan_record_id_;
   const std::string& DeviceRecordId() const {

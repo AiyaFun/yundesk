@@ -511,6 +511,13 @@ std::string FormatPeerId(const char* id) {
 }
 
 std::string FormatRemotePeerIdInput(std::string_view input) {
+  // Preserve cross-server share codes like "727741598@host:9099" or "yundesk://..."
+  if (input.find('@') != std::string_view::npos ||
+      input.find(':') != std::string_view::npos ||
+      input.find('/') != std::string_view::npos ||
+      input.find('?') != std::string_view::npos) {
+    return std::string(input);
+  }
   std::string digits = gallery::Workspace::NormalizeId(std::string(input));
   digits.erase(std::remove_if(digits.begin(), digits.end(),
                               [](unsigned char c) {
@@ -1411,6 +1418,8 @@ struct GuiApplication::SlintUi {
   std::chrono::steady_clock::time_point gallery_network_synced{};
   std::shared_ptr<slint::VectorModel<ui::GalleryNetworkDevice>> gallery_network_model =
       std::make_shared<slint::VectorModel<ui::GalleryNetworkDevice>>();
+  std::shared_ptr<slint::VectorModel<ui::CloudDeviceItem>> cloud_devices_model =
+      std::make_shared<slint::VectorModel<ui::CloudDeviceItem>>();
   std::optional<slint::ComponentHandle<ui::SessionChatWindow>> chat_window;
   std::shared_ptr<slint::VectorModel<ui::SessionChatEntry>> chat_model =
       std::make_shared<slint::VectorModel<ui::SessionChatEntry>>();
@@ -2691,6 +2700,24 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     }
     return true;
   });
+  main->on_copy_share_code([this] {
+    const std::string local_id = CompactPeerId(client_id_);
+    if (!gallery::Workspace::ValidId(local_id) || !config_center_) {
+      return false;
+    }
+    const std::string host = config_center_->GetSignalServerHost();
+    int port = config_center_->GetSignalServerPort();
+    if (host.empty()) return false;
+    if (port <= 0 || port > 65535) {
+      port = (host == kOfficialPublicSignalHost) ? 443 : 9099;
+    }
+    const std::string code = local_id + "@" + host + ":" + std::to_string(port);
+    if (!SDL_SetClipboardText(code.c_str())) {
+      LOG_WARN("Copy share code failed: {}", SDL_GetError());
+      return false;
+    }
+    return true;
+  });
   main->on_copy_password([this](slint::SharedString password) {
     return !password.empty() && clipboard_.SetLocalTextWithoutSync(std::string(password));
   });
@@ -3223,6 +3250,36 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     main->set_account_feedback_error(false);
     SyncMainWindow();
     return true;
+  });
+  main->set_cloud_devices(ui_->cloud_devices_model);
+  main->on_open_cloud_devices([this, main] {
+    if (!public_account_ || !public_account_->IsSignedIn()) {
+      main->invoke_open_account_dialog();
+      return;
+    }
+    SyncCloudDevicesModel();
+    public_account_->FetchDevicesAsync();
+    main->set_cloud_devices_open(true);
+  });
+  main->on_refresh_cloud_devices([this] {
+    if (!public_account_ || !public_account_->IsSignedIn()) return;
+    ReportLocalDeviceToCloud(true);
+    public_account_->FetchDevicesAsync();
+  });
+  main->on_connect_cloud_device([this](slint::SharedString peer_id,
+                                       slint::SharedString host,
+                                       int port) {
+    const std::string id = CompactPeerId(std::string(peer_id));
+    const std::string h = Trim(std::string(host));
+    if (!h.empty() && port > 0) {
+      ConnectFromUi(id + "@" + h + ":" + std::to_string(port));
+    } else {
+      ConnectFromUi(id);
+    }
+  });
+  main->on_remove_cloud_device([this](slint::SharedString device_key) {
+    if (!public_account_ || !public_account_->IsSignedIn()) return;
+    public_account_->RemoveDeviceAsync(std::string(device_key));
   });
   main->on_connection_cancel([this] {
     const auto props = FindRemoteSession(ui_->connection_dialog_remote_id);
@@ -4748,6 +4805,68 @@ bool GuiApplication::SwitchToSelfHostedServer(const std::string& raw_host,
   return true;
 }
 
+void GuiApplication::SyncCloudDevicesModel() {
+  if (!ui_ || !public_account_) return;
+  const std::string local_id = CompactPeerId(client_id_);
+  const auto devices = public_account_->CloudDevices();
+  std::vector<ui::CloudDeviceItem> rows;
+  rows.reserve(devices.size());
+  for (const auto& d : devices) {
+    if (!d.can_host || d.peer_id.empty()) continue;
+    if (!local_id.empty() && d.peer_id == local_id) continue;
+    ui::CloudDeviceItem item;
+    item.device_key = UiText(d.device_key);
+    item.peer_id = UiText(d.peer_id);
+    item.formatted_id = UiText(FormatRemotePeerIdInput(d.peer_id));
+    item.device_name = UiText(d.device_name);
+    item.platform = UiText(d.platform);
+    const std::string server_label =
+        (d.signal_host == kOfficialPublicSignalHost)
+            ? std::string("官方公共")
+            : (d.signal_host + ":" + std::to_string(d.signal_port));
+    item.server_label = UiText(server_label);
+    item.signal_host = UiText(d.signal_host);
+    item.signal_port = d.signal_port;
+    item.online = d.online;
+    rows.push_back(std::move(item));
+  }
+  ui_->cloud_devices_model->set_vector(std::move(rows));
+}
+
+void GuiApplication::ReportLocalDeviceToCloud(bool force) {
+  if (!public_account_ || !public_account_->IsSignedIn() || !config_center_) return;
+  const std::string local_id = CompactPeerId(client_id_);
+  if (!gallery::Workspace::ValidId(local_id)) return;
+  const std::string host = config_center_->GetSignalServerHost();
+  int port = config_center_->GetSignalServerPort();
+  if (host.empty()) return;
+  if (port <= 0 || port > 65535) {
+    port = (host == kOfficialPublicSignalHost) ? 443 : 9099;
+  }
+  const std::string sig = local_id + "@" + host + ":" + std::to_string(port);
+  const auto now = std::chrono::steady_clock::now();
+  if (!force && sig == last_reported_device_sig_ && now < next_device_report_at_) {
+    return;
+  }
+  last_reported_device_sig_ = sig;
+  next_device_report_at_ = now + std::chrono::minutes(4);
+  std::string dev_name;
+  char host_buf[128] = {};
+  if (gethostname(host_buf, sizeof(host_buf) - 1) == 0 && host_buf[0] != '\0') {
+    dev_name = host_buf;
+  }
+  if (dev_name.empty()) {
+#if defined(__APPLE__)
+    dev_name = "YunDesk Mac";
+#elif defined(_WIN32)
+    dev_name = "YunDesk Windows";
+#else
+    dev_name = "YunDesk Linux";
+#endif
+  }
+  public_account_->ReportDeviceAsync(local_id, host, port, dev_name);
+}
+
 void GuiApplication::PollPublicAccount() {
   SyncPublicAccountGate();
   if (!public_account_) return;
@@ -4756,6 +4875,9 @@ void GuiApplication::PollPublicAccount() {
       now >= next_public_account_heartbeat_) {
     public_account_->HeartbeatAsync();
     next_public_account_heartbeat_ = now + std::chrono::minutes(4);
+  }
+  if (public_account_->IsSignedIn()) {
+    ReportLocalDeviceToCloud(false);
   }
   const auto ev = public_account_->PollEvent();
   if (ev.kind == PublicAccountClient::EventKind::kIdle) return;
@@ -4809,6 +4931,8 @@ void GuiApplication::PollPublicAccount() {
           main->set_account_feedback(UiText(ev.message));
           main->set_account_feedback_error(false);
           break;
+        case PublicAccountClient::EventKind::kDevicesUpdated:
+          break;
         case PublicAccountClient::EventKind::kError:
           main->set_account_feedback(UiText(localize_reason(ev.reason, ev.message)));
           main->set_account_feedback_error(true);
@@ -4817,14 +4941,24 @@ void GuiApplication::PollPublicAccount() {
           break;
       }
     }
+    if (ev.kind == PublicAccountClient::EventKind::kDevicesUpdated) {
+      SyncCloudDevicesModel();
+    }
     SyncMainWindow();
   }
 
   if (ev.kind == PublicAccountClient::EventKind::kVerified) {
     SwitchToOfficialPublicService();
+    ReportLocalDeviceToCloud(true);
+    public_account_->FetchDevicesAsync();
   } else if (ev.kind == PublicAccountClient::EventKind::kSignedOut ||
              ev.kind == PublicAccountClient::EventKind::kAccountDeleted ||
              ev.kind == PublicAccountClient::EventKind::kSessionExpired) {
+    last_reported_device_sig_.clear();
+    if (ui_) {
+      ui_->cloud_devices_model->set_vector({});
+      ui_->main->set_cloud_devices_open(false);
+    }
     SyncPublicAccountGate();
     if (IsUsingOfficialPublicService()) {
       StopIdConnections();
@@ -7755,16 +7889,25 @@ void GuiApplication::SyncSessionChatUi() {
 }
 
 void GuiApplication::ConnectTerminalFromUi(const std::string& input) {
-  if (!IdConnectionsAllowed()) {
+  const auto parsed = PublicAccountClient::ParseConnectTarget(input);
+  if (!parsed.has_server_override && !IdConnectionsAllowed()) {
     ui_->main->set_connection_input_error(
         UiText(localization::ip_only_id_disabled[localization_language_index_]));
     return;
   }
-  const std::string remote_id = CompactPeerId(input);
+  const std::string remote_id = parsed.valid ? parsed.peer_id : CompactPeerId(input);
   if (!gallery::Workspace::ValidId(remote_id)) {
     ui_->main->set_connection_input_error(
-        UiText(localization::Literal("请输入有效的 9 位设备 ID", localization_language_index_)));
+        UiText(localization::Literal("请输入有效的 9 位设备 ID 或跨服口令 (ID@主机:端口)", localization_language_index_)));
     return;
+  }
+  {
+    std::unique_lock<std::shared_mutex> lock(remote_sessions_mutex_);
+    if (parsed.has_server_override) {
+      remote_signal_overrides_[remote_id] = {parsed.signal_host, parsed.signal_port};
+    } else {
+      remote_signal_overrides_.erase(remote_id);
+    }
   }
   ui_->main->set_connection_input_error("");
   auto existing = FindRemoteSession(remote_id);
@@ -8770,15 +8913,24 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
       }
     return;
   }
-  if (!IdConnectionsAllowed()) {
+  const auto parsed = PublicAccountClient::ParseConnectTarget(input);
+  if (!parsed.has_server_override && !IdConnectionsAllowed()) {
     ui_->main->set_connection_input_error(UiText(localization::ip_only_id_disabled[localization_language_index_]));
     return;
   }
-  const std::string remote_id = CompactPeerId(input);
+  const std::string remote_id = parsed.valid ? parsed.peer_id : CompactPeerId(input);
   if (!gallery::Workspace::ValidId(remote_id)) {
     ui_->main->set_connection_input_error(
-        UiText(localization::Literal("请输入有效的 9 位设备 ID", localization_language_index_)));
+        UiText(localization::Literal("请输入有效的 9 位设备 ID 或跨服口令 (ID@主机:端口)", localization_language_index_)));
     return;
+  }
+  {
+    std::unique_lock<std::shared_mutex> lock(remote_sessions_mutex_);
+    if (parsed.has_server_override) {
+      remote_signal_overrides_[remote_id] = {parsed.signal_host, parsed.signal_port};
+    } else {
+      remote_signal_overrides_.erase(remote_id);
+    }
   }
   ui_->main->set_connection_input_error("");
   if (auto existing = FindRemoteSession(remote_id);

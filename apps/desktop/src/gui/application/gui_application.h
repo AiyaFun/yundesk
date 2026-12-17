@@ -85,6 +85,8 @@ private:
                                 std::string* error_out);
   void SyncPublicAccountGate();
   void PollPublicAccount();
+  void SyncCloudDevicesModel();
+  void ReportLocalDeviceToCloud(bool force);
   void ExportDiagnosticLogs();
   void PollDiagnosticExport();
   void ShareLocalCursorState();
@@ -217,6 +219,8 @@ private:
   std::unique_ptr<UpdateChecker> update_checker_;
   std::unique_ptr<PublicAccountClient> public_account_;
   std::chrono::steady_clock::time_point next_public_account_heartbeat_{};
+  std::chrono::steady_clock::time_point next_device_report_at_{};
+  std::string last_reported_device_sig_;
 #if CROSSDESK_HAS_UPDATER
   std::unique_ptr<updater::Controller> updater_;
 #endif

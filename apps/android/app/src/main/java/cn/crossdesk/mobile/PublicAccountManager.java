@@ -59,6 +59,142 @@ final class PublicAccountManager {
     private int cooldownSeconds = 0;
     private boolean busy = false;
     private Runnable onChange;
+    private final List<CloudDevice> cachedDevices = new ArrayList<>();
+
+    static final class CloudDevice {
+        final String deviceKey;
+        final String peerId;
+        final String signalHost;
+        final int signalPort;
+        final String deviceName;
+        final String platform;
+        final boolean canHost;
+        final boolean online;
+        final long lastSeenAt;
+
+        CloudDevice(String deviceKey, String peerId, String signalHost, int signalPort,
+                    String deviceName, String platform, boolean canHost, boolean online, long lastSeenAt) {
+            this.deviceKey = deviceKey;
+            this.peerId = peerId;
+            this.signalHost = signalHost;
+            this.signalPort = signalPort;
+            this.deviceName = deviceName;
+            this.platform = platform;
+            this.canHost = canHost;
+            this.online = online;
+            this.lastSeenAt = lastSeenAt;
+        }
+    }
+
+    static final class ParsedTarget {
+        final String peerId;
+        final String signalHost;
+        final int signalPort;
+        final boolean hasOverride;
+        final boolean valid;
+
+        ParsedTarget(String peerId, String signalHost, int signalPort, boolean hasOverride, boolean valid) {
+            this.peerId = peerId;
+            this.signalHost = signalHost;
+            this.signalPort = signalPort;
+            this.hasOverride = hasOverride;
+            this.valid = valid;
+        }
+    }
+
+    static ParsedTarget parseConnectTarget(String raw) {
+        if (raw == null) return new ParsedTarget("", "", 0, false, false);
+        String s = raw.trim();
+        if (s.isEmpty()) return new ParsedTarget("", "", 0, false, false);
+
+        String idPart = s;
+        String hostPart = "";
+        int port = 0;
+
+        if (s.startsWith("yundesk://") || s.startsWith("YUNDESK://")) {
+            int q = s.indexOf('?');
+            if (q >= 0) {
+                String[] pairs = s.substring(q + 1).split("&");
+                idPart = "";
+                for (String kv : pairs) {
+                    int eq = kv.indexOf('=');
+                    if (eq <= 0) continue;
+                    String k = kv.substring(0, eq).trim().toLowerCase(Locale.ROOT);
+                    String v = kv.substring(eq + 1).trim();
+                    try {
+                        v = java.net.URLDecoder.decode(v, "UTF-8");
+                    } catch (Exception ignored) {
+                    }
+                    if ("id".equals(k) || "peer".equals(k) || "peer_id".equals(k)) {
+                        idPart = v;
+                    } else if ("host".equals(k) || "server".equals(k)) {
+                        hostPart = v;
+                    } else if ("port".equals(k)) {
+                        try {
+                            port = Integer.parseInt(v);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }
+        } else {
+            int at = s.indexOf('@');
+            if (at > 0 && at + 1 < s.length()) {
+                idPart = s.substring(0, at).trim();
+                String endpoint = s.substring(at + 1).trim();
+                int slash = endpoint.indexOf('/');
+                if (slash >= 0) endpoint = endpoint.substring(0, slash);
+                if (endpoint.startsWith("[")) {
+                    int rb = endpoint.indexOf(']');
+                    if (rb > 1) {
+                        hostPart = endpoint.substring(1, rb).trim();
+                        if (rb + 1 < endpoint.length() && endpoint.charAt(rb + 1) == ':') {
+                            try {
+                                port = Integer.parseInt(endpoint.substring(rb + 2).trim());
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
+                } else {
+                    int colon = endpoint.lastIndexOf(':');
+                    if (colon > 0 && colon + 1 < endpoint.length()) {
+                        hostPart = endpoint.substring(0, colon).trim();
+                        try {
+                            port = Integer.parseInt(endpoint.substring(colon + 1).trim());
+                        } catch (Exception ignored) {
+                        }
+                    } else {
+                        hostPart = endpoint;
+                    }
+                }
+            }
+        }
+
+        StringBuilder digits = new StringBuilder();
+        for (int i = 0; i < idPart.length(); i++) {
+            char c = idPart.charAt(i);
+            if (c >= '0' && c <= '9') digits.append(c);
+        }
+        String peerId = digits.toString();
+        if (peerId.length() != 9) {
+            return new ParsedTarget("", "", 0, false, false);
+        }
+        if (!hostPart.isEmpty()) {
+            if (port <= 0 || port > 65535) {
+                port = OFFICIAL_HOST.equalsIgnoreCase(hostPart) ? OFFICIAL_PORT : 9099;
+            }
+            return new ParsedTarget(peerId, hostPart, port, true, true);
+        }
+        return new ParsedTarget(peerId, "", 0, false, true);
+    }
+
+    synchronized List<CloudDevice> cloudDevices() {
+        return new ArrayList<>(cachedDevices);
+    }
+
+    synchronized void clearCloudDevices() {
+        cachedDevices.clear();
+    }
 
     private final Runnable cooldownTick = new Runnable() {
         @Override public void run() {
@@ -777,9 +913,90 @@ final class PublicAccountManager {
                 busy = false;
                 if (finalOk) {
                     clearSession();
+                    clearCloudDevices();
                 }
                 notifyChanged();
                 if (onResult != null) onResult.accept(finalOk);
+            });
+        });
+    }
+
+    void fetchDevices(Consumer<List<CloudDevice>> onResult) {
+        if (!isSignedIn()) {
+            clearCloudDevices();
+            if (onResult != null) mainHandler.post(() -> onResult.accept(new ArrayList<>()));
+            return;
+        }
+        executor.execute(() -> {
+            List<CloudDevice> list = new ArrayList<>();
+            try {
+                String tok = ensureFreshAccessTokenSync(false);
+                if (tok != null && !tok.isEmpty()) {
+                    HttpResult res = requestJson("GET", PUBLIC_NODE_URL + "/api/auth/devices",
+                            null, tok, langHeader(), signedInEmail, 10000);
+                    if (res.status == 401 && !refreshToken.isEmpty()) {
+                        tok = ensureFreshAccessTokenSync(true);
+                        if (tok != null && !tok.isEmpty()) {
+                            res = requestJson("GET", PUBLIC_NODE_URL + "/api/auth/devices",
+                                    null, tok, langHeader(), signedInEmail, 10000);
+                        }
+                    }
+                    if (res.status == 200 && res.json != null) {
+                        JSONArray arr = res.json.optJSONArray("devices");
+                        if (arr != null) {
+                            for (int i = 0; i < arr.length(); i++) {
+                                JSONObject o = arr.optJSONObject(i);
+                                if (o == null) continue;
+                                String pid = o.optString("peer_id", "").trim();
+                                if (pid.length() != 9) continue;
+                                boolean canHost = o.optBoolean("can_host", true);
+                                if (!canHost) continue;
+                                list.add(new CloudDevice(
+                                        o.optString("device_key", ""),
+                                        pid,
+                                        o.optString("signal_host", OFFICIAL_HOST),
+                                        o.optInt("signal_port", OFFICIAL_PORT),
+                                        o.optString("device_name", ""),
+                                        o.optString("platform", ""),
+                                        true,
+                                        o.optBoolean("online", false),
+                                        o.optLong("last_seen_at", 0L)
+                                ));
+                            }
+                        }
+                        synchronized (PublicAccountManager.this) {
+                            cachedDevices.clear();
+                            cachedDevices.addAll(list);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            List<CloudDevice> copy = cloudDevices();
+            mainHandler.post(() -> {
+                notifyChanged();
+                if (onResult != null) onResult.accept(copy);
+            });
+        });
+    }
+
+    void removeDevice(String deviceKey, Runnable onDone) {
+        if (!isSignedIn() || deviceKey == null || deviceKey.trim().isEmpty()) {
+            if (onDone != null) mainHandler.post(onDone);
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                String tok = ensureFreshAccessTokenSync(false);
+                if (tok != null && !tok.isEmpty()) {
+                    JSONObject body = new JSONObject().put("device_key", deviceKey.trim());
+                    requestJson("POST", PUBLIC_NODE_URL + "/api/auth/devices/remove",
+                            body, tok, langHeader(), signedInEmail, 10000);
+                }
+            } catch (Exception ignored) {
+            }
+            fetchDevices(ignored -> {
+                if (onDone != null) onDone.run();
             });
         });
     }

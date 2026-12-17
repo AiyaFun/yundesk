@@ -512,6 +512,8 @@ PublicAccountClient::~PublicAccountClient() {
   if (worker_.joinable()) worker_.join();
   if (heartbeat_worker_.joinable()) heartbeat_worker_.join();
   if (sso_worker_.joinable()) sso_worker_.join();
+  if (devices_worker_.joinable()) devices_worker_.join();
+  if (report_worker_.joinable()) report_worker_.join();
 }
 
 void PublicAccountClient::LoadFromDisk() {
@@ -589,6 +591,7 @@ void PublicAccountClient::ClearSessionLocked() {
   token_.clear();
   refresh_token_.clear();
   expires_at_ = 0;
+  cloud_devices_.clear();
   SaveToDiskLocked();
 }
 
@@ -626,6 +629,253 @@ std::string PublicAccountClient::BuildManageAccountUrl() const {
   return std::string(kIyunciAccountIssuer) + "/account";
 }
 
+std::vector<PublicAccountClient::CloudDevice>
+PublicAccountClient::CloudDevices() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return cloud_devices_;
+}
+
+PublicAccountClient::ParsedConnectTarget
+PublicAccountClient::ParseConnectTarget(const std::string& raw) {
+  ParsedConnectTarget out{};
+  const std::string s = Trim(raw);
+  if (s.empty()) return out;
+
+  auto url_decode = [](const std::string& in) -> std::string {
+    std::string res;
+    res.reserve(in.size());
+    for (size_t i = 0; i < in.size(); ++i) {
+      if (in[i] == '%' && i + 2 < in.size() &&
+          std::isxdigit(static_cast<unsigned char>(in[i + 1])) &&
+          std::isxdigit(static_cast<unsigned char>(in[i + 2]))) {
+        const std::string hex = in.substr(i + 1, 2);
+        res.push_back(static_cast<char>(std::strtol(hex.c_str(), nullptr, 16)));
+        i += 2;
+      } else if (in[i] == '+') {
+        res.push_back(' ');
+      } else {
+        res.push_back(in[i]);
+      }
+    }
+    return res;
+  };
+
+  auto valid_host = [](const std::string& h) -> bool {
+    if (h.empty() || h.size() > 253 || h.front() == '.' || h.back() == '.') {
+      return false;
+    }
+    for (unsigned char c : h) {
+      if (!(std::isalnum(c) || c == '.' || c == '-')) return false;
+    }
+    return true;
+  };
+
+  // 1) yundesk://connect?host=xxx&port=9099&id=123456789
+  const std::string low = ToLowerAscii(s);
+  if (low.rfind("yundesk://", 0) == 0) {
+    const auto qpos = s.find('?');
+    if (qpos == std::string::npos) return out;
+    std::string id_val, host_val, port_val;
+    size_t pos = qpos + 1;
+    while (pos <= s.size()) {
+      const auto amp = s.find('&', pos);
+      const std::string kv =
+          (amp == std::string::npos) ? s.substr(pos) : s.substr(pos, amp - pos);
+      const auto eq = kv.find('=');
+      if (eq != std::string::npos) {
+        const std::string k = ToLowerAscii(kv.substr(0, eq));
+        const std::string v = Trim(url_decode(kv.substr(eq + 1)));
+        if (k == "id" || k == "peer_id") id_val = v;
+        else if (k == "host" || k == "server") host_val = v;
+        else if (k == "port") port_val = v;
+      }
+      if (amp == std::string::npos) break;
+      pos = amp + 1;
+    }
+    const std::string digits = DigitsOnly(id_val);
+    if (digits.size() != 9 || !valid_host(host_val)) return out;
+    int port = (ToLowerAscii(host_val) == kOfficialPublicSignalHost) ? 443 : 9099;
+    if (!port_val.empty()) {
+      try {
+        port = std::stoi(port_val);
+      } catch (...) {
+        return out;
+      }
+    }
+    if (port < 1 || port > 65535) return out;
+    out.peer_id = digits;
+    out.signal_host = host_val;
+    out.signal_port = port;
+    out.has_server_override = true;
+    out.valid = true;
+    return out;
+  }
+
+  // 2) Cross-server form: 727741598@host:port or 727 741 598@host
+  const auto at = s.find('@');
+  if (at != std::string::npos) {
+    const std::string digits = DigitsOnly(s.substr(0, at));
+    const std::string ep = Trim(s.substr(at + 1));
+    if (digits.size() != 9 || ep.empty()) return out;
+    std::string host = ep;
+    int port = 0;
+    const auto colon = ep.rfind(':');
+    if (colon != std::string::npos) {
+      host = Trim(ep.substr(0, colon));
+      const std::string pstr = Trim(ep.substr(colon + 1));
+      try {
+        port = std::stoi(pstr);
+      } catch (...) {
+        return out;
+      }
+    } else {
+      port = (ToLowerAscii(host) == kOfficialPublicSignalHost) ? 443 : 9099;
+    }
+    if (!valid_host(host) || port < 1 || port > 65535) return out;
+    out.peer_id = digits;
+    out.signal_host = host;
+    out.signal_port = port;
+    out.has_server_override = true;
+    out.valid = true;
+    return out;
+  }
+
+  // 3) Standard 9-digit peer ID
+  const std::string digits = DigitsOnly(s);
+  if (digits.size() == 9) {
+    out.peer_id = digits;
+    out.valid = true;
+  }
+  return out;
+}
+
+void PublicAccountClient::ReportDeviceAsync(const std::string& peer_id,
+                                            const std::string& signal_host,
+                                            int signal_port,
+                                            const std::string& device_name) {
+  if (stopping_.load() || !IsSignedIn()) return;
+  const std::string digits = DigitsOnly(peer_id);
+  const std::string host = Trim(signal_host);
+  if (digits.size() != 9 || host.empty() || signal_port < 1 ||
+      signal_port > 65535) {
+    return;
+  }
+  std::string dev_id;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    dev_id = device_id_;
+  }
+  if (report_inflight_.exchange(true)) return;
+  if (report_worker_.joinable()) report_worker_.join();
+  report_worker_ = std::thread([this, digits, host, signal_port, device_name, dev_id]() {
+    if (!stopping_.load()) {
+      std::string tok;
+      if (RefreshAccessToken(&tok) && !tok.empty()) {
+        httplib::Client cli(kOfficialPublicHttpsOrigin);
+        PrepareHttpsClient(cli, 10);
+        httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
+        const nlohmann::json body{
+            {"device_key", dev_id},
+            {"peer_id", digits},
+            {"signal_host", host},
+            {"signal_port", signal_port},
+            {"device_name", device_name.empty() ? "YunDesk Desktop" : device_name},
+            {"platform", DesktopPlatformKey()},
+            {"can_host", true},
+        };
+        (void)cli.Post("/api/auth/devices/register", headers, body.dump(),
+                       "application/json");
+      }
+    }
+    report_inflight_.store(false);
+  });
+}
+
+void PublicAccountClient::FetchDevicesAsync() {
+  if (stopping_.load() || !IsSignedIn()) return;
+  if (devices_inflight_.exchange(true)) return;
+  if (devices_worker_.joinable()) devices_worker_.join();
+
+  devices_worker_ = std::thread([this]() {
+    std::string tok;
+    if (!RefreshAccessToken(&tok) || tok.empty()) {
+      devices_inflight_.store(false);
+      return;
+    }
+    httplib::Client cli(kOfficialPublicHttpsOrigin);
+    PrepareHttpsClient(cli, 10);
+    httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
+    const auto res = cli.Get("/api/auth/devices", headers);
+    if (res && res->status == 200) {
+      try {
+        const auto j = nlohmann::json::parse(res->body);
+        if (j.value("ok", false) && j.contains("devices") &&
+            j["devices"].is_array()) {
+          std::vector<CloudDevice> list;
+          for (const auto& item : j["devices"]) {
+            if (!item.is_object()) continue;
+            CloudDevice d;
+            d.device_key = JsonStr(item, "device_key");
+            d.peer_id = DigitsOnly(JsonStr(item, "peer_id"));
+            d.signal_host = JsonStr(item, "signal_host");
+            d.signal_port = item.value("signal_port", 0);
+            d.device_name = JsonStr(item, "device_name");
+            d.platform = JsonStr(item, "platform");
+            d.can_host = item.value("can_host", true);
+            d.online = item.value("online", false);
+            if (item.contains("last_seen_at") &&
+                item["last_seen_at"].is_number_integer()) {
+              d.last_seen_at = item["last_seen_at"].get<std::int64_t>();
+            }
+            if (d.peer_id.size() == 9 && !d.signal_host.empty() &&
+                d.signal_port > 0) {
+              list.push_back(std::move(d));
+            }
+          }
+          std::lock_guard<std::mutex> lock(mutex_);
+          cloud_devices_ = std::move(list);
+          if (pending_event_.kind == EventKind::kIdle) {
+            pending_event_ = {EventKind::kDevicesUpdated, {}, {}, {}};
+          }
+        }
+      } catch (...) {
+      }
+    }
+    devices_inflight_.store(false);
+  });
+}
+
+void PublicAccountClient::RemoveDeviceAsync(const std::string& device_key) {
+  if (stopping_.load() || !IsSignedIn() || device_key.empty()) return;
+  if (devices_inflight_.exchange(true)) return;
+  if (devices_worker_.joinable()) devices_worker_.join();
+
+  devices_worker_ = std::thread([this, device_key]() {
+    std::string tok;
+    if (RefreshAccessToken(&tok) && !tok.empty()) {
+      httplib::Client cli(kOfficialPublicHttpsOrigin);
+      PrepareHttpsClient(cli, 10);
+      httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
+      const nlohmann::json body{{"device_key", device_key}};
+      (void)cli.Post("/api/auth/devices/remove", headers, body.dump(),
+                     "application/json");
+    }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      cloud_devices_.erase(
+          std::remove_if(cloud_devices_.begin(), cloud_devices_.end(),
+                         [&](const CloudDevice& d) {
+                           return d.device_key == device_key;
+                         }),
+          cloud_devices_.end());
+      if (pending_event_.kind == EventKind::kIdle) {
+        pending_event_ = {EventKind::kDevicesUpdated, {}, {}, {}};
+      }
+    }
+    devices_inflight_.store(false);
+  });
+}
+
 int PublicAccountClient::CooldownSeconds() const {
   std::lock_guard<std::mutex> lock(mutex_);
   const auto now = std::chrono::steady_clock::now();
@@ -645,6 +895,12 @@ void PublicAccountClient::JoinFinishedWorker() {
   }
   if (!sso_probing_.load() && sso_worker_.joinable()) {
     sso_worker_.join();
+  }
+  if (!devices_inflight_.load() && devices_worker_.joinable()) {
+    devices_worker_.join();
+  }
+  if (!report_inflight_.load() && report_worker_.joinable()) {
+    report_worker_.join();
   }
 }
 

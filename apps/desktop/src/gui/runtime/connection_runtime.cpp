@@ -783,9 +783,22 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
     LOG_INFO("Reconnect queued until previous peer is destroyed");
     return 0;
   }
+  std::string override_host;
+  int override_port = 0;
+  {
+    std::shared_lock lock(remote_sessions_mutex_);
+    if (auto it = remote_signal_overrides_.find(remote_id);
+        it != remote_signal_overrides_.end() && !it->second.first.empty() &&
+        it->second.second > 0) {
+      override_host = it->second.first;
+      override_port = it->second.second;
+    }
+  }
+  const bool has_signal_override = !override_host.empty() && override_port > 0;
+
   // Wall requests, including deferred reconnects, must not replace the single
   // interactive presence probe. Join reports availability for each session.
-  if (!background && !bypass_presence_check && !DetachedHostFrontend() && (!password || !*password) &&
+  if (!has_signal_override && !background && !bypass_presence_check && !DetachedHostFrontend() && (!password || !*password) &&
       !device_presence_cache_.IsOnline(remote_id)) {
     int ret = RequestSingleDevicePresence(remote_id, password,
                                           remember_password);
@@ -805,7 +818,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
 
   // A DeskHub request may bypass presence checks while a server switch is
   // draining the old peer. Its connection template still points at that server.
-  if (!peer_) return -1;
+  if (!has_signal_override && !peer_) return -1;
   LOG_INFO("Connecting to remote device");
   LOG_DEBUG("Connect to [{}]", remote_id);
   if (!background) connection_dialog_target_ = remote_id;
@@ -858,10 +871,21 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->history_store_ = thumbnail_;
         props->history_generation_ = thumbnail_->RecordGeneration(remote_id);
         props->history_password_revision_ = thumbnail_->PasswordRevision(remote_id);
-        props->local_id_ = "C-" + std::string(client_id_);
+        if (client_id_[0] != '\0') {
+          props->local_id_ = "C-" + std::string(client_id_);
+        } else {
+          props->local_id_ =
+              "C-" + std::to_string(100000000 + (std::rand() % 899999999));
+        }
         props->remote_id_ = remote_id;
+        const std::string effective_host =
+            has_signal_override ? override_host
+                                : config_center_->GetSignalServerHost();
+        const int effective_port =
+            has_signal_override ? override_port
+                                : config_center_->GetSignalServerPort();
         props->device_preference_key_ = nlohmann::json::array({"signal",
-            config_center_->GetSignalServerHost(), config_center_->GetSignalServerPort(),
+            effective_host, effective_port,
             remote_id}).dump();
         props->clipboard_sync_enabled_ =
             config_center_->IsDeviceClipboardSyncEnabled(props->device_preference_key_);
@@ -871,6 +895,14 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->enable_mouse_control_ = !background;
         props->audio_capture_button_pressed_ = !background;
         memcpy(&props->params_, &params_, sizeof(MiniRtcParams));
+        if (has_signal_override) {
+          props->signal_host_override_ = override_host;
+          props->signal_port_override_ = override_port;
+          std::snprintf(props->params_.signal_server_ip,
+                        sizeof(props->params_.signal_server_ip), "%s",
+                        props->signal_host_override_.c_str());
+          props->params_.signal_server_port = props->signal_port_override_;
+        }
         props->params_.user_id = props->local_id_.c_str();
         props->params_.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
         props->peer_events_ = std::make_shared<PeerEventHandler>(*this);

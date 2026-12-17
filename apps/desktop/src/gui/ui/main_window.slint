@@ -40,6 +40,18 @@ export struct RecentConnection {
     platform: string,
 }
 
+export struct CloudDeviceItem {
+    device-key: string,
+    peer-id: string,
+    formatted-id: string,
+    device-name: string,
+    platform: string,
+    server-label: string,
+    signal-host: string,
+    signal-port: int,
+    online: bool,
+}
+
 export struct ReleaseNoteBlock {
     content: styled-text,
     section-gap: bool,
@@ -1098,6 +1110,14 @@ export component MainWindow inherits Window {
     callback account-delete-account();
     callback account-save-self-hosted(string, string) -> bool;
 
+    in-out property <bool> cloud-devices-open: false;
+    in property <[CloudDeviceItem]> cloud-devices: [];
+    callback open-cloud-devices();
+    callback refresh-cloud-devices();
+    callback connect-cloud-device(string, string, int);
+    callback remove-cloud-device(string);
+    callback copy-share-code() -> bool;
+
     callback copy-local-id() -> bool;
     callback copy-password(string) -> bool;
     callback toggle-password-visibility;
@@ -1626,6 +1646,12 @@ export component MainWindow inherits Window {
                     if event.text == Key.Escape { root.dismiss-release-welcome(); }
                     return accept;
                 }
+                if root.cloud-devices-open {
+                    if event.text == Key.Escape {
+                        root.cloud-devices-open = false;
+                    }
+                    return accept;
+                }
                 if root.account-dialog-open {
                     if event.text == Key.Escape {
                         root.account-confirm-delete = false;
@@ -1716,7 +1742,7 @@ export component MainWindow inherits Window {
                 visible: false; accessible-role: none;
                 text: parent.pill-label; font-size: 12px;
             }
-            width: min(230px, max(126px, account-pill-metrics.preferred-width + 24px));
+            width: min(186px, max(116px, account-pill-metrics.preferred-width + 22px));
             height: 28px;
             normal-background: (root.account-using-public-service && !root.account-signed-in) ? #eff6ff : white;
             normal-outline-color: (root.account-using-public-service && !root.account-signed-in) ? #93c5fd : UiSurface.edge;
@@ -1726,6 +1752,21 @@ export component MainWindow inherits Window {
             tooltip: "云磁统一账户登录官方公共服务，或配置免登录自有服务器";
             z: 8;
             clicked => { root.open-account-dialog(); }
+        }
+        cloud-devices-toolbar-button := WorkbenchButton {
+            visible: !root.gallery-mode && root.account-signed-in;
+            x: account-toolbar-button.x + account-toolbar-button.width + 6px;
+            y: open-gallery-button.y;
+            width: 82px;
+            height: 28px;
+            normal-background: #eff6ff;
+            normal-outline-color: #93c5fd;
+            text-color: #1d4ed8;
+            text-size: 12px;
+            text: "我的设备";
+            tooltip: "同账号云端设备目录，免输 ID 一键跨服直连";
+            z: 8;
+            clicked => { root.open-cloud-devices(); }
         }
         controlled-button := WorkbenchButton {
             visible: !root.gallery-mode && root.controllers.length > 0;
@@ -1818,6 +1859,19 @@ export component MainWindow inherits Window {
                         root.lan-apply-pending = false;
                         lan-port-editor.focus();
                         lan-port-editor.select-all();
+                    }
+                }
+                WorkbenchButton {
+                    visible: !root.lan-mode && root.local-id != "";
+                    x: parent.width - 108px;
+                    y: 65px;
+                    width: 92px; height: 22px;
+                    quiet: true; text: "复制跨服口令";
+                    text-size: 11px; text-color: WorkbenchStyle.accent;
+                    tooltip: "复制 ID@服务器:端口，对方无论使用哪台服务器都可直接粘贴连接";
+                    clicked => {
+                        let copied = root.copy-share-code();
+                        root.show-copy-feedback(CopyTarget.address, copied);
                     }
                 }
                 local-address-field := FlatSurface {
@@ -2053,8 +2107,11 @@ export component MainWindow inherits Window {
                     }
                     remote-id-editor := TextInput {
                         x: 12px; width: parent.width - 24px; height: parent.height;
-                        text <=> root.remote-id-input; font-size: root.lan-mode ? 18px : 24px; font-weight: 600; letter-spacing: root.lan-mode ? 0px : 1px;
-                        input-type: root.lan-mode ? InputType.text : InputType.number; color: WorkbenchStyle.text;
+                        text <=> root.remote-id-input;
+                        font-size: root.lan-mode ? 18px : (root.remote-id-input.character-count > 12 ? 14px : 24px);
+                        font-weight: 600;
+                        letter-spacing: (root.lan-mode || root.remote-id-input.character-count > 12) ? 0px : 1px;
+                        input-type: InputType.text; color: WorkbenchStyle.text;
                         accessible-label: root.lan-mode ? GalleryStrings.texts[234] : UiStrings.remote-id;
                         enabled: !root.connection-pending && !root.lan-connecting;
                         vertical-alignment: center;
@@ -2075,7 +2132,7 @@ export component MainWindow inherits Window {
                 Text {
                     x: 16px; y: 133px; width: parent.width - 32px; height: 24px;
                     text: root.connection-input-error != "" ? root.connection-input-error
-                        : root.lan-mode ? GalleryStrings.texts[87] : "";
+                        : root.lan-mode ? GalleryStrings.texts[87] : "支持 9 位 ID 或跨服口令 (ID@主机:端口)";
                     font-size: 11px; color: root.connection-input-error != "" ? #be3d42 : WorkbenchStyle.muted; wrap: word-wrap;
                 }
                 WorkbenchButton {
@@ -4333,6 +4390,98 @@ export component MainWindow inherits Window {
         }
     }
 
+    if root.cloud-devices-open: Rectangle {
+        background: #15223845;
+        z: 53;
+        TouchArea { clicked => { focus-sink.focus(); } }
+        DialogSurface {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(parent.width - 32px, 500px);
+            height: min(parent.height - 32px, 410px);
+            border-radius: UiRadius.surface;
+            outline-color: UiSurface.edge;
+            background: #f8fafc;
+            TouchArea { clicked => { focus-sink.focus(); } }
+
+            Text {
+                x: 20px; y: 16px; width: parent.width - 156px; height: 24px;
+                text: "我的设备 · 同账号免输 ID";
+                font-size: 16px; font-weight: 600; color: #1e293b;
+                vertical-alignment: center;
+            }
+            SettingsButton {
+                x: parent.width - 144px; y: 14px; width: 58px; height: 28px;
+                text: "刷新";
+                clicked => { root.refresh-cloud-devices(); }
+            }
+            SettingsButton {
+                x: parent.width - 78px; y: 14px; width: 58px; height: 28px;
+                text: "关闭";
+                clicked => { root.cloud-devices-open = false; }
+            }
+            Text {
+                x: 20px; y: 44px; width: parent.width - 40px; height: 18px;
+                text: "同一云磁账号登录的电脑会自动同步，跨官方/自建服务器也能一键直连。";
+                font-size: 11px; color: #64748b; overflow: elide;
+            }
+            if root.cloud-devices.length == 0: Rectangle {
+                x: 20px; y: 74px; width: parent.width - 40px; height: parent.height - 96px;
+                border-radius: 10px; background: white; border-width: 1px; border-color: #e2e8f0;
+                Text {
+                    x: 20px; width: parent.width - 40px; height: parent.height;
+                    text: "暂无其它设备在线。\n在另一台电脑登录同一个云磁统一账户后，这里会自动出现并支持一键连接。";
+                    font-size: 13px; color: #64748b; wrap: word-wrap;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+            }
+            if root.cloud-devices.length > 0: ScrollView {
+                x: 20px; y: 72px; width: parent.width - 40px; height: parent.height - 92px;
+                horizontal-scrollbar-policy: always-off;
+                VerticalLayout {
+                    spacing: 8px;
+                    for dev in root.cloud-devices: Rectangle {
+                        height: 62px;
+                        border-radius: 10px;
+                        background: white;
+                        border-width: 1px;
+                        border-color: #e2e8f0;
+                        Rectangle {
+                            x: 14px; y: 26px; width: 9px; height: 9px; border-radius: 4.5px;
+                            background: dev.online ? #16a34a : #94a3b8;
+                        }
+                        Text {
+                            x: 32px; y: 11px; width: parent.width - 178px; height: 20px;
+                            text: dev.device-name != "" ? dev.device-name : dev.formatted-id;
+                            font-size: 13px; font-weight: 600; color: #0f172a; overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            x: 32px; y: 33px; width: parent.width - 178px; height: 18px;
+                            text: dev.formatted-id + " · " + dev.server-label + (dev.online ? " · 在线" : " · 离线");
+                            font-size: 11px; color: #64748b; overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        SettingsButton {
+                            x: parent.width - 134px; y: 16px; width: 62px; height: 30px;
+                            primary: true;
+                            text: "连接";
+                            clicked => {
+                                root.cloud-devices-open = false;
+                                root.connect-cloud-device(dev.peer-id, dev.signal-host, dev.signal-port);
+                            }
+                        }
+                        SettingsButton {
+                            x: parent.width - 66px; y: 16px; width: 54px; height: 30px;
+                            text: "移除";
+                            clicked => { root.remove-cloud-device(dev.device-key); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if root.self-host-settings-open: Rectangle {
         background: #15223835;
         z: 49;
@@ -4557,6 +4706,14 @@ export component MainWindow inherits Window {
                     AboutNavigationGroup {
                         AboutNavigationRow {
                             grouped: true;
+                            external: true;
+                            title: "GitHub 开源仓库";
+                            subtitle: "https://github.com/AiyaFun/yundesk";
+                            clicked => { root.open-about-link("https://github.com/AiyaFun/yundesk"); }
+                        }
+                        AboutRowSeparator { }
+                        AboutNavigationRow {
+                            grouped: true;
                             title: AboutStrings.software-license;
                             detail: "GPL v3";
                             clicked => { root.about-component-index = 0; root.about-page = AboutPage.component; }
@@ -4572,6 +4729,36 @@ export component MainWindow inherits Window {
                             grouped: true;
                             title: AboutStrings.source;
                             clicked => { root.about-page = AboutPage.source; }
+                        }
+                    }
+                    FlatSurface {
+                        height: donate-box.preferred-height + 24px;
+                        background: WorkbenchStyle.surface;
+                        border-radius: UiRadius.surface;
+                        outline-color: UiSurface.edge;
+                        donate-box := VerticalLayout {
+                            x: 16px; y: 12px; width: parent.width - 32px;
+                            height: self.preferred-height; spacing: 8px;
+                            alignment: center;
+                            Text {
+                                text: "赞赏支持 · 请作者喝杯咖啡";
+                                font-size: 13px; font-weight: 600; color: WorkbenchStyle.text;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "YunDesk 坚持免费开源维护，如果对你有帮助，欢迎微信扫码支持服务器与持续开发";
+                                font-size: 11px; color: WorkbenchStyle.muted; wrap: word-wrap;
+                                horizontal-alignment: center;
+                            }
+                            HorizontalLayout {
+                                alignment: center;
+                                Image {
+                                    width: 196px;
+                                    height: 256px;
+                                    source: @image-url("../assets/images/donate_wechat.png");
+                                    image-fit: contain;
+                                }
+                            }
                         }
                     }
                 }

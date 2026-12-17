@@ -10,6 +10,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace httplib {
 class Server;
@@ -34,8 +35,31 @@ class PublicAccountClient {
     kSessionExpired,
     kSsoReady,
     kOAuthPending,
+    kDevicesUpdated,
     kError
   };
+
+  struct CloudDevice {
+    std::string device_key;
+    std::string peer_id;
+    std::string signal_host;
+    int signal_port = 0;
+    std::string device_name;
+    std::string platform;
+    bool can_host = true;
+    bool online = false;
+    std::int64_t last_seen_at = 0;
+  };
+
+  struct ParsedConnectTarget {
+    std::string peer_id;
+    std::string signal_host;
+    int signal_port = 0;
+    bool has_server_override = false;
+    bool valid = false;
+  };
+
+  static ParsedConnectTarget ParseConnectTarget(const std::string& raw);
 
   struct Event {
     EventKind kind = EventKind::kIdle;
@@ -60,6 +84,13 @@ class PublicAccountClient {
   bool IsBusy() const { return busy_.load(); }
 
   std::string BuildManageAccountUrl() const;
+  std::vector<CloudDevice> CloudDevices() const;
+
+  void ReportDeviceAsync(const std::string& peer_id,
+                         const std::string& signal_host, int signal_port,
+                         const std::string& device_name);
+  void FetchDevicesAsync();
+  void RemoveDeviceAsync(const std::string& device_key);
 
   void ProbeLocalSsoAsync();
   void LoginWithLocalSsoAsync(const std::string& device_name);
@@ -95,6 +126,7 @@ class PublicAccountClient {
 
   std::string sso_candidate_token_;
   std::string sso_candidate_label_;
+  std::vector<CloudDevice> cloud_devices_;
 
   std::chrono::steady_clock::time_point cooldown_until_{};
   Event pending_event_{};
@@ -104,6 +136,8 @@ class PublicAccountClient {
   std::atomic<bool> oauth_cancel_{false};
   std::atomic<bool> oauth_waiting_{false};
   std::atomic<bool> sso_probing_{false};
+  std::atomic<bool> devices_inflight_{false};
+  std::atomic<bool> report_inflight_{false};
 
   std::atomic<bool> busy_{false};
   std::atomic<bool> heartbeat_inflight_{false};
@@ -111,6 +145,8 @@ class PublicAccountClient {
   std::thread worker_;
   std::thread heartbeat_worker_;
   std::thread sso_worker_;
+  std::thread devices_worker_;
+  std::thread report_worker_;
 };
 
 }  // namespace crossdesk

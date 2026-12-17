@@ -382,6 +382,7 @@ final class PublicAccountManager: ObservableObject {
         signedInUID = nil
         signedInEmail = nil
         expiresAtEpoch = 0
+        cloudDevices = []
         Self.saveKeychainValue(nil, service: Self.keychainService, account: Self.keychainAccount, accessGroup: nil)
         Self.saveKeychainValue(nil, service: Self.keychainService, account: Self.keychainRefreshAccount, accessGroup: nil)
         UserDefaults.standard.removeObject(forKey: Self.emailDefaultsKey)
@@ -812,6 +813,139 @@ final class PublicAccountManager: ObservableObject {
         } catch {
             return false
         }
+    }
+
+    static let officialHost = "yundesk-pub.iyunci.cn"
+    static let officialPort = 443
+
+    struct CloudDevice: Identifiable, Equatable {
+        let deviceKey: String
+        let peerId: String
+        let signalHost: String
+        let signalPort: Int
+        let deviceName: String
+        let platform: String
+        let online: Bool
+        var id: String { deviceKey }
+    }
+
+    struct ParsedConnectTarget {
+        let peerId: String
+        let host: String?
+        let port: Int?
+    }
+
+    @Published private(set) var cloudDevices: [CloudDevice] = []
+    @Published private(set) var isFetchingDevices = false
+
+    static func parseConnectTarget(_ raw: String) -> ParsedConnectTarget? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        var idPart = s
+        var hostPart: String?
+        var portPart: Int?
+
+        if s.lowercased().hasPrefix("yundesk://"),
+           let comps = URLComponents(string: s),
+           let items = comps.queryItems {
+            idPart = ""
+            for item in items {
+                let k = item.name.lowercased()
+                let v = item.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if k == "id" || k == "peer" || k == "peer_id" {
+                    idPart = v
+                } else if k == "host" || k == "server" {
+                    if !v.isEmpty { hostPart = v }
+                } else if k == "port", let p = Int(v), (1...65535).contains(p) {
+                    portPart = p
+                }
+            }
+        } else if let at = s.firstIndex(of: "@") {
+            idPart = String(s[..<at]).trimmingCharacters(in: .whitespacesAndNewlines)
+            var endpoint = String(s[s.index(after: at)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let slash = endpoint.firstIndex(of: "/") {
+                endpoint = String(endpoint[..<slash])
+            }
+            if endpoint.hasPrefix("["), let rb = endpoint.firstIndex(of: "]") {
+                hostPart = String(endpoint[endpoint.index(after: endpoint.startIndex)..<rb])
+                let after = endpoint[endpoint.index(after: rb)...]
+                if after.hasPrefix(":"), let p = Int(after.dropFirst()), (1...65535).contains(p) {
+                    portPart = p
+                }
+            } else if let colon = endpoint.lastIndex(of: ":") {
+                let h = String(endpoint[..<colon]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let pStr = String(endpoint[endpoint.index(after: colon)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !h.isEmpty { hostPart = h }
+                if let p = Int(pStr), (1...65535).contains(p) { portPart = p }
+            } else if !endpoint.isEmpty {
+                hostPart = endpoint
+            }
+        }
+
+        let digits = String(idPart.filter(\.isNumber))
+        guard digits.count == 9 else { return nil }
+        if let h = hostPart, !h.isEmpty {
+            let p = portPart ?? (h.lowercased() == Self.officialHost ? Self.officialPort : 9099)
+            return ParsedConnectTarget(peerId: digits, host: h, port: p)
+        }
+        return ParsedConnectTarget(peerId: digits, host: nil, port: nil)
+    }
+
+    func fetchDevices() async {
+        guard isSignedIn else {
+            cloudDevices = []
+            return
+        }
+        isFetchingDevices = true
+        defer { isFetchingDevices = false }
+        guard let activeToken = await ensureFreshAccessToken(), !activeToken.isEmpty else {
+            return
+        }
+        var req = URLRequest(url: Self.publicNodeURL.appendingPathComponent("/api/auth/devices"))
+        req.httpMethod = "GET"
+        req.timeoutInterval = 10
+        req.setValue("Bearer \(activeToken)", forHTTPHeaderField: "Authorization")
+        if let email = signedInEmail, !email.isEmpty {
+            req.setValue(email, forHTTPHeaderField: "X-Account-Label")
+        }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = json["devices"] as? [[String: Any]] else {
+            return
+        }
+        var parsed: [CloudDevice] = []
+        for item in arr {
+            let pid = (item["peer_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard pid.count == 9 else { continue }
+            let canHost = (item["can_host"] as? Bool) ?? true
+            guard canHost else { continue }
+            parsed.append(CloudDevice(
+                deviceKey: (item["device_key"] as? String) ?? pid,
+                peerId: pid,
+                signalHost: (item["signal_host"] as? String) ?? Self.officialHost,
+                signalPort: (item["signal_port"] as? Int) ?? Self.officialPort,
+                deviceName: (item["device_name"] as? String) ?? "",
+                platform: (item["platform"] as? String) ?? "",
+                online: (item["online"] as? Bool) ?? false
+            ))
+        }
+        cloudDevices = parsed
+    }
+
+    func removeDevice(_ deviceKey: String) async {
+        guard isSignedIn, !deviceKey.isEmpty,
+              let activeToken = await ensureFreshAccessToken(), !activeToken.isEmpty else {
+            return
+        }
+        var req = URLRequest(url: Self.publicNodeURL.appendingPathComponent("/api/auth/devices/remove"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 10
+        req.setValue("Bearer \(activeToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["device_key": deviceKey])
+        _ = try? await URLSession.shared.data(for: req)
+        await fetchDevices()
     }
 }
 
