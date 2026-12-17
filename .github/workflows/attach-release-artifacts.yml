@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.5.1)'
+        description: 'Release tag (e.g. v3.5.2)'
         required: true
-        default: 'v3.5.1'
+        default: 'v3.5.2'
       run_ids:
         description: 'Comma-separated workflow run IDs whose non-private artifacts to attach'
         required: true

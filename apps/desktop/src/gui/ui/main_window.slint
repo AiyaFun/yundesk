@@ -1742,7 +1742,7 @@ export component MainWindow inherits Window {
                 visible: false; accessible-role: none;
                 text: parent.pill-label; font-size: 12px;
             }
-            width: min(186px, max(116px, account-pill-metrics.preferred-width + 22px));
+            width: min(root.account-signed-in ? 156px : 186px, max(112px, account-pill-metrics.preferred-width + 20px));
             height: 28px;
             normal-background: (root.account-using-public-service && !root.account-signed-in) ? #eff6ff : white;
             normal-outline-color: (root.account-using-public-service && !root.account-signed-in) ? #93c5fd : UiSurface.edge;
@@ -2130,10 +2130,11 @@ export component MainWindow inherits Window {
                     }
                 }
                 Text {
-                    x: 16px; y: 133px; width: parent.width - 32px; height: 24px;
+                    x: 16px; y: 135px; width: parent.width - 32px; height: 18px;
                     text: root.connection-input-error != "" ? root.connection-input-error
-                        : root.lan-mode ? GalleryStrings.texts[87] : "支持 9 位 ID 或跨服口令 (ID@主机:端口)";
-                    font-size: 11px; color: root.connection-input-error != "" ? #be3d42 : WorkbenchStyle.muted; wrap: word-wrap;
+                        : root.lan-mode ? GalleryStrings.texts[87] : "支持 9 位 ID 或 ID@主机:端口";
+                    font-size: 11px; color: root.connection-input-error != "" ? #be3d42 : WorkbenchStyle.muted;
+                    overflow: elide;
                 }
                 WorkbenchButton {
                     x: 16px; y: 158px;
@@ -3791,7 +3792,7 @@ export component MainWindow inherits Window {
                             SettingsRow {
                                 label: root.account-using-public-service
                                     ? (root.account-signed-in ? ("官方公共服务 · " + root.account-signed-in-email) : "官方公共服务（未登录）")
-                                    : "自有服务器部署（免登录直连）";
+                                    : (root.account-signed-in ? ("自有部署 · " + root.account-signed-in-email) : "自有服务器部署（免登录直连）");
                                 divider: false;
                                 label-reserve: account-mode-btn.width + 24px;
                                 account-mode-btn := SettingsButton {
@@ -3952,6 +3953,25 @@ export component MainWindow inherits Window {
                         if root.show-advanced-settings && root.service-autostart-platform: Text {
                             text: root.service-autostart-hint; wrap: word-wrap;
                             font-size: 11px; color: WorkbenchStyle.muted;
+                        }
+                        SettingsGroup {
+                            title: "关于与支持";
+                            rows: 1;
+                            SettingsRow {
+                                label: "YunDesk v" + root.current-version + " · GitHub 开源与微信打赏";
+                                divider: false;
+                                label-reserve: about-open-btn.width + 24px;
+                                about-open-btn := SettingsButton {
+                                    x: parent.width - self.width - 12px; y: 4px;
+                                    width: 104px; height: 28px;
+                                    text: "关于 / 打赏";
+                                    clicked => {
+                                        root.settings-open = false;
+                                        root.about-page = AboutPage.overview;
+                                        root.about-open = true;
+                                    }
+                                }
+                            }
                         }
                         HorizontalLayout {
                             alignment: center;

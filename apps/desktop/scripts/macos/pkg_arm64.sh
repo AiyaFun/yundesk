@@ -18,6 +18,12 @@ if [[ $# -ne 1 ]]; then
     exit 2
 fi
 
+EXPECTED_VER="${1#v}"
+if [[ -f "$EXECUTABLE_PATH" ]] && ! grep -aFq "$EXPECTED_VER" "$EXECUTABLE_PATH"; then
+    echo "ERROR: $EXECUTABLE_PATH does not contain embedded version '$EXPECTED_VER'! Re-run xmake f --CROSSDESK_VERSION=$EXPECTED_VER first." >&2
+    exit 1
+fi
+
 # For distribution, configure both full Developer ID certificate names.
 # Setting CROSSDESK_MACOS_NOTARY_PROFILE also notarizes and staples the pkg.
 PRODUCT_SIGN_ARGS=()

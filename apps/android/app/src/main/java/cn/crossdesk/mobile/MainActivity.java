@@ -393,17 +393,20 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         Runnable update=()->{boolean ok=!remote.getText().toString().trim().isEmpty();connect.setEnabled(ok);connect.setAlpha(ok?1f:.45f);termBar.setEnabled(ok);termBar.setAlpha(ok?1f:.5f);};update.run();
         remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String raw=value.toString();boolean isShare=raw.contains("@")||raw.contains(":")||raw.contains("/")||raw.contains("?");remote.setTextSize(raw.length()>12||isShare?14:20);remote.setLetterSpacing(raw.length()>12||isShare?0f:0.03f);if(isShare)return;String formatted=formatId(raw);if(!formatted.equals(raw)){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
         }
+        LinearLayout recent=column();recent.setPadding(dp(2),dp(6),dp(2),0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(18);content.addView(recent,p);
+        ScrollView devicesScroll=new ScrollView(this);devicesScroll.setClipToPadding(false);devicesScroll.setPadding(0,0,0,dp(16));
+        LinearLayout devicesInner=column();devicesScroll.addView(devicesInner,new ViewGroup.LayoutParams(-1,-2));
+        recent.addView(devicesScroll,new LinearLayout.LayoutParams(-1,0,1));
         cloudDevicesBox = column();
         if (publicAccount.isSignedIn()) {
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
-            cp.topMargin = dp(14);
-            content.addView(cloudDevicesBox, cp);
+            cp.bottomMargin = dp(16);
+            devicesInner.addView(cloudDevicesBox, cp);
             renderCloudDevices();
             publicAccount.fetchDevices(list -> {
                 if ("home".equals(page)) renderCloudDevices();
             });
         }
-        LinearLayout recent=column();recent.setPadding(dp(2),dp(6),dp(2),0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(18);content.addView(recent,p);
         JSONArray records=history.list(serverKey());recentPresence.watch(records,android.os.SystemClock.elapsedRealtime());LinearLayout heading=row();heading.setPadding(dp(2),0,dp(2),0);heading.addView(text(L10n.tr("最近设备"),17,true),new LinearLayout.LayoutParams(0,-2,1));
         if(!serverKey().equals(recentFilterServer)){recentFilter=null;recentFilterServer=serverKey();}
         if(records.length()>0){
@@ -416,15 +419,15 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             LinearLayout.LayoutParams fp=ui.size(-2,-2);fp.leftMargin=dp(8);
             heading.addView(recentFilterButton,fp);
         }
-        recent.addView(heading);
+        devicesInner.addView(heading);
         if(records.length()==0){
-            LinearLayout empty=column();empty.setGravity(Gravity.CENTER);empty.setPadding(dp(24),dp(36),dp(24),dp(36));
+            LinearLayout empty=column();empty.setGravity(Gravity.CENTER);empty.setPadding(dp(24),dp(30),dp(24),dp(30));
             empty.addView(ui.icon("history",0xFF94A3B8),ui.size(34,34));ui.gap(empty,12);
             TextView emptyTitle=text(L10n.tr("还没有连接记录"),16,true);emptyTitle.setGravity(Gravity.CENTER);empty.addView(emptyTitle);ui.gap(empty,6);
             TextView hint=text(L10n.tr("输入 9 位设备 ID 连接后，设备将固定在这里。"),13,false);hint.setTextColor(SECONDARY);hint.setGravity(Gravity.CENTER);empty.addView(hint);
-            FrameLayout emptyCard=ui.shadowCard(empty,20);LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(-1,-2);ep.topMargin=dp(12);recent.addView(emptyCard,ep);
+            FrameLayout emptyCard=ui.shadowCard(empty,20);LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(-1,-2);ep.topMargin=dp(12);devicesInner.addView(emptyCard,ep);
         }else{
-            ui.gap(recent,12);ScrollView scroll=new ScrollView(this);scroll.setClipToPadding(false);scroll.setPadding(0,0,0,dp(16));recent.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));recentGrid=column();scroll.addView(recentGrid);
+            ui.gap(devicesInner,12);recentGrid=column();devicesInner.addView(recentGrid,new LinearLayout.LayoutParams(-1,-2));
             recentGrid.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
                 int width=right-left;if(width<=0)return;
                 int columns=width<dp(300)?1:Math.max(2,Math.min(4,(width+dp(12))/dp(192)));
@@ -1491,9 +1494,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         donateCard.addView(qr, ui.size(210, 274));
         body.addView(donateCard, ui.size(-1, -2));
 
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
-        sp.weight = 1f;
-        card.addView(scroll, sp);
+        int maxScrollH = Math.min(dp(440), (int)(getResources().getDisplayMetrics().heightPixels * 0.56f));
+        card.addView(scroll, new LinearLayout.LayoutParams(-1, maxScrollH));
         ui.gap(card, 12);
         card.addView(ui.primary(L10n.tr("关闭"), () -> { if (ref[0] != null) ref[0].dismiss(); }), ui.size(-1, 44));
         ref[0] = ui.showCardDialog(this, card, true);
