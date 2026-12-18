@@ -6,9 +6,14 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
@@ -16,17 +21,26 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.provider.MediaStore;
 import android.util.DisplayMetrics;
 import android.view.WindowManager;
+import android.webkit.MimeTypeMap;
+import android.widget.Toast;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.util.Locale;
 
 /**
  * Foreground service capturing the Android screen via MediaProjection + VirtualDisplay
@@ -54,10 +68,32 @@ public final class AndroidScreenHostService extends Service {
     private static volatile int retainedHostEndpointPort = 0;
     private static volatile PublicAccountManager retainedAccount = null;
     private static volatile String retainedDeviceName = "";
+    private static volatile String lastInboundHostClip = "";
+    private static volatile long lastInboundHostClipMs = 0L;
     private static volatile int activeWidth = 576;
     private static volatile int activeHeight = 1280;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private ClipboardManager clipboardManager;
+    private final ClipboardManager.OnPrimaryClipChangedListener hostClipListener = () -> {
+        if (!running) return;
+        NativeSession sess = retainedHostSession;
+        if (sess == null || sess.isClosed() || clipboardManager == null) return;
+        try {
+            ClipData clip = clipboardManager.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return;
+            CharSequence cs = clip.getItemAt(0).getText();
+            if (cs == null || cs.length() == 0) return;
+            String text = cs.toString();
+            long now = System.currentTimeMillis();
+            if (text.equals(lastInboundHostClip) && (now - lastInboundHostClipMs) < 5000L) {
+                return;
+            }
+            lastInboundHostClip = text;
+            lastInboundHostClipMs = now;
+            sess.sendHostClipboard(text);
+        } catch (Exception ignored) {}
+    };
     private MediaProjection projection;
     private VirtualDisplay virtualDisplay;
     private ImageReader imageReader;
@@ -149,6 +185,100 @@ public final class AndroidScreenHostService extends Service {
         retainedAccount = null;
     }
 
+    public static void markInboundHostClip(String text) {
+        lastInboundHostClip = text == null ? "" : text;
+        lastInboundHostClipMs = System.currentTimeMillis();
+    }
+
+    public static void deliverInboundHostFile(Context context, String rawName, String stagedPath) {
+        if (context == null || stagedPath == null || stagedPath.isEmpty()) return;
+        File src = new File(stagedPath);
+        if (!src.isFile() || src.length() <= 0) return;
+        String safeName = (rawName == null || rawName.trim().isEmpty()) ? src.getName() : rawName.trim();
+        int slash = Math.max(safeName.lastIndexOf('/'), safeName.lastIndexOf('\\'));
+        if (slash >= 0 && slash + 1 < safeName.length()) safeName = safeName.substring(slash + 1);
+
+        String lower = safeName.toLowerCase(Locale.ROOT);
+        boolean isImage = lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+                || lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".bmp");
+        String ext = "";
+        int dot = lower.lastIndexOf('.');
+        if (dot >= 0 && dot + 1 < lower.length()) ext = lower.substring(dot + 1);
+        String mime = ext.isEmpty() ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        if (mime == null || mime.isEmpty()) {
+            mime = isImage ? "image/png" : "application/octet-stream";
+        }
+
+        Uri savedUri = null;
+        ContentResolver cr = context.getContentResolver();
+        try {
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
+            cv.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            Uri collection;
+            if (isImage) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/YunDesk");
+                    cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                }
+                collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/YunDesk");
+                cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+            } else {
+                collection = null;
+            }
+
+            if (collection != null) {
+                savedUri = cr.insert(collection, cv);
+                if (savedUri != null) {
+                    try (FileInputStream in = new FileInputStream(src);
+                         OutputStream out = cr.openOutputStream(savedUri)) {
+                        if (out == null) throw new IllegalStateException("OutputStream null");
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        out.flush();
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        ContentValues done = new ContentValues();
+                        done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                        cr.update(savedUri, done, null, null);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            if (savedUri != null) {
+                try { cr.delete(savedUri, null, null); } catch (Exception ignored) {}
+                savedUri = null;
+            }
+        } finally {
+            File parent = src.getParentFile();
+            try { src.delete(); } catch (Exception ignored) {}
+            if (parent != null && parent.getName().matches("[0-9]+-[0-9]+-[0-9]+")) {
+                try { parent.delete(); } catch (Exception ignored) {}
+            }
+        }
+
+        final Uri finalUri = savedUri;
+        final String finalName = safeName;
+        final boolean finalIsImg = isImage;
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (finalUri != null && finalIsImg) {
+                try {
+                    ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newUri(cr, "YunDesk Image", finalUri));
+                    }
+                } catch (Exception ignored) {}
+                Toast.makeText(context, L10n.tr("截图/图片已写入手机剪贴板与相册：") + finalName, Toast.LENGTH_SHORT).show();
+            } else if (finalUri != null) {
+                Toast.makeText(context, L10n.tr("已接收文件至下载目录 YunDesk：") + finalName, Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
     public static void start(Context context, int resultCode, Intent data) {
         Intent intent = new Intent(context, AndroidScreenHostService.class);
         intent.putExtra(EXTRA_RESULT_CODE, resultCode);
@@ -215,6 +345,7 @@ public final class AndroidScreenHostService extends Service {
             }, captureHandler);
             running = true;
             setupVirtualDisplay();
+            registerHostClipListener();
             mainHandler.removeCallbacks(backgroundKeepaliveTick);
             mainHandler.postDelayed(backgroundKeepaliveTick, SIGNAL_WATCHDOG_INTERVAL_MS);
             mainHandler.removeCallbacks(backgroundCloudReportTick);
@@ -223,6 +354,54 @@ public final class AndroidScreenHostService extends Service {
             stopSelf();
         }
         return START_NOT_STICKY;
+    }
+
+    private void registerHostClipListener() {
+        try {
+            if (clipboardManager == null) {
+                clipboardManager = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            }
+            if (clipboardManager != null) {
+                clipboardManager.removePrimaryClipChangedListener(hostClipListener);
+                clipboardManager.addPrimaryClipChangedListener(hostClipListener);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void unregisterHostClipListener() {
+        try {
+            if (clipboardManager != null) {
+                clipboardManager.removePrimaryClipChangedListener(hostClipListener);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (!running || projection == null || captureHandler == null) return;
+        DisplayMetrics dm = new DisplayMetrics();
+        WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        if (wm != null) wm.getDefaultDisplay().getRealMetrics(dm);
+        else dm = getResources().getDisplayMetrics();
+        int rawW = Math.max(32, dm.widthPixels);
+        int rawH = Math.max(32, dm.heightPixels);
+        boolean wasLandscape = activeWidth > activeHeight;
+        boolean nowLandscape = rawW > rawH;
+        if (wasLandscape != nowLandscape) {
+            captureHandler.post(() -> {
+                if (!running || projection == null) return;
+                if (virtualDisplay != null) {
+                    try { virtualDisplay.release(); } catch (Exception ignored) {}
+                    virtualDisplay = null;
+                }
+                if (imageReader != null) {
+                    try { imageReader.close(); } catch (Exception ignored) {}
+                    imageReader = null;
+                }
+                setupVirtualDisplay();
+            });
+        }
     }
 
     @android.annotation.SuppressLint("WakelockTimeout")
@@ -367,6 +546,7 @@ public final class AndroidScreenHostService extends Service {
     private void stopCaptureInternal() {
         running = false;
         hasCapturedFirstFrame = false;
+        unregisterHostClipListener();
         mainHandler.removeCallbacks(backgroundKeepaliveTick);
         mainHandler.removeCallbacks(backgroundCloudReportTick);
         if (virtualDisplay != null) {

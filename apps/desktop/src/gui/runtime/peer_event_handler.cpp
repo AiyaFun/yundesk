@@ -1,5 +1,7 @@
 #include "runtime/peer_event_handler.h"
 
+#include <SDL3/SDL_events.h>
+#include <display_stream_id.h>
 #include <remote_action.h>
 #include <nlohmann/json.hpp>
 
@@ -331,6 +333,11 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
       if (props->rejoin_ && !props->closing_) {
         runtime->last_rejoin_check_time_ = {};
         runtime->need_to_rejoin_ = true;
+        if (const uint32_t ev = runtime->clipboard_.event_type()) {
+          SDL_Event wake{};
+          wake.type = ev;
+          SDL_PushEvent(&wake);
+        }
       }
     } else if (MiniRtcSignalStatus::MiniRtcSignalFailed == status) {
       props->signal_connected_ = false;
@@ -466,6 +473,16 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         props->connection_established_ = true;
         props->was_connected_ = true;
         props->recent_connection_dirty_ = true;
+        if (props->peer_) {
+          MiniRtcRequestVideoKeyFrame(
+              props->peer_,
+              MakeDisplayStreamId(props->selected_display_.load()).c_str());
+        }
+        if (const uint32_t ev = runtime->clipboard_.event_type()) {
+          SDL_Event wake{};
+          wake.type = ev;
+          SDL_PushEvent(&wake);
+        }
         break;
       }
       case MiniRtcConnectionStatus::MiniRtcConnectionDisconnected:
@@ -745,6 +762,13 @@ void PeerEventHandler::OnNetStatusReport(
     props->net_traffic_stats_.ResetLatency();
     props->traversal_mode_ = mode;
     LOG_INFO("Net mode: [{}]", int(props->traversal_mode_.load()));
+    // Request a fresh IDR keyframe right after ICE path switch (e.g. relay -> p2p)
+    // so any packet lost during candidate switchover heals in milliseconds.
+    if (props->peer_ && !props->closing_) {
+      MiniRtcRequestVideoKeyFrame(
+          props->peer_,
+          MakeDisplayStreamId(props->selected_display_.load()).c_str());
+    }
   }
 
   if (!net_traffic_stats) {

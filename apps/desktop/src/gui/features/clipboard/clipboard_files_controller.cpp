@@ -213,8 +213,29 @@ void ClipboardController::SendLocalFiles(bool changed) {
     static std::mutex dedup_mutex;
     static std::unordered_map<std::string, std::chrono::steady_clock::time_point> recent_sends;
     const auto now = std::chrono::steady_clock::now();
+    std::set<std::string> mobile_targets;
     for (const auto& id : owner_.ConnectedControllers()) {
-      if (!owner_.IsAuthorizedController(id) || desktop_remotes.count(id)) continue;
+      if (owner_.IsAuthorizedController(id) && !desktop_remotes.count(id)) {
+        mobile_targets.insert(id);
+      }
+    }
+    {
+      std::shared_lock slock(owner_.remote_sessions_mutex_);
+      for (const auto& [rid, viewer] : owner_.remote_sessions_) {
+        if (!viewer || viewer->closing_ || viewer->view_only_ ||
+            !viewer->stream_window_open_ || !viewer->clipboard_sync_enabled_ ||
+            viewer->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected ||
+            desktop_remotes.count(rid)) {
+          continue;
+        }
+        std::lock_guard vlock(viewer->remote_version_mutex_);
+        if (viewer->remote_platform_ == HostPlatform::Android ||
+            viewer->remote_platform_ == HostPlatform::IOS) {
+          mobile_targets.insert(rid);
+        }
+      }
+    }
+    for (const auto& id : mobile_targets) {
       for (const auto& path : last_files_) {
         const std::string key = id + "\n" + path;
         {
@@ -231,7 +252,7 @@ void ClipboardController::SendLocalFiles(bool changed) {
           }
           recent_sends[key] = now;
         }
-        LOG_INFO("Auto-pushing copied file to mobile controller {}: {}", id, path);
+        LOG_INFO("Auto-pushing copied file to mobile peer {}: {}", id, path);
         owner_.chat_.SendFile(id, path, "drop_paste", true);
       }
     }

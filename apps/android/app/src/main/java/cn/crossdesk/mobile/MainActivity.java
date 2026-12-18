@@ -91,14 +91,19 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private final android.net.ConnectivityManager.NetworkCallback signalingNetwork =
         new android.net.ConnectivityManager.NetworkCallback() {
             @Override public void onAvailable(android.net.Network network) {
-                runOnUiThread(() -> verifySignaling());
+                runOnUiThread(() -> {
+                    verifySignaling();
+                    if (ready && session != null) session.requestKeyFrame();
+                });
             }
         };
     private void verifySignaling() {
-        if ((signaling == null && session == null) || !hasNetworkConsent()) return;
+        NativeSession hostRetained = AndroidScreenHostService.getRetainedHostSession();
+        if ((signaling == null && session == null && hostRetained == null) || !hasNetworkConsent()) return;
         boolean canResume = foreground && resumed && !isInPictureInPictureMode() &&
                 getSystemService(android.net.ConnectivityManager.class).getActiveNetwork() != null;
         if (signaling != null) signaling.verifySignaling(canResume);
+        if (hostRetained != null && hostRetained != signaling) hostRetained.verifySignaling(true);
         if (session != null && session != signaling) session.verifySignaling(canResume);
     }
     private void markSignalingBackgrounded() {
@@ -4060,6 +4065,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if (migratedPlaintext || preferences.contains("host") || preferences.contains("lastSelfHostedHost")) {
             persistEncryptedServerConfig();
         }
+        NativeSession.prewarmDns(host);
     }
 
     private void persistEncryptedServerConfig() {
@@ -4095,6 +4101,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         host = nextHost;
         port = nextPort;
         persistEncryptedServerConfig();
+        NativeSession.prewarmDns(host);
         stopSignaling();
         ensureSignaling();
         if (hostModeActive && AndroidScreenHostService.isRunning()) {

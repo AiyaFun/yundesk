@@ -19,6 +19,12 @@ void SetMacVoiceShortcutSpec(const std::string& spec);
 #include <slint.h>
 #include <tinyfiledialogs.h>
 
+#ifdef _WIN32
+#include <ws2tcpip.h>
+#else
+#include <netdb.h>
+#endif
+
 #include "nv12_scaler.h"
 
 #include <algorithm>
@@ -5115,8 +5121,10 @@ void GuiApplication::SyncCloudDevicesModel() {
   const auto devices = public_account_->CloudDevices();
   std::vector<ui::CloudDeviceItem> rows;
   rows.reserve(devices.size());
+  std::set<std::string> hosts_to_prewarm;
   for (const auto& d : devices) {
     if (!d.can_host || d.peer_id.empty()) continue;
+    if (!d.signal_host.empty()) hosts_to_prewarm.insert(d.signal_host);
     if (!local_id.empty() && d.peer_id == local_id) continue;
     ui::CloudDeviceItem item;
     item.device_key = UiText(d.device_key);
@@ -5142,6 +5150,34 @@ void GuiApplication::SyncCloudDevicesModel() {
     rows.push_back(std::move(item));
   }
   ui_->cloud_devices_model->set_vector(std::move(rows));
+  if (!hosts_to_prewarm.empty()) {
+    static std::mutex dns_cache_mu;
+    static std::map<std::string, std::chrono::steady_clock::time_point> dns_warmed;
+    const auto now = std::chrono::steady_clock::now();
+    std::vector<std::string> due;
+    {
+      std::lock_guard lock(dns_cache_mu);
+      for (const auto& h : hosts_to_prewarm) {
+        auto it = dns_warmed.find(h);
+        if (it == dns_warmed.end() || (now - it->second) > std::chrono::minutes(3)) {
+          dns_warmed[h] = now;
+          due.push_back(h);
+        }
+      }
+    }
+    if (!due.empty()) {
+      std::thread([hosts = std::move(due)] {
+        for (const auto& h : hosts) {
+          addrinfo hints{};
+          hints.ai_socktype = SOCK_STREAM;
+          addrinfo* res = nullptr;
+          if (getaddrinfo(h.c_str(), nullptr, &hints, &res) == 0 && res) {
+            freeaddrinfo(res);
+          }
+        }
+      }).detach();
+    }
+  }
 }
 
 void GuiApplication::ReportLocalDeviceToCloud(bool force) {
@@ -6854,6 +6890,15 @@ void GuiApplication::SyncStreamWindows() {
       } else if (now - budget.connected_since >= std::chrono::seconds(15)) {
         budget.attempts = 0;
         budget.exhausted = false;
+      }
+      // Fast first-frame keyframe watchdog: if Connected for >=200ms without a
+      // rendered frame (e.g. packet lost during ICE relay->P2P upgrade), request
+      // a fresh IDR keyframe so first frame arrives without GOP delay.
+      if (!it->second.window->get_has_frame() && session->peer_ && !session->closing_ &&
+          now - budget.connected_since >= std::chrono::milliseconds(200)) {
+        MiniRtcRequestVideoKeyFrame(
+            session->peer_,
+            MakeDisplayStreamId(session->selected_display_.load()).c_str());
       }
       // If signaling just recovered after a network flap while ICE still thinks
       // it is Connected (before the 30s consent timeout), check if media stats

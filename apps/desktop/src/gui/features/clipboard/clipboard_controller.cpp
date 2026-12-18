@@ -560,9 +560,8 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
 #ifndef __OHOS__
   change = Clipboard::ChangeCount();
 #endif
-  // SDL notifications and focus changes bypass the fallback delay. Backends
-  // without a sequence number only resample occasionally for missed events.
-  const auto poll_interval = change ? std::chrono::milliseconds(250) : std::chrono::seconds(2);
+  // Fast lightweight sequence-number check (80 ms) so local copy -> remote paste feels instant.
+  const auto poll_interval = change ? std::chrono::milliseconds(80) : std::chrono::seconds(2);
   next_poll_ = now + poll_interval;
   if (change && sampled_change_ == change) {
     if (local_files_) SendLocalFiles(false);
@@ -667,19 +666,35 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
           std::lock_guard lock(file_sessions_mutex_);
           for (const auto& [remote, s] : file_sessions_) desktop_remotes.insert(remote);
         }
-        std::set<std::string> mobile_controllers;
+        std::set<std::string> mobile_targets;
         for (const auto& id : owner_.ConnectedControllers()) {
           if (owner_.IsAuthorizedController(id) && !desktop_remotes.count(id)) {
-            mobile_controllers.insert(id);
+            mobile_targets.insert(id);
+          }
+        }
+        {
+          std::shared_lock slock(owner_.remote_sessions_mutex_);
+          for (const auto& [rid, viewer] : owner_.remote_sessions_) {
+            if (!viewer || viewer->closing_ || viewer->view_only_ ||
+                !viewer->stream_window_open_ || !viewer->clipboard_sync_enabled_ ||
+                viewer->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected ||
+                desktop_remotes.count(rid)) {
+              continue;
+            }
+            std::lock_guard vlock(viewer->remote_version_mutex_);
+            if (viewer->remote_platform_ == HostPlatform::Android ||
+                viewer->remote_platform_ == HostPlatform::IOS) {
+              mobile_targets.insert(rid);
+            }
           }
         }
         LOG_INFO("Syncing local clipboard image ({} bytes base64)", b64.size());
-        SendToPeers(last_text_, &mobile_controllers);
+        SendToPeers(last_text_, &mobile_targets);
         static std::mutex img_dedup_mutex;
         static std::unordered_map<std::string, std::pair<size_t, std::chrono::steady_clock::time_point>> recent_imgs;
         const size_t img_hash = std::hash<std::string>{}(last_text_);
         const auto img_now = std::chrono::steady_clock::now();
-        for (const auto& id : mobile_controllers) {
+        for (const auto& id : mobile_targets) {
           {
             std::lock_guard dlock(img_dedup_mutex);
             if (recent_imgs.size() > 128) {
@@ -695,7 +710,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
             }
             recent_imgs[id] = {img_hash, img_now};
           }
-          LOG_INFO("Auto-pushing copied image to mobile controller {}", id);
+          LOG_INFO("Auto-pushing copied image to mobile peer {}", id);
           owner_.chat_.SendClipboardImage(id, true);
         }
       }

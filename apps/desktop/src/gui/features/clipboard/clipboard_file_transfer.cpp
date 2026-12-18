@@ -13,7 +13,7 @@ using Clock = std::chrono::steady_clock;
 // Version 2 offers are deliberately distinct from the eager-transfer protocol.
 constexpr uint8_t kOffer = 8, kReady = 2, kChunk = 3, kAck = 4, kCancel = 5, kReject = 6;
 constexpr uint8_t kApplied = 7, kFailed = 9;
-constexpr size_t kHeader = 5, kMaxFiles = 128, kMaxOffer = 60000;
+constexpr size_t kHeader = 5, kMaxFiles = 256, kMaxOffer = 131072;
 
 std::string Utf8(const std::filesystem::path& path) {
   const auto value = path.u8string();
@@ -95,7 +95,7 @@ void ClipboardFileTransfer::Copy(std::vector<std::string> paths) {
 void ClipboardFileTransfer::Receive(const char* data, size_t size) {
   if (!data || size < kHeader || size > kFileChunkSize + 1024) return;
   std::lock_guard lock(mutex_);
-  if (stopping_ || queued_bytes_ + size > 16 * 1024 * 1024 || packets_.size() >= 1024) return;
+  if (stopping_ || queued_bytes_ + size > 32 * 1024 * 1024 || packets_.size() >= 2048) return;
   packets_.emplace_back(data, size);
   queued_bytes_ += size;
   wake_.notify_all();
@@ -170,16 +170,54 @@ void ClipboardFileTransfer::StartCopy(const std::vector<std::string>& paths) {
     return;
   }
   if (paths.size() > kMaxFiles) return;
-  std::vector<uint64_t> current_sizes;
-  current_sizes.reserve(paths.size());
+  struct ExpandedFile {
+    std::string full_path;
+    std::string rel_name;
+    uint64_t size;
+  };
+  std::vector<ExpandedFile> expanded;
+  expanded.reserve(paths.size());
   for (const auto& value : paths) {
     const auto path = PathFromUtf8(value);
     std::error_code ec;
-    if (!path.is_absolute() || !std::filesystem::is_regular_file(path, ec)) return;
-    const auto sz = std::filesystem::file_size(path, ec);
-    if (ec || sz > INT64_MAX) return;
-    current_sizes.push_back(sz);
+    if (!path.is_absolute() || std::filesystem::is_symlink(path, ec)) continue;
+    if (std::filesystem::is_regular_file(path, ec)) {
+      const auto sz = std::filesystem::file_size(path, ec);
+      const auto fname = Utf8(path.filename());
+      if (ec || sz > INT64_MAX || fname.empty() || fname.size() > 240) continue;
+      expanded.push_back({value, fname, sz});
+      if (expanded.size() >= kMaxFiles) break;
+    } else if (std::filesystem::is_directory(path, ec)) {
+      const auto root_name = file_transfer::Session::SafeName(Utf8(path.filename()));
+      if (root_name.empty()) continue;
+      for (std::filesystem::recursive_directory_iterator it(
+               path, std::filesystem::directory_options::skip_permission_denied, ec),
+           end;
+           !ec && it != end && expanded.size() < kMaxFiles; it.increment(ec)) {
+        std::error_code entry_ec;
+        if (it->is_symlink(entry_ec)) {
+          it.disable_recursion_pending();
+          continue;
+        }
+        if (!it->is_regular_file(entry_ec)) continue;
+        const auto fname = Utf8(it->path().filename());
+        if (fname == ".DS_Store" || fname == "Thumbs.db") continue;
+        const auto sz = it->file_size(entry_ec);
+        if (entry_ec || sz > INT64_MAX) continue;
+        const auto rel = std::filesystem::relative(it->path(), path, entry_ec);
+        if (entry_ec || rel.empty()) continue;
+        std::string rel_utf8 = root_name + "/" + Utf8(rel);
+        std::replace(rel_utf8.begin(), rel_utf8.end(), '\\', '/');
+        rel_utf8 = file_transfer::Session::SafeRelativePath(rel_utf8);
+        if (rel_utf8.size() > 480) continue;
+        expanded.push_back({Utf8(it->path()), std::move(rel_utf8), sz});
+      }
+    }
   }
+  if (expanded.empty()) return;
+  std::vector<uint64_t> current_sizes;
+  current_sizes.reserve(expanded.size());
+  for (const auto& ef : expanded) current_sizes.push_back(ef.size);
   const auto now = Clock::now();
   if (paths == last_offered_paths_ && current_sizes == last_offered_sizes_ &&
       (send_token_ != 0 || (now - last_offered_at_) < std::chrono::seconds(5))) {
@@ -192,15 +230,11 @@ void ClipboardFileTransfer::StartCopy(const std::vector<std::string>& paths) {
   ResetOutgoing();
   Json list = Json::array();
   std::vector<Item> items;
-  for (size_t idx = 0; idx < paths.size(); ++idx) {
-    const auto& value = paths[idx];
-    const auto path = PathFromUtf8(value);
-    const auto size = current_sizes[idx];
-    const auto name = Utf8(path.filename());
-    if (name.empty() || name.size() > 240) return;
+  items.reserve(expanded.size());
+  for (const auto& ef : expanded) {
     const auto id = file_transfer::Session::NextFileId();
-    list.push_back({{"id", id}, {"name", name}, {"size", size}});
-    items.push_back({id, value, name, size});
+    list.push_back({{"id", id}, {"name", ef.rel_name}, {"size", ef.size}});
+    items.push_back({id, ef.full_path, ef.rel_name, ef.size});
   }
   const auto offer = list.dump();
   if (offer.size() > kMaxOffer) return;
@@ -270,7 +304,7 @@ void ClipboardFileTransfer::StartReceive(uint32_t token) {
         return SendPacket(kAck, receive_token_, bytes, length) ? 0 : -1;
       }, [this](const auto& name, double fraction, bool sending, const std::string& path) {
         if (!sending && fraction == 1 && !path.empty()) received_[completed_id_] = path;
-      }, file_transfer::Options{false, true, 1},
+      }, file_transfer::Options{false, true, 1, true},
       [this](const file_transfer::ReceiveState& state) {
         completed_id_ = state.id;
         if (!receiving_) return;
@@ -323,11 +357,15 @@ void ClipboardFileTransfer::Handle(const std::string& packet) {
           !expected.emplace(static_cast<uint32_t>(id), bytes).second) {
         reject(); return;
       }
-      const auto name = entry["name"].get<std::string>();
-      if (name.empty() || name.size() > 240 || name == "." || name == ".." ||
-          name.find_first_of("/\\") != std::string::npos || name.find('\0') != std::string::npos) {
+      const auto raw_name = entry["name"].get<std::string>();
+      if (raw_name.empty() || raw_name.size() > 480 || raw_name == "." || raw_name == ".." ||
+          raw_name.find("..") != std::string::npos || raw_name.find(':') != std::string::npos ||
+          raw_name[0] == '/' || raw_name[0] == '\\' || raw_name.find('\0') != std::string::npos) {
         reject(); return;
       }
+      const auto name = (raw_name.find('/') != std::string::npos)
+                            ? file_transfer::Session::SafeRelativePath(raw_name)
+                            : file_transfer::Session::SafeName(raw_name);
       entries.push_back({static_cast<uint32_t>(id), name, bytes});
       order.push_back(static_cast<uint32_t>(id));
       total += bytes;
@@ -364,7 +402,43 @@ void ClipboardFileTransfer::Handle(const std::string& packet) {
         FinishReceive(file_transfer::ReceiveStatus::Cancelled);
         SendPacket(kReject, token); ResetIncoming(); return;
       }
-      for (auto id : order_) files_->paths.push_back(received_.at(id));
+      // Consolidate multi-file folder items under a single shared staging root
+      // so pasting a copied directory in Finder/Explorer pastes the folder tree!
+      std::filesystem::path tree_root = files_->directory / "paste_root";
+      std::error_code tree_ec;
+      std::filesystem::create_directories(tree_root, tree_ec);
+      std::vector<std::string> top_paths;
+      std::map<std::string, bool> seen_top;
+      for (auto id : order_) {
+        const auto& staged_str = received_.at(id);
+        const auto entry_it = std::find_if(
+            entries.begin(), entries.end(),
+            [&](const auto& v) { return v.id == id; });
+        if (!tree_ec && entry_it != entries.end() &&
+            entry_it->name.find('/') != std::string::npos) {
+          const auto rel_p = PathFromUtf8(entry_it->name);
+          const auto dest_p = tree_root / rel_p;
+          if (dest_p.has_parent_path()) {
+            std::filesystem::create_directories(dest_p.parent_path(), tree_ec);
+          }
+          std::error_code mv_ec;
+          std::filesystem::rename(PathFromUtf8(staged_str), dest_p, mv_ec);
+          if (mv_ec) {
+            std::filesystem::copy_file(
+                PathFromUtf8(staged_str), dest_p,
+                std::filesystem::copy_options::overwrite_existing, mv_ec);
+          }
+          const auto top_seg = *rel_p.begin();
+          const std::string top_full = Utf8(tree_root / top_seg);
+          if (!seen_top[top_full]) {
+            seen_top[top_full] = true;
+            top_paths.push_back(top_full);
+          }
+        } else {
+          top_paths.push_back(staged_str);
+        }
+      }
+      files_->paths = std::move(top_paths);
       offered_->Resolve(files_);
       SendPacket(kApplied, receive_token_);
       FinishReceive(file_transfer::ReceiveStatus::Completed);
@@ -437,9 +511,9 @@ void ClipboardFileTransfer::Run() {
           outgoing_->KeepAlive();
           continue;
         }
-        // Pace chunk bursts gently (4 x 64 KiB per 5 ms tick = ~50 MB/s max on LAN)
-        // so weak mobile/rail uplinks are not overwhelmed and ICE consent stays alive.
-        for (int i = 0; i < 4 && outgoing_->Pump(); ++i) {}
+        // High-throughput burst pump (16 x 64 KiB = 1 MiB per cycle, bounded by
+        // the 8 MiB ACK sliding window so weak links self-clock via ACKs).
+        for (int i = 0; i < 16 && outgoing_->Pump(); ++i) {}
         const auto state = outgoing_->Snapshot();
         ReportOutgoing();
         if (state.status == file_transfer::Status::Completed) StartNext();

@@ -31,6 +31,7 @@ struct Options {
   bool remove_source = false;
   bool receive_subdirectory = false;
   size_t max_incoming = 0;
+  bool allow_relative_subpaths = false;
 };
 
 enum class Status { Idle, Sending, Completed, Failed, Cancelled };
@@ -89,10 +90,13 @@ class Session {
     std::lock_guard<std::mutex> lock(mutex_);
     if (closed_ || outgoing_ || !send_ || name.empty() || name.size() > UINT16_MAX) return false;
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(path, ec)) return false;
+    if (std::filesystem::is_symlink(path, ec) || !std::filesystem::is_regular_file(path, ec))
+      return false;
     const auto size = std::filesystem::file_size(path, ec);
     if (ec || size > INT64_MAX) return false;
     Outgoing file;
+    file.io_buf = std::make_unique<char[]>(256 * 1024);
+    file.input.rdbuf()->pubsetbuf(file.io_buf.get(), 256 * 1024);
     file.input.open(path, std::ios::binary);
     if (!file.input) return false;
     file.id = id ? id : NextFileId();
@@ -129,7 +133,7 @@ class Session {
         auto& file = *outgoing_;
         if (file.next_retry_at > now) {
           // Backing off after transient KCP/ICE backpressure; yield briefly.
-        } else if (!file.last && file.sent - file.acked < 1024 * 1024) {
+        } else if (!file.last && file.sent - file.acked < 8 * 1024 * 1024) {
           std::array<char, kFileChunkSize> payload{};
           const auto size = static_cast<uint32_t>((std::min<uint64_t>)(payload.size(), file.total - file.sent));
           if (size) file.input.read(payload.data(), size);
@@ -162,8 +166,8 @@ class Session {
           }
           // Transient KCP backpressure, ICE nomination switch, or post-connect
           // device-trust handshake can briefly reject a frame. Roll back and
-          // retry for up to 20s before failing the transfer.
-          if (now - *file.send_blocked_since >= std::chrono::seconds(20) ||
+          // retry for up to 45s before failing the transfer.
+          if (now - *file.send_blocked_since >= std::chrono::seconds(45) ||
               file.acked > chunk_offset || file.sent != chunk_offset + chunk_size) {
             FinishSend(false);
           } else {
@@ -174,7 +178,7 @@ class Session {
             if (!file.input) {
               FinishSend(false);
             } else {
-              file.next_retry_at = now + std::chrono::milliseconds(20);
+              file.next_retry_at = now + std::chrono::milliseconds(8);
             }
           }
         }
@@ -213,12 +217,13 @@ class Session {
     FileChunkView chunk;
     if (!DecodeFileChunk(data, size, &chunk)) return false;
     FileTransferAck ack;
+    bool should_send_ack = true;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (closed_) return false;
-      ack = ReceiveLocked(chunk, size, now);
+      ack = ReceiveLocked(chunk, size, now, &should_send_ack);
     }
-    SendAck(ack);
+    if (should_send_ack) SendAck(ack);
     return (ack.flags & 2) == 0;
   }
   bool Sending() const { return Snapshot().status == Status::Sending; }
@@ -276,14 +281,87 @@ class Session {
     Clear();
   }
 
+  static std::string ScrubDangerousUnicode(std::string s) {
+    // Strip Unicode Bidi override / isolate characters (U+202A..U+202E, U+2066..U+2069)
+    // and zero-width / BOM / DEL characters to defeat extension-spoofing attacks.
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size();) {
+      const unsigned char c0 = static_cast<unsigned char>(s[i]);
+      if (c0 < 32 || c0 == 0x7F) {
+        out.push_back('_');
+        ++i;
+        continue;
+      }
+      if (c0 == 0xE2 && i + 2 < s.size()) {
+        const unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+        const unsigned char c2 = static_cast<unsigned char>(s[i + 2]);
+        // U+200B..U+200F, U+202A..U+202E, U+2060..U+206F
+        if ((c1 == 0x80 && ((c2 >= 0x8B && c2 <= 0x8F) || (c2 >= 0xAA && c2 <= 0xAE))) ||
+            (c1 == 0x81 && (c2 >= 0xA0 && c2 <= 0xAF))) {
+          i += 3;
+          continue;
+        }
+      }
+      if (c0 == 0xEF && i + 2 < s.size() &&
+          static_cast<unsigned char>(s[i + 1]) == 0xBB &&
+          static_cast<unsigned char>(s[i + 2]) == 0xBF) {
+        i += 3;
+        continue;
+      }
+      out.push_back(s[i]);
+      ++i;
+    }
+    return out;
+  }
+
+  static bool IsWindowsReservedStem(const std::string& name) {
+    const auto dot = name.find('.');
+    std::string stem = (dot == std::string::npos) ? name : name.substr(0, dot);
+    for (char& c : stem) {
+      if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    }
+    if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL") return true;
+    if ((stem.rfind("COM", 0) == 0 || stem.rfind("LPT", 0) == 0) &&
+        stem.size() == 4 && stem[3] >= '1' && stem[3] <= '9') {
+      return true;
+    }
+    return false;
+  }
+
   static std::string SafeName(std::string name) {
     const auto slash = name.find_last_of("/\\");
     if (slash != std::string::npos) name.erase(0, slash + 1);
+    name = ScrubDangerousUnicode(std::move(name));
     for (auto& ch : name)
       if (static_cast<unsigned char>(ch) < 32 || std::string(":*?\"<>|").find(ch) != std::string::npos) ch = '_';
     while (!name.empty() && (name.back() == '.' || name.back() == ' ')) name.pop_back();
-    if (name.empty() || name == ".partial" || name.size() > 240) return "received_file";
+    if (name.empty() || name == "." || name == ".." || name == ".partial" || name.size() > 240)
+      return "received_file";
+    if (IsWindowsReservedStem(name)) name = "_" + name;
     return name;
+  }
+
+  static std::string SafeRelativePath(const std::string& raw_rel) {
+    if (raw_rel.empty() || raw_rel.size() > 512) return SafeName(raw_rel);
+    std::string normalized = raw_rel;
+    std::replace(normalized.begin(), normalized.end(), '\\', '/');
+    std::string result;
+    size_t pos = 0;
+    size_t depth = 0;
+    while (pos < normalized.size()) {
+      const size_t next = normalized.find('/', pos);
+      std::string seg = (next == std::string::npos)
+                            ? normalized.substr(pos)
+                            : normalized.substr(pos, next - pos);
+      pos = (next == std::string::npos) ? normalized.size() : (next + 1);
+      if (seg.empty() || seg == "." || seg == "..") continue;
+      seg = SafeName(std::move(seg));
+      if (++depth > 16) return SafeName(raw_rel);
+      if (!result.empty()) result.push_back('/');
+      result.append(seg);
+    }
+    return result.empty() ? std::string("received_file") : result;
   }
 
  private:
@@ -291,6 +369,7 @@ class Session {
     uint32_t id = 0;
     std::string name;
     std::filesystem::path path;
+    std::unique_ptr<char[]> io_buf;
     std::ifstream input;
     uint64_t total = 0, sent = 0, acked = 0;
     bool last = false;
@@ -302,8 +381,9 @@ class Session {
   struct Incoming {
     std::string name;
     std::filesystem::path path, partial, folder, directory;
+    std::unique_ptr<char[]> io_buf;
     std::ofstream output;
-    uint64_t total = 0, received = 0;
+    uint64_t total = 0, received = 0, last_acked = 0;
     bool first = false, last = false;
     std::map<uint64_t, uint64_t> ranges;
     int percent = -1;
@@ -319,7 +399,9 @@ class Session {
       receive_progress_({id, file.name, file.total, file.received, status, std::move(saved)});
     }
   }
-  FileTransferAck ReceiveLocked(const FileChunkView& chunk, size_t size, Clock::time_point now) {
+  FileTransferAck ReceiveLocked(const FileChunkView& chunk, size_t size,
+                                Clock::time_point now, bool* send_ack_out = nullptr) {
+    if (send_ack_out) *send_ack_out = true;
     const auto& h = chunk.header;
     auto it = incoming_.find(h.file_id);
     if (h.flags == kFileCancelFlag) {
@@ -366,7 +448,9 @@ class Session {
       return reject();
     if (it == incoming_.end()) {
       Incoming file;
-      file.name = SafeName(chunk.file_name); file.total = h.total_size;
+      file.name = options_.allow_relative_subpaths ? SafeRelativePath(chunk.file_name)
+                                                   : SafeName(chunk.file_name);
+      file.total = h.total_size;
       file.directory = directory_.empty() ? std::filesystem::path(".") : directory_;
       if (const auto destination = destinations_.find(h.file_id); destination != destinations_.end()) {
         file.directory = destination->second;
@@ -385,7 +469,12 @@ class Session {
         if (ec || attempt == 99) return reject();
       }
       file.path = file.folder / NamePath(file.name);
+      if (file.path.has_parent_path()) {
+        std::filesystem::create_directories(file.path.parent_path(), ec);
+      }
       file.partial = file.folder / ".partial";
+      file.io_buf = std::make_unique<char[]>(256 * 1024);
+      file.output.rdbuf()->pubsetbuf(file.io_buf.get(), 256 * 1024);
       file.output.open(file.partial, std::ios::binary | std::ios::trunc);
       if (!file.output) { Remove(file); return reject(); }
       it = incoming_.emplace(h.file_id, std::move(file)).first;
@@ -394,8 +483,14 @@ class Session {
     if (h.total_size != file.total || (first && file.first) ||
         !AddRange(file, h.offset, h.offset + chunk.payload_size)) return reject();
     if (first) {
-      file.first = true; file.name = SafeName(chunk.file_name);
+      file.first = true;
+      file.name = options_.allow_relative_subpaths ? SafeRelativePath(chunk.file_name)
+                                                   : SafeName(chunk.file_name);
       file.path = file.folder / NamePath(file.name);
+      if (file.path.has_parent_path()) {
+        std::error_code mk_ec;
+        std::filesystem::create_directories(file.path.parent_path(), mk_ec);
+      }
     }
     file.last |= last;
     // KCP's RTP and timer callbacks can race: ACK only contiguous coverage.
@@ -407,6 +502,13 @@ class Session {
     if (file.output.fail() || (complete && !Publish(file))) return reject();
     file.updated = now;
     const FileTransferAck ack{kFileAckMagic, h.file_id, file.received, file.total, complete ? 1u : 0u};
+    if (send_ack_out) {
+      const bool ack_due = first || last || complete ||
+                           (file.received > file.last_acked &&
+                            (file.received - file.last_acked) >= 256 * 1024);
+      *send_ack_out = ack_due;
+      if (ack_due) file.last_acked = file.received;
+    }
     NotifyReceive(h.file_id, file, complete ? ReceiveStatus::Completed : ReceiveStatus::Receiving);
     if (complete) {
       const auto path = file.path.u8string();

@@ -107,14 +107,16 @@ struct Session {
   std::atomic<uint64_t> video_generation{0};
   std::mutex render_mutex, cursor_mutex, unlock_mutex, clipboard_mutex, host_mutex;
   std::atomic<bool> host_enabled{false};
+  std::atomic<bool> force_next_host_keyframe{false};
   std::string host_peer_id;
   std::string host_device_name = kAndroidDeviceName;
-  int host_width = 720;
+  int host_width = 576;
   int host_height = 1280;
   int host_nv12_w = 0;
   int host_nv12_h = 0;
   std::vector<uint8_t> host_nv12;
   web_clipboard::Assembler clipboard_assembler;
+  web_clipboard::Assembler host_clipboard_assembler;
 
   void SendCachedHostFrameLocked(bool force_keyframe) {
     if (!identity || stopping || host_peer_id.empty() || host_nv12.empty() ||
@@ -228,6 +230,23 @@ struct Session {
       [this](const std::string& name, double progress, bool sending, const std::string& path) {
         Event(10, {{"name", name}, {"progress", progress}, {"sending", sending}, {"path", path}});
       }};
+  android_controller::FileTransferSession host_files{
+      [this](const char* stream, const char* data, size_t size) {
+        std::string peer;
+        {
+          std::lock_guard lock(host_mutex);
+          peer = host_peer_id;
+        }
+        return (identity && !stopping && !peer.empty())
+            ? MiniRtcSendReliableDataFrameToPeer(identity, data, size, stream,
+                                                 peer.data(), peer.size())
+            : -1;
+      },
+      [this](const std::string& name, double progress, bool sending, const std::string& path) {
+        if (!sending) {
+          Event(25, {{"name", name}, {"progress", progress}, {"path", path}});
+        }
+      }};
 
   void Event(int type, const char* data, size_t size) {
     const size_t max_bytes = (type == 6) ? kMaxInboundClipboardTextBytes : (1024 * 1024);
@@ -312,6 +331,15 @@ struct Session {
         pending_unlock_secret.clear();
       }
     }
+    {
+      std::lock_guard lock(host_mutex);
+      if (!host_nv12.empty()) {
+        OPENSSL_cleanse(host_nv12.data(), host_nv12.size());
+        host_nv12.clear();
+        host_nv12.shrink_to_fit();
+      }
+      host_peer_id.clear();
+    }
     renderer.Stop();
     if (controller) {
       if (remote.find(':') != std::string::npos) direct.Stop();
@@ -376,6 +404,7 @@ void Connection(MiniRtcConnectionStatus status, const char* remote_id, size_t re
   const std::string peer = (remote_id && remote_id_size) ? std::string(remote_id, remote_id_size) : std::string{};
   if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
     ctx->owner->SendHostInfo(peer);
+    ctx->owner->force_next_host_keyframe.store(true, std::memory_order_release);
     {
       std::lock_guard lock(ctx->owner->host_mutex);
       ctx->owner->host_peer_id = peer;
@@ -388,6 +417,7 @@ void Connection(MiniRtcConnectionStatus status, const char* remote_id, size_t re
       std::lock_guard lock(ctx->owner->host_mutex);
       if (peer.empty() || ctx->owner->host_peer_id == peer) ctx->owner->host_peer_id.clear();
     }
+    ctx->owner->host_files.CancelActive();
     ctx->owner->Event(20, {{"connected", false}, {"peer_id", peer}});
   }
 }
@@ -407,11 +437,29 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
   const std::string name(stream, stream_size);
   if (!ctx->controller) {
     if (!ctx->owner->host_enabled) return;
+    // Security gate: accept host input/file streams ONLY from the active authorized controller peer.
+    {
+      std::lock_guard lock(ctx->owner->host_mutex);
+      if (ctx->owner->host_peer_id.empty()) return;
+      if (remote_id && remote_id_size > 0 &&
+          std::string_view(remote_id, remote_id_size) != ctx->owner->host_peer_id) {
+        return;
+      }
+    }
+    if (name == kFileStream) {
+      ctx->owner->host_files.Receive(data, size);
+      return;
+    }
+    if (name == kFileFeedbackStream) {
+      ctx->owner->host_files.Ack(data, size);
+      return;
+    }
     if (name == kMouseStream) {
-      ctx->owner->Event(21, data, size);
+      if (size <= 16384) ctx->owner->Event(21, data, size);
     } else if (name == kKeyboardStream) {
-      ctx->owner->Event(22, data, size);
+      if (size <= 32768) ctx->owner->Event(22, data, size);
     } else if (name == kControlStream) {
+      if (size > 65536) return;
       const std::string_view msg(data, size);
       if (msg.find("display_id") != std::string_view::npos ||
           msg.find("video_settings") != std::string_view::npos) {
@@ -428,9 +476,30 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
       }
       ctx->owner->Event(23, data, size);
     } else if (name == kClipboardStream) {
-      ctx->owner->Event(24, data, size);
+      constexpr std::string_view kImgPrefix = "\x01YUNDESK_IMG_PNG:";
+      std::string assembled;
+      if (size >= web_clipboard::kHeaderBytes &&
+          web_clipboard::Read32(data) == web_clipboard::kText) {
+        std::lock_guard lock(ctx->owner->clipboard_mutex);
+        assembled = ctx->owner->host_clipboard_assembler.ReceiveText(
+            std::string_view(data, size), kMaxInboundClipboardTextBytes);
+        if (assembled.empty()) return;
+      } else {
+        {
+          std::lock_guard lock(ctx->owner->clipboard_mutex);
+          ctx->owner->host_clipboard_assembler.Cancel();
+        }
+        if (std::memchr(data, '\0', size) != nullptr) return;
+        assembled.assign(data, size);
+      }
+      if (assembled.size() >= kImgPrefix.size() &&
+          std::memcmp(assembled.data(), kImgPrefix.data(), kImgPrefix.size()) == 0) {
+        // Inbound screenshot image via kClipboardStream is also delivered via SendClipboardImage on kFileStream;
+        // ignore raw base64 prefix on text clipboard so "[图片]" or base64 never pollutes phone text clipboard.
+        return;
+      }
+      ctx->owner->Event(24, assembled.data(), assembled.size());
     }
-    (void)remote_id; (void)remote_id_size;
     return;
   }
   if (name == kFileStream) { ctx->owner->files.Receive(data, size); return; }
@@ -780,7 +849,8 @@ extern "C" JNIEXPORT jlong JNICALL JNI_METHOD(nCreate)(
     if (s->identity) {
       MiniRtcAddVideoStream(s->identity, MakeDisplayStreamId(0).c_str());
       MiniRtcAddDataStream(s->identity, kDataStream, false);
-      for (const char* name : {kMouseStream, kKeyboardStream, kControlStream, kClipboardStream}) {
+      for (const char* name : {kMouseStream, kKeyboardStream, kControlStream,
+                              kClipboardStream, kFileStream, kFileFeedbackStream}) {
         MiniRtcAddDataStream(s->identity, name, true);
       }
     }
@@ -823,8 +893,10 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nConnect)(
         });
   }
   if (MiniRtcInit(s->controller) != 0) return false;
-  const auto join = s->remote + "@" + String(env, password);
-  return MiniRtcJoinConnection(s->controller, join.c_str()) == 0;
+  auto join = s->remote + "@" + String(env, password);
+  const bool joined = MiniRtcJoinConnection(s->controller, join.c_str()) == 0;
+  if (!join.empty()) OPENSSL_cleanse(join.data(), join.size());
+  return joined;
 }
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nReady)(JNIEnv* env, jclass, jlong handle, jbyteArray preferences) {
   auto* s = From(handle); if (!s || !s->controller) return;
@@ -1033,7 +1105,12 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nPrivacy)(
       MiniRtcSendReliableDataFrame(s->controller, data.data(), data.size(), kControlStream) == 0;
 }
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nFileDirectory)(JNIEnv* env, jclass, jlong handle, jstring directory) {
-  auto* s = From(handle); if (s) s->files.SetDirectory(String(env, directory));
+  auto* s = From(handle);
+  if (s) {
+    const auto dir = String(env, directory);
+    s->files.SetDirectory(dir);
+    s->host_files.SetDirectory(dir);
+  }
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nSendFile)(JNIEnv* env, jclass, jlong handle, jstring path, jbyteArray name) {
   auto* s = From(handle);
@@ -1052,7 +1129,7 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nPumpFiles)(JNIEnv*, jclass, jl
     s->files.KeepAlive();
     return s->files.Sending();
   }
-  for (int i = 0; i < 8 && s->files.Pump(); ++i) {}
+  for (int i = 0; i < 24 && s->files.Pump(); ++i) {}
   return s->files.Sending();
 }
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nSetTransferPaused)(JNIEnv*, jclass, jlong handle, jboolean paused) {
@@ -1182,6 +1259,37 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nVerifySignaling)(JNIEnv*, jclass, 
     verify(session->controller);
 }
 
+extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nSendHostClipboard)(
+    JNIEnv* env, jclass, jlong handle, jbyteArray data) {
+  auto* s = From(handle);
+  if (!s || !s->identity || !s->host_enabled || s->stopping || !data) return false;
+  const auto size = env->GetArrayLength(data);
+  if (size <= 0 || static_cast<size_t>(size) > kMaxMobileClipboardTextBytes) return false;
+  std::string bytes(size, '\0');
+  env->GetByteArrayRegion(data, 0, size, reinterpret_cast<jbyte*>(bytes.data()));
+  if (env->ExceptionCheck() || bytes.find('\0') != std::string::npos) return false;
+  std::string peer;
+  {
+    std::lock_guard lock(s->host_mutex);
+    peer = s->host_peer_id;
+  }
+  if (peer.empty()) return false;
+  if (bytes.size() <= web_clipboard::kChunkBytes) {
+    return MiniRtcSendReliableDataFrameToPeer(
+               s->identity, bytes.data(), bytes.size(), kClipboardStream,
+               peer.data(), peer.size()) == 0;
+  }
+  return web_clipboard::SendText(
+      bytes, 0, web_clipboard::kHeaderBytes + web_clipboard::kChunkBytes,
+      [&](const std::string& frame) {
+        return !s->stopping && s->identity &&
+               MiniRtcSendReliableDataFrameToPeer(
+                   s->identity, frame.data(), frame.size(), kClipboardStream,
+                   peer.data(), peer.size()) == 0;
+      },
+      kMaxMobileClipboardTextBytes);
+}
+
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nSetHostMode)(
     JNIEnv* env, jclass, jlong handle, jboolean enabled, jint width, jint height, jstring device_name) {
   auto* s = From(handle);
@@ -1196,10 +1304,27 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nSetHostMode)(
       if (!n.empty()) s->host_device_name = std::move(n);
     }
     peer = s->host_peer_id;
+    if (!enabled) {
+      s->host_peer_id.clear();
+      if (!s->host_nv12.empty()) {
+        OPENSSL_cleanse(s->host_nv12.data(), s->host_nv12.size());
+        s->host_nv12.clear();
+        s->host_nv12.shrink_to_fit();
+      }
+      s->host_nv12_w = 0;
+      s->host_nv12_h = 0;
+    }
   }
   s->host_enabled = enabled;
-  if (enabled && !peer.empty()) {
+  if (!enabled) {
+    s->host_files.CancelActive();
+    if (s->identity && !peer.empty()) {
+      MiniRtcLeaveConnection(s->identity, peer.c_str());
+    }
+  } else if (!peer.empty()) {
     s->SendHostInfo(peer);
+    std::lock_guard lock(s->host_mutex);
+    s->SendCachedHostFrameLocked(true);
   }
 }
 
@@ -1223,7 +1348,8 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nSendHostVideoRgba)(
   s->host_nv12_h = h;
   if (s->host_peer_id.empty()) return;
 
-  s->SendCachedHostFrameLocked(false);
+  const bool force_kf = s->force_next_host_keyframe.exchange(false, std::memory_order_acq_rel);
+  s->SendCachedHostFrameLocked(force_kf);
 }
 
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nResendCachedHostFrame)(
@@ -1232,7 +1358,8 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nResendCachedHostFrame)(
   if (!s || !s->identity || !s->host_enabled || s->stopping) return;
   std::lock_guard lock(s->host_mutex);
   if (s->host_peer_id.empty()) return;
-  s->SendCachedHostFrameLocked(false);
+  const bool force_kf = s->force_next_host_keyframe.exchange(false, std::memory_order_acq_rel);
+  s->SendCachedHostFrameLocked(force_kf);
 }
 
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nDestroy)(JNIEnv*, jclass, jlong handle) { delete From(handle); }

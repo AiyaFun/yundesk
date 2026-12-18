@@ -536,9 +536,15 @@ bool SessionChatController::SendFile(const std::string& remote_id,
   if (std::filesystem::is_directory(fs_path, ec)) {
     bool any_sent = false;
     size_t count = 0;
-    for (std::filesystem::recursive_directory_iterator it(fs_path, ec), end;
-         !ec && it != end && count < 64; it.increment(ec)) {
+    for (std::filesystem::recursive_directory_iterator it(
+             fs_path, std::filesystem::directory_options::skip_permission_denied, ec),
+         end;
+         !ec && it != end && count < 128; it.increment(ec)) {
       std::error_code entry_ec;
+      if (it->is_symlink(entry_ec)) {
+        it.disable_recursion_pending();
+        continue;
+      }
       if (!it->is_regular_file(entry_ec)) continue;
       const auto fname = it->path().filename().u8string();
       const std::string fname_str(fname.begin(), fname.end());

@@ -67,7 +67,7 @@ final class NativeSession implements AutoCloseable {
     private static final ExecutorService RTC = Executors.newSingleThreadExecutor(r -> new Thread(r, "CrossDesk RTC"));
     private static final ExecutorService AUX = Executors.newSingleThreadExecutor(r -> new Thread(r, "CrossDesk Aux"));
     private static final ScheduledExecutorService KF_SCHED = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "CrossDesk KeyFrame"));
-    private static final long[] KF_RETRY_MS = {350L, 900L, 1800L, 3500L};
+    private static final long[] KF_RETRY_MS = {180L, 520L, 1200L, 2600L};
     private static volatile String cachedTrustKey;
     private final java.util.List<ScheduledFuture<?>> kfTasks = new java.util.ArrayList<>();
     private volatile boolean firstFrameReceived;
@@ -164,8 +164,8 @@ final class NativeSession implements AutoCloseable {
                 boolean controllerOnly = !remote.isEmpty();
                 identity = controllerOnly ? "" : secrets.get(scope);
                 File trustFile = new File(context.getNoBackupFilesDir(), "trusted-roots.pem");
-                String certificates = (!controllerOnly || !trustFile.isFile() || trustFile.length() == 0)
-                        ? exportTrust().getAbsolutePath()
+                String certificates = (!trustFile.isFile() || trustFile.length() == 0)
+                        ? exportTrustStatic(context).getAbsolutePath()
                         : trustFile.getAbsolutePath();
                 File logs = new File(context.getNoBackupFilesDir(), "logs");
                 if (!logs.isDirectory() && !logs.mkdirs()) throw new IllegalStateException("Log directory unavailable");
@@ -203,10 +203,34 @@ final class NativeSession implements AutoCloseable {
         if (closed || handle == 0) return;
         nResendCachedHostFrame(handle);
     }
+    void sendHostClipboard(String text) {
+        if (closed || handle == 0 || text == null || text.isEmpty()) return;
+        byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+        if (utf8.length > 2 * 1024 * 1024) return;
+        execute(() -> {
+            if (handle != 0 && !closed) nSendHostClipboard(handle, utf8);
+        });
+    }
     static void prewarm(Context context) {
         Context app = context.getApplicationContext();
         AUX.execute(() -> {
             try { trustKey(app); } catch (Exception ignored) { }
+            try {
+                File trustFile = new File(app.getNoBackupFilesDir(), "trusted-roots.pem");
+                if (!trustFile.isFile() || trustFile.length() == 0
+                        || (System.currentTimeMillis() - trustFile.lastModified()) > 86_400_000L) {
+                    exportTrustStatic(app);
+                }
+            } catch (Exception ignored) { }
+            try { java.net.InetAddress.getAllByName(PublicAccountManager.OFFICIAL_HOST); }
+            catch (Exception ignored) { }
+        });
+    }
+    static void prewarmDns(String targetHost) {
+        if (targetHost == null || targetHost.isEmpty()) return;
+        AUX.execute(() -> {
+            try { java.net.InetAddress.getAllByName(targetHost); }
+            catch (Exception ignored) { }
         });
     }
     // Called only on RTC/AUX, shared by every foreground/background session and UI export.
@@ -251,7 +275,7 @@ final class NativeSession implements AutoCloseable {
         String deviceId = identity.split("@", 2)[0];
         ui(() -> listener.signaling(state, deviceId));
     }
-    private File exportTrust() throws Exception {
+    private static File exportTrustStatic(Context ctx) throws Exception {
         TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
         factory.init((KeyStore) null);
         StringBuilder pem = new StringBuilder();
@@ -264,7 +288,7 @@ final class NativeSession implements AutoCloseable {
                 }
             }
         }
-        try (java.io.InputStream in = context.getAssets().open("yundesk_root.crt")) {
+        try (java.io.InputStream in = ctx.getAssets().open("yundesk_root.crt")) {
             // InputStream.readAllBytes() is API 33+; minSdk is 26.
             java.io.ByteArrayOutputStream bundled = new java.io.ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
@@ -274,7 +298,7 @@ final class NativeSession implements AutoCloseable {
             }
         } catch (Exception ignored) { }
         if (pem.length() == 0) throw new IllegalStateException("Empty Android trust store");
-        File output = new File(context.getNoBackupFilesDir(), "trusted-roots.pem");
+        File output = new File(ctx.getNoBackupFilesDir(), "trusted-roots.pem");
         Files.write(output.toPath(), pem.toString().getBytes(StandardCharsets.US_ASCII));
         return output;
     }
@@ -310,12 +334,22 @@ final class NativeSession implements AutoCloseable {
                     return;
                 }
                 if (type == 24) {
+                    AndroidScreenHostService.markInboundHostClip(value);
                     AndroidRemoteAccessibilityService svc = AndroidRemoteAccessibilityService.current();
                     if (svc != null) svc.handleClipboardText(value);
                     else ui(() -> listener.hostClipboardEvent(value));
                     return;
                 }
                 JSONObject event = new JSONObject(value);
+                if (type == 25) {
+                    String fName = event.optString("name", "");
+                    double fProg = event.optDouble("progress", 0.0);
+                    String fPath = event.optString("path", "");
+                    if (fProg >= 1.0 && !fPath.isEmpty()) {
+                        AUX.execute(() -> AndroidScreenHostService.deliverInboundHostFile(context, fName, fPath));
+                    }
+                    return;
+                }
                 if (type == 20) {
                     boolean isConn = event.optBoolean("connected", false);
                     String pid = event.optString("peer_id", "");
@@ -870,5 +904,6 @@ final class NativeSession implements AutoCloseable {
     private static native void nSetHostMode(long handle, boolean enabled, int width, int height, String deviceName);
     private static native void nSendHostVideoRgba(long handle, java.nio.ByteBuffer rgba, int width, int height, int rowStride);
     private static native void nResendCachedHostFrame(long handle);
+    private static native boolean nSendHostClipboard(long handle, byte[] data);
     private static native void nDestroy(long handle);
 }

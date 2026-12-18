@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include <openssl/crypto.h>
+
 #include "localization.h"
 #include "platform/video_renderer.h"
 #include "rd_log.h"
@@ -513,6 +515,9 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
             LOG_ERROR("Failed to save recent connection");
           }
         }
+        if (!props->remember_password_) {
+          OPENSSL_cleanse(props->remote_password_, sizeof(props->remote_password_));
+        }
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - queued_at).count();
         LOG_INFO("Session cleanup completed in {} ms", elapsed);
@@ -1002,6 +1007,9 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->rejoin_ = true;
         need_to_rejoin_ = true;
       }
+    }
+    if (!remote_id_with_pwd.empty()) {
+      OPENSSL_cleanse(remote_id_with_pwd.data(), remote_id_with_pwd.size());
     }
   }
 
