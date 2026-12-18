@@ -914,6 +914,7 @@ void PublicAccountClient::FetchDevicesAsync() {
           }
           std::lock_guard<std::mutex> lock(mutex_);
           cloud_devices_ = std::move(list);
+          devices_dirty_.store(true);
           if (pending_event_.kind == EventKind::kIdle) {
             pending_event_ = {EventKind::kDevicesUpdated, {}, {}, {}};
           }
@@ -948,6 +949,7 @@ void PublicAccountClient::RemoveDeviceAsync(const std::string& device_key) {
                            return d.device_key == device_key;
                          }),
           cloud_devices_.end());
+      devices_dirty_.store(true);
       if (pending_event_.kind == EventKind::kIdle) {
         pending_event_ = {EventKind::kDevicesUpdated, {}, {}, {}};
       }

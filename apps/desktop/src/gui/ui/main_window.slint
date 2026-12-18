@@ -2536,6 +2536,7 @@ export component MainWindow inherits Window {
                 color: WorkbenchStyle.text; vertical-alignment: center; overflow: elide;
             }
             history-switch := ModeSwitch {
+                visible: !root.account-signed-in;
                 x: recent-heading.x + recent-heading.width + 12px;
                 y: (recent-heading.height - self.height) / 2;
                 width: 174px;
@@ -2547,7 +2548,7 @@ export component MainWindow inherits Window {
                 toggled(incoming) => { root.select-history-direction(incoming); }
             }
             recent-group-filter := GroupFilter {
-                visible: !root.lan-mode && !root.recent-incoming;
+                visible: !root.account-signed-in && !root.lan-mode && !root.recent-incoming;
                 x: parent.width - self.width - 28px; y: 0px;
                 width: 155px; height: 30px;
                 normal-background: white;
@@ -2562,8 +2563,91 @@ export component MainWindow inherits Window {
                 current-index <=> root.recent-group-index;
                 selected(index) => { root.recent-group-selected(index); }
             }
+            if root.account-signed-in: WorkbenchButton {
+                x: parent.width - self.width - 28px; y: 1px;
+                width: 72px; height: 28px;
+                soft: true; icon: FontAwesomeIcons.rotate; text: "刷新"; text-size: 12px;
+                clicked => { root.refresh-cloud-devices(); }
+            }
+
+            if root.account-signed-in: FlatSurface {
+                x: 28px; y: 38px;
+                width: parent.width - 56px; height: 140px;
+                background: root.cloud-devices.length > 0 ? #f5f7fb : transparent;
+                outline-enabled: root.cloud-devices.length > 0;
+                outline-color: UiSurface.edge;
+                border-radius: UiRadius.surface;
+                clip: true;
+
+                if root.cloud-devices.length == 0: WorkbenchCard {
+                    x: 0px; y: 6px; width: parent.width; height: 124px;
+                    Rectangle {
+                        x: 20px; y: 38px; width: 48px; height: 48px;
+                        background: #eff6ff; border-radius: UiRadius.surface;
+                        Text { text: FontAwesomeIcons.display; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 20px; color: #2563eb; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Text {
+                        x: 84px; y: 36px; width: parent.width - 104px; height: 24px;
+                        text: "当前账号下暂无其他设备";
+                        color: WorkbenchStyle.text; font-size: 14px; font-weight: 600;
+                    }
+                    Text {
+                        x: 84px; y: 66px; width: parent.width - 104px; height: 20px;
+                        text: "在其他电脑或手机登录同一云磁账号后，设备会自动同步到这里，点击即可相互控制";
+                        color: WorkbenchStyle.muted; font-size: 12px; overflow: elide;
+                    }
+                }
+
+                if root.cloud-devices.length > 0: ScrollView {
+                    x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
+                    viewport-height: self.visible-height;
+                    HorizontalLayout {
+                        spacing: 10px; alignment: start;
+                        for dev in root.cloud-devices: WorkbenchCard {
+                            width: 196px; height: 120px;
+                            border-radius: 12px; outline-color: #dbe4f0;
+                            clip: true;
+                            Rectangle {
+                                x: 0px; y: 0px; width: parent.width; height: 58px;
+                                background: @linear-gradient(135deg, #1e293b 0%, #334155 100%);
+                                Text {
+                                    text: dev.platform == "" ? "远程电脑" : dev.platform;
+                                    font-size: 13px; font-weight: 700; color: #ffffffe6;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    x: 8px; y: 8px; width: 46px; height: 18px; border-radius: 9px;
+                                    background: dev.online ? #0f172ad9 : #334155ad;
+                                    Text {
+                                        text: dev.online ? "● 在线" : "离线";
+                                        font-size: 10px; font-weight: 600;
+                                        color: dev.online ? #6ee7b7 : #e2e8f0;
+                                        horizontal-alignment: center; vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            Text {
+                                x: 10px; y: 64px; width: parent.width - 20px; height: 18px;
+                                text: dev.device-name != "" ? dev.device-name : dev.formatted-id;
+                                font-size: 12px; font-weight: 600; color: #0f172a; overflow: elide;
+                            }
+                            Text {
+                                x: 10px; y: 86px; width: parent.width - 78px; height: 22px;
+                                text: dev.formatted-id;
+                                font-size: 11px; color: #64748b; vertical-alignment: center; overflow: elide;
+                            }
+                            WorkbenchButton {
+                                x: parent.width - 62px; y: 84px; width: 52px; height: 24px;
+                                primary: true; text: "连接"; text-size: 11px;
+                                clicked => { root.connect-cloud-device(dev.peer-id, dev.signal-host, dev.signal-port); }
+                            }
+                        }
+                    }
+                }
+            }
 
             recent-list := FlatSurface {
+                visible: !root.account-signed-in;
                 x: 28px;
                 y: 38px;
                 width: parent.width - 56px;

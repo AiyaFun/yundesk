@@ -5000,6 +5000,17 @@ void GuiApplication::PollPublicAccount() {
   }
   if (public_account_->IsSignedIn()) {
     ReportLocalDeviceToCloud(false);
+    static auto next_cloud_devices_fetch = std::chrono::steady_clock::time_point{};
+    const auto now_fetch = std::chrono::steady_clock::now();
+    if (next_cloud_devices_fetch == std::chrono::steady_clock::time_point{} ||
+        now_fetch >= next_cloud_devices_fetch) {
+      next_cloud_devices_fetch = now_fetch + std::chrono::seconds(60);
+      public_account_->FetchDevicesAsync();
+    }
+  }
+  if (public_account_->ConsumeDevicesDirty()) {
+    SyncCloudDevicesModel();
+    SyncMainWindow();
   }
   const auto ev = public_account_->PollEvent();
   if (ev.kind == PublicAccountClient::EventKind::kIdle) return;
@@ -5032,7 +5043,7 @@ void GuiApplication::PollPublicAccount() {
           break;
         case PublicAccountClient::EventKind::kVerified:
           main->set_account_code_input("");
-          main->set_account_feedback(UiText("云磁统一账户登录成功，已连接官方公共服务"));
+          main->set_account_feedback(UiText("云磁统一账户登录成功，正在同步「我的设备」…"));
           main->set_account_feedback_error(false);
           break;
         case PublicAccountClient::EventKind::kSignedOut:

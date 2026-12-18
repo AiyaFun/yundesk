@@ -95,6 +95,7 @@ class PublicAccountClient {
 
   std::string BuildManageAccountUrl() const;
   std::vector<CloudDevice> CloudDevices() const;
+  bool ConsumeDevicesDirty() { return devices_dirty_.exchange(false); }
 
   void ReportDeviceAsync(const std::string& peer_id,
                          const std::string& signal_host, int signal_port,
@@ -153,6 +154,7 @@ class PublicAccountClient {
   std::atomic<bool> oauth_waiting_{false};
   std::atomic<bool> sso_probing_{false};
   std::atomic<bool> devices_inflight_{false};
+  std::atomic<bool> devices_dirty_{false};
   std::atomic<bool> report_inflight_{false};
   std::atomic<bool> pass_inflight_{false};
 
