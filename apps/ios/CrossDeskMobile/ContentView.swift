@@ -223,6 +223,7 @@ private struct ConnectionHomeView: View {
     @State private var groupDevice: RecentConnection?
     @State private var groupToDelete: (name: String, history: ConnectionHistory)?
     @State private var serverQuickConfigVisible = false
+    @State private var pairingSheetVisible = false
 
     private let connectionAccent = Color(red: 0.145, green: 0.388, blue: 0.922)
     private let connectionAccentEnd = Color(red: 0.114, green: 0.306, blue: 0.847)
@@ -376,6 +377,19 @@ private struct ConnectionHomeView: View {
             CustomServerQuickSheet(session: session)
                 .presentationDetents([.height(480), .large])
                 .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $pairingSheetVisible) {
+            NavigationStack {
+                DevicePairingView(deviceID: session.localIdentity)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(NSLocalizedString("关闭", comment: "")) {
+                                pairingSheetVisible = false
+                            }
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
         }
         .task(id: publicAccount.isSignedIn) {
             if publicAccount.isSignedIn {
@@ -635,6 +649,32 @@ private struct ConnectionHomeView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
+
+            Button {
+                remoteIDFocused = false
+                pairingSheetVisible = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "key.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(connectionAccent)
+                    Text(NSLocalizedString("本机配对信息", comment: ""))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(NSLocalizedString("查看指纹", comment: ""))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(connectionAccent)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(connectionAccent)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Color(.systemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
         }
         .padding(18)
         .background(Color(.secondarySystemGroupedBackground),

@@ -309,7 +309,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private LinearLayout linkRow(LinearLayout parent,String title,String detail){
         LinearLayout item=row();item.setPadding(dp(16),dp(14),dp(12),dp(14));item.setMinimumHeight(dp(48));
-        item.addView(text(title,16,false),new LinearLayout.LayoutParams(0,-2,1));TextView value=text(detail,15,false);value.setTextColor(SECONDARY);item.addView(value);
+        TextView label=text(title,16,false);label.setSingleLine(true);label.setEllipsize(TextUtils.TruncateAt.END);
+        item.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        TextView value=text(detail,15,false);value.setTextColor(SECONDARY);value.setSingleLine(true);value.setEllipsize(TextUtils.TruncateAt.END);value.setMaxWidth(dp(168));value.setPadding(dp(10),0,0,0);
+        item.addView(value);
         TextView chevron=text(" ›",23,false);chevron.setTextColor(0xFFB7B7BD);item.addView(chevron);item.setContentDescription(title+(detail.isEmpty()?"":"，"+detail));item.setClickable(true);item.setFocusable(true);parent.addView(item);
         return item;
     }
@@ -391,6 +394,20 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         termBar.addView(termBtnTxt);
         termBar.setOnClickListener(v->promptTerminalConnection(remote.getText().toString().trim()));
         connection.addView(termBar,ui.size(-1,38));
+        ui.gap(connection,8);
+        LinearLayout pairBar=row();pairBar.setGravity(Gravity.CENTER_VERTICAL);pairBar.setPadding(dp(12),dp(8),dp(12),dp(8));
+        GradientDrawable pairBg=ui.background(MobileUi.SURFACE_SUBTLE,12);
+        pairBg.setStroke(Math.max(1,dp(0.75f)),LINE);
+        pairBar.setBackground(pairBg);pairBar.setClickable(true);pairBar.setFocusable(true);
+        ui.attachSpringTouch(pairBar);
+        TextView pairTitle=text(L10n.tr("本机配对信息"),13,true);
+        pairTitle.setTextColor(INK);pairTitle.setSingleLine(true);
+        pairBar.addView(pairTitle,new LinearLayout.LayoutParams(0,-2,1));
+        TextView pairAction=text(L10n.tr("查看指纹 ›"),12,true);
+        pairAction.setTextColor(BLUE);pairAction.setSingleLine(true);
+        pairBar.addView(pairAction);
+        pairBar.setOnClickListener(v->showPairingInfo());
+        connection.addView(pairBar,ui.size(-1,36));
         Runnable update=()->{boolean ok=!remote.getText().toString().trim().isEmpty();connect.setEnabled(ok);connect.setAlpha(ok?1f:.45f);termBar.setEnabled(ok);termBar.setAlpha(ok?1f:.5f);};update.run();
         remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String raw=value.toString();boolean isShare=raw.contains("@")||raw.contains(":")||raw.contains("/")||raw.contains("?")||raw.contains("-")||raw.matches(".*[A-Za-z].*");remote.setTextSize(raw.length()>12||isShare?14:20);remote.setLetterSpacing(raw.length()>12||isShare?0f:0.03f);if(isShare)return;String formatted=formatId(raw);if(!formatted.equals(raw)){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
         }
