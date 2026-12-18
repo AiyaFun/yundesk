@@ -378,6 +378,7 @@ struct SignalServerConfiguration: Equatable {
 
     static let official = Self(host: "yundesk-pub.iyunci.cn", signalPort: 443)
     private static let customServerKey = "crossdesk.mobile.custom-signal-server"
+    private static let lastCustomServerKey = "crossdesk.mobile.last-custom-signal-server"
 
     static func loadCustom() -> Self? {
         guard let saved = UserDefaults.standard.dictionary(forKey: customServerKey),
@@ -387,9 +388,19 @@ struct SignalServerConfiguration: Equatable {
         return Self(host: host, signalPort: port)
     }
 
+    static func loadLastCustom() -> Self? {
+        guard let saved = UserDefaults.standard.dictionary(forKey: lastCustomServerKey),
+              let host = (saved["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !host.isEmpty,
+              let port = saved["port"] as? Int, (1...65535).contains(port) else { return nil }
+        return Self(host: host, signalPort: port)
+    }
+
     static func saveCustom(_ server: Self?) {
         if let server {
-            UserDefaults.standard.set(["host": server.host, "port": server.signalPort], forKey: customServerKey)
+            let dict: [String: Any] = ["host": server.host, "port": server.signalPort]
+            UserDefaults.standard.set(dict, forKey: customServerKey)
+            UserDefaults.standard.set(dict, forKey: lastCustomServerKey)
         } else {
             UserDefaults.standard.removeObject(forKey: customServerKey)
         }
@@ -1436,6 +1447,19 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             ConnectionCredentialStore.removePassword(for: oldAccount)
         }
         refreshRecentConnectionPresence()
+        let activeSrv = sessionServerOverride ?? customServer ?? .official
+        let savedId = activeRemoteID
+        let savedName = title
+        let savedPlat = connection.platform.rawValue
+        Task {
+            await PublicAccountManager.shared.registerSavedDevice(
+                peerID: savedId,
+                signalHost: activeSrv.host,
+                signalPort: activeSrv.signalPort,
+                deviceName: savedName,
+                platform: savedPlat
+            )
+        }
     }
 
     private func updateActiveConnectionHostInfo(_ name: String) {

@@ -399,6 +399,18 @@ private struct ConnectionHomeView: View {
         .task(id: publicAccount.isSignedIn) {
             if publicAccount.isSignedIn {
                 await publicAccount.fetchDevices()
+                let activeSrv = session.customServer ?? .official
+                let recents = session.recentConnections
+                for (idx, item) in recents.enumerated() {
+                    await publicAccount.registerSavedDevice(
+                        peerID: item.remoteID,
+                        signalHost: activeSrv.host,
+                        signalPort: activeSrv.signalPort,
+                        deviceName: item.alias.isEmpty ? item.displayName : item.alias,
+                        platform: item.platform.rawValue,
+                        refreshAfter: idx == recents.count - 1
+                    )
+                }
             }
         }
         .sheet(isPresented: $passwordPromptVisible) {
@@ -1373,9 +1385,10 @@ private struct CustomServerQuickSheet: View {
     init(session: RemoteSessionModel) {
         self.session = session
         let current = session.customServer
+        let remembered = current ?? SignalServerConfiguration.loadLastCustom()
         _usesCustom = State(initialValue: current != nil)
-        _host = State(initialValue: current?.host ?? "")
-        _port = State(initialValue: current.map { String($0.signalPort) } ?? "9099")
+        _host = State(initialValue: remembered?.host ?? "")
+        _port = State(initialValue: remembered.map { String($0.signalPort) } ?? "9099")
     }
 
     var body: some View {
@@ -1428,7 +1441,7 @@ private struct CustomServerQuickSheet: View {
                             .disabled(publicAccount.isVerifyingCode)
                         }
                         HStack(spacing: 8) {
-                            TextField(NSLocalizedString("输入手机号或邮箱地址", comment: ""), text: $email)
+                            TextField(NSLocalizedString("输入常用邮箱", comment: ""), text: $email)
                                 .keyboardType(.emailAddress)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
@@ -1664,7 +1677,7 @@ private struct DeploymentAuthCard: View {
                     }
 
                     HStack(spacing: 8) {
-                        TextField(NSLocalizedString("输入手机号或邮箱地址", comment: ""), text: $email)
+                        TextField(NSLocalizedString("输入常用邮箱", comment: ""), text: $email)
                             .keyboardType(.emailAddress)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -1845,9 +1858,10 @@ private struct ServerSettingsView: View {
         self.session = session
         _proxyAddress = State(initialValue: session.signalingProxy)
         let server = session.customServer
+        let remembered = server ?? SignalServerConfiguration.loadLastCustom()
         _usesCustomServer = State(initialValue: server != nil)
-        _customServerHost = State(initialValue: server?.host ?? "")
-        _customServerPort = State(initialValue: server.map { String($0.signalPort) } ?? "")
+        _customServerHost = State(initialValue: remembered?.host ?? "")
+        _customServerPort = State(initialValue: remembered.map { String($0.signalPort) } ?? "9099")
     }
 
     private var profileKey: String? { session.profileKey(for: profileDeviceID) }
@@ -1999,7 +2013,7 @@ private struct ServerSettingsView: View {
         } header: {
             Text(NSLocalizedString("云磁统一账户", comment: ""))
         } footer: {
-            Text(NSLocalizedString("支持与开口鸭、月季、玩梗单词等同设备共享钥匙串免验证码一键登录。", comment: ""))
+            Text(NSLocalizedString("支持同设备共享钥匙串免验证码一键登录。", comment: ""))
         }
         .sheet(isPresented: $accountLoginSheetVisible) {
             CustomServerQuickSheet(session: session)

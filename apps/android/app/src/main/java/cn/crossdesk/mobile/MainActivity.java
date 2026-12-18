@@ -445,6 +445,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             renderCloudDevices();
             publicAccount.fetchDevices(list -> {
                 if ("home".equals(page)) renderCloudDevices();
+                syncHistoryToCloudDevices();
             });
         }
         JSONArray records=history.list(serverKey());recentPresence.watch(records,android.os.SystemClock.elapsedRealtime());LinearLayout heading=row();heading.setPadding(dp(2),0,dp(2),0);heading.addView(text(L10n.tr("最近设备"),17,true),new LinearLayout.LayoutParams(0,-2,1));
@@ -1666,7 +1667,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private void showPairingInfo(){
         NativeSession.pairingInfo(this,localIdentity,info->{
-            if(isFinishing()||isDestroyed()||!page.equals("settings"))return;
+            if(isFinishing()||isDestroyed()||(!"settings".equals(page)&&!"home".equals(page)))return;
             if(info==null){toast(L10n.tr("安全存储不可用，请解锁设备后重试"));return;}
             String fpText = info.optString("fingerprint").replaceAll("(.{4})(?!$)", "$1 ");
             ui.showConfirmCard(this, "key", false, L10n.tr("本机配对信息"),
@@ -3187,10 +3188,43 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 || PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(host);
     }
 
+    private void syncHistoryToCloudDevices() {
+        if (publicAccount == null || !publicAccount.isSignedIn()) return;
+        String activeHost = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_HOST : host;
+        int activePort = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_PORT : port;
+        JSONArray records = history.list(serverKey());
+        boolean any = false;
+        for (int i = 0; i < records.length(); i++) {
+            JSONObject rec = records.optJSONObject(i);
+            if (rec == null) continue;
+            String rid = rec.optString("id", "").replaceAll("[^0-9]", "");
+            if (rid.length() != 9) continue;
+            String alias = rec.optString("alias", "").trim();
+            String name = !alias.isEmpty() ? alias : rec.optString("name", rid);
+            String plat = rec.optString("platform", "");
+            boolean isLast = (i == records.length() - 1);
+            any = true;
+            publicAccount.registerSavedDevice(rid, activeHost, activePort, name, plat,
+                    isLast ? () -> { if ("home".equals(page)) renderCloudDevices(); } : null);
+        }
+        if (any && records.length() == 1) {
+            // already triggers refresh on last item
+        }
+    }
+
     private void applyServiceEndpoint(String nextHost, int nextPort) {
+        SharedPreferences.Editor ed = preferences.edit();
+        if (host != null && !host.isEmpty() && !PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(host)
+                && !"signal.example.com".equals(host)) {
+            ed.putString("lastSelfHostedHost", host).putInt("lastSelfHostedPort", port);
+        }
+        if (nextHost != null && !nextHost.isEmpty() && !PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(nextHost)
+                && !"signal.example.com".equals(nextHost)) {
+            ed.putString("lastSelfHostedHost", nextHost).putInt("lastSelfHostedPort", nextPort);
+        }
         host = nextHost;
         port = nextPort;
-        preferences.edit().putString("host", host).putInt("port", port).apply();
+        ed.putString("host", host).putInt("port", port).apply();
         stopSignaling();
         ensureSignaling();
     }
@@ -3320,14 +3354,14 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 LinearLayout ssoSlot = column();
                 slot.addView(ssoSlot, ui.size(-1, -2));
 
-                TextView ssoHint = text(L10n.tr("云磁统一账户（与开口鸭、月季、玩梗单词共用账号）"), 12, true);
+                TextView ssoHint = text(L10n.tr("使用邮箱验证码登录"), 12, true);
                 ssoHint.setTextColor(SECONDARY);
                 slot.addView(ssoHint, ui.size(-1, -2));
                 ui.gap(slot, 8);
 
                 LinearLayout emailRow = row();
                 emailRow.setGravity(Gravity.CENTER_VERTICAL);
-                EditText emailInput = field(L10n.tr("输入手机号或常用邮箱"),
+                EditText emailInput = field(L10n.tr("输入常用邮箱"),
                         InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
                 GradientDrawable efBg = ui.background(MobileUi.SURFACE_SUBTLE, 12);
                 efBg.setStroke(dp(1), LINE);
@@ -3519,13 +3553,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             EditText hostField = serverField(slot, L10n.tr("服务器地址"), "server.example.com", addrType);
             hostField.setFocusable(true);
             hostField.setFocusableInTouchMode(true);
-            String prefillHost = isUsingOfficialPublicService() ? "" : host;
+            String prefillHost = isUsingOfficialPublicService()
+                    ? preferences.getString("lastSelfHostedHost", "") : host;
             hostField.setText(prefillHost);
             ui.gap(slot, 10);
             EditText portField = serverField(slot, L10n.tr("服务器端口"), "9099", InputType.TYPE_CLASS_NUMBER);
             portField.setFocusable(true);
             portField.setFocusableInTouchMode(true);
-            portField.setText(isUsingOfficialPublicService() ? "9099" : String.valueOf(port));
+            int prefillPort = isUsingOfficialPublicService()
+                    ? preferences.getInt("lastSelfHostedPort", 9099) : port;
+            portField.setText(String.valueOf(prefillPort));
             ui.gap(slot, 14);
 
             TextView saveSelf = ui.primary(L10n.tr("保存并免登录直连"), () -> {
@@ -3654,6 +3691,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         ready=true;if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
         if (!sessionEphemeralPass) {
             try{history.save(effectiveSessionServerKey(),connectedRemote,connectedRemote,hostPlatform,rememberPassword,pendingPassword,session.verifiedKey);}catch(Exception error){toast(L10n.tr("密码保存失败，本次连接仍可使用"));}
+            if (publicAccount != null && publicAccount.isSignedIn()) {
+                publicAccount.registerSavedDevice(connectedRemote, effectiveSessionHost(), effectiveSessionPort(), connectedRemote, hostPlatform, null);
+            }
         }
         pendingPassword="";
         if (controls == null || video == null || !"session".equals(page)) {

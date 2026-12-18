@@ -479,9 +479,9 @@ final class PublicAccountManager {
         switch (reason) {
             case "INVALID_EMAIL":
             case "INVALID_ACCOUNT":
-                return L10n.tr("请输入有效的手机号或邮箱地址");
+                return L10n.tr("请输入有效的邮箱地址");
             case "DISPOSABLE_EMAIL":
-                return L10n.tr("不支持临时邮箱，请使用常用邮箱或手机号登录");
+                return L10n.tr("不支持临时邮箱，请使用常用邮箱登录");
             case "COOLDOWN":
                 return L10n.tr("发送过于频繁，请稍后再试");
             case "RATE_LIMITED":
@@ -718,8 +718,8 @@ final class PublicAccountManager {
 
     void sendCode(String rawInput, Consumer<String> onResult) {
         final ClassifiedAccount acc = classifyInput(rawInput);
-        if (!acc.valid) {
-            onResult.accept(L10n.tr("请输入有效的手机号或邮箱地址"));
+        if (!acc.valid || acc.isPhone) {
+            onResult.accept(L10n.tr("请输入有效的邮箱地址"));
             return;
         }
         if (busy || cooldownSeconds > 0) return;
@@ -767,8 +767,8 @@ final class PublicAccountManager {
     void verifyCode(String rawInput, String rawCode, Consumer<String> onResult) {
         final ClassifiedAccount acc = classifyInput(rawInput);
         final String code = rawCode == null ? "" : rawCode.replaceAll("[^0-9]", "");
-        if (!acc.valid || code.length() != 6) {
-            onResult.accept(L10n.tr("请输入手机号/邮箱和 6 位数字验证码"));
+        if (!acc.valid || acc.isPhone || code.length() != 6) {
+            onResult.accept(L10n.tr("请输入邮箱地址和 6 位数字验证码"));
             return;
         }
         if (busy) return;
@@ -1016,6 +1016,53 @@ final class PublicAccountManager {
                 notifyChanged();
                 if (onResult != null) onResult.accept(copy);
             });
+        });
+    }
+
+    private final java.util.Set<String> syncedSavedKeys = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
+    void registerSavedDevice(String peerId, String signalHost, int signalPort,
+                             String deviceName, String platform, Runnable onDone) {
+        if (!isSignedIn() || peerId == null || signalHost == null) {
+            if (onDone != null) mainHandler.post(onDone);
+            return;
+        }
+        String digits = peerId.replaceAll("[^0-9]", "");
+        String h = signalHost.trim();
+        int p = (signalPort > 0 && signalPort <= 65535) ? signalPort
+                : (OFFICIAL_HOST.equalsIgnoreCase(h) ? OFFICIAL_PORT : 9099);
+        if (digits.length() != 9 || h.isEmpty()) {
+            if (onDone != null) mainHandler.post(onDone);
+            return;
+        }
+        String devKey = "saved-" + digits + "@" + h + ":" + p;
+        if (!syncedSavedKeys.add(devKey)) {
+            if (onDone != null) mainHandler.post(onDone);
+            return;
+        }
+        String name = (deviceName != null && !deviceName.trim().isEmpty()) ? deviceName.trim() : digits;
+        String plat = (platform != null && !platform.trim().isEmpty()) ? platform.trim() : "desktop";
+        executor.execute(() -> {
+            try {
+                String tok = ensureFreshAccessTokenSync(false);
+                if (tok != null && !tok.isEmpty()) {
+                    JSONObject body = new JSONObject()
+                            .put("device_key", devKey)
+                            .put("peer_id", digits)
+                            .put("signal_host", h)
+                            .put("signal_port", p)
+                            .put("device_name", name)
+                            .put("platform", plat)
+                            .put("can_host", true);
+                    requestJson("POST", PUBLIC_NODE_URL + "/api/auth/devices/register",
+                            body, tok, langHeader(), signedInEmail, 10000);
+                }
+            } catch (Exception ignored) {
+                syncedSavedKeys.remove(devKey);
+            }
+            if (onDone != null) {
+                fetchDevices(ignored -> onDone.run());
+            }
         });
     }
 

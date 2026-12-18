@@ -456,9 +456,9 @@ final class PublicAccountManager: ObservableObject {
         }
         switch reason {
         case "INVALID_EMAIL", "INVALID_ACCOUNT":
-            return NSLocalizedString("请输入有效的手机号或邮箱地址", comment: "")
+            return NSLocalizedString("请输入有效的邮箱地址", comment: "")
         case "DISPOSABLE_EMAIL":
-            return NSLocalizedString("不支持临时邮箱，请使用常用邮箱或手机号登录", comment: "")
+            return NSLocalizedString("不支持临时邮箱，请使用常用邮箱登录", comment: "")
         case "COOLDOWN":
             return NSLocalizedString("发送过于频繁，请稍后再试", comment: "")
         case "RATE_LIMITED", "TOO_MANY_ATTEMPTS":
@@ -611,16 +611,12 @@ final class PublicAccountManager: ObservableObject {
         let path: String
         let body: [String: Any]
         switch classified {
-        case .phone(let phone):
-            lastSendWasPhone = true
-            path = "/v1/auth/sms/send"
-            body = ["phone": phone, "app_id": Self.iyunciAppID]
         case .email(let email):
             lastSendWasPhone = false
             path = "/v1/auth/email/send"
             body = ["email": email, "app_id": Self.iyunciAppID]
-        case .invalid:
-            return NSLocalizedString("请输入有效的手机号或邮箱地址", comment: "")
+        case .phone, .invalid:
+            return NSLocalizedString("请输入有效的邮箱地址", comment: "")
         }
         isSendingCode = true
         defer { isSendingCode = false }
@@ -653,7 +649,7 @@ final class PublicAccountManager: ObservableObject {
         let classified = Self.classifyInput(rawInput)
         let code = rawCode.filter(\.isNumber)
         guard code.count == 6 else {
-            return NSLocalizedString("请输入手机号/邮箱和 6 位数字验证码", comment: "")
+            return NSLocalizedString("请输入邮箱地址和 6 位数字验证码", comment: "")
         }
         let path: String
         let normalized: String
@@ -663,16 +659,12 @@ final class PublicAccountManager: ObservableObject {
             "device": Self.currentDevicePayload(),
         ]
         switch classified {
-        case .phone(let phone):
-            path = "/v1/auth/login/phone"
-            normalized = phone
-            body["phone"] = phone
         case .email(let email):
             path = "/v1/auth/login/email"
             normalized = email
             body["email"] = email
-        case .invalid:
-            return NSLocalizedString("请输入有效的手机号或邮箱地址", comment: "")
+        case .phone, .invalid:
+            return NSLocalizedString("请输入有效的邮箱地址", comment: "")
         }
 
         isVerifyingCode = true
@@ -965,6 +957,44 @@ final class PublicAccountManager: ObservableObject {
             ))
         }
         cloudDevices = parsed
+    }
+
+    private var syncedSavedDeviceKeys: Set<String> = []
+
+    func registerSavedDevice(peerID: String, signalHost: String, signalPort: Int,
+                             deviceName: String, platform: String, refreshAfter: Bool = false) async {
+        guard isSignedIn else { return }
+        let digits = peerID.filter(\.isNumber)
+        let host = signalHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        let port = (1...65535).contains(signalPort) ? signalPort
+            : (host.lowercased() == Self.officialSignalHost ? Self.officialSignalPort : 9099)
+        guard digits.count == 9, !host.isEmpty else { return }
+        let devKey = "saved-\(digits)@\(host):\(port)"
+        if syncedSavedDeviceKeys.contains(devKey) { return }
+        syncedSavedDeviceKeys.insert(devKey)
+        guard let activeToken = await ensureFreshAccessToken(), !activeToken.isEmpty else {
+            syncedSavedDeviceKeys.remove(devKey)
+            return
+        }
+        let body: [String: Any] = [
+            "device_key": devKey,
+            "peer_id": digits,
+            "signal_host": host,
+            "signal_port": port,
+            "device_name": deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? digits : deviceName,
+            "platform": platform.isEmpty ? "desktop" : platform,
+            "can_host": true,
+        ]
+        var req = URLRequest(url: Self.publicNodeURL.appendingPathComponent("/api/auth/devices/register"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 10
+        req.setValue("Bearer \(activeToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        _ = try? await URLSession.shared.data(for: req)
+        if refreshAfter {
+            await fetchDevices()
+        }
     }
 
     func removeDevice(_ deviceKey: String) async {

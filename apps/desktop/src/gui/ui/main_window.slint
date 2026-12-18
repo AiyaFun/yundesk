@@ -4778,7 +4778,7 @@ export component MainWindow inherits Window {
                         x: 0px;
                         y: root.account-has-sso-candidate ? 88px : 44px;
                         width: parent.width; height: 18px;
-                        text: "或使用手机号 / 邮箱验证码登录（与开口鸭、月季、玩梗单词共用账号）";
+                        text: "或使用邮箱验证码登录";
                         font-size: 11px; font-weight: 600; color: #334155;
                         overflow: elide;
                     }
@@ -4788,7 +4788,7 @@ export component MainWindow inherits Window {
                         width: parent.width - 114px; height: 32px;
                         surrounding-background: #f8fafc;
                         normal-outline-color: UiSurface.edge;
-                        placeholder-text: "输入手机号或常用邮箱";
+                        placeholder-text: "输入常用邮箱";
                         enabled: !root.account-busy || root.account-oauth-waiting;
                         text <=> root.account-email-input;
                     }

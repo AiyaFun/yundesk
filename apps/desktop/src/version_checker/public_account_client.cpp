@@ -514,6 +514,7 @@ PublicAccountClient::~PublicAccountClient() {
   if (sso_worker_.joinable()) sso_worker_.join();
   if (devices_worker_.joinable()) devices_worker_.join();
   if (report_worker_.joinable()) report_worker_.join();
+  if (saved_report_worker_.joinable()) saved_report_worker_.join();
   if (pass_worker_.joinable()) pass_worker_.join();
 }
 
@@ -768,6 +769,7 @@ void PublicAccountClient::ReportDeviceAsync(const std::string& peer_id,
   }
   if (report_inflight_.exchange(true)) return;
   if (report_worker_.joinable()) report_worker_.join();
+  if (saved_report_worker_.joinable()) saved_report_worker_.join();
   report_worker_ = std::thread([this, digits, host, signal_port, device_name, dev_id]() {
     if (!stopping_.load()) {
       std::string tok;
@@ -789,6 +791,60 @@ void PublicAccountClient::ReportDeviceAsync(const std::string& peer_id,
       }
     }
     report_inflight_.store(false);
+  });
+}
+
+void PublicAccountClient::ReportSavedDevicesAsync(std::vector<CloudDevice> devices) {
+  if (stopping_.load() || !IsSignedIn() || devices.empty()) return;
+  std::vector<CloudDevice> to_send;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& d : devices) {
+      std::string digits;
+      for (unsigned char c : d.peer_id) {
+        if (std::isdigit(c)) digits.push_back(static_cast<char>(c));
+      }
+      if (digits.size() != 9 || d.signal_host.empty()) continue;
+      int p = (d.signal_port > 0 && d.signal_port <= 65535)
+          ? d.signal_port
+          : (d.signal_host == kOfficialPublicSignalHost ? 443 : 9099);
+      const std::string key = "saved-" + digits + "@" + d.signal_host + ":" + std::to_string(p);
+      if (synced_saved_device_keys_.insert(key).second) {
+        d.device_key = key;
+        d.peer_id = digits;
+        d.signal_port = p;
+        to_send.push_back(std::move(d));
+      }
+    }
+  }
+  if (to_send.empty()) return;
+  if (saved_report_inflight_.exchange(true)) return;
+  if (saved_report_worker_.joinable()) saved_report_worker_.join();
+  saved_report_worker_ = std::thread([this, to_send = std::move(to_send)]() {
+    if (!stopping_.load()) {
+      std::string tok;
+      if (RefreshAccessToken(&tok) && !tok.empty()) {
+        httplib::Client cli(kOfficialPublicHttpsOrigin);
+        PrepareHttpsClient(cli, 10);
+        httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
+        for (const auto& d : to_send) {
+          if (stopping_.load()) break;
+          const nlohmann::json body{
+              {"device_key", d.device_key},
+              {"peer_id", d.peer_id},
+              {"signal_host", d.signal_host},
+              {"signal_port", d.signal_port},
+              {"device_name", d.device_name.empty() ? d.peer_id : d.device_name},
+              {"platform", d.platform.empty() ? "desktop" : d.platform},
+              {"can_host", true},
+          };
+          (void)cli.Post("/api/auth/devices/register", headers, body.dump(),
+                         "application/json");
+        }
+      }
+    }
+    saved_report_inflight_.store(false);
+    if (!stopping_.load()) FetchDevicesAsync();
   });
 }
 
@@ -1257,7 +1313,7 @@ void PublicAccountClient::StartBrowserOAuthAsync(
     if (bound_port == 0) {
       std::lock_guard<std::mutex> lock(mutex_);
       pending_event_ = {EventKind::kError, "OAUTH_PORT_BUSY", {},
-                        "本地授权回调端口被占用，请使用手机号或邮箱验证码登录"};
+                        "本地授权回调端口被占用，请使用邮箱验证码登录"};
       return;
     }
 
@@ -1335,7 +1391,7 @@ void PublicAccountClient::StartBrowserOAuthAsync(
       svr->stop();
       std::lock_guard<std::mutex> lock(mutex_);
       pending_event_ = {EventKind::kError, "BROWSER_OPEN_FAILED", {},
-                        "无法打开系统浏览器，请直接使用手机号或邮箱验证码登录"};
+                        "无法打开系统浏览器，请直接使用邮箱验证码登录"};
       return;
     }
 
@@ -1453,10 +1509,10 @@ void PublicAccountClient::StartBrowserOAuthAsync(
 void PublicAccountClient::SendCodeAsync(const std::string& raw_input,
                                         const std::string& lang_code) {
   const auto classified = ClassifyAccountInput(raw_input);
-  if (classified.kind == ClassifiedAccount::Kind::kInvalid) {
+  if (classified.kind != ClassifiedAccount::Kind::kEmail) {
     std::lock_guard<std::mutex> lock(mutex_);
-    pending_event_ = {EventKind::kError, "INVALID_ACCOUNT", {},
-                      "请输入有效的手机号（11位或含+国家码）或邮箱地址"};
+    pending_event_ = {EventKind::kError, "INVALID_EMAIL", {},
+                      "请输入有效的邮箱地址"};
     return;
   }
   if (CooldownSeconds() > 0) return;
@@ -1508,11 +1564,11 @@ void PublicAccountClient::VerifyCodeAsync(const std::string& raw_input,
                                           const std::string& device_name) {
   const auto classified = ClassifyAccountInput(raw_input);
   const std::string code = DigitsOnly(raw_code);
-  if (classified.kind == ClassifiedAccount::Kind::kInvalid ||
+  if (classified.kind != ClassifiedAccount::Kind::kEmail ||
       code.size() != 6) {
     std::lock_guard<std::mutex> lock(mutex_);
-    pending_event_ = {EventKind::kError, "MISSING_ACCOUNT_OR_CODE", {},
-                      "请输入手机号/邮箱以及 6 位数字验证码"};
+    pending_event_ = {EventKind::kError, "MISSING_EMAIL_OR_CODE", {},
+                      "请输入邮箱地址和 6 位数字验证码"};
     return;
   }
 

@@ -556,6 +556,34 @@ std::string FormatRemotePeerIdInput(std::string_view input) {
   return digits;
 }
 
+std::pair<std::string, int> LoadLastSelfHostedEndpoint(const std::filesystem::path& cache_dir) {
+  try {
+    std::ifstream in(cache_dir / "last_self_hosted.json");
+    if (!in) return {"", 9099};
+    nlohmann::json j;
+    in >> j;
+    std::string h = j.value("host", "");
+    int p = j.value("port", 9099);
+    if (p <= 0 || p > 65535) p = 9099;
+    return {h, p};
+  } catch (...) {
+    return {"", 9099};
+  }
+}
+
+void SaveLastSelfHostedEndpoint(const std::filesystem::path& cache_dir,
+                                const std::string& host, int port) {
+  if (host.empty() || host == kOfficialPublicSignalHost) return;
+  if (port <= 0 || port > 65535) port = 9099;
+  try {
+    std::ofstream out(cache_dir / "last_self_hosted.json");
+    if (out) {
+      out << nlohmann::json{{"host", host}, {"port", port}}.dump();
+    }
+  } catch (...) {
+  }
+}
+
 // Clipboard payload for a one-time pass: the code, how to use it, and where to
 // download YunDesk, so the recipient can act on a single pasted message.
 std::string ShareCodeClipboardText(const std::string& code) {
@@ -3195,9 +3223,18 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     int prefill_port = config_center_->IsSelfHosted()
         ? config_center_->GetSignalServerPort()
         : config_center_->GetDefaultSignalServerPort();
-    if (prefill_host == kOfficialPublicSignalHost) {
-      prefill_host = config_center_->GetDefaultServerHost();
-      prefill_port = config_center_->GetDefaultSignalServerPort();
+    if (prefill_host.empty() || prefill_host == kOfficialPublicSignalHost) {
+      if (path_manager_) {
+        const auto [saved_h, saved_p] = LoadLastSelfHostedEndpoint(path_manager_->GetCachePath());
+        if (!saved_h.empty()) {
+          prefill_host = saved_h;
+          prefill_port = saved_p;
+        }
+      }
+      if (prefill_host.empty() || prefill_host == kOfficialPublicSignalHost) {
+        prefill_host = config_center_->GetDefaultServerHost();
+        prefill_port = config_center_->GetDefaultSignalServerPort();
+      }
     }
     if (prefill_port <= 0 || prefill_port > 65535) prefill_port = 9099;
     main->set_account_custom_host(UiText(prefill_host));
@@ -4785,6 +4822,13 @@ void GuiApplication::SyncPublicAccountGate() {
 
 bool GuiApplication::SwitchToOfficialPublicService() {
   if (HasActiveSession()) return false;
+  if (path_manager_) {
+    const auto [was_sh, cur_h, cur_p] = GetSignalServerSettings(*config_center_);
+    (void)was_sh;
+    if (!cur_h.empty() && cur_h != kOfficialPublicSignalHost) {
+      SaveLastSelfHostedEndpoint(path_manager_->GetCachePath(), cur_h, cur_p);
+    }
+  }
   const auto previous_route = GetSignalingRoute(*config_center_);
   if (config_center_->SetServerEndpoint(kOfficialPublicSignalHost,
                                         kOfficialPublicSignalPort) != 0 ||
@@ -4855,6 +4899,9 @@ bool GuiApplication::SwitchToSelfHostedServer(const std::string& raw_host,
       return false;
     }
   }
+  if (path_manager_) {
+    SaveLastSelfHostedEndpoint(path_manager_->GetCachePath(), normalized_host, *parsed_port);
+  }
   SyncPublicAccountGate();
   (void)PublishSharedIdentity(true);
   const bool route_changed = previous_route != GetSignalingRoute(*config_center_);
@@ -4922,6 +4969,24 @@ void GuiApplication::ReportLocalDeviceToCloud(bool force) {
 #endif
   }
   public_account_->ReportDeviceAsync(local_id, host, port, dev_name);
+  // Also sync non-temporary recent connections (excluding LAN and ephemeral pass overrides)
+  // to My Devices so previously connected devices appear automatically.
+  std::vector<PublicAccountClient::CloudDevice> saved_recents;
+  for (const auto& [rid, rec] : recent_connections_) {
+    if (!rec.lan.address.empty()) continue;
+    const std::string digits = CompactPeerId(rec.remote_id);
+    if (!gallery::Workspace::ValidId(digits) || digits == local_id) continue;
+    PublicAccountClient::CloudDevice cd;
+    cd.peer_id = digits;
+    cd.signal_host = host;
+    cd.signal_port = port;
+    cd.device_name = !rec.remote_host_name.empty() ? rec.remote_host_name : digits;
+    cd.platform = "desktop";
+    saved_recents.push_back(std::move(cd));
+  }
+  if (!saved_recents.empty()) {
+    public_account_->ReportSavedDevicesAsync(std::move(saved_recents));
+  }
 }
 
 void GuiApplication::PollPublicAccount() {
@@ -4941,13 +5006,13 @@ void GuiApplication::PollPublicAccount() {
 
   auto localize_reason = [](const std::string& r, const std::string& msg) -> std::string {
     if (!msg.empty()) return msg;
-    if (r == "INVALID_EMAIL" || r == "INVALID_ACCOUNT") return "请输入有效的手机号或邮箱地址";
-    if (r == "DISPOSABLE_EMAIL") return "不支持临时邮箱，请使用常用邮箱或手机号登录";
+    if (r == "INVALID_EMAIL" || r == "INVALID_ACCOUNT") return "请输入有效的邮箱地址";
+    if (r == "DISPOSABLE_EMAIL") return "不支持临时邮箱，请使用常用邮箱登录";
     if (r == "COOLDOWN") return "发送过于频繁，请稍后再试";
     if (r == "RATE_LIMITED" || r == "TOO_MANY_ATTEMPTS") return "尝试次数过多，请稍后再试";
     if (r == "CODE_EXPIRED") return "验证码已过期，请重新获取";
     if (r == "INVALID_CODE") return "验证码不正确，请核对后重试";
-    if (r == "MISSING_EMAIL_OR_CODE" || r == "MISSING_ACCOUNT_OR_CODE") return "请输入手机号/邮箱和 6 位数字验证码";
+    if (r == "MISSING_EMAIL_OR_CODE" || r == "MISSING_ACCOUNT_OR_CODE") return "请输入邮箱地址和 6 位数字验证码";
     if (r == "EMAIL_SEND_FAILED" || r == "SEND_CODE_FAILED") return "验证码发送失败，请稍后重试";
     if (r == "SSO_EXPIRED") return "本机免登凭证已过期，请使用浏览器或验证码登录";
     if (r == "OAUTH_TIMEOUT") return "浏览器授权超时，请重试或使用验证码登录";

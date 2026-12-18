@@ -10,6 +10,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace httplib {
@@ -98,6 +99,7 @@ class PublicAccountClient {
   void ReportDeviceAsync(const std::string& peer_id,
                          const std::string& signal_host, int signal_port,
                          const std::string& device_name);
+  void ReportSavedDevicesAsync(std::vector<CloudDevice> devices);
   void FetchDevicesAsync();
   void RemoveDeviceAsync(const std::string& device_key);
   void CreateCrossServerPassAsync(const std::string& peer_id,
@@ -162,6 +164,9 @@ class PublicAccountClient {
   std::thread sso_worker_;
   std::thread devices_worker_;
   std::thread report_worker_;
+  std::atomic<bool> saved_report_inflight_{false};
+  std::thread saved_report_worker_;
+  std::unordered_set<std::string> synced_saved_device_keys_;
   std::thread pass_worker_;
 };
 
