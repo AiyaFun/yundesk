@@ -551,9 +551,9 @@ int RunCaptureMode(
           options.page == "main-device-tooltip-moved" ||
           options.page == "main-device-tooltip-edge" ||
           options.page == "main-device-tooltip-exit") {
-        const float titlebar = window->get_minimum_window_height() - 512.0f;
+        const float titlebar = window->get_minimum_window_height() - 560.0f;
         window->window().dispatch_pointer_move_event(
-            slint::LogicalPosition(slint::Point<float>{270.0f, titlebar + 370.0f}));
+            slint::LogicalPosition(slint::Point<float>{294.0f, titlebar + 432.0f}));
         if (options.page != "main-device-tooltip") {
           // A second event in the same card verifies hover movement without
           // pressing the mouse or relying on another enter/leave event.
@@ -562,8 +562,8 @@ int RunCaptureMode(
             const bool edge = options.page == "main-device-tooltip-edge";
             const bool leave = options.page == "main-device-tooltip-exit";
             window->window().dispatch_pointer_move_event(slint::LogicalPosition(
-                slint::Point<float>{leave ? 2.0f : edge ? window->get_minimum_window_width() - 40.0f : 330.0f,
-                    leave ? 2.0f : titlebar + 380.0f}));
+                slint::Point<float>{leave ? 2.0f : edge ? window->get_minimum_window_width() - 40.0f : 354.0f,
+                    leave ? 2.0f : titlebar + 442.0f}));
           });
         }
       } else if (options.page == "settings-scroll-hover" ||
@@ -597,15 +597,15 @@ int RunCaptureMode(
       } else if (options.page == "main-recent-scrolled") {
         window->window().dispatch_pointer_scroll_event(
             slint::LogicalPosition(slint::Point<float>{
-                500.0f, window->get_minimum_window_height() - 512.0f + 400.0f}),
+                520.0f, window->get_minimum_window_height() - 560.0f + 462.0f}),
             -400.0f, 0.0f);
         window->window().dispatch_pointer_move_event(
             slint::LogicalPosition(slint::Point<float>{2.0f, 2.0f}));
       } else if (options.page == "main-menu" ||
                  options.page == "main-menu-badges") {
         const auto menu_position = slint::LogicalPosition(
-            slint::Point<float>{92.0f,
-                window->get_minimum_window_height() - 512.0f + 482.0f});
+            slint::Point<float>{100.0f,
+                window->get_minimum_window_height() - 560.0f + 496.0f});
         window->window().dispatch_pointer_press_event(
             menu_position, slint::PointerEventButton::Left);
         window->window().dispatch_pointer_release_event(
@@ -616,15 +616,15 @@ int RunCaptureMode(
                  options.page == "main-password-tooltip") {
         const bool copy = options.page == "main-copy-tooltip";
         window->window().dispatch_pointer_move_event(slint::LogicalPosition(
-            slint::Point<float>{copy ? 450.0f : 464.0f,
-                window->get_minimum_window_height() - 512.0f +
-                    (copy ? 106.0f : 149.0f)}));
+            slint::Point<float>{copy ? 486.0f : 500.0f,
+                window->get_minimum_window_height() - 560.0f +
+                    (copy ? 160.0f : 201.0f)}));
       } else if (options.page == "main-copy-released" ||
                  options.page == "main-copy-released-outside" ||
                  options.page == "main-keyboard-tab") {
         const auto copy_position = slint::LogicalPosition(slint::Point<float>{
-            450.0f,
-            window->get_minimum_window_height() - 512.0f + 106.0f});
+            486.0f,
+            window->get_minimum_window_height() - 560.0f + 160.0f});
         window->window().dispatch_pointer_move_event(copy_position);
         window->window().dispatch_pointer_press_event(
             copy_position, slint::PointerEventButton::Left);
@@ -672,7 +672,7 @@ bool VerifyMainWindowGeometry() {
     crossdesk::gallery::WindowState placement;
     const float width = component->get_minimum_window_width();
     const float height = component->get_minimum_window_height();
-    if (width != 820.0f || height != 512.0f) return false;
+    if (width != 880.0f || height != 560.0f) return false;
     if (restore) {
       placement.BeginRestore();
       placement.PrepareForShow(
@@ -737,42 +737,46 @@ bool VerifyWorkbenchActions() {
   window->on_connect_requested([&](slint::SharedString id) {
     if (id == "987 654 321") ++connections;
   });
-  click(450, 106);
-  click(408, 149);
-  click(436, 149);
-  click(464, 149);
+  click(486, 160);
+  click(444, 201);
+  click(472, 201);
+  click(500, 201);
   if (copies != 1 || visibility_changes != 1 || refreshes != 1 ||
       !window->get_reset_password_open()) return false;
   window->set_reset_password_open(false);
   window->set_password_change_pending(true);
-  click(436, 149);
-  click(464, 149);
+  click(472, 201);
+  click(500, 201);
   if (refreshes != 1 || window->get_reset_password_open()) return false;
-  click(600, 181);
+  click(640, 232);
   // Space activates the focused primary button; pending state blocks repeats.
   window->window().dispatch_key_press_event(" ");
   window->window().dispatch_key_release_event(" ");
   if (connections != 2) return false;
   window->set_connection_pending(true);
-  click(600, 181);
+  click(640, 232);
   if (connections != 2) return false;
   window->set_connection_pending(false);
-  click(92, 482);
+  click(100, 496);
   if (!window->get_settings_open()) return false;
   // Both tabs must remain at the same position, including with a save error.
-  click(width / 2 + 87, 109);
+  click(width / 2 + 87, 133);
   if (window->get_settings_tab() != 1) return false;
-  click(width / 2 - 87, 109);
+  click(width / 2 - 87, 133);
   if (window->get_settings_tab() != 0) return false;
-  click(width / 2 + 87, 109);
+  click(width / 2 + 87, 133);
   window->set_gallery_settings_error("Unable to save settings. Please try again.");
-  click(width / 2 - 87, 109);
+  click(width / 2 - 87, 133);
   if (window->get_settings_tab() != 0) return false;
   window->set_gallery_settings_error("");
   window->set_settings_open(false);
-  // DeskHub is in the left sidebar navigation.
-  click(92, 120);
+  // DeskHub stays embedded in the main window until the user clicks Enlarge.
+  click(100, 118);
+  if (window->get_sidebar_tab() != 1 || gallery_opened) return false;
+  click(795, 26);
   if (!gallery_opened) return false;
+  click(100, 80);
+  if (window->get_sidebar_tab() != 0) return false;
   crossdesk::ui::RecentConnection device{};
   device.remote_id = "987654321";
   device.display_name = "Workstation";
@@ -784,7 +788,7 @@ bool VerifyWorkbenchActions() {
   window->on_recent_connect([&](slint::SharedString id) {
     recent_connected = id == "987654321";
   });
-  click(268, 354);
+  click(294, 364);
   if (!recent_connected) return false;
   bool password_submitted = false, cancelled = false;
   window->on_connection_submit_password([&](slint::SharedString value, bool) {
@@ -794,8 +798,8 @@ bool VerifyWorkbenchActions() {
   window->set_connection_password("654321");
   window->set_connection_password_required(true);
   window->set_connection_dialog_open(true);
-  click(width / 2 + 62, 370);
-  click(width / 2 - 62, 370);
+  click(width / 2 + 62, 394);
+  click(width / 2 - 62, 394);
   if (!password_submitted || !cancelled) return false;
   window->set_connection_dialog_open(false);
 
@@ -813,7 +817,7 @@ bool VerifyWorkbenchActions() {
   });
   window->set_alias_input("");
   window->set_alias_open(true);
-  click(width / 2, 258);
+  click(width / 2, 282);
   type("Office\n");
   if (!renamed || window->get_alias_open()) {
     std::cerr << "Alias editor did not accept the typed name; text="

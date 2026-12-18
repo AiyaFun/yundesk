@@ -331,7 +331,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private void home(String message){
         backAction=null;updateHomeOrientation();installRoot("home",false);
-        LinearLayout toolbar=row();toolbar.setPadding(dp(14),dp(8),dp(14),dp(6));root.addView(toolbar,ui.size(-1,60));
+        LinearLayout toolbar=row();toolbar.setPadding(dp(14),dp(8),dp(14),dp(8));toolbar.setBackgroundColor(Color.WHITE);root.addView(toolbar,ui.size(-1,58));
         MobileUi.InteractiveLogoOrb brandOrb=ui.interactiveLogo(36,false,()->{
             if(appUpdates.updateAvailable())showAppUpdateDialog(false);
             else toast("YunDesk v"+applicationVersion()+" · "+(signalState==1?L10n.tr("信令在线"):L10n.tr("轻点状态可重连")));
@@ -352,7 +352,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         TextView updateBadge=text("!",10,true);updateBadge.setTextColor(Color.WHITE);updateBadge.setGravity(Gravity.CENTER);updateBadge.setIncludeFontPadding(false);updateBadge.setBackground(ui.background(RED,8));updateBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);settingsUpdateDot=updateBadge;
         FrameLayout.LayoutParams updatePosition=new FrameLayout.LayoutParams(dp(16),dp(16),Gravity.TOP|Gravity.END);updatePosition.topMargin=-dp(3);updatePosition.setMarginEnd(-dp(5));settingsButton.addView(settingsUpdateDot,updatePosition);
         toolbar.addView(settingsButton,ui.size(38,38));renderAppUpdates();
-        HomeLayout layout=new HomeLayout(ui);root.addView(layout,new LinearLayout.LayoutParams(-1,0,1));LinearLayout content=layout.panels;
+        View topDivider=new View(this);topDivider.setBackgroundColor(0xFFDCE4EF);root.addView(topDivider,new LinearLayout.LayoutParams(-1,Math.max(1,dp(1))));
+        HomeLayout layout=new HomeLayout(ui);layout.setBackgroundColor(0xFFEEF2F7);root.addView(layout,new LinearLayout.LayoutParams(-1,0,1));LinearLayout content=layout.panels;
         LinearLayout connection=column();connection.setPadding(dp(18),dp(16),dp(18),dp(16));content.addView(ui.shadowCard(connection,20));
         if (isUsingOfficialPublicService() && !publicAccount.isSignedIn()) {
             addHomeAccountModeBar(connection);
@@ -384,10 +385,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         remote.setText(formatId(preferences.getString("lastRemote:"+serverKey(),"")));
         entry.addView(remote,new LinearLayout.LayoutParams(0,-1,1));
         TextView connect=ui.primary(L10n.tr("连接"),()->promptConnection(remote.getText().toString().trim()));connect.setContentDescription(L10n.tr("连接"));LinearLayout.LayoutParams buttonParams=ui.size(86,52);buttonParams.leftMargin=dp(8);entry.addView(connect,buttonParams);
+        ui.gap(connection,12);
+        View cardDivider=new View(this);cardDivider.setBackgroundColor(0xFFE6ECF4);connection.addView(cardDivider,new LinearLayout.LayoutParams(-1,Math.max(1,dp(1))));
         ui.gap(connection,10);
         LinearLayout quickRow=row();quickRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout termBar=row();termBar.setGravity(Gravity.CENTER);termBar.setPadding(dp(10),dp(8),dp(10),dp(8));
-        termBar.setBackground(ui.background(MobileUi.BLUE_SOFT,11));termBar.setClickable(true);termBar.setFocusable(true);
+        GradientDrawable termBg=ui.background(MobileUi.BLUE_SOFT,11);termBg.setStroke(Math.max(1,dp(1)),0xFFCFE0FC);
+        termBar.setBackground(termBg);termBar.setClickable(true);termBar.setFocusable(true);
         ui.attachSpringTouch(termBar);
         termBar.addView(ui.icon("terminal",BLUE),ui.size(15,15));
         TextView termBtnTxt=text(" "+L10n.tr("远程终端"),13,true);
@@ -397,7 +401,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(0,dp(38),1);tp.rightMargin=dp(8);
         quickRow.addView(termBar,tp);
         LinearLayout pairBar=row();pairBar.setGravity(Gravity.CENTER);pairBar.setPadding(dp(10),dp(8),dp(10),dp(8));
-        pairBar.setBackground(ui.background(MobileUi.SURFACE_SUBTLE,11));pairBar.setClickable(true);pairBar.setFocusable(true);
+        GradientDrawable pairBg=ui.background(0xFFF8FAFD,11);pairBg.setStroke(Math.max(1,dp(1)),0xFFDCE4EF);
+        pairBar.setBackground(pairBg);pairBar.setClickable(true);pairBar.setFocusable(true);
         ui.attachSpringTouch(pairBar);
         pairBar.addView(ui.icon("key",SECONDARY),ui.size(14,14));
         TextView pairTitle=text(" "+L10n.tr("本机配对"),13,true);
@@ -407,7 +412,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         quickRow.addView(pairBar,new LinearLayout.LayoutParams(0,dp(38),1));
         connection.addView(quickRow,ui.size(-1,38));
         Runnable update=()->{boolean ok=!remote.getText().toString().trim().isEmpty();connect.setEnabled(ok);connect.setAlpha(ok?1f:.45f);termBar.setEnabled(ok);termBar.setAlpha(ok?1f:.5f);};update.run();
-        remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String raw=value.toString();boolean isShare=raw.contains("@")||raw.contains(":")||raw.contains("/")||raw.contains("?")||raw.contains("-")||raw.matches(".*[A-Za-z].*");remote.setTextSize(raw.length()>12||isShare?14:19);remote.setLetterSpacing(raw.length()>12||isShare?0f:0.03f);if(isShare)return;String formatted=formatId(raw);if(!formatted.equals(raw)){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
+        remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String raw=value.toString();if(raw.length()>12){java.util.regex.Matcher pm=java.util.regex.Pattern.compile("(?i)YD-[A-Z0-9]{4}-[A-Z0-9]{4}").matcher(raw);if(pm.find()){String code=pm.group().toUpperCase(java.util.Locale.US);editing=true;remote.setTextSize(19);remote.setLetterSpacing(0.03f);remote.setText(code);remote.setSelection(code.length());editing=false;return;}}boolean isShare=raw.contains("@")||raw.contains(":")||raw.contains("/")||raw.contains("?")||raw.contains("-")||raw.matches(".*[A-Za-z].*");remote.setTextSize(raw.length()>12||isShare?14:19);remote.setLetterSpacing(raw.length()>12||isShare?0f:0.03f);if(isShare)return;String formatted=formatId(raw);if(!formatted.equals(raw)){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
         }
         LinearLayout recent=column();recent.setPadding(dp(2),dp(6),dp(2),0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(18);content.addView(recent,p);
         ScrollView devicesScroll=new ScrollView(this);devicesScroll.setClipToPadding(false);devicesScroll.setPadding(0,0,0,dp(16));

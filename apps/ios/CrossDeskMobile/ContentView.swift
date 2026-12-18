@@ -247,6 +247,11 @@ private struct ConnectionHomeView: View {
                 return formatRemoteID(raw)
             },
             set: { value in
+                if value.count > 12,
+                   let range = value.range(of: #"(?i)YD-[A-Z0-9]{4}-[A-Z0-9]{4}"#, options: .regularExpression) {
+                    session.remoteID = String(value[range]).uppercased()
+                    return
+                }
                 if value.contains("@") || value.contains(":") || value.contains("/") || value.contains("?") || value.contains("-") || value.contains(where: \.isLetter) {
                     session.remoteID = value.trimmingCharacters(in: .whitespacesAndNewlines)
                 } else {
@@ -521,6 +526,15 @@ private struct ConnectionHomeView: View {
     private var remoteConnectionPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(LinearGradient(colors: [Color(red: 0.23, green: 0.51, blue: 0.96), connectionAccent],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 26, height: 26)
+                    Image(systemName: "desktopcomputer")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                }
                 Text(NSLocalizedString("远程桌面", comment: ""))
                     .font(.headline.weight(.bold))
                 Spacer()
@@ -596,6 +610,9 @@ private struct ConnectionHomeView: View {
                 .accessibilityLabel(NSLocalizedString("连接", comment: ""))
             }
 
+            Divider()
+                .opacity(0.6)
+
             HStack(spacing: 8) {
                 Button {
                     remoteIDFocused = false
@@ -613,7 +630,11 @@ private struct ConnectionHomeView: View {
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, minHeight: 38)
-                    .background(connectionAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .background(connectionAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(connectionAccent.opacity(0.22), lineWidth: 1)
+                    }
                 }
                 .buttonStyle(.plain)
 
@@ -632,6 +653,10 @@ private struct ConnectionHomeView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 38)
                     .background(Color(.systemGroupedBackground), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(Color(.separator).opacity(0.32), lineWidth: 1)
+                    }
                 }
                 .buttonStyle(.plain)
             }

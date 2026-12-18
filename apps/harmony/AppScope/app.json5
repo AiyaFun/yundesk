@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.chunkdash.crossdesk",
     "vendor": "CrossDesk",
-    "versionCode": 30418,
-    "versionName": "3.5.6",
+    "versionCode": 30419,
+    "versionName": "3.5.7",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

@@ -511,6 +511,23 @@ std::string FormatPeerId(const char* id) {
 }
 
 std::string FormatRemotePeerIdInput(std::string_view input) {
+  // A pasted share message ("YunDesk 一次性跨服码：YD-XXXX-XXXX ...") keeps only the code.
+  if (input.size() > 12) {
+    auto is_code_char = [](unsigned char c) { return std::isalnum(c) != 0; };
+    for (size_t i = 0; i + 12 <= input.size(); ++i) {
+      if ((input[i] != 'Y' && input[i] != 'y') || (input[i + 1] != 'D' && input[i + 1] != 'd') ||
+          input[i + 2] != '-' || input[i + 7] != '-') {
+        continue;
+      }
+      bool ok = true;
+      for (size_t k : {3, 4, 5, 6, 8, 9, 10, 11}) ok = ok && is_code_char(input[i + k]);
+      if (ok) {
+        std::string code(input.substr(i, 12));
+        for (auto& c : code) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        return code;
+      }
+    }
+  }
   // Preserve cross-server pass codes ("YD-XXXX-XXXX") or share codes ("727741598@host:9099" / "yundesk://...")
   if (input.find('@') != std::string_view::npos ||
       input.find(':') != std::string_view::npos ||
@@ -537,6 +554,14 @@ std::string FormatRemotePeerIdInput(std::string_view input) {
     digits.insert(7, " ");
   }
   return digits;
+}
+
+// Clipboard payload for a one-time pass: the code, how to use it, and where to
+// download YunDesk, so the recipient can act on a single pasted message.
+std::string ShareCodeClipboardText(const std::string& code) {
+  return "YunDesk 一次性跨服码：" + code +
+         "\n用法：打开 YunDesk，在「远程桌面」输入框粘贴此码并点击「连接」（10 分钟内有效，仅可使用一次）"
+         "\n还没有安装 YunDesk？下载地址：https://github.com/AiyaFun/yundesk/releases/latest";
 }
 
 std::string CompactPeerId(std::string id) {
@@ -2735,8 +2760,9 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     return true;
   });
   main->on_copy_latest_share_code([this](slint::SharedString code) {
-    const std::string text(code);
-    if (text.empty()) return false;
+    const std::string raw(code);
+    if (raw.empty()) return false;
+    const std::string text = ShareCodeClipboardText(raw);
     if (SDL_SetClipboardText(text.c_str())) return true;
 #ifndef __OHOS__
     if (Clipboard::SetText(text)) return true;
@@ -4868,8 +4894,8 @@ void GuiApplication::ReportLocalDeviceToCloud(bool force) {
   if (!public_account_ || !public_account_->IsSignedIn() || !config_center_) return;
   const std::string local_id = CompactPeerId(client_id_);
   if (!gallery::Workspace::ValidId(local_id)) return;
-  const std::string host = config_center_->GetSignalServerHost();
-  int port = config_center_->GetSignalServerPort();
+  const std::string host = std::get<1>(GetSignalServerSettings(*config_center_));
+  int port = std::get<2>(GetSignalServerSettings(*config_center_));
   if (host.empty()) return;
   if (port <= 0 || port > 65535) {
     port = (host == kOfficialPublicSignalHost) ? 443 : 9099;
@@ -4969,13 +4995,15 @@ void GuiApplication::PollPublicAccount() {
           bool copied = false;
           if (!ev.pass_code.empty()) {
             main->set_latest_share_code(UiText(ev.pass_code));
-            copied = SDL_SetClipboardText(ev.pass_code.c_str());
+            const std::string share_text = ShareCodeClipboardText(ev.pass_code);
+            copied = SDL_SetClipboardText(share_text.c_str());
 #ifndef __OHOS__
-            if (!copied) copied = Clipboard::SetText(ev.pass_code);
+            if (!copied) copied = Clipboard::SetText(share_text);
 #endif
           }
           if (copied) {
-            main->invoke_show_share_code_notice(UiText(ev.message), false);
+            main->invoke_show_share_code_notice(
+                UiText("已复制跨服码 " + ev.pass_code + " 和下载链接，直接发给对方即可"), false);
           } else if (!ev.pass_code.empty()) {
             main->invoke_show_share_code_notice(
                 UiText("已生成跨服码 " + ev.pass_code + "（剪贴板写入失败，请点击复制）"), true);
@@ -5023,7 +5051,11 @@ void GuiApplication::PollPublicAccount() {
       }
     }
   } else if (ev.kind == PublicAccountClient::EventKind::kVerified) {
-    SwitchToOfficialPublicService();
+    // Signing in from the self-hosted tab keeps the user's own server and only
+    // links this device to the unified account ("My Devices").
+    const bool keep_self_hosted = ui_ && ui_->main->get_account_dialog_tab() == 1 &&
+                                  !IsUsingOfficialPublicService();
+    if (!keep_self_hosted) SwitchToOfficialPublicService();
     ReportLocalDeviceToCloud(true);
     public_account_->FetchDevicesAsync();
   } else if (ev.kind == PublicAccountClient::EventKind::kSignedOut ||
