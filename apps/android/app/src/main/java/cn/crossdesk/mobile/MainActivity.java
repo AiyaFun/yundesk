@@ -140,8 +140,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }
     };
     private RemoteVersionCheck remoteVersionCheck;
-    private String host, connectedRemote="", hostPlatform="", remoteClipboard="", lastAutoSyncedLocalClip="", pendingPassword="", page="home";
-    private int port,selectedDisplay;
+    private String host, savedSelfHost="", connectedRemote="", hostPlatform="", remoteClipboard="", lastAutoSyncedLocalClip="", pendingPassword="", page="home";
+    private int port, savedSelfPort=9099, selectedDisplay;
     private JSONArray displays=new JSONArray();
     private boolean muted,ready,rememberPassword;
     private boolean remoteServiceAvailable;
@@ -181,11 +181,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             pageHost.getViewTreeObserver().addOnGlobalLayoutListener(this::syncKeyboardCapture);
             pageHost.getViewTreeObserver().addOnGlobalFocusChangeListener((old, next) -> syncKeyboardCapture());
         }
-        preferences=getSharedPreferences("settings",MODE_PRIVATE);if(!preferences.getBoolean("networkConsent",false))preferences.edit().putBoolean("networkConsent",true).apply();host=preferences.getString("host","signal.example.com");port=preferences.getInt("port",9099);
-        if (host == null || host.isEmpty() || "signal.example.com".equals(host)) {
-            host = PublicAccountManager.OFFICIAL_HOST;
-            port = PublicAccountManager.OFFICIAL_PORT;
-        }
+        preferences=getSharedPreferences("settings",MODE_PRIVATE);if(!preferences.getBoolean("networkConsent",false))preferences.edit().putBoolean("networkConsent",true).apply();
+        loadEncryptedServerConfig();
         publicAccount = new PublicAccountManager(this);
         publicAccount.setOnChange(() -> {
             if (accountDialogRefresh != null) accountDialogRefresh.run();
@@ -359,7 +356,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             brandOrb.triggerBurst();
             if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);
             else if(isUsingOfficialPublicService() && !publicAccount.isSignedIn())showAccountAndModeDialog();
-            else if(signalState==1)toast(L10n.tr("已连接 ")+serverKey());
+            else if(signalState==1)toast(isUsingOfficialPublicService() ? L10n.tr("已连接 · 官方公共服务") : L10n.tr("已连接 · 自有服务器（域名已加密保护）"));
             else {stopSignaling();ensureSignaling();}
         });renderSignaling();toolbar.addView(signalBadge,ui.size(-2,26));toolbar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         announcementBadge=null;
@@ -917,7 +914,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         name.setEllipsize(TextUtils.TruncateAt.END);
         caption.addView(name);
         ui.gap(caption, 2);
-        TextView srvLine = text(isOfficialDev ? L10n.tr("官方公共服务") : (L10n.tr("自有 · ") + devServer), 10, false);
+        TextView srvLine = text(isOfficialDev ? L10n.tr("官方公共服务") : L10n.tr("自有服务器部署 · 节点已加密"), 10, false);
         srvLine.setTextColor(isOfficialDev ? BLUE : 0xFF047857);
         srvLine.setSingleLine();
         srvLine.setEllipsize(TextUtils.TruncateAt.END);
@@ -1258,17 +1255,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                     ui.gap(bodySlot, 10);
 
                     LinearLayout selfHostBox = column();
-                    EditText hostInput = field(L10n.tr("对端服务器 IP 或域名"), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-                    String lastSh = preferences.getString("lastSelfHostedHost", "");
-                    if (!lastSh.isEmpty() && !PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(lastSh)) {
-                        hostInput.setText(lastSh);
-                    }
+                    EditText hostInput = field(L10n.tr("对端域名 / IP 或粘贴 YDS- 加密码"), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
                     GradientDrawable hfBg = ui.background(MobileUi.SURFACE_SUBTLE, 12);
                     hfBg.setStroke(dp(1), LINE);
                     hostInput.setBackground(hfBg);
                     EditText portInput = field("9099", InputType.TYPE_CLASS_NUMBER);
-                    int lastSp = preferences.getInt("lastSelfHostedPort", 9099);
-                    portInput.setText(String.valueOf(lastSp > 0 ? lastSp : 9099));
+                    portInput.setText("9099");
                     GradientDrawable prBg = ui.background(MobileUi.SURFACE_SUBTLE, 12);
                     prBg.setStroke(dp(1), LINE);
                     portInput.setBackground(prBg);
@@ -1316,19 +1308,29 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                             tHost = PublicAccountManager.OFFICIAL_HOST;
                             tPort = PublicAccountManager.OFFICIAL_PORT;
                         } else {
-                            tHost = hostInput.getText().toString().trim();
-                            if (tHost.isEmpty()) {
-                                hostInput.setError(L10n.tr("请填写对端服务器地址"));
+                            String rawTarget = hostInput.getText().toString().trim();
+                            if (rawTarget.isEmpty()) {
+                                hostInput.setError(L10n.tr("请填写对端服务器地址或 YDS- 加密码"));
                                 return;
                             }
-                            try {
-                                tPort = Integer.parseInt(portInput.getText().toString().trim());
-                            } catch (Exception e) {
-                                tPort = 9099;
-                            }
-                            if (tPort < 1 || tPort > 65535) {
-                                portInput.setError(L10n.tr("端口无效"));
+                            ServerEndpointShield.Endpoint dec = ServerEndpointShield.decrypt(rawTarget);
+                            if (dec != null) {
+                                tHost = dec.host;
+                                tPort = dec.port;
+                            } else if (ServerEndpointShield.containsToken(rawTarget) || rawTarget.startsWith("YDS-")) {
+                                hostInput.setError(L10n.tr("加密接入码无效或已损坏"));
                                 return;
+                            } else {
+                                tHost = rawTarget;
+                                try {
+                                    tPort = Integer.parseInt(portInput.getText().toString().trim());
+                                } catch (Exception e) {
+                                    tPort = 9099;
+                                }
+                                if (tPort < 1 || tPort > 65535) {
+                                    portInput.setError(L10n.tr("端口无效"));
+                                    return;
+                                }
                             }
                         }
                         if (ref[0] != null) ref[0].dismiss();
@@ -2161,11 +2163,20 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void startAndroidHostMode(int resultCode, Intent data) {
         hostModeActive = true;
         String devName = (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim();
+        String effHost = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_HOST : host;
+        int effPort = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_PORT : port;
+        AndroidScreenHostService.bindHostSession(signaling, publicAccount, effHost, effPort, devName);
         AndroidScreenHostService.setFrameSink(new AndroidScreenHostService.FrameSink() {
             @Override public void onFrame(java.nio.ByteBuffer rgba, int width, int height, int rowStride) {
                 NativeSession sig = signaling;
                 if (sig != null && hostModeActive) {
                     sig.sendHostVideoRgba(rgba, width, height, rowStride);
+                }
+            }
+            @Override public void onKeepalive() {
+                NativeSession sig = signaling;
+                if (sig != null && hostModeActive) {
+                    sig.resendCachedHostFrame();
                 }
             }
             @Override public void onDimensionsChanged(int width, int height) {
@@ -2178,6 +2189,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 mainHandler.post(() -> {
                     hostModeActive = false;
                     if (signaling != null) signaling.setHostMode(false, 0, 0, devName);
+                    refreshHomeHostBar();
                     if ("settings".equals(page)) settings();
                 });
             }
@@ -2189,11 +2201,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }
         // Register this Android phone to My Devices with real device_key ("android-...") so Desktop sees it online!
         if (publicAccount != null && publicAccount.isSignedIn() && localIdentity != null && !localIdentity.isEmpty()) {
-            String effHost = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_HOST : host;
-            int effPort = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_PORT : port;
             publicAccount.registerLocalHostDevice(localIdentity, effHost, effPort, devName, null);
         }
-        toast(L10n.tr("已开启允许被控制，桌面端可直接连接本手机"));
+        toast(L10n.tr("已开启后台常驻被控，切后台或打开其他应用均可稳定远控"));
         refreshHomeHostBar();
         if ("settings".equals(page)) settings();
     }
@@ -2341,7 +2351,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
 
     private void serverSettings(LinearLayout content) {
-        boolean custom = !host.equals("signal.example.com") || port != 9099;
+        boolean custom = !host.equals("43.143.101.145") || port != 9099;
         LinearLayout card = section(content, "", MobileUi.SETTINGS_CARD_RADIUS);
         String title = L10n.tr("服务器");
         LinearLayout header = linkRow(card, title, custom ? L10n.tr("自定义") : L10n.tr("默认"));
@@ -2396,7 +2406,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             hideKeyboard();
             fields.setVisibility(View.GONE);
             arrow.setRotation(0);
-            boolean savedCustom = !host.equals("signal.example.com") || port != 9099;
+            boolean savedCustom = !host.equals("43.143.101.145") || port != 9099;
             toggle.setChecked(savedCustom);
             address.setText(savedCustom ? host : "");
             number.setText(savedCustom ? String.valueOf(port) : "");
@@ -2481,7 +2491,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         return new SegmentedControl(ui,titles,selected,enabled,changed);
     }
     private boolean saveNetworkSettings(boolean custom, EditText address, EditText number, EditText proxy) {
-        String name = "signal.example.com";
+        String name = "43.143.101.145";
         int value = 9099;
         if (custom) {
             name = address.getText().toString().trim();
@@ -3983,21 +3993,118 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }
     }
 
-    private void applyServiceEndpoint(String nextHost, int nextPort) {
+    private static final String SERVER_VAULT_KEY = "server-endpoint-vault:v1";
+
+    private void loadEncryptedServerConfig() {
+        String loadedHost = "";
+        int loadedPort = 0;
+        String loadedSelfHost = "";
+        int loadedSelfPort = 9099;
+        try {
+            SecretStore vault = new SecretStore(this);
+            String rawJson = vault.get(SERVER_VAULT_KEY);
+            if (rawJson != null && !rawJson.isEmpty()) {
+                JSONObject j = new JSONObject(rawJson);
+                loadedHost = j.optString("h", "");
+                loadedPort = j.optInt("p", 0);
+                loadedSelfHost = j.optString("sh", "");
+                loadedSelfPort = j.optInt("sp", 9099);
+            }
+        } catch (Exception ignored) {}
+
+        if (loadedHost.isEmpty()) {
+            String shieldToken = preferences.getString("endpoint_shield_cur", "");
+            ServerEndpointShield.Endpoint ep = ServerEndpointShield.decrypt(shieldToken);
+            if (ep != null) {
+                loadedHost = ep.host;
+                loadedPort = ep.port;
+            }
+            String shieldSaved = preferences.getString("endpoint_shield_self", "");
+            ServerEndpointShield.Endpoint sep = ServerEndpointShield.decrypt(shieldSaved);
+            if (sep != null) {
+                loadedSelfHost = sep.host;
+                loadedSelfPort = sep.port;
+            }
+        }
+
+        // Seamless one-time migration from legacy plaintext preferences (and scrub plaintext!)
+        boolean migratedPlaintext = false;
+        if (loadedHost.isEmpty() && preferences.contains("host")) {
+            loadedHost = preferences.getString("host", "");
+            loadedPort = preferences.getInt("port", 9099);
+            migratedPlaintext = true;
+        }
+        if (loadedSelfHost.isEmpty() && preferences.contains("lastSelfHostedHost")) {
+            loadedSelfHost = preferences.getString("lastSelfHostedHost", "");
+            loadedSelfPort = preferences.getInt("lastSelfHostedPort", 9099);
+            migratedPlaintext = true;
+        }
+        if (loadedHost == null || loadedHost.isEmpty() || "signal.example.com".equals(loadedHost)) {
+            loadedHost = PublicAccountManager.OFFICIAL_HOST;
+            loadedPort = PublicAccountManager.OFFICIAL_PORT;
+        }
+        if (loadedPort < 1 || loadedPort > 65535) {
+            loadedPort = PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(loadedHost)
+                    ? PublicAccountManager.OFFICIAL_PORT : 9099;
+        }
+        if (!PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(loadedHost)
+                && (loadedSelfHost == null || loadedSelfHost.isEmpty())) {
+            loadedSelfHost = loadedHost;
+            loadedSelfPort = loadedPort;
+        }
+        host = loadedHost;
+        port = loadedPort;
+        savedSelfHost = (loadedSelfHost == null || PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(loadedSelfHost))
+                ? "" : loadedSelfHost;
+        savedSelfPort = (loadedSelfPort > 0 && loadedSelfPort <= 65535) ? loadedSelfPort : 9099;
+        if (migratedPlaintext || preferences.contains("host") || preferences.contains("lastSelfHostedHost")) {
+            persistEncryptedServerConfig();
+        }
+    }
+
+    private void persistEncryptedServerConfig() {
+        try {
+            JSONObject j = new JSONObject();
+            j.put("h", host == null ? "" : host);
+            j.put("p", port);
+            j.put("sh", savedSelfHost == null ? "" : savedSelfHost);
+            j.put("sp", savedSelfPort);
+            new SecretStore(this).put(SERVER_VAULT_KEY, j.toString());
+        } catch (Exception ignored) {}
         SharedPreferences.Editor ed = preferences.edit();
+        ed.remove("host").remove("port").remove("lastSelfHostedHost").remove("lastSelfHostedPort");
+        String curToken = (host != null && !host.isEmpty()) ? ServerEndpointShield.encrypt(host, port) : "";
+        String selfToken = (savedSelfHost != null && !savedSelfHost.isEmpty())
+                ? ServerEndpointShield.encrypt(savedSelfHost, savedSelfPort) : "";
+        ed.putString("endpoint_shield_cur", curToken);
+        ed.putString("endpoint_shield_self", selfToken);
+        ed.apply();
+    }
+
+    private void applyServiceEndpoint(String nextHost, int nextPort) {
         if (host != null && !host.isEmpty() && !PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(host)
                 && !"signal.example.com".equals(host)) {
-            ed.putString("lastSelfHostedHost", host).putInt("lastSelfHostedPort", port);
+            savedSelfHost = host;
+            savedSelfPort = port;
         }
         if (nextHost != null && !nextHost.isEmpty() && !PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(nextHost)
                 && !"signal.example.com".equals(nextHost)) {
-            ed.putString("lastSelfHostedHost", nextHost).putInt("lastSelfHostedPort", nextPort);
+            savedSelfHost = nextHost;
+            savedSelfPort = nextPort;
         }
         host = nextHost;
         port = nextPort;
-        ed.putString("host", host).putInt("port", port).apply();
+        persistEncryptedServerConfig();
         stopSignaling();
         ensureSignaling();
+        if (hostModeActive && AndroidScreenHostService.isRunning()) {
+            String devName = (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim();
+            AndroidScreenHostService.bindHostSession(signaling, publicAccount, host, port, devName);
+            if (signaling != null) {
+                signaling.setHostMode(true, AndroidScreenHostService.captureWidth(),
+                        AndroidScreenHostService.captureHeight(), devName);
+            }
+        }
     }
 
     private void addHomeAccountModeBar(LinearLayout parent) {
@@ -4319,55 +4426,129 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
                 dialogRef[0].getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             }
-            TextView desc = text(L10n.tr("使用您自行部署的信令与中转服务器，无需登录、不限速、低延迟高速直连。"), 12, false);
+            TextView desc = text(L10n.tr("使用您自行部署的信令与中转服务器，保存后自动加密隐藏域名与端口，支持生成加密接入码跨端导入。"), 12, false);
             desc.setTextColor(SECONDARY);
             desc.setLineSpacing(dp(2), 1f);
             slot.addView(desc, ui.size(-1, -2));
             ui.gap(slot, 10);
 
+            String activeOrSavedHost = !isUsingOfficialPublicService() ? host : savedSelfHost;
+            int activeOrSavedPort = !isUsingOfficialPublicService() ? port : savedSelfPort;
+            boolean hasProtectedServer = activeOrSavedHost != null && !activeOrSavedHost.isEmpty()
+                    && !PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(activeOrSavedHost);
+
+            LinearLayout shieldCard = column();
+            LinearLayout editForm = column();
+
+            if (hasProtectedServer) {
+                shieldCard.setPadding(dp(14), dp(13), dp(14), dp(13));
+                GradientDrawable scBg = ui.background(0xFFECFDF5, 14);
+                scBg.setStroke(Math.max(1, dp(1)), 0xFFA7F3D0);
+                shieldCard.setBackground(scBg);
+
+                TextView scTitle = text(L10n.tr("服务器域名与端口已加密保护"), 14, true);
+                scTitle.setTextColor(0xFF065F46);
+                shieldCard.addView(scTitle);
+                ui.gap(shieldCard, 4);
+                TextView scMask = text(!isUsingOfficialPublicService()
+                        ? L10n.tr("当前已加密连接自有服务器（••••••.••• : ••••）")
+                        : L10n.tr("已加密保存自有服务器（••••••.••• : ••••），不回显明文"), 12, false);
+                scMask.setTextColor(0xFF047857);
+                shieldCard.addView(scMask);
+
+                if (isUsingOfficialPublicService()) {
+                    ui.gap(shieldCard, 12);
+                    TextView quickRestore = ui.primary(L10n.tr("一键切回已加密保存的自有服务器"), () -> {
+                        applyServiceEndpoint(activeOrSavedHost, activeOrSavedPort);
+                        toast(L10n.tr("已切换至自有服务器（地址已加密保护）"));
+                        if (afterApply != null) afterApply.run();
+                    });
+                    quickRestore.setMinHeight(dp(44));
+                    shieldCard.addView(quickRestore, ui.size(-1, 44));
+                }
+
+                ui.gap(shieldCard, 10);
+                LinearLayout shieldBtns = row();
+                TextView copyShieldBtn = ui.secondaryButton(L10n.tr("复制加密接入码"), 0xFF047857, () -> {
+                    String code = ServerEndpointShield.encrypt(activeOrSavedHost, activeOrSavedPort);
+                    if (code.isEmpty()) {
+                        toast(L10n.tr("生成加密接入码失败"));
+                        return;
+                    }
+                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("YunDesk", code));
+                    }
+                    toast(L10n.tr("已复制加密接入码（粘贴至其他设备服务器地址框即可免暴露域名连接）"));
+                });
+                shieldBtns.addView(copyShieldBtn, new LinearLayout.LayoutParams(0, dp(40), 1.1f));
+                shieldBtns.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+                TextView resetBtn = ui.secondaryButton(L10n.tr("重新配置地址"), BLUE, () -> {
+                    shieldCard.setVisibility(View.GONE);
+                    editForm.setVisibility(View.VISIBLE);
+                });
+                shieldBtns.addView(resetBtn, new LinearLayout.LayoutParams(0, dp(40), 0.9f));
+                shieldCard.addView(shieldBtns, ui.size(-1, 40));
+
+                slot.addView(shieldCard, ui.size(-1, -2));
+                editForm.setVisibility(View.GONE);
+            }
+
             int addrType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
-            EditText hostField = serverField(slot, L10n.tr("服务器地址"), "server.example.com", addrType);
+            EditText hostField = serverField(editForm, L10n.tr("服务器地址或加密接入码"),
+                    L10n.tr("填写域名 / IP，或粘贴 YDS- 加密接入码"), addrType);
             hostField.setFocusable(true);
             hostField.setFocusableInTouchMode(true);
-            String prefillHost = isUsingOfficialPublicService()
-                    ? preferences.getString("lastSelfHostedHost", "") : host;
-            hostField.setText(prefillHost);
-            ui.gap(slot, 10);
-            EditText portField = serverField(slot, L10n.tr("服务器端口"), "9099", InputType.TYPE_CLASS_NUMBER);
+            // Never echo saved server host in plaintext so bystanders cannot reveal it
+            hostField.setText("");
+            ui.gap(editForm, 10);
+            EditText portField = serverField(editForm, L10n.tr("服务器端口（粘贴加密码时免填）"), "9099", InputType.TYPE_CLASS_NUMBER);
             portField.setFocusable(true);
             portField.setFocusableInTouchMode(true);
-            int prefillPort = isUsingOfficialPublicService()
-                    ? preferences.getInt("lastSelfHostedPort", 9099) : port;
-            portField.setText(String.valueOf(prefillPort));
-            ui.gap(slot, 14);
+            portField.setText("9099");
+            ui.gap(editForm, 14);
 
-            TextView saveSelf = ui.primary(L10n.tr("保存并免登录直连"), () -> {
-                String h = hostField.getText().toString().trim();
-                if (h.isEmpty() || h.length() > 253 || !h.matches("[A-Za-z0-9.-]+") || h.startsWith(".") || h.endsWith(".")) {
-                    hostField.setError(L10n.tr("填写主机名或 IPv4 地址，不含协议和路径"));
+            TextView saveSelf = ui.primary(L10n.tr("加密保存并连接"), () -> {
+                String rawInput = hostField.getText().toString().trim();
+                ServerEndpointShield.Endpoint dec = ServerEndpointShield.decrypt(rawInput);
+                String h;
+                int p;
+                if (dec != null) {
+                    h = dec.host;
+                    p = dec.port;
+                } else if (ServerEndpointShield.containsToken(rawInput) || rawInput.startsWith("YDS-")) {
+                    hostField.setError(L10n.tr("加密接入码无效或已损坏，请重新复制"));
                     return;
+                } else {
+                    h = rawInput;
+                    if (h.isEmpty() || h.length() > 253 || !h.matches("[A-Za-z0-9.-]+") || h.startsWith(".") || h.endsWith(".")) {
+                        hostField.setError(L10n.tr("填写主机名、IPv4 地址或粘贴 YDS- 加密接入码"));
+                        return;
+                    }
+                    try { p = Integer.parseInt(portField.getText().toString().trim()); }
+                    catch (NumberFormatException e) { portField.setError(L10n.tr("请输入 1–65535 范围内的端口")); return; }
+                    if (p < 1 || p > 65535) { portField.setError(L10n.tr("端口范围为 1–65535")); return; }
                 }
                 if (PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(h)) {
                     hostField.setError(L10n.tr("官方公共服务请切回左侧通过统一账户登录"));
                     return;
                 }
-                int p;
-                try { p = Integer.parseInt(portField.getText().toString().trim()); }
-                catch (NumberFormatException e) { portField.setError(L10n.tr("请输入 1–65535 范围内的端口")); return; }
-                if (p < 1 || p > 65535) { portField.setError(L10n.tr("端口范围为 1–65535")); return; }
                 hideKeyboard();
+                hostField.setText("");
                 applyServiceEndpoint(h, p);
-                toast(L10n.tr("已切换至自有服务器：") + h + ":" + p);
+                toast(L10n.tr("已加密保存并切换至自有服务器"));
                 if (afterApply != null) afterApply.run();
             });
             saveSelf.setMinHeight(dp(46));
-            slot.addView(saveSelf, ui.size(-1, 46));
+            editForm.addView(saveSelf, ui.size(-1, 46));
+            slot.addView(editForm, ui.size(-1, -2));
         }
     }
 
     private void ensureSignaling(){
         mainHandler.removeCallbacks(publicHeartbeatTick);
-        if(!foreground||!preferences.getBoolean("networkConsent",false))return;
+        boolean keepForHost = hostModeActive || AndroidScreenHostService.isRunning();
+        if((!foreground && !keepForHost)||!preferences.getBoolean("networkConsent",false))return;
         if(isUsingOfficialPublicService() && (publicAccount == null || !publicAccount.isSignedIn())){
             stopSignaling();
             return;
@@ -5044,11 +5225,25 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     @Override protected void onResume(){super.onResume();resumed=true;verifySignaling();recentPresence.refreshNow(android.os.SystemClock.elapsedRealtime());privacyChanged();if(!isInPictureInPictureMode())enteredPictureInPicture=false;setPictureInPictureUi(isInPictureInPictureMode());updatePictureInPicture();if(ready&&!canUsePictureInPicture())prepareBackgroundSession(true);if(backgroundSession!=null)requestBackgroundNotifications();scheduleResumeHealthCheck();}
     // onStart marks a new visit; focus/resume callbacks must not reopen a refused notice.
     @Override protected void onPause(){resumed=false;if(resumeWatchdog!=null){mainHandler.removeCallbacks(resumeWatchdog);resumeWatchdog=null;}if(ready&&session!=null)sessionBackgrounded=true;syncKeyboardCapture();releaseKeys();if(controls!=null)controls.cancelMouseInput();if(video!=null)video.releaseMouse();super.onPause();}
-    @Override protected void onStart(){super.onStart();foreground=true;restoreBackgroundSession();appUpdates.setEnabled(preferences.getBoolean("networkConsent",false));if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);ensureSignaling();showConnectionMessage();}
+    @Override protected void onStart(){super.onStart();foreground=true;
+        if (signaling == null && AndroidScreenHostService.isRunning()) {
+            NativeSession hostRetained = AndroidScreenHostService.getRetainedHostSession();
+            if (hostRetained != null) {
+                signaling = hostRetained;
+                signaling.setListener(this);
+                signalingServer = serverKey();
+                localIdentity = signaling.currentDeviceId();
+                signalState = signaling.currentSignalState();
+                hostModeActive = true;
+                renderSignaling();
+            }
+        }
+        restoreBackgroundSession();appUpdates.setEnabled(preferences.getBoolean("networkConsent",false));if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);ensureSignaling();showConnectionMessage();}
     @Override protected void onStop(){dismissPrivacyUnlockDialog();if(controls!=null)controls.closeKeyboard();foreground=false;appUpdates.setEnabled(false);if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
         markSignalingBackgrounded();
         if(connectionDialog!=null)connectionDialog.dismiss();
         if(activeShareDialog!=null){try{activeShareDialog.dismiss();}catch(Exception ignored){}activeShareDialog=null;}
+        boolean keepHostAlive = !isFinishing() && (hostModeActive || AndroidScreenHostService.isRunning());
         // Closing native PiP is an explicit end, not a request for invisible
         // fallback. An unavailable/failed PiP can hand its live session off.
         if(!isFinishing()&&!enteredPictureInPicture&&ready&&(backgroundSession!=null||documentSession==null)&&prepareBackgroundSession(false)){
@@ -5059,7 +5254,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             cancelDisplayResolutionTimeout();if(displayResolutions.pending)displayResolutions.expire(displayResolutions.requested.id);
             cancelVideoSettingsTimeout();if(videoSettings.pending)videoSettings.expire(videoSettings.requestId);
             resetRemoteVersionCheck();if(disconnectDialog!=null)disconnectDialog.dismiss();
-        }else if(documentSession==null||documentSession!=session||isFinishing()){if(session!=null)end(isFinishing()?"":L10n.tr("远程窗口已关闭，或后台保活未能启动，会话已结束"));stopSignaling();}
+        }else if(documentSession==null||documentSession!=session||isFinishing()){
+            if(session!=null)end(isFinishing()?"":L10n.tr("远程窗口已关闭，或后台保活未能启动，会话已结束"));
+            if(keepHostAlive){
+                mainHandler.removeCallbacks(presenceTick);
+                recentPresence.setConnected(false,android.os.SystemClock.elapsedRealtime());
+                announcementInbox.setConnected(false);
+            }else{
+                stopSignaling();
+            }
+        }
         super.onStop();}
     @Override protected void onDestroy(){
         releaseKeys();
@@ -5068,11 +5272,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(connectionDialog!=null)connectionDialog.dismiss();
         if(activeShareDialog!=null){try{activeShareDialog.dismiss();}catch(Exception ignored){}activeShareDialog=null;}
         boolean retained=!isFinishing()&&backgroundSession!=null&&!backgroundSession.ended&&RemoteSessionService.current()==backgroundSession;
+        boolean hostRetained=!isFinishing()&&AndroidScreenHostService.isRunning()&&AndroidScreenHostService.getRetainedHostSession()!=null;
         if(backgroundSession!=null){
             backgroundSession.detach(this);
             if(!retained)backgroundSession.finish("");
         }
-        if(!retained){if(session!=null)session.close();stopSignaling();}else{mainHandler.removeCallbacks(presenceTick);session=signaling=null;}
+        if(!retained){
+            if(session!=null)session.close();
+            if(hostRetained){mainHandler.removeCallbacks(presenceTick);signaling=null;}
+            else stopSignaling();
+        }else{mainHandler.removeCallbacks(presenceTick);session=signaling=null;}
         closeHeadlessTerminalSession();
         super.onDestroy();}
 

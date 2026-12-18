@@ -1,5 +1,6 @@
 #include "application/gui_application.h"
 #include "application/login_launch_policy.h"
+#include "common/server_endpoint_shield.h"
 #include "network/lan/lan_transport.h"
 #include "public_account_client.h"
 #ifdef __APPLE__
@@ -556,15 +557,28 @@ std::string FormatRemotePeerIdInput(std::string_view input) {
   return digits;
 }
 
+void SaveLastSelfHostedEndpoint(const std::filesystem::path& cache_dir,
+                                const std::string& host, int port);
+
 std::pair<std::string, int> LoadLastSelfHostedEndpoint(const std::filesystem::path& cache_dir) {
   try {
     std::ifstream in(cache_dir / "last_self_hosted.json");
     if (!in) return {"", 9099};
     nlohmann::json j;
     in >> j;
+    const std::string shield = j.value("shield", "");
+    if (!shield.empty()) {
+      if (const auto dec = endpoint_shield::DecryptEndpoint(shield)) {
+        return *dec;
+      }
+    }
     std::string h = j.value("host", "");
     int p = j.value("port", 9099);
     if (p <= 0 || p > 65535) p = 9099;
+    if (!h.empty() && h != kOfficialPublicSignalHost) {
+      in.close();
+      SaveLastSelfHostedEndpoint(cache_dir, h, p);
+    }
     return {h, p};
   } catch (...) {
     return {"", 9099};
@@ -576,9 +590,11 @@ void SaveLastSelfHostedEndpoint(const std::filesystem::path& cache_dir,
   if (host.empty() || host == kOfficialPublicSignalHost) return;
   if (port <= 0 || port > 65535) port = 9099;
   try {
-    std::ofstream out(cache_dir / "last_self_hosted.json");
+    const std::string token = endpoint_shield::EncryptEndpoint(host, port, false);
+    if (token.empty()) return;
+    std::ofstream out(cache_dir / "last_self_hosted.json", std::ios::trunc);
     if (out) {
-      out << nlohmann::json{{"host", host}, {"port", port}}.dump();
+      out << nlohmann::json{{"shield", token}}.dump();
     }
   } catch (...) {
   }
@@ -3217,28 +3233,27 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
         public_account_->ProbeLocalSsoAsync();
       }
     }
-    std::string prefill_host = config_center_->IsSelfHosted()
+    std::string protected_host = config_center_->IsSelfHosted()
         ? config_center_->GetSignalServerHost()
         : config_center_->GetDefaultServerHost();
-    int prefill_port = config_center_->IsSelfHosted()
-        ? config_center_->GetSignalServerPort()
-        : config_center_->GetDefaultSignalServerPort();
-    if (prefill_host.empty() || prefill_host == kOfficialPublicSignalHost) {
+    if (protected_host.empty() || protected_host == kOfficialPublicSignalHost) {
       if (path_manager_) {
         const auto [saved_h, saved_p] = LoadLastSelfHostedEndpoint(path_manager_->GetCachePath());
-        if (!saved_h.empty()) {
-          prefill_host = saved_h;
-          prefill_port = saved_p;
+        (void)saved_p;
+        if (!saved_h.empty() && saved_h != kOfficialPublicSignalHost) {
+          protected_host = saved_h;
         }
       }
-      if (prefill_host.empty() || prefill_host == kOfficialPublicSignalHost) {
-        prefill_host = config_center_->GetDefaultServerHost();
-        prefill_port = config_center_->GetDefaultSignalServerPort();
+      if (protected_host.empty() || protected_host == kOfficialPublicSignalHost) {
+        protected_host = config_center_->GetDefaultServerHost();
       }
     }
-    if (prefill_port <= 0 || prefill_port > 65535) prefill_port = 9099;
-    main->set_account_custom_host(UiText(prefill_host));
-    main->set_account_custom_port(UiText(std::to_string(prefill_port)));
+    const bool has_protected =
+        !protected_host.empty() && protected_host != kOfficialPublicSignalHost;
+    // Never echo saved self-hosted domain/IP in plaintext into UI inputs
+    main->set_account_custom_host("");
+    main->set_account_custom_port("9099");
+    main->set_account_self_hosted_locked(has_protected);
     main->set_sidebar_tab(3);
   });
   main->on_account_send_code([this, main](slint::SharedString email) {
@@ -3340,10 +3355,77 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       main->set_account_feedback_error(true);
       return false;
     }
-    main->set_account_feedback("");
+    main->set_account_custom_host("");
+    main->set_account_custom_port("9099");
+    main->set_account_self_hosted_locked(true);
+    main->set_account_feedback(UiText("已加密保存并切换至自有服务器（域名与端口已隐藏保护）"));
     main->set_account_feedback_error(false);
     SyncMainWindow();
     return true;
+  });
+  main->on_account_copy_encrypted_endpoint([this, main] {
+    std::string target_host = !IsUsingOfficialPublicService()
+        ? (config_center_->IsSelfHosted() ? config_center_->GetSignalServerHost()
+                                          : config_center_->GetDefaultServerHost())
+        : std::string{};
+    int target_port = !IsUsingOfficialPublicService()
+        ? (config_center_->IsSelfHosted() ? config_center_->GetSignalServerPort()
+                                          : config_center_->GetDefaultSignalServerPort())
+        : 9099;
+    if ((target_host.empty() || target_host == kOfficialPublicSignalHost) && path_manager_) {
+      const auto [saved_h, saved_p] = LoadLastSelfHostedEndpoint(path_manager_->GetCachePath());
+      if (!saved_h.empty() && saved_h != kOfficialPublicSignalHost) {
+        target_host = saved_h;
+        target_port = saved_p;
+      }
+    }
+    if (target_host.empty() || target_host == kOfficialPublicSignalHost) {
+      target_host = config_center_->GetDefaultServerHost();
+      target_port = config_center_->GetDefaultSignalServerPort();
+    }
+    if (target_port <= 0 || target_port > 65535) target_port = 9099;
+    const std::string code = endpoint_shield::EncryptEndpoint(target_host, target_port, false);
+    if (code.empty()) {
+      main->set_account_feedback(UiText("生成加密接入码失败"));
+      main->set_account_feedback_error(true);
+      return;
+    }
+    bool copied = SDL_SetClipboardText(code.c_str());
+#ifndef __OHOS__
+    if (!copied) copied = Clipboard::SetText(code);
+#endif
+    main->set_account_feedback(UiText(
+        copied ? "已复制加密接入码（粘贴至其他设备服务器地址框即可免暴露域名连接）"
+               : "剪贴板写入失败，请重试"));
+    main->set_account_feedback_error(!copied);
+  });
+  main->on_account_restore_saved_self_hosted([this, main] {
+    std::string target_host;
+    int target_port = 9099;
+    if (path_manager_) {
+      const auto [saved_h, saved_p] = LoadLastSelfHostedEndpoint(path_manager_->GetCachePath());
+      if (!saved_h.empty() && saved_h != kOfficialPublicSignalHost) {
+        target_host = saved_h;
+        target_port = saved_p;
+      }
+    }
+    if (target_host.empty() || target_host == kOfficialPublicSignalHost) {
+      target_host = config_center_->GetDefaultServerHost();
+      target_port = config_center_->GetDefaultSignalServerPort();
+    }
+    if (target_port <= 0 || target_port > 65535) target_port = 9099;
+    std::string err;
+    if (!SwitchToSelfHostedServer(target_host, std::to_string(target_port), &err)) {
+      main->set_account_feedback(UiText(err));
+      main->set_account_feedback_error(true);
+      return;
+    }
+    main->set_account_custom_host("");
+    main->set_account_custom_port("9099");
+    main->set_account_self_hosted_locked(true);
+    main->set_account_feedback(UiText("已切换回已加密保存的自有服务器"));
+    main->set_account_feedback_error(false);
+    SyncMainWindow();
   });
   main->set_cloud_devices(ui_->cloud_devices_model);
   if (path_manager_) {
@@ -4936,8 +5018,19 @@ bool GuiApplication::SwitchToSelfHostedServer(const std::string& raw_host,
     }
     return false;
   }
+  std::string effective_host = raw_host;
+  std::string effective_port = raw_port;
+  if (const auto dec = endpoint_shield::DecryptEndpoint(raw_host)) {
+    effective_host = dec->first;
+    effective_port = std::to_string(dec->second);
+  } else if (endpoint_shield::LooksLikeEncryptedEndpoint(raw_host)) {
+    if (error_out) {
+      *error_out = "加密接入码无效或已损坏，请重新复制";
+    }
+    return false;
+  }
   MiniRtcSignalServerAddress address{};
-  if (MiniRtcParseSignalServerAddress(raw_host.data(), raw_host.size(), &address) != 0) {
+  if (MiniRtcParseSignalServerAddress(effective_host.data(), effective_host.size(), &address) != 0) {
     if (error_out) {
       *error_out = localization::self_hosted_address_invalid[localization_language_index_];
     }
@@ -4947,7 +5040,7 @@ bool GuiApplication::SwitchToSelfHostedServer(const std::string& raw_host,
   if (address.port) {
     parsed_port = address.port;
   } else {
-    parsed_port = ParsePort(UiText(raw_port));
+    parsed_port = ParsePort(UiText(effective_port));
   }
   if (!parsed_port || *parsed_port < 1 || *parsed_port > 65535) {
     if (error_out) {
@@ -5034,7 +5127,7 @@ void GuiApplication::SyncCloudDevicesModel() {
     const std::string server_label =
         (d.signal_host == kOfficialPublicSignalHost)
             ? std::string("官方公共服务")
-            : (std::string("自有部署 · ") + d.signal_host + ":" + std::to_string(d.signal_port));
+            : std::string("自有服务器部署 · 节点已加密");
     item.server_label = UiText(server_label);
     item.signal_host = UiText(d.signal_host);
     item.signal_port = d.signal_port;

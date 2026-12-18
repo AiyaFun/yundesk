@@ -103,6 +103,7 @@ struct Session {
   std::atomic<bool> surface_ready{false};
   std::atomic<bool> connected{false};
   std::atomic<int64_t> last_kf_req_ms{0};
+  std::atomic<int64_t> last_host_kf_ms{0};
   std::atomic<uint64_t> video_generation{0};
   std::mutex render_mutex, cursor_mutex, unlock_mutex, clipboard_mutex, host_mutex;
   std::atomic<bool> host_enabled{false};
@@ -411,9 +412,19 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
     } else if (name == kKeyboardStream) {
       ctx->owner->Event(22, data, size);
     } else if (name == kControlStream) {
-      {
-        std::lock_guard lock(ctx->owner->host_mutex);
-        ctx->owner->SendCachedHostFrameLocked(true);
+      const std::string_view msg(data, size);
+      if (msg.find("display_id") != std::string_view::npos ||
+          msg.find("video_settings") != std::string_view::npos) {
+        const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count();
+        auto prev = ctx->owner->last_host_kf_ms.load(std::memory_order_relaxed);
+        if (now_ms - prev >= 400 &&
+            ctx->owner->last_host_kf_ms.compare_exchange_strong(prev, now_ms,
+                                                                std::memory_order_relaxed)) {
+          std::lock_guard lock(ctx->owner->host_mutex);
+          ctx->owner->SendCachedHostFrameLocked(true);
+        }
       }
       ctx->owner->Event(23, data, size);
     } else if (name == kClipboardStream) {
@@ -649,8 +660,8 @@ MiniRtcParams Parameters(Session* s, bool controller) {
   const bool is_official =
       (s->host == "yundesk-pub.iyunci.cn" || s->host == "signal.iyunci.cn");
   p.video_quality = is_official ? MiniRtcVideoQualityLow : MiniRtcVideoQualityMedium;
-  p.video_frame_rate = 30;
-  p.video_degradation_preference = is_official
+  p.video_frame_rate = controller ? 30 : 45;
+  p.video_degradation_preference = (!controller || is_official)
       ? MiniRtcVideoDegradationPreference::MaintainFrameRate
       : MiniRtcVideoDegradationPreference::Balanced;
   if (is_official) {
@@ -1212,6 +1223,15 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nSendHostVideoRgba)(
   s->host_nv12_h = h;
   if (s->host_peer_id.empty()) return;
 
+  s->SendCachedHostFrameLocked(false);
+}
+
+extern "C" JNIEXPORT void JNICALL JNI_METHOD(nResendCachedHostFrame)(
+    JNIEnv*, jclass, jlong handle) {
+  auto* s = From(handle);
+  if (!s || !s->identity || !s->host_enabled || s->stopping) return;
+  std::lock_guard lock(s->host_mutex);
+  if (s->host_peer_id.empty()) return;
   s->SendCachedHostFrameLocked(false);
 }
 

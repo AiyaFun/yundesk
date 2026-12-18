@@ -1186,6 +1186,7 @@ export component MainWindow inherits Window {
     in-out property <bool> account-confirm-delete: false;
     in-out property <string> account-custom-host: "";
     in-out property <string> account-custom-port: "9099";
+    in-out property <bool> account-self-hosted-locked: false;
     callback open-account-dialog();
     callback account-send-code(string);
     callback account-verify-code(string, string);
@@ -1197,6 +1198,8 @@ export component MainWindow inherits Window {
     callback account-sign-out();
     callback account-delete-account();
     callback account-save-self-hosted(string, string) -> bool;
+    callback account-copy-encrypted-endpoint();
+    callback account-restore-saved-self-hosted();
 
     in-out property <bool> cloud-devices-open: false;
     in-out property <bool> account-allow-mutual-control: true;
@@ -1997,7 +2000,7 @@ export component MainWindow inherits Window {
                         Text {
                             text: root.account-using-public-service
                                 ? "官方公共服务"
-                                : ("自有服务器部署" + (root.account-custom-host != "" ? (" · " + root.account-custom-host) : ""));
+                                : "自有服务器部署 · 已加密";
                             font-size: 11px; font-weight: 600;
                             color: root.account-using-public-service ? #1d4ed8 : #047857;
                             vertical-alignment: center;
@@ -3240,7 +3243,7 @@ export component MainWindow inherits Window {
                     x: 68px; y: 40px; width: parent.width - 220px; height: 18px;
                     text: root.account-using-public-service
                         ? "当前连接：官方公共服务（登录统一账户可同步「我的设备」）"
-                        : "当前连接：自有服务器" + (root.account-custom-host != "" ? ("（" + root.account-custom-host + ":" + root.account-custom-port + "）") : "");
+                        : "当前连接：自有服务器部署（服务器域名与端口已加密隐藏保护）";
                     font-size: 12px; color: #3b82f6; overflow: elide;
                 }
                 Rectangle {
@@ -3483,33 +3486,79 @@ export component MainWindow inherits Window {
 
                     if root.account-dialog-tab == 1: Rectangle {
                         x: 20px; y: 124px; width: parent.width - 40px; height: 168px;
-                        Text {
-                            x: 0px; y: 0px; width: parent.width; height: 18px;
-                            text: UiStrings.server-host; font-size: 12px; font-weight: 600; color: #334155;
+                        if root.account-self-hosted-locked: Rectangle {
+                            x: 0px; y: 0px; width: parent.width; height: 168px;
+                            border-radius: 12px; background: #ecfdf5;
+                            border-width: 1px; border-color: #a7f3d0;
+                            Text {
+                                x: 14px; y: 12px; width: parent.width - 28px; height: 20px;
+                                text: "服务器域名与端口已加密保护";
+                                font-size: 13px; font-weight: 700; color: #065f46;
+                            }
+                            Text {
+                                x: 14px; y: 34px; width: parent.width - 28px; height: 34px;
+                                text: root.account-using-public-service
+                                    ? "已加密保存自有服务器（••••••.••• : ••••），不回显明文"
+                                    : "当前已加密连接自有服务器（••••••.••• : ••••），支持导出加密接入码";
+                                font-size: 11px; color: #047857; wrap: word-wrap;
+                            }
+                            if root.account-using-public-service: SettingsButton {
+                                x: 14px; y: 74px; width: parent.width - 28px; height: 34px;
+                                primary: true;
+                                text: "一键切回已加密保存的自有服务器";
+                                enabled: !root.settings-session-active;
+                                clicked => { root.account-restore-saved-self-hosted(); }
+                            }
+                            HorizontalLayout {
+                                x: 14px; y: root.account-using-public-service ? 118px : 114px;
+                                width: parent.width - 28px; height: 34px; spacing: 8px;
+                                SettingsButton {
+                                    horizontal-stretch: 1; height: 34px;
+                                    text: "复制加密接入码";
+                                    clicked => { root.account-copy-encrypted-endpoint(); }
+                                }
+                                SettingsButton {
+                                    horizontal-stretch: 1; height: 34px;
+                                    text: "重新配置地址";
+                                    enabled: !root.settings-session-active;
+                                    clicked => {
+                                        root.account-custom-host = "";
+                                        root.account-custom-port = "9099";
+                                        root.account-self-hosted-locked = false;
+                                    }
+                                }
+                            }
                         }
-                        RoundedLineEdit {
-                            x: 0px; y: 22px; width: parent.width; height: 34px;
-                            surrounding-background: #ffffff; normal-outline-color: #cbd5e1;
-                            placeholder-text: "填写服务器域名或 IP 地址";
-                            enabled: !root.settings-session-active;
-                            text <=> root.account-custom-host;
-                        }
-                        Text {
-                            x: 0px; y: 64px; width: parent.width; height: 18px;
-                            text: UiStrings.server-port; font-size: 12px; font-weight: 600; color: #334155;
-                        }
-                        RoundedLineEdit {
-                            x: 0px; y: 86px; width: parent.width; height: 34px;
-                            surrounding-background: #ffffff; normal-outline-color: #cbd5e1;
-                            placeholder-text: "9099"; input-type: InputType.number;
-                            enabled: !root.settings-session-active;
-                            text <=> root.account-custom-port;
-                        }
-                        SettingsButton {
-                            x: 0px; y: 132px; width: parent.width; height: 36px; primary: true;
-                            text: "保存并连接自有服务器";
-                            enabled: !root.settings-session-active;
-                            clicked => { root.account-save-self-hosted(root.account-custom-host, root.account-custom-port); }
+                        if !root.account-self-hosted-locked: Rectangle {
+                            x: 0px; y: 0px; width: parent.width; height: 168px;
+                            Text {
+                                x: 0px; y: 0px; width: parent.width; height: 18px;
+                                text: "服务器地址或加密接入码"; font-size: 12px; font-weight: 600; color: #334155;
+                            }
+                            RoundedLineEdit {
+                                x: 0px; y: 22px; width: parent.width; height: 34px;
+                                surrounding-background: #ffffff; normal-outline-color: #cbd5e1;
+                                placeholder-text: "填写域名 / IP，或粘贴 YDS- 加密接入码";
+                                enabled: !root.settings-session-active;
+                                text <=> root.account-custom-host;
+                            }
+                            Text {
+                                x: 0px; y: 64px; width: parent.width; height: 18px;
+                                text: "服务器端口（粘贴加密码免填）"; font-size: 12px; font-weight: 600; color: #334155;
+                            }
+                            RoundedLineEdit {
+                                x: 0px; y: 86px; width: parent.width; height: 34px;
+                                surrounding-background: #ffffff; normal-outline-color: #cbd5e1;
+                                placeholder-text: "9099"; input-type: InputType.number;
+                                enabled: !root.settings-session-active;
+                                text <=> root.account-custom-port;
+                            }
+                            SettingsButton {
+                                x: 0px; y: 132px; width: parent.width; height: 36px; primary: true;
+                                text: "加密保存并连接自有服务器";
+                                enabled: !root.settings-session-active;
+                                clicked => { root.account-save-self-hosted(root.account-custom-host, root.account-custom-port); }
+                            }
                         }
                     }
                 }
@@ -3894,7 +3943,7 @@ export component MainWindow inherits Window {
                           : root.signal-tls-error ? UiStrings.tls-error
                           : root.identity-rejected ? UiStrings.identity-rejected
                           : root.host-presence == HostPresence.checking ? UiStrings.signal-checking
-                          : status-bar.online ? (UiStrings.signal-connected + " · " + (root.account-using-public-service ? "官方公共服务" : ("自有服务器部署" + (root.account-custom-host != "" ? (" (" + root.account-custom-host + ":" + root.account-custom-port + ")") : ""))))
+                          : status-bar.online ? (UiStrings.signal-connected + " · " + (root.account-using-public-service ? "官方公共服务" : "自有服务器部署（已加密）"))
                           : root.signal-reconnecting ? UiStrings.signal-reconnecting
                           : UiStrings.signal-disconnected);
                     color: WorkbenchStyle.muted;
@@ -5649,29 +5698,73 @@ export component MainWindow inherits Window {
 
             if root.account-dialog-tab == 1: Rectangle {
                 x: 20px; y: 112px; width: parent.width - 40px; height: parent.height - 126px;
-                FlatSurface {
+                if root.account-self-hosted-locked: FlatSurface {
+                    x: 0px; y: 0px; width: parent.width; height: 186px;
+                    background: #ecfdf5; border-radius: 14px; outline-color: #a7f3d0;
+                    Text {
+                        x: 14px; y: 14px; width: parent.width - 28px; height: 22px;
+                        text: "服务器域名与端口已加密保护";
+                        font-size: 14px; font-weight: 700; color: #065f46;
+                    }
+                    Text {
+                        x: 14px; y: 40px; width: parent.width - 28px; height: 38px;
+                        text: root.account-using-public-service
+                            ? "已加密保存自有服务器（••••••.••• : ••••），不回显明文"
+                            : "当前已加密连接自有服务器（••••••.••• : ••••），支持导出加密接入码";
+                        font-size: 11px; color: #047857; wrap: word-wrap;
+                    }
+                    if root.account-using-public-service: SettingsButton {
+                        x: 14px; y: 86px; width: parent.width - 28px; height: 34px;
+                        primary: true;
+                        text: "一键切回已加密保存的自有服务器";
+                        enabled: !root.settings-session-active;
+                        clicked => {
+                            root.account-restore-saved-self-hosted();
+                            root.account-dialog-open = false;
+                        }
+                    }
+                    HorizontalLayout {
+                        x: 14px; y: 132px; width: parent.width - 28px; height: 34px; spacing: 8px;
+                        SettingsButton {
+                            horizontal-stretch: 1; height: 34px;
+                            text: "复制加密接入码";
+                            clicked => { root.account-copy-encrypted-endpoint(); }
+                        }
+                        SettingsButton {
+                            horizontal-stretch: 1; height: 34px;
+                            text: "重新配置地址";
+                            enabled: !root.settings-session-active;
+                            clicked => {
+                                root.account-custom-host = "";
+                                root.account-custom-port = "9099";
+                                root.account-self-hosted-locked = false;
+                            }
+                        }
+                    }
+                }
+                if !root.account-self-hosted-locked: FlatSurface {
                     x: 0px; y: 0px; width: parent.width; height: 186px;
                     background: #ffffff; border-radius: 14px; outline-color: #e2e8f0;
                     Text {
                         x: 14px; y: 12px; width: parent.width - 28px; height: 32px;
-                        text: "使用您自行部署的信令与中转服务器，不限速高速直连；登录统一账户为可选项。";
+                        text: "使用您自行部署的信令与中转服务器，保存后自动加密隐藏域名与端口，支持粘贴 YDS- 加密接入码。";
                         font-size: 11px; color: #64748b; wrap: word-wrap;
                     }
                     Text {
                         x: 14px; y: 48px; width: parent.width - 28px; height: 18px;
-                        text: UiStrings.server-host; font-size: 12px; font-weight: 600; color: #334155;
+                        text: "服务器地址或加密接入码"; font-size: 12px; font-weight: 600; color: #334155;
                     }
                     RoundedLineEdit {
                         x: 14px; y: 70px; width: parent.width - 28px; height: 34px;
                         surrounding-background: #ffffff;
                         normal-outline-color: #cbd5e1;
-                        placeholder-text: "填写服务器域名或 IP 地址";
+                        placeholder-text: "填写域名 / IP，或粘贴 YDS- 加密接入码";
                         enabled: !root.settings-session-active;
                         text <=> root.account-custom-host;
                     }
                     Text {
                         x: 14px; y: 112px; width: parent.width - 28px; height: 18px;
-                        text: UiStrings.server-port; font-size: 12px; font-weight: 600; color: #334155;
+                        text: "服务器端口（粘贴加密码免填）"; font-size: 12px; font-weight: 600; color: #334155;
                     }
                     RoundedLineEdit {
                         x: 14px; y: 134px; width: parent.width - 28px; height: 34px;
@@ -5726,11 +5819,11 @@ export component MainWindow inherits Window {
                     color: root.account-feedback-error ? #dc2626 : #16a34a;
                     overflow: elide;
                 }
-                SettingsButton {
-                    x: parent.width - 152px; y: parent.height - 36px;
-                    width: 152px; height: 34px;
+                if !root.account-self-hosted-locked: SettingsButton {
+                    x: parent.width - 168px; y: parent.height - 36px;
+                    width: 168px; height: 34px;
                     primary: true;
-                    text: "保存并免登录直连";
+                    text: "加密保存并连接";
                     enabled: !root.settings-session-active;
                     clicked => {
                         if root.account-save-self-hosted(root.account-custom-host, root.account-custom-port) {

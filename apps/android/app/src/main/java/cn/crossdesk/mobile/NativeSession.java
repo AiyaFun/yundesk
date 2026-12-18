@@ -184,6 +184,12 @@ final class NativeSession implements AutoCloseable {
         int at = identity.indexOf('@');
         return at >= 0 && at + 1 < identity.length() ? identity.substring(at + 1) : "";
     }
+    String currentDeviceId() {
+        return identity == null ? "" : identity.split("@", 2)[0];
+    }
+    int currentSignalState() {
+        return signalState;
+    }
     void setHostMode(boolean enabled, int width, int height, String deviceName) {
         execute(() -> {
             if (handle != 0) nSetHostMode(handle, enabled, width, height, deviceName == null ? "" : deviceName);
@@ -192,6 +198,10 @@ final class NativeSession implements AutoCloseable {
     void sendHostVideoRgba(java.nio.ByteBuffer rgba, int width, int height, int rowStride) {
         if (closed || handle == 0 || rgba == null) return;
         nSendHostVideoRgba(handle, rgba, width, height, rowStride);
+    }
+    void resendCachedHostFrame() {
+        if (closed || handle == 0) return;
+        nResendCachedHostFrame(handle);
     }
     static void prewarm(Context context) {
         Context app = context.getApplicationContext();
@@ -300,7 +310,9 @@ final class NativeSession implements AutoCloseable {
                     return;
                 }
                 if (type == 24) {
-                    ui(() -> listener.hostClipboardEvent(value));
+                    AndroidRemoteAccessibilityService svc = AndroidRemoteAccessibilityService.current();
+                    if (svc != null) svc.handleClipboardText(value);
+                    else ui(() -> listener.hostClipboardEvent(value));
                     return;
                 }
                 JSONObject event = new JSONObject(value);
@@ -311,15 +323,21 @@ final class NativeSession implements AutoCloseable {
                     return;
                 }
                 if (type == 21) {
-                    ui(() -> listener.hostMouseEvent(event));
+                    AndroidRemoteAccessibilityService svc = AndroidRemoteAccessibilityService.current();
+                    if (svc != null) svc.handleMouseAction(event);
+                    else ui(() -> listener.hostMouseEvent(event));
                     return;
                 }
                 if (type == 22) {
-                    ui(() -> listener.hostKeyEvent(event));
+                    AndroidRemoteAccessibilityService svc = AndroidRemoteAccessibilityService.current();
+                    if (svc != null) svc.handleKeyAction(event);
+                    else ui(() -> listener.hostKeyEvent(event));
                     return;
                 }
                 if (type == 23) {
-                    ui(() -> listener.hostControlEvent(event));
+                    AndroidRemoteAccessibilityService svc = AndroidRemoteAccessibilityService.current();
+                    if (svc != null) svc.handleControlAction(event);
+                    else ui(() -> listener.hostControlEvent(event));
                     return;
                 }
                 if (type == 1) {
@@ -851,5 +869,6 @@ final class NativeSession implements AutoCloseable {
     boolean isClosed() { return closed; }
     private static native void nSetHostMode(long handle, boolean enabled, int width, int height, String deviceName);
     private static native void nSendHostVideoRgba(long handle, java.nio.ByteBuffer rgba, int width, int height, int rowStride);
+    private static native void nResendCachedHostFrame(long handle);
     private static native void nDestroy(long handle);
 }

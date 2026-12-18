@@ -14,6 +14,7 @@
 
 #include "SimpleIni.h"
 #include "autostart.h"
+#include "common/server_endpoint_shield.h"
 #include "platform/autostart_backend.h"
 #include "rd_log.h"
 #include <minirtc.h>
@@ -270,6 +271,23 @@ int ConfigCenter::Load(LoadMode mode) {
   } else {
     signal_server_port_ = 0;
   }
+  if (!signal_server_host_.empty()) {
+    if (const auto dec = endpoint_shield::DecryptEndpoint(signal_server_host_)) {
+      signal_server_host_ = dec->first;
+      signal_server_port_ = dec->second;
+    } else if (signal_server_host_ != "yundesk-pub.iyunci.cn") {
+      const int eff_port = (signal_server_port_ > 0 && signal_server_port_ <= 65535)
+                               ? signal_server_port_
+                               : 9099;
+      const std::string enc =
+          endpoint_shield::EncryptEndpoint(signal_server_host_, eff_port, true);
+      if (!enc.empty()) {
+        ini_->SetValue(section_, "signal_server_host", enc.c_str());
+        ini_->SetLongValue(section_, "signal_server_port", 0);
+        persist_config_migration = true;
+      }
+    }
+  }
   enable_autostart_ =
       ini_->GetBoolValue(section_, "enable_autostart", enable_autostart_);
   enable_daemon_ = ini_->GetBoolValue(section_, "enable_daemon", enable_daemon_);
@@ -450,11 +468,22 @@ int ConfigCenter::Save() {
 
   ini_->SetValue(section_, "signaling_proxy", signaling_proxy_.c_str());
 
-  // only save when self hosted
+  // only save when self hosted (encrypt non-official server domains on disk)
   if (enable_self_hosted_) {
-    ini_->SetValue(section_, "signal_server_host", signal_server_host_.c_str());
-    ini_->SetLongValue(section_, "signal_server_port",
-                      static_cast<long>(signal_server_port_));
+    if (!signal_server_host_.empty() && signal_server_host_ != "yundesk-pub.iyunci.cn") {
+      const int eff_port = (signal_server_port_ > 0 && signal_server_port_ <= 65535)
+                               ? signal_server_port_
+                               : 9099;
+      const std::string enc =
+          endpoint_shield::EncryptEndpoint(signal_server_host_, eff_port, true);
+      ini_->SetValue(section_, "signal_server_host",
+                     enc.empty() ? signal_server_host_.c_str() : enc.c_str());
+      ini_->SetLongValue(section_, "signal_server_port", 0);
+    } else {
+      ini_->SetValue(section_, "signal_server_host", signal_server_host_.c_str());
+      ini_->SetLongValue(section_, "signal_server_port",
+                        static_cast<long>(signal_server_port_));
+    }
   }
 
   ini_->SetBoolValue(section_, "enable_autostart", enable_autostart_);
@@ -544,8 +573,12 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
   const bool self_hosted = host.GetBoolValue(section_, "enable_self_hosted", false);
   const auto proxy = NormalizeSignalingProxy(host.GetValue(section_, "signaling_proxy", ""));
   if (!proxy) return -1;
-  const std::string server = host.GetValue(section_, "signal_server_host", "");
-  const long port = host.GetLongValue(section_, "signal_server_port", 0);
+  std::string server = host.GetValue(section_, "signal_server_host", "");
+  long port = host.GetLongValue(section_, "signal_server_port", 0);
+  if (const auto dec = endpoint_shield::DecryptEndpoint(server)) {
+    server = dec->first;
+    port = dec->second;
+  }
   const long turn = host.GetLongValue(section_, "turn_mode", static_cast<long>(turn_mode_));
   const bool realtime_rc = host.GetBoolValue(section_, "desktop_realtime_rate_control",
       host.GetBoolValue(section_, "nvenc_single_pass", desktop_realtime_rate_control_.load()));
@@ -564,10 +597,16 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
   if (!IsValidTurnModeValue(turn) || !format ||
       (self_hosted && (port < 1 || port > 65535 ||
        MiniRtcParseSignalServerAddress(server.data(), server.size(), &address) != 0))) return -1;
+  const std::string disk_server =
+      (!server.empty() && server != "yundesk-pub.iyunci.cn" && port >= 1 && port <= 65535)
+          ? endpoint_shield::EncryptEndpoint(server, static_cast<int>(port), true)
+          : server;
+  const long disk_port =
+      (!server.empty() && server != "yundesk-pub.iyunci.cn" && !disk_server.empty()) ? 0 : port;
   if (StoreValues({{"ip_direct_only", ip_only ? "true" : "false"},
                    {"enable_self_hosted", self_hosted ? "true" : "false"},
                    {"signaling_proxy", *proxy},
-                   {"signal_server_host", server}, {"signal_server_port", std::to_string(port)},
+                   {"signal_server_host", disk_server}, {"signal_server_port", std::to_string(disk_port)},
                    {"turn_mode", std::to_string(turn)}, {"video_encode_format", std::to_string(static_cast<int>(*format))},
                    {"desktop_realtime_rate_control", realtime_rc ? "true" : "false"},
                    {"direct_start_bitrate_bps", std::to_string(direct_bps)},
@@ -709,30 +748,51 @@ int ConfigCenter::SetSignalingProxy(const std::string& proxy) {
 }
 
 int ConfigCenter::SetServerHost(const std::string& host) {
+  if (const auto dec = endpoint_shield::DecryptEndpoint(host)) {
+    return SetServerEndpoint(dec->first, dec->second);
+  }
   MiniRtcSignalServerAddress address{};
   if (MiniRtcParseSignalServerAddress(host.data(), host.size(), &address) != 0) return -1;
   if (address.port) return SetServerEndpoint(host, address.port);
   const auto normalized = std::string(address.host) + address.target;
-  if (StoreValues({{"signal_server_host", normalized}}) != 0) return -1;
+  const int eff_port = (signal_server_port_ > 0 && signal_server_port_ <= 65535)
+                           ? signal_server_port_
+                           : 9099;
+  const std::string disk_val =
+      (normalized != "yundesk-pub.iyunci.cn")
+          ? endpoint_shield::EncryptEndpoint(normalized, eff_port, true)
+          : normalized;
+  if (StoreValues({{"signal_server_host", disk_val.empty() ? normalized : disk_val}}) != 0) return -1;
   signal_server_host_ = normalized;
   return 0;
 }
 
 int ConfigCenter::SetServerEndpoint(const std::string& host, int port) {
+  if (const auto dec = endpoint_shield::DecryptEndpoint(host)) {
+    return SetServerEndpoint(dec->first, dec->second);
+  }
   MiniRtcSignalServerAddress address{};
   if (MiniRtcParseSignalServerAddress(host.data(), host.size(), &address) != 0) return -1;
   if (address.port) port = address.port;
   if (port < 1 || port > 65535) return -1;
   const auto normalized = std::string(address.host) + address.target;
-  if (StoreValues({{"signal_server_host", normalized},
-                   {"signal_server_port", std::to_string(port)}}) != 0) return -1;
+  const bool should_encrypt = (normalized != "yundesk-pub.iyunci.cn");
+  const std::string disk_host =
+      should_encrypt ? endpoint_shield::EncryptEndpoint(normalized, port, true) : normalized;
+  const int disk_port = (should_encrypt && !disk_host.empty()) ? 0 : port;
+  if (StoreValues({{"signal_server_host", disk_host.empty() ? normalized : disk_host},
+                   {"signal_server_port", std::to_string(disk_port)}}) != 0) return -1;
   signal_server_host_ = normalized;
   signal_server_port_ = port;
   return 0;
 }
 
 int ConfigCenter::SetServerPort(int port) {
-  if (port < 1 || port > 65535 || StoreValues({{"signal_server_port", std::to_string(port)}}) != 0) return -1;
+  if (port < 1 || port > 65535) return -1;
+  if (!signal_server_host_.empty() && signal_server_host_ != "yundesk-pub.iyunci.cn") {
+    return SetServerEndpoint(signal_server_host_, port);
+  }
+  if (StoreValues({{"signal_server_port", std::to_string(port)}}) != 0) return -1;
   signal_server_port_ = port;
   return 0;
 }
