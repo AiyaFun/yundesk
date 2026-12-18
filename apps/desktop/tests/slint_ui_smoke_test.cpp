@@ -616,15 +616,15 @@ int RunCaptureMode(
                  options.page == "main-password-tooltip") {
         const bool copy = options.page == "main-copy-tooltip";
         window->window().dispatch_pointer_move_event(slint::LogicalPosition(
-            slint::Point<float>{copy ? 450.0f : 466.0f,
+            slint::Point<float>{copy ? 450.0f : 464.0f,
                 window->get_minimum_window_height() - 512.0f +
-                    (copy ? 146.0f : 223.0f)}));
+                    (copy ? 106.0f : 149.0f)}));
       } else if (options.page == "main-copy-released" ||
                  options.page == "main-copy-released-outside" ||
                  options.page == "main-keyboard-tab") {
         const auto copy_position = slint::LogicalPosition(slint::Point<float>{
             450.0f,
-            window->get_minimum_window_height() - 512.0f + 146.0f});
+            window->get_minimum_window_height() - 512.0f + 106.0f});
         window->window().dispatch_pointer_move_event(copy_position);
         window->window().dispatch_pointer_press_event(
             copy_position, slint::PointerEventButton::Left);
@@ -737,24 +737,24 @@ bool VerifyWorkbenchActions() {
   window->on_connect_requested([&](slint::SharedString id) {
     if (id == "987 654 321") ++connections;
   });
-  click(450, 146);
-  click(410, 223);
-  click(438, 223);
-  click(466, 223);
+  click(450, 106);
+  click(408, 149);
+  click(436, 149);
+  click(464, 149);
   if (copies != 1 || visibility_changes != 1 || refreshes != 1 ||
       !window->get_reset_password_open()) return false;
   window->set_reset_password_open(false);
   window->set_password_change_pending(true);
-  click(438, 223);
-  click(466, 223);
+  click(436, 149);
+  click(464, 149);
   if (refreshes != 1 || window->get_reset_password_open()) return false;
-  click(600, 213);
+  click(600, 181);
   // Space activates the focused primary button; pending state blocks repeats.
   window->window().dispatch_key_press_event(" ");
   window->window().dispatch_key_release_event(" ");
   if (connections != 2) return false;
   window->set_connection_pending(true);
-  click(600, 213);
+  click(600, 181);
   if (connections != 2) return false;
   window->set_connection_pending(false);
   click(92, 482);
@@ -784,7 +784,7 @@ bool VerifyWorkbenchActions() {
   window->on_recent_connect([&](slint::SharedString id) {
     recent_connected = id == "987654321";
   });
-  click(268, 380);
+  click(268, 354);
   if (!recent_connected) return false;
   bool password_submitted = false, cancelled = false;
   window->on_connection_submit_password([&](slint::SharedString value, bool) {

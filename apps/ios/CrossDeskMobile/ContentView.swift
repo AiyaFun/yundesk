@@ -519,32 +519,34 @@ private struct ConnectionHomeView: View {
     }
 
     private var remoteConnectionPanel: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text(NSLocalizedString("连接远程设备", comment: ""))
+                Text(NSLocalizedString("远程桌面", comment: ""))
                     .font(.headline.weight(.bold))
                 Spacer()
                 Button {
                     remoteIDFocused = false
                     serverQuickConfigVisible = true
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Image(systemName: publicAccount.isSignedIn ? "person.crop.circle.fill.badge.checkmark" : "person.crop.circle")
                             .font(.caption.weight(.semibold))
-                        Text(publicAccount.signedInEmail ?? NSLocalizedString("账号登录", comment: ""))
+                        Text(publicAccount.signedInEmail ?? (session.customServer != nil
+                             ? NSLocalizedString("自有部署", comment: "")
+                             : NSLocalizedString("公共服务", comment: "")))
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(connectionAccent)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 5)
                     .background(connectionAccent.opacity(0.1), in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
 
-            HStack(spacing: 10) {
-                TextField(NSLocalizedString("9 位 ID 或一次性跨服码", comment: ""), text: groupedRemoteID)
+            HStack(spacing: 8) {
+                TextField(NSLocalizedString("9 位 ID 或跨服码", comment: ""), text: groupedRemoteID)
                     .keyboardType(.asciiCapable)
                     .textContentType(.none)
                     .textInputAutocapitalization(.never)
@@ -554,8 +556,8 @@ private struct ConnectionHomeView: View {
                           : .system(.title3, design: .rounded).weight(.semibold))
                     .monospacedDigit()
                     .focused($remoteIDFocused)
-                    .padding(.horizontal, 15)
-                    .frame(height: 52)
+                    .padding(.horizontal, 14)
+                    .frame(height: 50)
                     .background(Color(.systemGroupedBackground),
                                 in: RoundedRectangle(cornerRadius: 14,
                                                      style: .continuous))
@@ -577,7 +579,7 @@ private struct ConnectionHomeView: View {
                         .font(.system(size: 16, weight: .bold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.65)
-                        .frame(width: 88, height: 52)
+                        .frame(width: 84, height: 50)
                         .foregroundStyle(.white)
                         .background(LinearGradient(colors: [
                             connectionAccent,
@@ -594,89 +596,47 @@ private struct ConnectionHomeView: View {
                 .accessibilityLabel(NSLocalizedString("连接", comment: ""))
             }
 
-            if let custom = session.customServer {
+            HStack(spacing: 8) {
                 Button {
                     remoteIDFocused = false
                     serverQuickConfigVisible = true
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         Image(systemName: "server.rack")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(connectionAccent)
-                        Text("\(NSLocalizedString("自有服务器部署", comment: "")) · \(custom.host):\(custom.signalPort)")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Image(systemName: "slider.horizontal.3")
+                        Text(session.customServer != nil
+                             ? NSLocalizedString("自有服务器", comment: "")
+                             : NSLocalizedString("切换服务器", comment: ""))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(connectionAccent)
+                            .lineLimit(1)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(connectionAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .background(connectionAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
                 .buttonStyle(.plain)
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "tortoise.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.orange)
-                            .padding(.top, 2)
-                        Text(NSLocalizedString("当前为官方限速公共节点，连接与传输较慢；如需高速体验可在设置中切换自有服务器部署。", comment: ""))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Button {
-                        remoteIDFocused = false
-                        serverQuickConfigVisible = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "server.rack")
-                                .font(.caption2.weight(.semibold))
-                            Text(NSLocalizedString("配置自有服务器", comment: ""))
-                                .font(.caption.weight(.semibold))
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .bold))
-                        }
-                        .foregroundStyle(connectionAccent)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
 
-            Button {
-                remoteIDFocused = false
-                pairingSheetVisible = true
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "key.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(connectionAccent)
-                    Text(NSLocalizedString("本机配对信息", comment: ""))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(NSLocalizedString("查看指纹", comment: ""))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(connectionAccent)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(connectionAccent)
+                Button {
+                    remoteIDFocused = false
+                    pairingSheetVisible = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "key.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text(NSLocalizedString("本机配对", comment: ""))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .background(Color(.systemGroupedBackground), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Color(.systemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
-        .padding(18)
+        .padding(16)
         .background(Color(.secondarySystemGroupedBackground),
                     in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay {

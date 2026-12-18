@@ -1,5 +1,6 @@
 {
   "zh-CN": [
+    "全端主页去噪重构与 macOS 签名一致性修复（v3.5.6）：桌面端升级柔和浅灰侧边栏、去掉重复标题与盒中盒嵌套，一次性跨服码收敛为本桌面卡片底部清爽操作行，远程桌面卡片聚焦 ID 输入与连接/终端；Android 与 iOS 主页连接卡片统一精简为 3 行清爽结构（标题+模式胶囊 / 输入+连接 / 底部双列快捷按钮），释放首屏设备列表空间；macOS arm64 恢复本地证书签名，升级后免重新授予录屏与辅助功能权限。",
     "桌面端左右两列侧边栏重构与一次性跨服码修复（v3.5.5）：修复默认/公共服务模式下点击「一次性跨服码」提示复制失败的问题并补全平台原生剪贴板兜底；主界面升级为左侧导航栏 + 右侧工作区两列风格，将远程控制、桌面墙、我的设备、账号/服务模式、检查更新与设置统一收纳至左侧；优化本机 ID、一次性跨服码专属功能条与远程桌面卡片布局。",
     "移动端首页新增本机配对信息入口与设置页排版修复（v3.5.4）：Android 与 iOS 首页连接卡片底部新增「本机配对信息 · 查看指纹」一键入口；修复 Android 设置页「账号与服务模式」右侧长邮箱挤压左侧标题导致跳行的问题。",
     "一次性跨服凭证（阅后即焚防 IP 泄露）、修复升级循环与主页/设置页布局优化（v3.5.3）：桌面端本机卡片新增「一次性跨服码」生成完全随机的 8 位凭证（YD-XXXX-XXXX，10 分钟自动过期、单次兑换即焚、零明文 IP/端口暴露），全端（Mac/Win/Linux/Android/iOS）直接粘贴即可跨服加密直连且不入最近历史；彻底修复 macOS 升级后重复提示升级问题并在打包脚本加入内置版本号硬校验；修复 Android 主页登录后「我的设备」与「最近设备」布局挤压与关于/打赏弹窗高度；桌面端设置页新增「关于与支持（GitHub / 微信打赏）」直达入口。",
@@ -25,6 +26,7 @@
     "修复 Windows 中文目录无法安装/升级与静默 OTA 直接升级失败：NSIS 切换原生 Unicode 并补充防火墙直连放行、静默弹窗保护与占用进程/DLL 无缝覆盖；移除桌面端冗余消息页面。"
   ],
   "en-US": [
+    "Cross-Platform Home UI Declutter & macOS Signature Consistency (v3.5.6): Refined Desktop two-column layout with a softer sidebar surface, removed duplicate headings and nested boxes, placed the One-Time Cross-Server Code on a clean hairline footer, and focused the Remote Desktop card; simplified Android and iOS Home connection cards into a calm 3-row layout (Header + Mode Pill / Input + Connect / 2-column Quick Actions) giving more screen space to devices; restored local certificate signing on macOS arm64 so upgrades preserve Screen Recording and Accessibility permissions.",
     "Desktop Two-Column Sidebar Layout & One-Time Cross-Server Code Fix (v3.5.5): Fixed one-time cross-server pass code copy failure under default/public service mode and added native OS clipboard fallback; redesigned the desktop main window into a two-column left sidebar + right workspace layout organizing Remote Control, Desktop Wall, My Devices, Account/Service Mode, Check Updates, and Settings on the left; refined Local ID, dedicated One-Time Cross-Server Code bar, and Remote Desktop cards.",
     "Mobile Home Pairing Fingerprint Entry & Settings Single-Line Fix (v3.5.4): Added a direct 'Local Pairing Info' button on Android and iOS Home connection cards for quick fingerprint access; fixed Android Settings 'Account & Service Mode' row title wrapping when displaying long emails.",
     "One-Time Cross-Server Pass Codes (Burn-After-Read IP Privacy), Post-Upgrade Loop Fix & Home/Settings Layout Polish (v3.5.3): Added one-time random cross-server pass codes (YD-XXXX-XXXX, 10-minute TTL, atomic single-use burn-after-read, zero plaintext IP/port exposure and excluded from recent history) across Desktop, Android, and iOS; fixed macOS arm64 cached build version update loop with a hard binary version guard; unified Android Home 'My Devices' and 'Recent Devices' into a single smooth scroll container and fixed About/Donate dialog height; added direct 'About / Donate' entry in Desktop Settings.",

@@ -1765,7 +1765,7 @@ export component MainWindow inherits Window {
             x: 0px; y: 0px;
             width: 184px;
             height: parent.height;
-            background: white;
+            background: #f6f8fb;
             z: 8;
 
             SurfaceSeparator {
@@ -1777,11 +1777,11 @@ export component MainWindow inherits Window {
 
             // Brand header.
             HorizontalLayout {
-                x: 14px; y: 12px;
-                width: parent.width - 28px; height: 32px;
+                x: 16px; y: 16px;
+                width: parent.width - 32px; height: 30px;
                 spacing: 8px; alignment: start;
                 Image {
-                    width: 24px; height: 24px;
+                    width: 22px; height: 22px;
                     y: (parent.height - self.height) / 2;
                     source: @image-url("../../../resources/linux/crossdesk_256x256.png");
                     image-fit: contain;
@@ -1793,15 +1793,10 @@ export component MainWindow inherits Window {
                     vertical-alignment: center;
                 }
             }
-            SurfaceSeparator {
-                x: 14px; y: 52px;
-                width: parent.width - 28px; height: 1px;
-                outline-color: UiSurface.separator;
-            }
 
             // Primary navigation items.
             VerticalLayout {
-                x: 10px; y: 62px;
+                x: 10px; y: 60px;
                 width: parent.width - 20px;
                 height: self.preferred-height;
                 spacing: 4px;
@@ -1831,43 +1826,41 @@ export component MainWindow inherits Window {
                 y: parent.height - self.preferred-height - 12px;
                 width: parent.width - 20px;
                 height: self.preferred-height;
-                spacing: 4px;
+                spacing: 3px;
 
                 SurfaceSeparator {
                     height: 1px;
                     outline-color: UiSurface.separator;
                 }
-                Rectangle { height: 4px; background: transparent; }
+                Rectangle { height: 5px; background: transparent; }
 
                 account-toolbar-button := Rectangle {
-                    height: 46px;
+                    height: 44px;
                     border-radius: UiRadius.control;
-                    background: account-nav-touch.pressed ? #dfeafe
-                              : account-nav-touch.has-hover ? #edf4ff
-                              : (root.account-using-public-service && !root.account-signed-in) ? #eff6ff
-                              : #f6f8fb;
-                    border-width: 1px;
-                    border-color: (root.account-using-public-service && !root.account-signed-in) ? #93c5fd : UiSurface.edge;
+                    background: account-nav-touch.pressed ? #e2ecfc
+                              : account-nav-touch.has-hover ? #eaf1fb
+                              : (root.account-using-public-service && !root.account-signed-in) ? #ebf3ff
+                              : transparent;
                     animate background { duration: 100ms; }
 
                     Rectangle {
-                        x: 10px; y: 10px; width: 7px; height: 7px; border-radius: 3.5px;
+                        x: 12px; y: 10px; width: 7px; height: 7px; border-radius: 3.5px;
                         background: root.account-signed-in ? WorkbenchStyle.success
                                   : root.account-using-public-service ? WorkbenchStyle.accent
                                   : #94a3b8;
                     }
                     Text {
-                        x: 22px; y: 6px; width: parent.width - 30px; height: 16px;
+                        x: 24px; y: 6px; width: parent.width - 32px; height: 15px;
                         text: root.account-using-public-service ? "公共服务"
                             : root.account-signed-in ? "自有部署" : "账号 / 服务模式";
-                        font-size: 11px; font-weight: 600;
+                        font-size: 12px; font-weight: 600;
                         color: (root.account-using-public-service && !root.account-signed-in) ? #1d4ed8 : WorkbenchStyle.text;
                         vertical-alignment: center; overflow: elide;
                     }
                     Text {
-                        x: 10px; y: 24px; width: parent.width - 20px; height: 16px;
+                        x: 24px; y: 23px; width: parent.width - 32px; height: 15px;
                         text: root.account-signed-in ? root.account-signed-in-email
-                            : root.account-using-public-service ? "点击登录云磁账户" : "点击登录或切换自建";
+                            : root.account-using-public-service ? "登录云磁账户" : "登录或切换自建";
                         font-size: 11px;
                         color: (root.account-using-public-service && !root.account-signed-in) ? #2563eb : WorkbenchStyle.muted;
                         vertical-alignment: center; overflow: elide;
@@ -1901,22 +1894,15 @@ export component MainWindow inherits Window {
             height: parent.height - 28px;
             visible: !root.gallery-mode;
 
-            // Slim right-pane header for page title, optional mode switch, and active controller pill.
+            // Quiet top bar for optional mode switch and active controller pill.
             workspace-header := Rectangle {
-                x: 18px; y: 8px;
-                width: parent.width - 36px; height: 32px;
+                x: 20px; y: 10px;
+                width: parent.width - 40px; height: 28px;
                 z: 8;
 
-                Text {
-                    x: 0px; y: 0px; height: parent.height;
-                    text: "远程控制";
-                    font-size: 15px; font-weight: 600;
-                    color: WorkbenchStyle.text;
-                    vertical-alignment: center;
-                }
                 connection-mode-switch := ModeSwitch {
                     visible: false;
-                    x: 76px; y: 2px;
+                    x: 0px; y: 0px;
                     width: min(self.label-width, (controlled-button.visible ? controlled-button.x : parent.width) - self.x - 12px);
                     enabled: !root.connection-pending && !root.lan-connecting;
                     checked: root.lan-mode;
@@ -1958,26 +1944,16 @@ export component MainWindow inherits Window {
                 }
             }
 
-        // Two balanced cards keep identity, cross-server pass, and connection actions distinct.
+        // Two calm, balanced cards: Local Desktop (left) and Connect Remote (right).
         Rectangle {
-            x: 18px; y: 46px; width: parent.width - 36px; height: 246px;
-            // Button tooltips extend below these cards into the recent section.
+            x: 20px; y: (controlled-button.visible || connection-mode-switch.visible) ? 44px : 20px;
+            width: parent.width - 40px; height: 236px;
             z: 1;
             local-card := WorkbenchCard {
                 x: 0px; y: 0px;
-                width: (parent.width - 14px) / 2; height: parent.height;
-                Rectangle {
-                    x: 16px; y: 12px; width: 24px; height: 24px;
-                    border-radius: 6px; background: #eff6ff;
-                    Text {
-                        text: FontAwesomeIcons.display; font-family: "Font Awesome 6 Free"; font-weight: 900;
-                        font-size: 11px; color: WorkbenchStyle.accent;
-                        horizontal-alignment: center; vertical-alignment: center; accessible-role: none;
-                    }
-                }
-                Text { x: 46px; y: 12px; width: parent.width - 62px; height: 24px; overflow: elide; text: UiStrings.local-desktop; font-size: 15px; font-weight: 600; color: WorkbenchStyle.text; vertical-alignment: center; }
-                Text { x: 16px; y: 38px; width: parent.width - 32px; height: 16px; text: root.lan-mode ? GalleryStrings.texts[69] : GalleryStrings.texts[70]; font-size: 11px; color: WorkbenchStyle.muted; overflow: elide; }
-                local-address-label := Text { x: 16px; y: 60px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[71] : UiStrings.local-id; font-size: 12px; color: WorkbenchStyle.muted; vertical-alignment: top; }
+                width: (parent.width - 16px) / 2; height: parent.height;
+                Text { x: 18px; y: 14px; width: parent.width - 36px; height: 24px; overflow: elide; text: UiStrings.local-desktop; font-size: 16px; font-weight: 600; color: WorkbenchStyle.text; vertical-alignment: center; }
+                local-address-label := Text { x: 18px; y: 46px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[71] : UiStrings.local-id; font-size: 12px; color: WorkbenchStyle.muted; vertical-alignment: top; }
                 lan-switch-ip-metrics := Text {
                     visible: false; accessible-role: none;
                     text: GalleryStrings.texts[72];
@@ -2010,14 +1986,13 @@ export component MainWindow inherits Window {
                     text-size: 12px; text-color: WorkbenchStyle.accent;
                     enabled: root.lan-mode && !root.lan-password-pending && (root.lan-listen-all || root.lan-interfaces.length > 0);
                     clicked => {
-                        // Moving from the editor to this action is still editing.
                         root.lan-apply-pending = false;
                         lan-port-editor.focus();
                         lan-port-editor.select-all();
                     }
                 }
                 local-address-field := FlatSurface {
-                    x: 16px; y: 80px; width: parent.width - 32px; height: 40px;
+                    x: 18px; y: 66px; width: parent.width - 36px; height: 40px;
                     // Reserve five port digits. Long IPv6 addresses elide at a
                     // readable size; the picker and Copy retain the full value.
                     private property <float> lan-font-scale: max(0.75, min(1,
@@ -2177,64 +2152,9 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-                // Dedicated one-time cross-server pass bar beneath Local ID.
-                if !root.lan-mode && root.local-id != "": FlatSurface {
-                    x: local-address-field.x; y: 126px;
-                    width: local-address-field.width; height: 32px;
-                    background: #f3f7ff;
-                    outline-color: #d6e4fb;
-                    border-radius: UiRadius.control;
-                    z: 1;
-
-                    Text {
-                        x: 10px; width: 14px; height: parent.height;
-                        text: FontAwesomeIcons.key;
-                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
-                        color: WorkbenchStyle.accent;
-                        horizontal-alignment: center; vertical-alignment: center;
-                        accessible-role: none;
-                    }
-                    Rectangle {
-                        x: 28px; y: 0px;
-                        width: share-code-action.x - self.x - 6px;
-                        height: parent.height;
-                        background: transparent;
-                        Text {
-                            width: parent.width; height: parent.height;
-                            text: root.latest-share-code != "" ? root.latest-share-code : "一次性跨服码 · 10分钟有效";
-                            font-size: root.latest-share-code != "" ? 12px : 11px;
-                            font-weight: root.latest-share-code != "" ? 700 : 500;
-                            color: root.latest-share-code != "" ? #1d4ed8 : #365285;
-                            vertical-alignment: center; overflow: elide;
-                        }
-                        if root.latest-share-code != "": TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                let ok = root.copy-latest-share-code(root.latest-share-code);
-                                root.show-share-code-notice(
-                                    ok ? ("已复制一次性跨服码 " + root.latest-share-code) : "复制失败，请重试",
-                                    !ok);
-                            }
-                        }
-                    }
-                    share-code-action := WorkbenchButton {
-                        x: parent.width - self.width - 4px;
-                        y: (parent.height - self.height) / 2;
-                        width: root.share-code-pending ? 58px : (root.latest-share-code != "" ? 58px : 72px);
-                        height: 24px;
-                        normal-background: white;
-                        normal-outline-color: #bfdbfe;
-                        text-color: #1d4ed8;
-                        text-size: 11px;
-                        text: root.share-code-pending ? "生成中…" : (root.latest-share-code != "" ? "重新生成" : "生成并复制");
-                        tooltip: "生成 10 分钟有效、用完即焚的随机跨服凭证 (YD-XXXX-XXXX)，不暴露真实服务器 IP";
-                        enabled: !root.share-code-pending;
-                        clicked => { root.copy-share-code(); }
-                    }
-                }
                 HorizontalLayout {
                     x: local-address-field.x; width: local-address-field.width;
-                    y: root.lan-mode ? 132px : 166px; height: 22px;
+                    y: 118px; height: 22px;
                     spacing: 2px; z: 1;
                     Text {
                         text: UiStrings.password; font-size: 12px; color: WorkbenchStyle.muted;
@@ -2261,7 +2181,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 FlatSurface {
-                    x: local-address-field.x; y: root.lan-mode ? 158px : 192px;
+                    x: local-address-field.x; y: 142px;
                     width: local-address-field.width; height: 38px;
                     background: ControlStyle.input-surface; border-radius: UiRadius.control;
                     outline-color: UiSurface.edge;
@@ -2284,23 +2204,69 @@ export component MainWindow inherits Window {
                         clicked => { root.show-copy-feedback(CopyTarget.password, root.copy-password(root.active-password)); }
                     }
                 }
-            }
-            WorkbenchCard {
-                x: local-card.width + 14px; y: 0px; width: local-card.width; height: parent.height;
-                Rectangle {
-                    x: 16px; y: 12px; width: 24px; height: 24px;
-                    border-radius: 6px; background: #eef2ff;
+                // Quiet hairline footer for One-Time Cross-Server Pass (no nested box clutter).
+                if !root.lan-mode && root.local-id != "": Rectangle {
+                    x: local-address-field.x; y: 192px;
+                    width: local-address-field.width; height: 34px;
+                    background: transparent;
+                    z: 1;
+
+                    SurfaceSeparator {
+                        x: 0px; y: 0px; width: parent.width; height: 1px;
+                        outline-color: UiSurface.separator;
+                    }
                     Text {
-                        text: FontAwesomeIcons.arrow-right-long; font-family: "Font Awesome 6 Free"; font-weight: 900;
-                        font-size: 11px; color: #4f46e5;
-                        horizontal-alignment: center; vertical-alignment: center; accessible-role: none;
+                        x: 2px; y: 6px; width: 14px; height: 24px;
+                        text: FontAwesomeIcons.key;
+                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                        color: WorkbenchStyle.accent;
+                        horizontal-alignment: center; vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                    Rectangle {
+                        x: 20px; y: 6px;
+                        width: share-code-action.x - self.x - 6px;
+                        height: 24px;
+                        background: transparent;
+                        Text {
+                            width: parent.width; height: parent.height;
+                            text: root.latest-share-code != "" ? root.latest-share-code : "一次性跨服码";
+                            font-size: 12px;
+                            font-weight: root.latest-share-code != "" ? 700 : 500;
+                            color: root.latest-share-code != "" ? #1d4ed8 : WorkbenchStyle.muted;
+                            vertical-alignment: center; overflow: elide;
+                        }
+                        if root.latest-share-code != "": TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                let ok = root.copy-latest-share-code(root.latest-share-code);
+                                root.show-share-code-notice(
+                                    ok ? ("已复制一次性跨服码 " + root.latest-share-code) : "复制失败，请重试",
+                                    !ok);
+                            }
+                        }
+                    }
+                    share-code-action := WorkbenchButton {
+                        x: parent.width - self.width;
+                        y: 6px;
+                        width: root.share-code-pending ? 56px : (root.latest-share-code != "" ? 56px : 72px);
+                        height: 24px;
+                        quiet: true;
+                        text-color: WorkbenchStyle.accent;
+                        text-size: 12px;
+                        text: root.share-code-pending ? "生成中…" : (root.latest-share-code != "" ? "换一个" : "生成并复制");
+                        tooltip: "生成 10 分钟有效、用完即焚的随机跨服凭证 (YD-XXXX-XXXX)";
+                        enabled: !root.share-code-pending;
+                        clicked => { root.copy-share-code(); }
                     }
                 }
-                Text { x: 46px; y: 12px; width: parent.width - 62px; height: 24px; overflow: elide; text: UiStrings.remote-desktop; font-size: 15px; font-weight: 600; color: WorkbenchStyle.text; vertical-alignment: center; }
-                Text { x: 16px; y: 38px; width: parent.width - 32px; height: 16px; text: root.lan-mode ? GalleryStrings.texts[235] : GalleryStrings.texts[84]; font-size: 11px; color: WorkbenchStyle.muted; overflow: elide; }
-                Text { x: 16px; y: 60px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[234] : UiStrings.remote-id; font-size: 12px; color: WorkbenchStyle.muted; }
+            }
+            WorkbenchCard {
+                x: local-card.width + 16px; y: 0px; width: local-card.width; height: parent.height;
+                Text { x: 18px; y: 14px; width: parent.width - 36px; height: 24px; overflow: elide; text: UiStrings.remote-desktop; font-size: 16px; font-weight: 600; color: WorkbenchStyle.text; vertical-alignment: center; }
+                Text { x: 18px; y: 46px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[234] : UiStrings.remote-id; font-size: 12px; color: WorkbenchStyle.muted; }
                 FlatSurface {
-                    x: 16px; y: 80px; width: parent.width - 32px; height: 42px;
+                    x: 18px; y: 66px; width: parent.width - 36px; height: 42px;
                     background: remote-id-editor.has-focus ? ControlStyle.input-focused : ControlStyle.input-surface;
                     border-radius: UiRadius.control;
                     outline-color: root.connection-input-error != "" ? UiSurface.error : remote-id-editor.has-focus ? UiSurface.focus : UiSurface.edge;
@@ -2308,8 +2274,8 @@ export component MainWindow inherits Window {
                     animate outline-color { duration: 120ms; }
                     if root.remote-id-input == "": Text {
                         x: 12px; width: parent.width - 24px; height: parent.height;
-                        text: root.lan-mode ? "home.example.net:52888" : GalleryStrings.texts[86];
-                        font-size: 13px; color: ControlStyle.input-placeholder; vertical-alignment: center;
+                        text: root.lan-mode ? "home.example.net:52888" : "输入 9 位 ID 或跨服码 (YD-XXXX-XXXX)";
+                        font-size: 12px; color: ControlStyle.input-placeholder; vertical-alignment: center; overflow: elide;
                     }
                     remote-id-editor := TextInput {
                         x: 12px; width: parent.width - 24px; height: parent.height;
@@ -2324,27 +2290,23 @@ export component MainWindow inherits Window {
                         selection-foreground-color: white; selection-background-color: WorkbenchStyle.accent;
                         edited => {
                             root.connection-input-error = "";
-                            // Enforce the digit limit before the next frame can
-                            // render the text from typing, paste, or replacement.
                             let formatted = root.lan-mode ? self.text : root.format-remote-id(self.text);
                             self.text = formatted;
-                            // Formatted IDs are ASCII, so these are UTF-8 offsets.
                             self.set-selection-offsets(
                                 formatted.character-count, formatted.character-count);
                         }
                         accepted => { root.submit-connection(); }
                     }
                 }
-                Text {
-                    x: 16px; y: 126px; width: parent.width - 32px; height: 18px;
-                    text: root.connection-input-error != "" ? root.connection-input-error
-                        : root.lan-mode ? GalleryStrings.texts[87] : "支持 9 位 ID 或一次性跨服码 (YD-XXXX-XXXX)";
-                    font-size: 11px; color: root.connection-input-error != "" ? #be3d42 : WorkbenchStyle.muted;
+                if root.connection-input-error != "": Text {
+                    x: 18px; y: 114px; width: parent.width - 36px; height: 18px;
+                    text: root.connection-input-error;
+                    font-size: 11px; color: #be3d42;
                     overflow: elide;
                 }
                 WorkbenchButton {
-                    x: 16px; y: 148px;
-                    width: root.lan-mode ? (parent.width - 32px) : (parent.width - 32px - 92px);
+                    x: 18px; y: 142px;
+                    width: root.lan-mode ? (parent.width - 36px) : (parent.width - 36px - 92px);
                     height: 38px;
                     primary: true;
                     text: root.connection-pending || root.lan-connecting ? GalleryStrings.texts[56] : UiStrings.connect;
@@ -2352,7 +2314,7 @@ export component MainWindow inherits Window {
                     clicked => { root.submit-connection(); }
                 }
                 if !root.lan-mode: WorkbenchButton {
-                    x: parent.width - 16px - 84px; y: 148px;
+                    x: parent.width - 18px - 84px; y: 142px;
                     width: 84px; height: 38px;
                     soft: true;
                     icon: FontAwesomeIcons.code;
@@ -2362,49 +2324,12 @@ export component MainWindow inherits Window {
                     enabled: !root.connection-pending && !root.lan-connecting;
                     clicked => { root.terminal-connect-requested(root.remote-id-input); }
                 }
-                // Quick-access footer strip balances both cards vertically.
-                if !root.lan-mode: FlatSurface {
-                    x: 16px; y: 196px;
-                    width: parent.width - 32px; height: 34px;
-                    background: quick-dir-touch.pressed ? #e6edf8 : quick-dir-touch.has-hover ? #eef3fb : #f7f9fc;
-                    outline-color: UiSurface.edge;
-                    border-radius: UiRadius.control;
-                    animate background { duration: 100ms; }
-                    Text {
-                        x: 10px; width: 14px; height: parent.height;
-                        text: root.account-signed-in ? FontAwesomeIcons.share-nodes : FontAwesomeIcons.shield-halved;
-                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
-                        color: root.account-signed-in ? WorkbenchStyle.accent : #64748b;
-                        horizontal-alignment: center; vertical-alignment: center; accessible-role: none;
-                    }
-                    Text {
-                        x: 28px; width: parent.width - 48px; height: parent.height;
-                        text: root.account-signed-in ? "从「我的设备」免输 ID 一键直连" : "登录账号，同步云端设备一键直连";
-                        font-size: 11px; font-weight: 500;
-                        color: root.account-signed-in ? #1d4ed8 : WorkbenchStyle.muted;
-                        vertical-alignment: center; overflow: elide;
-                    }
-                    Text {
-                        x: parent.width - 20px; width: 12px; height: parent.height;
-                        text: FontAwesomeIcons.angle-right;
-                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
-                        color: WorkbenchStyle.muted;
-                        horizontal-alignment: center; vertical-alignment: center; accessible-role: none;
-                    }
-                    quick-dir-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            if root.account-signed-in { root.open-cloud-devices(); }
-                            else { root.open-account-dialog(); }
-                        }
-                    }
-                }
             }
         }
 
         // Recent connections: previews, presence badges, and separate primary/overflow actions.
         recent-panel := TouchArea {
-            y: 302px;
+            y: (controlled-button.visible || connection-mode-switch.visible) ? 294px : 276px;
             height: parent.height - self.y;
             // This observer survives model resets that destroy hovered cards
             // before their has-hover changed handler can dismiss the details.
