@@ -1104,6 +1104,52 @@ final class PublicAccountManager {
         });
     }
 
+    void registerLocalHostDevice(String peerId, String signalHost, int signalPort,
+                                 String deviceName, Runnable onDone) {
+        if (!isSignedIn() || peerId == null || signalHost == null) {
+            if (onDone != null) mainHandler.post(onDone);
+            return;
+        }
+        String digits = peerId.replaceAll("[^0-9]", "");
+        String h = signalHost.trim();
+        int p = (signalPort > 0 && signalPort <= 65535) ? signalPort
+                : (OFFICIAL_HOST.equalsIgnoreCase(h) ? OFFICIAL_PORT : 9099);
+        if (digits.length() != 9 || h.isEmpty()) {
+            if (onDone != null) mainHandler.post(onDone);
+            return;
+        }
+        String devKey = "android-" + digits;
+        String name = (deviceName != null && !deviceName.trim().isEmpty()) ? deviceName.trim() : "Android";
+        executor.execute(() -> {
+            try {
+                String tok = ensureFreshAccessTokenSync(false);
+                if (tok != null && !tok.isEmpty()) {
+                    JSONObject body = new JSONObject()
+                            .put("device_key", devKey)
+                            .put("peer_id", digits)
+                            .put("signal_host", h)
+                            .put("signal_port", p)
+                            .put("device_name", name)
+                            .put("platform", "android")
+                            .put("can_host", true);
+                    requestJson("POST", PUBLIC_NODE_URL + "/api/auth/devices/register",
+                            body, tok, langHeader(), signedInEmail, 10000);
+                }
+            } catch (Exception ignored) {
+            }
+            if (onDone != null) {
+                fetchDevices(ignored -> onDone.run());
+            }
+        });
+    }
+
+    void unregisterLocalHostDevice(String peerId) {
+        if (!isSignedIn() || peerId == null) return;
+        String digits = peerId.replaceAll("[^0-9]", "");
+        if (digits.length() != 9) return;
+        removeDevice("android-" + digits, null);
+    }
+
     void removeDevice(String deviceKey, Runnable onDone) {
         if (!isSignedIn() || deviceKey == null || deviceKey.trim().isEmpty()) {
             if (onDone != null) mainHandler.post(onDone);

@@ -354,9 +354,6 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         toolbar.addView(settingsButton,ui.size(38,38));renderAppUpdates();
         View topDivider=new View(this);topDivider.setBackgroundColor(0xFFDCE4EF);root.addView(topDivider,new LinearLayout.LayoutParams(-1,Math.max(1,dp(1))));
         HomeLayout layout=new HomeLayout(ui);layout.setBackgroundColor(0xFFEEF2F7);root.addView(layout,new LinearLayout.LayoutParams(-1,0,1));LinearLayout content=layout.panels;
-        ScrollView homeScroll=new ScrollView(this);homeScroll.setClipToPadding(false);homeScroll.setPadding(0,0,0,dp(18));
-        LinearLayout homeInner=column();homeScroll.addView(homeInner,new ViewGroup.LayoutParams(-1,-2));
-        content.addView(homeScroll,new LinearLayout.LayoutParams(-1,0,1));
 
         LinearLayout connection=column();connection.setPadding(dp(18),dp(16),dp(18),dp(16));
         GradientDrawable heroBg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xFFF2F7FF,0xFFE5F0FF,0xFFDBE9FF});
@@ -366,7 +363,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         connection.setElevation(dp(4));
         LinearLayout.LayoutParams heroLp=new LinearLayout.LayoutParams(-1,-2);
         heroLp.setMargins(0,dp(4),0,0);
-        homeInner.addView(connection,heroLp);
+        content.addView(connection,heroLp);
         if (isUsingOfficialPublicService() && !publicAccount.isSignedIn()) {
             addHomeAccountModeBar(connection);
             ui.gap(connection,12);
@@ -437,22 +434,23 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         Runnable update=()->{boolean ok=!remote.getText().toString().trim().isEmpty();connect.setEnabled(ok);connect.setAlpha(ok?1f:.45f);termBar.setEnabled(ok);termBar.setAlpha(ok?1f:.5f);};update.run();
         remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String raw=value.toString();if(raw.length()>12){java.util.regex.Matcher pm=java.util.regex.Pattern.compile("(?i)YD-[A-Z0-9]{4}-[A-Z0-9]{4}").matcher(raw);if(pm.find()){String code=pm.group().toUpperCase(java.util.Locale.US);editing=true;remote.setTextSize(19);remote.setLetterSpacing(0.03f);remote.setText(code);remote.setSelection(code.length());editing=false;return;}}boolean isShare=raw.contains("@")||raw.contains(":")||raw.contains("/")||raw.contains("?")||raw.contains("-")||raw.matches(".*[A-Za-z].*");remote.setTextSize(raw.length()>12||isShare?14:19);remote.setLetterSpacing(raw.length()>12||isShare?0f:0.03f);if(isShare)return;String formatted=formatId(raw);if(!formatted.equals(raw)){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
         }
+        LinearLayout recent=column();recent.setPadding(dp(2),dp(6),dp(2),0);
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(18);
+        content.addView(recent,p);
+        ScrollView devicesScroll=new ScrollView(this);devicesScroll.setClipToPadding(false);devicesScroll.setPadding(0,0,0,dp(16));
+        LinearLayout devicesInner=column();devicesScroll.addView(devicesInner,new ViewGroup.LayoutParams(-1,-2));
+        recent.addView(devicesScroll,new LinearLayout.LayoutParams(-1,0,1));
+
         recentGrid = null;
         cloudDevicesBox = column();
         if (publicAccount.isSignedIn()) {
-            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
-            cp.setMargins(dp(2), dp(18), dp(2), 0);
-            homeInner.addView(cloudDevicesBox, cp);
+            devicesInner.addView(cloudDevicesBox, new LinearLayout.LayoutParams(-1, -2));
             renderCloudDevices();
             publicAccount.fetchDevices(list -> {
                 if ("home".equals(page)) renderCloudDevices();
                 syncHistoryToCloudDevices();
             });
         } else {
-            LinearLayout devicesInner = column();
-            LinearLayout.LayoutParams dpLp = new LinearLayout.LayoutParams(-1, -2);
-            dpLp.setMargins(dp(2), dp(18), dp(2), 0);
-            homeInner.addView(devicesInner, dpLp);
             JSONArray records=history.list(serverKey());recentPresence.watch(records,android.os.SystemClock.elapsedRealtime());LinearLayout heading=row();heading.setPadding(dp(2),0,dp(2),0);heading.addView(text(L10n.tr("我的设备"),17,true),new LinearLayout.LayoutParams(0,-2,1));
             if(!serverKey().equals(recentFilterServer)){recentFilter=null;recentFilterServer=serverKey();}
             if(records.length()>0){
@@ -1739,11 +1737,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             signaling.setHostMode(true, AndroidScreenHostService.captureWidth(),
                     AndroidScreenHostService.captureHeight(), devName);
         }
-        // Register this Android phone to My Devices with can_host=true so Desktop can 1-click connect!
+        // Register this Android phone to My Devices with real device_key ("android-...") so Desktop sees it online!
         if (publicAccount != null && publicAccount.isSignedIn() && localIdentity != null && !localIdentity.isEmpty()) {
             String effHost = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_HOST : host;
             int effPort = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_PORT : port;
-            publicAccount.registerSavedDevice(localIdentity, effHost, effPort, devName, "android", null);
+            publicAccount.registerLocalHostDevice(localIdentity, effHost, effPort, devName, null);
         }
         toast(L10n.tr("已开启允许被控制，桌面端可直接连接本手机"));
         if ("settings".equals(page)) settings();
@@ -1755,6 +1753,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         AndroidScreenHostService.stop(this);
         if (signaling != null) {
             signaling.setHostMode(false, 0, 0, "");
+        }
+        if (publicAccount != null && publicAccount.isSignedIn() && localIdentity != null && !localIdentity.isEmpty()) {
+            publicAccount.unregisterLocalHostDevice(localIdentity);
         }
         toast(L10n.tr("已关闭远程被控"));
     }
