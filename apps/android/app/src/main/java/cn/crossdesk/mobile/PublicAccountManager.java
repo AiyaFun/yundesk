@@ -317,16 +317,23 @@ final class PublicAccountManager {
                 if (o == null) continue;
                 String pid = o.optString("peer_id", "").replaceAll("[^0-9]", "");
                 if (pid.length() != 9) continue;
+                long seenAt = o.optLong("last_seen_at", 0L);
+                long seenSec = seenAt > 1_000_000_000_000L ? seenAt / 1000L : seenAt;
+                long nowSec = System.currentTimeMillis() / 1000L;
+                String devKey = o.optString("device_key", "");
+                boolean freshOnline = !devKey.startsWith("saved-")
+                        && o.optBoolean("online", false)
+                        && (seenSec <= 0L || (nowSec - seenSec <= 95L));
                 restored.add(new CloudDevice(
-                        o.optString("device_key", ""),
+                        devKey,
                         pid,
                         o.optString("signal_host", OFFICIAL_HOST),
                         o.optInt("signal_port", OFFICIAL_PORT),
                         o.optString("device_name", ""),
                         o.optString("platform", ""),
                         true,
-                        o.optBoolean("online", false),
-                        o.optLong("last_seen_at", 0L)
+                        freshOnline,
+                        seenAt
                 ));
             }
             synchronized (this) {
@@ -1180,14 +1187,20 @@ final class PublicAccountManager {
                                 int p = o.optInt("signal_port", OFFICIAL_PORT);
                                 String devKey = o.optString("device_key", "");
                                 boolean isSaved = devKey.startsWith("saved-");
+                                long seenAt = o.optLong("last_seen_at", 0L);
+                                long seenSec = seenAt > 1_000_000_000_000L ? seenAt / 1000L : seenAt;
+                                long nowSec = System.currentTimeMillis() / 1000L;
+                                boolean freshOnline = !isSaved
+                                        && o.optBoolean("online", false)
+                                        && (seenSec <= 0L || (nowSec - seenSec <= 95L));
                                 CloudDevice cand = new CloudDevice(
                                         devKey,
                                         pid, h, p,
                                         o.optString("device_name", ""),
                                         o.optString("platform", ""),
                                         true,
-                                        !isSaved && o.optBoolean("online", false),
-                                        o.optLong("last_seen_at", 0L)
+                                        freshOnline,
+                                        seenAt
                                 );
                                 String endpointKey = pid + "@" + h.toLowerCase(java.util.Locale.ROOT) + ":" + p;
                                 CloudDevice prev = dedup.get(endpointKey);
@@ -1338,7 +1351,24 @@ final class PublicAccountManager {
         if (!isSignedIn() || peerId == null) return;
         String digits = peerId.replaceAll("[^0-9]", "");
         if (digits.length() != 9) return;
-        removeDevice("android-" + digits, null);
+        markDeviceOffline("android-" + digits);
+    }
+
+    void markDeviceOffline(String deviceKey) {
+        if (!isSignedIn() || deviceKey == null || deviceKey.trim().isEmpty()) return;
+        final String key = deviceKey.trim();
+        executor.execute(() -> {
+            try {
+                String tok = ensureFreshAccessTokenSync(false);
+                if (tok != null && !tok.isEmpty()) {
+                    JSONObject body = new JSONObject().put("device_key", key);
+                    requestJson("POST", PUBLIC_NODE_URL + "/api/auth/devices/offline",
+                            body, tok, langHeader(), signedInEmail, 8000);
+                }
+            } catch (Exception ignored) {
+            }
+            fetchDevices(null);
+        });
     }
 
     void removeDevice(String deviceKey, Runnable onDone) {

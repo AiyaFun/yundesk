@@ -62,8 +62,22 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private final Runnable presenceTick=new Runnable(){public void run(){
         if(!recentPresence.isConnected())return;
         recentPresence.maintain(android.os.SystemClock.elapsedRealtime());
+        if (AndroidScreenHostService.isRunning() && signalState == 1
+                && publicAccount != null && publicAccount.isSignedIn()
+                && localIdentity != null && !localIdentity.isEmpty()) {
+            long nowMs = android.os.SystemClock.elapsedRealtime();
+            if (nowMs - lastAndroidHostReportMs >= 35_000L) {
+                lastAndroidHostReportMs = nowMs;
+                String devName = (Build.MANUFACTURER + " " + Build.MODEL).trim();
+                if (devName.isEmpty()) devName = "Android";
+                String effHost = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_HOST : host;
+                int effPort = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_PORT : port;
+                publicAccount.registerLocalHostDevice(localIdentity, effHost, effPort, devName, null);
+            }
+        }
         mainHandler.postDelayed(this,1000);
     }};
+    private long lastAndroidHostReportMs = 0L;
     private RemotePreviewStore previews;
     private RemotePreviewStore.Capture previewCapture;
     private boolean previewCopying,updatingPreviewSwitch;
@@ -491,10 +505,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         recentGrid = null;
         cloudDevicesBox = column();
         devicesInner.addView(cloudDevicesBox, new LinearLayout.LayoutParams(-1, -2));
-        recentPresence.watch(history.list(serverKey()), android.os.SystemClock.elapsedRealtime());
+        updatePresenceWatchList(android.os.SystemClock.elapsedRealtime());
         renderCloudDevices();
         if (publicAccount.isSignedIn()) {
             publicAccount.fetchDevices(list -> {
+                updatePresenceWatchList(android.os.SystemClock.elapsedRealtime());
                 if ("home".equals(page)) renderCloudDevices();
                 syncHistoryToCloudDevices();
             });
@@ -911,27 +926,78 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         return wrapped;
     }
 
+    private void updatePresenceWatchList(long now) {
+        String curSrv = serverKey();
+        JSONArray watchArr = new JSONArray();
+        java.util.Set<String> seenIds = new java.util.HashSet<>();
+        JSONArray localCur = history.list(curSrv);
+        for (int i = 0; i < localCur.length(); i++) {
+            JSONObject o = localCur.optJSONObject(i);
+            if (o == null) continue;
+            String id = o.optString("id", "").trim();
+            if (!id.isEmpty() && !id.contains(":") && seenIds.add(id)) {
+                watchArr.put(o);
+            }
+        }
+        if (publicAccount != null) {
+            for (PublicAccountManager.CloudDevice d : publicAccount.cloudDevices()) {
+                if (d == null || d.peerId == null) continue;
+                String digits = d.peerId.replaceAll("[^0-9]", "");
+                if (digits.length() != 9) continue;
+                String h = (d.signalHost != null && !d.signalHost.trim().isEmpty())
+                        ? d.signalHost.trim() : PublicAccountManager.OFFICIAL_HOST;
+                int p = (d.signalPort > 0 && d.signalPort <= 65535)
+                        ? d.signalPort
+                        : (PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(h) ? PublicAccountManager.OFFICIAL_PORT : 9099);
+                if (curSrv.equalsIgnoreCase(h + ":" + p) && seenIds.add(digits)) {
+                    try {
+                        watchArr.put(new JSONObject().put("id", digits));
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        }
+        recentPresence.watch(watchArr, now);
+    }
+
     private java.util.List<PublicAccountManager.CloudDevice> buildMergedMyDevices() {
         java.util.List<PublicAccountManager.CloudDevice> merged = new java.util.ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
+        long now = android.os.SystemClock.elapsedRealtime();
+        String curSrv = serverKey();
         java.util.List<PublicAccountManager.CloudDevice> cloud = publicAccount != null
                 ? publicAccount.cloudDevices() : new java.util.ArrayList<>();
         for (PublicAccountManager.CloudDevice d : cloud) {
             if (d == null || d.peerId == null) continue;
             String digits = d.peerId.replaceAll("[^0-9]", "");
             if (digits.length() != 9) continue;
+            if (localIdentity != null && !localIdentity.isEmpty() && digits.equals(localIdentity.replaceAll("[^0-9]", ""))) {
+                continue;
+            }
             String h = (d.signalHost != null && !d.signalHost.trim().isEmpty())
                     ? d.signalHost.trim() : PublicAccountManager.OFFICIAL_HOST;
             int p = (d.signalPort > 0 && d.signalPort <= 65535)
                     ? d.signalPort
                     : (PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(h) ? PublicAccountManager.OFFICIAL_PORT : 9099);
+            String devSrv = h + ":" + p;
             String ep = digits + "@" + h.toLowerCase(java.util.Locale.ROOT) + ":" + p;
             if (seen.add(ep)) {
-                merged.add(d);
+                boolean effOnline = d.online;
+                if (curSrv.equalsIgnoreCase(devSrv)) {
+                    Boolean live = recentPresence.knownOnline(digits, now);
+                    if (live != null) {
+                        effOnline = live;
+                    }
+                }
+                if (effOnline != d.online) {
+                    merged.add(new PublicAccountManager.CloudDevice(
+                            d.deviceKey, digits, h, p, d.deviceName, d.platform, d.canHost, effOnline, d.lastSeenAt
+                    ));
+                } else {
+                    merged.add(d);
+                }
             }
         }
-        long now = android.os.SystemClock.elapsedRealtime();
-        String curSrv = serverKey();
         JSONArray localAll = history.listAllServers(curSrv);
         for (int i = 0; i < localAll.length(); i++) {
             JSONObject rec = localAll.optJSONObject(i);
@@ -4141,8 +4207,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             }, 3000L);
         }
         if(state==1&&headlessTerminalSession!=null)headlessTerminalSession.connectAs(deviceId);
-        long now=android.os.SystemClock.elapsedRealtime();recentPresence.watch(history.list(serverKey()),now);
+        long now=android.os.SystemClock.elapsedRealtime();updatePresenceWatchList(now);
         recentPresence.setConnected(foreground&&preferences.getBoolean("networkConsent",false)&&state==1&&!deviceId.isEmpty(),now);
+        if (state == 1 && !deviceId.isEmpty() && !AndroidScreenHostService.isRunning()
+                && publicAccount != null && publicAccount.isSignedIn()) {
+            publicAccount.unregisterLocalHostDevice(deviceId);
+        }
         mainHandler.removeCallbacks(presenceTick);if(recentPresence.isConnected())mainHandler.postDelayed(presenceTick,1000);
         if(preferences.getBoolean("networkConsent",false)){announcementInbox.configure(host,port,deviceId);announcementInbox.setConnected(state==1);}
     }

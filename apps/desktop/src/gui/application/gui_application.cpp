@@ -4902,6 +4902,10 @@ bool GuiApplication::SwitchToOfficialPublicService() {
   (void)PublishSharedIdentity(true);
   const bool route_changed = previous_route != GetSignalingRoute(*config_center_);
   if (route_changed) {
+    if (public_account_ && public_account_->IsSignedIn()) {
+      const std::string key = public_account_->LocalDeviceKey();
+      if (!key.empty()) public_account_->ReportDeviceOfflineAsync(key);
+    }
     signal_connected_ = false;
     client_id_[0] = '\0';
     last_reported_device_sig_.clear();
@@ -4977,6 +4981,10 @@ bool GuiApplication::SwitchToSelfHostedServer(const std::string& raw_host,
   (void)PublishSharedIdentity(true);
   const bool route_changed = previous_route != GetSignalingRoute(*config_center_);
   if (route_changed) {
+    if (public_account_ && public_account_->IsSignedIn()) {
+      const std::string key = public_account_->LocalDeviceKey();
+      if (!key.empty()) public_account_->ReportDeviceOfflineAsync(key);
+    }
     signal_connected_ = false;
     client_id_[0] = '\0';
     last_reported_device_sig_.clear();
@@ -4996,6 +5004,16 @@ bool GuiApplication::SwitchToSelfHostedServer(const std::string& raw_host,
 void GuiApplication::SyncCloudDevicesModel() {
   if (!ui_ || !public_account_) return;
   const std::string local_id = CompactPeerId(client_id_);
+  std::string cur_host;
+  int cur_port = 0;
+  if (config_center_) {
+    const auto [is_sh, sh, sp] = GetSignalServerSettings(*config_center_);
+    (void)is_sh;
+    cur_host = sh;
+    cur_port = (sp > 0 && sp <= 65535)
+                   ? sp
+                   : (cur_host == kOfficialPublicSignalHost ? 443 : 9099);
+  }
   const auto devices = public_account_->CloudDevices();
   std::vector<ui::CloudDeviceItem> rows;
   rows.reserve(devices.size());
@@ -5015,7 +5033,14 @@ void GuiApplication::SyncCloudDevicesModel() {
     item.server_label = UiText(server_label);
     item.signal_host = UiText(d.signal_host);
     item.signal_port = d.signal_port;
-    item.online = d.online;
+    bool eff_online = d.online;
+    if (!cur_host.empty() && d.signal_host == cur_host && d.signal_port == cur_port) {
+      if (const auto live = device_presence_cache_.GetOnline(d.peer_id);
+          live.has_value()) {
+        eff_online = *live;
+      }
+    }
+    item.online = eff_online;
     rows.push_back(std::move(item));
   }
   ui_->cloud_devices_model->set_vector(std::move(rows));
@@ -5039,7 +5064,7 @@ void GuiApplication::ReportLocalDeviceToCloud(bool force) {
     return;
   }
   last_reported_device_sig_ = sig;
-  next_device_report_at_ = now + std::chrono::minutes(4);
+  next_device_report_at_ = now + std::chrono::seconds(35);
   std::string dev_name;
   char host_buf[128] = {};
   if (gethostname(host_buf, sizeof(host_buf) - 1) == 0 && host_buf[0] != '\0') {
@@ -5082,22 +5107,59 @@ void GuiApplication::PollPublicAccount() {
   SyncPublicAccountGate();
   if (!public_account_) return;
   const auto now = std::chrono::steady_clock::now();
-  if (IsUsingOfficialPublicService() && public_account_->IsSignedIn() &&
+  if (public_account_->IsSignedIn() &&
       now >= next_public_account_heartbeat_) {
     public_account_->HeartbeatAsync();
-    next_public_account_heartbeat_ = now + std::chrono::minutes(4);
+    next_public_account_heartbeat_ = now + std::chrono::minutes(3);
   }
   if (public_account_->IsSignedIn()) {
+    if (!signal_connected_ && !last_reported_device_sig_.empty()) {
+      last_reported_device_sig_.clear();
+      const std::string key = public_account_->LocalDeviceKey();
+      if (!key.empty()) public_account_->ReportDeviceOfflineAsync(key);
+    }
     ReportLocalDeviceToCloud(false);
     static auto next_cloud_devices_fetch = std::chrono::steady_clock::time_point{};
     const auto now_fetch = std::chrono::steady_clock::now();
     if (next_cloud_devices_fetch == std::chrono::steady_clock::time_point{} ||
         now_fetch >= next_cloud_devices_fetch) {
-      next_cloud_devices_fetch = now_fetch + std::chrono::seconds(60);
+      next_cloud_devices_fetch = now_fetch + std::chrono::seconds(25);
       public_account_->FetchDevicesAsync();
     }
   }
-  if (public_account_->ConsumeDevicesDirty()) {
+  bool live_presence_changed = false;
+  if (public_account_->IsSignedIn()) {
+    static std::string last_cloud_live_sig;
+    std::string sig;
+    std::string cur_host;
+    int cur_port = 0;
+    if (config_center_) {
+      const auto [is_sh, sh, sp] = GetSignalServerSettings(*config_center_);
+      (void)is_sh;
+      cur_host = sh;
+      cur_port = (sp > 0 && sp <= 65535)
+                     ? sp
+                     : (cur_host == kOfficialPublicSignalHost ? 443 : 9099);
+    }
+    for (const auto& d : public_account_->CloudDevices()) {
+      bool eff = d.online;
+      if (!cur_host.empty() && d.signal_host == cur_host && d.signal_port == cur_port) {
+        if (const auto live = device_presence_cache_.GetOnline(d.peer_id);
+            live.has_value()) {
+          eff = *live;
+        }
+      }
+      sig += d.device_key;
+      sig.push_back(':');
+      sig.push_back(eff ? '1' : '0');
+      sig.push_back(';');
+    }
+    if (sig != last_cloud_live_sig) {
+      last_cloud_live_sig = std::move(sig);
+      live_presence_changed = true;
+    }
+  }
+  if (public_account_->ConsumeDevicesDirty() || live_presence_changed) {
     SyncCloudDevicesModel();
     SyncMainWindow();
   }
@@ -11058,6 +11120,22 @@ void GuiApplication::SyncGallery() {
   // Track every group, including devices that have never connected, without
   // replacing the recent-device subscription or starting an interactive probe.
   auto presence_ids = ui_->gallery.Ids();
+  if (public_account_ && public_account_->IsSignedIn() && config_center_) {
+    const auto [is_sh, sh, sp] = GetSignalServerSettings(*config_center_);
+    (void)is_sh;
+    const int cur_port = (sp > 0 && sp <= 65535)
+                             ? sp
+                             : (sh == kOfficialPublicSignalHost ? 443 : 9099);
+    for (const auto& d : public_account_->CloudDevices()) {
+      if (!sh.empty() && d.signal_host == sh && d.signal_port == cur_port &&
+          gallery::Workspace::ValidId(d.peer_id)) {
+        if (std::find(presence_ids.begin(), presence_ids.end(), d.peer_id) ==
+            presence_ids.end()) {
+          presence_ids.push_back(d.peer_id);
+        }
+      }
+    }
+  }
   std::erase_if(presence_ids, [](const auto& id) { return !gallery::Workspace::ValidId(id); });
   if (gallery_presence_ids_ != presence_ids) {
     gallery_presence_ids_ = presence_ids;

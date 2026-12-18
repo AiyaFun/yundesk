@@ -40,6 +40,11 @@ final class RecentConnectionPresence {
         Long time=updatedAt.get(id);
         return connected&&!awaitingSnapshot&&Boolean.TRUE.equals(online.get(id))&&time!=null&&now-time<MAX_AGE;
     }
+    Boolean knownOnline(String id,long now){
+        if(!connected||awaitingSnapshot||id==null||!watched.contains(id))return null;
+        Long time=updatedAt.get(id);
+        return Boolean.TRUE.equals(online.get(id))&&time!=null&&now-time<MAX_AGE;
+    }
     void receive(JSONObject message,long now){
         if(!connected)return;
         boolean snapshot="presence".equals(message.optString("type"));
