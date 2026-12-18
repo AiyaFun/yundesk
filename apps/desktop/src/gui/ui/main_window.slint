@@ -488,6 +488,66 @@ component PasswordInput inherits FlatSurface {
     }
 }
 
+component SidebarNavItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    in property <bool> badge-dot: false;
+    in property <string> tooltip: "";
+    callback clicked();
+
+    height: 36px;
+    border-radius: UiRadius.control;
+    background: root.active ? #ebf3ff
+              : !root.enabled ? transparent
+              : touch.pressed ? #e6edf8
+              : touch.has-hover ? #f2f5fa
+              : transparent;
+    opacity: root.enabled ? 1.0 : 0.55;
+    animate background { duration: 100ms; }
+
+    if root.active: Rectangle {
+        x: 0px; y: 8px; width: 3px; height: parent.height - 16px;
+        border-radius: 2px;
+        background: WorkbenchStyle.accent;
+    }
+
+    Text {
+        x: 12px; width: 18px; height: parent.height;
+        text: root.icon;
+        font-family: "Font Awesome 6 Free";
+        font-weight: 900;
+        font-size: 13px;
+        color: root.active ? WorkbenchStyle.accent : #5c6b82;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    Text {
+        x: 36px;
+        width: parent.width - (root.badge-dot ? 52px : 44px);
+        height: parent.height;
+        text: root.label;
+        font-size: 13px;
+        font-weight: root.active ? 600 : 500;
+        color: root.active ? #1d4ed8 : WorkbenchStyle.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.badge-dot: Rectangle {
+        x: parent.width - 14px; y: (parent.height - 7px) / 2;
+        width: 7px; height: 7px; border-radius: 3.5px;
+        background: #2563eb;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component MainWindow inherits Window {
     title: root.window-title;
     out property <string> window-title: root.gallery-mode ? "YunDesk " + GalleryStrings.texts[54] : "YunDesk";
@@ -604,9 +664,9 @@ export component MainWindow inherits Window {
     in property <bool> window-active: true;
     private property <length> titlebar-height:
         root.custom-titlebar && !root.gallery-fullscreen ? (root.wayland-titlebar ? 32px : 31px) : 0px;
-    out property <length> minimum-window-width: 640px;
+    out property <length> minimum-window-width: root.gallery-mode ? 640px : 820px;
     out property <length> minimum-window-height:
-        (root.gallery-mode ? 448px : 472px + config-notice.height) + root.titlebar-height;
+        (root.gallery-mode ? 448px : 512px + config-notice.height) + root.titlebar-height;
     private property <length> wayland-corner-radius: 12px;
     in property <[ControllerEntry]> controllers;
     in-out property <int> selected-controller: 0;
@@ -1116,7 +1176,10 @@ export component MainWindow inherits Window {
     callback refresh-cloud-devices();
     callback connect-cloud-device(string, string, int);
     callback remove-cloud-device(string);
+    in-out property <bool> share-code-pending: false;
+    in-out property <string> latest-share-code: "";
     callback copy-share-code() -> bool;
+    callback copy-latest-share-code(string) -> bool;
 
     callback copy-local-id() -> bool;
     callback copy-password(string) -> bool;
@@ -1325,10 +1388,17 @@ export component MainWindow inherits Window {
     }
     private property <CopyFeedback> copy-feedback: idle;
     private property <CopyTarget> copy-target: address;
+    private property <string> share-code-notice: "";
+    private property <bool> share-code-notice-error: false;
     function show-copy-feedback(target: CopyTarget, success: bool) {
         root.copy-target = target;
         root.copy-feedback = success ? CopyFeedback.success : CopyFeedback.failed;
         copy-timer.restart();
+    }
+    public function show-share-code-notice(text: string, is-error: bool) {
+        root.share-code-notice = text;
+        root.share-code-notice-error = is-error;
+        share-code-notice-timer.restart();
     }
     private property <bool> compact-language: GalleryStrings.language == 0 || GalleryStrings.language == 3 || GalleryStrings.language == 4 || GalleryStrings.language == 5;
     private property <bool> recent-tooltip-visible: false;
@@ -1689,140 +1759,225 @@ export component MainWindow inherits Window {
             z: 7;
         }
 
-        // A compact application toolbar keeps global actions outside device cards.
-        // Center the 28px buttons above the cards with 6px of space on each side.
-        connection-mode-switch := ModeSwitch {
-            visible: false;
-            x: 20px; y: 6px;
-            width: min(self.label-width, (controlled-button.visible ? controlled-button.x : menu-button.x)
-                - self.x - open-gallery-button.width - 16px);
-            enabled: !root.connection-pending && !root.lan-connecting;
-            checked: root.lan-mode;
-            left-label: GalleryStrings.texts[67];
-            right-label: GalleryStrings.texts[66];
-            tooltip: root.lan-mode ? GalleryStrings.texts[63] : GalleryStrings.texts[64];
-            accessible-label: GalleryStrings.texts[65];
-            z: 8;
-            toggled(lan) => { root.select-connection-mode(lan); }
-        }
-        open-gallery-button := WorkbenchButton {
+        // Left navigation sidebar (two-column layout for non-gallery mode).
+        sidebar := Rectangle {
             visible: !root.gallery-mode;
-            x: connection-mode-switch.visible ? connection-mode-switch.x + connection-mode-switch.width + 8px : 20px;
-            y: connection-mode-switch.y;
-            width: 80px; height: 28px;
-            normal-background: white;
-            text: GalleryStrings.texts[54];
+            x: 0px; y: 0px;
+            width: 184px;
+            height: parent.height;
+            background: white;
             z: 8;
-            clicked => { root.open-gallery(); }
-        }
-        check-update-toolbar-button := WorkbenchButton {
-            visible: !root.gallery-mode;
-            x: open-gallery-button.x + open-gallery-button.width + 8px;
-            y: open-gallery-button.y;
-            width: 96px; height: 28px;
-            normal-background: white;
-            text-size: 12px;
-            text: root.update-check-status == UpdateCheckStatus.checking ? UiStrings.checking-for-updates
-                : root.update-check-status == UpdateCheckStatus.up-to-date ? UiStrings.up-to-date
-                : UiStrings.check-for-updates;
-            enabled: root.update-check-status != UpdateCheckStatus.checking;
-            tooltip: UiStrings.check-for-updates;
-            z: 8;
-            clicked => { root.check-for-updates(); }
-        }
-        account-toolbar-button := WorkbenchButton {
-            visible: !root.gallery-mode;
-            x: check-update-toolbar-button.x + check-update-toolbar-button.width + 8px;
-            y: open-gallery-button.y;
-            private property <string> pill-label:
-                root.account-using-public-service
-                    ? (root.account-signed-in ? ("公共服务 · " + root.account-signed-in-email) : "账号登录 · 公共服务")
-                    : (root.account-signed-in ? ("自有部署 · " + root.account-signed-in-email) : "账号登录 / 服务模式");
-            account-pill-metrics := Text {
-                visible: false; accessible-role: none;
-                text: parent.pill-label; font-size: 12px;
+
+            SurfaceSeparator {
+                x: parent.width - 1px; y: 0px;
+                width: 1px; height: parent.height;
+                vertical: true;
+                outline-color: UiSurface.separator;
             }
-            width: min(root.account-signed-in ? 156px : 186px, max(112px, account-pill-metrics.preferred-width + 20px));
-            height: 28px;
-            normal-background: (root.account-using-public-service && !root.account-signed-in) ? #eff6ff : white;
-            normal-outline-color: (root.account-using-public-service && !root.account-signed-in) ? #93c5fd : UiSurface.edge;
-            text-color: (root.account-using-public-service && !root.account-signed-in) ? #1d4ed8 : WorkbenchStyle.text;
-            text-size: 12px;
-            text: self.pill-label;
-            tooltip: "云磁统一账户登录官方公共服务，或配置免登录自有服务器";
-            z: 8;
-            clicked => { root.open-account-dialog(); }
-        }
-        cloud-devices-toolbar-button := WorkbenchButton {
-            visible: !root.gallery-mode && root.account-signed-in;
-            x: account-toolbar-button.x + account-toolbar-button.width + 6px;
-            y: open-gallery-button.y;
-            width: 82px;
-            height: 28px;
-            normal-background: #eff6ff;
-            normal-outline-color: #93c5fd;
-            text-color: #1d4ed8;
-            text-size: 12px;
-            text: "我的设备";
-            tooltip: "同账号云端设备目录，免输 ID 一键跨服直连";
-            z: 8;
-            clicked => { root.open-cloud-devices(); }
-        }
-        controlled-button := WorkbenchButton {
-            visible: !root.gallery-mode && root.controllers.length > 0;
-            x: menu-button.x - self.width - 8px;
-            y: menu-button.y + (menu-button.height - self.height) / 2;
-            z: 8;
-            width: badge-content.preferred-width; height: 26px;
-            normal-background: #fff1d4; hover-background: #ffe7b5; pressed-background: #ffdc98;
-            normal-outline-color: #eab95f; text-color: #784308;
-            tooltip: ServerStrings.heading + " · " + GalleryStrings.device-count(root.controllers.length);
-            tooltip-suppressed: root.controller-panel-open;
-            accessible-expandable: true;
-            accessible-expanded: root.controller-panel-open;
-            clicked => { root.menu-open = false; root.controller-panel-open = !root.controller-panel-open; }
-            badge-content := HorizontalLayout {
-                alignment: center; padding-left: 9px; padding-right: 8px; spacing: 4px;
-                Text {
-                    text: FontAwesomeIcons.display; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
-                    color: controlled-button.text-color; vertical-alignment: center; accessible-role: none;
+
+            // Brand header.
+            HorizontalLayout {
+                x: 14px; y: 12px;
+                width: parent.width - 28px; height: 32px;
+                spacing: 8px; alignment: start;
+                Image {
+                    width: 24px; height: 24px;
+                    y: (parent.height - self.height) / 2;
+                    source: @image-url("../../../resources/linux/crossdesk_256x256.png");
+                    image-fit: contain;
                 }
                 Text {
-                    text: ServerStrings.controlled-prefix + root.controllers.length + ServerStrings.controlled-suffix;
-                    font-size: 12px; font-weight: 600; color: controlled-button.text-color;
-                    vertical-alignment: center; accessible-role: none;
-                }
-                Text {
-                    text: root.controller-panel-open ? FontAwesomeIcons.angle-up : FontAwesomeIcons.angle-down;
-                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
-                    color: controlled-button.text-color; vertical-alignment: center; accessible-role: none;
+                    text: "YunDesk";
+                    font-size: 15px; font-weight: 700;
+                    color: WorkbenchStyle.text;
+                    vertical-alignment: center;
                 }
             }
-        }
-        menu-button := WorkbenchButton {
-            visible: !root.gallery-mode;
-            x: parent.width - 56px; y: open-gallery-button.y;
-            width: 36px; height: 28px;
-            normal-background: white;
-            icon: FontAwesomeIcons.bars;
-            tooltip: UiStrings.settings;
-            z: 8;
-            clicked => { root.gallery-action("release", ""); root.menu-open = false; root.settings-open = true; }
+            SurfaceSeparator {
+                x: 14px; y: 52px;
+                width: parent.width - 28px; height: 1px;
+                outline-color: UiSurface.separator;
+            }
+
+            // Primary navigation items.
+            VerticalLayout {
+                x: 10px; y: 62px;
+                width: parent.width - 20px;
+                height: self.preferred-height;
+                spacing: 4px;
+                alignment: start;
+
+                SidebarNavItem {
+                    icon: FontAwesomeIcons.display;
+                    label: "远程控制";
+                    active: true;
+                    clicked => { focus-sink.focus(); }
+                }
+                open-gallery-button := SidebarNavItem {
+                    icon: FontAwesomeIcons.layer-group;
+                    label: GalleryStrings.texts[54];
+                    clicked => { root.open-gallery(); }
+                }
+                if root.account-signed-in: cloud-devices-toolbar-button := SidebarNavItem {
+                    icon: FontAwesomeIcons.share-nodes;
+                    label: "我的设备";
+                    clicked => { root.open-cloud-devices(); }
+                }
+            }
+
+            // Bottom utility section: Account / Service Mode, Check Updates, Settings.
+            sidebar-bottom := VerticalLayout {
+                x: 10px;
+                y: parent.height - self.preferred-height - 12px;
+                width: parent.width - 20px;
+                height: self.preferred-height;
+                spacing: 4px;
+
+                SurfaceSeparator {
+                    height: 1px;
+                    outline-color: UiSurface.separator;
+                }
+                Rectangle { height: 4px; background: transparent; }
+
+                account-toolbar-button := Rectangle {
+                    height: 46px;
+                    border-radius: UiRadius.control;
+                    background: account-nav-touch.pressed ? #dfeafe
+                              : account-nav-touch.has-hover ? #edf4ff
+                              : (root.account-using-public-service && !root.account-signed-in) ? #eff6ff
+                              : #f6f8fb;
+                    border-width: 1px;
+                    border-color: (root.account-using-public-service && !root.account-signed-in) ? #93c5fd : UiSurface.edge;
+                    animate background { duration: 100ms; }
+
+                    Rectangle {
+                        x: 10px; y: 10px; width: 7px; height: 7px; border-radius: 3.5px;
+                        background: root.account-signed-in ? WorkbenchStyle.success
+                                  : root.account-using-public-service ? WorkbenchStyle.accent
+                                  : #94a3b8;
+                    }
+                    Text {
+                        x: 22px; y: 6px; width: parent.width - 30px; height: 16px;
+                        text: root.account-using-public-service ? "公共服务"
+                            : root.account-signed-in ? "自有部署" : "账号 / 服务模式";
+                        font-size: 11px; font-weight: 600;
+                        color: (root.account-using-public-service && !root.account-signed-in) ? #1d4ed8 : WorkbenchStyle.text;
+                        vertical-alignment: center; overflow: elide;
+                    }
+                    Text {
+                        x: 10px; y: 24px; width: parent.width - 20px; height: 16px;
+                        text: root.account-signed-in ? root.account-signed-in-email
+                            : root.account-using-public-service ? "点击登录云磁账户" : "点击登录或切换自建";
+                        font-size: 11px;
+                        color: (root.account-using-public-service && !root.account-signed-in) ? #2563eb : WorkbenchStyle.muted;
+                        vertical-alignment: center; overflow: elide;
+                    }
+                    account-nav-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-account-dialog(); }
+                    }
+                }
+
+                check-update-toolbar-button := SidebarNavItem {
+                    icon: FontAwesomeIcons.circle-arrow-up;
+                    label: root.update-check-status == UpdateCheckStatus.checking ? UiStrings.checking-for-updates
+                         : root.update-check-status == UpdateCheckStatus.up-to-date ? UiStrings.up-to-date
+                         : UiStrings.check-for-updates;
+                    enabled: root.update-check-status != UpdateCheckStatus.checking;
+                    badge-dot: root.update-available;
+                    clicked => { root.check-for-updates(); }
+                }
+                menu-button := SidebarNavItem {
+                    icon: FontAwesomeIcons.bars;
+                    label: UiStrings.settings;
+                    clicked => { root.gallery-action("release", ""); root.menu-open = false; root.settings-open = true; }
+                }
+            }
         }
 
+        workspace-pane := Rectangle {
+            x: 184px; y: 0px;
+            width: parent.width - 184px;
+            height: parent.height - 28px;
+            visible: !root.gallery-mode;
+
+            // Slim right-pane header for page title, optional mode switch, and active controller pill.
+            workspace-header := Rectangle {
+                x: 18px; y: 8px;
+                width: parent.width - 36px; height: 32px;
+                z: 8;
+
+                Text {
+                    x: 0px; y: 0px; height: parent.height;
+                    text: "远程控制";
+                    font-size: 15px; font-weight: 600;
+                    color: WorkbenchStyle.text;
+                    vertical-alignment: center;
+                }
+                connection-mode-switch := ModeSwitch {
+                    visible: false;
+                    x: 76px; y: 2px;
+                    width: min(self.label-width, (controlled-button.visible ? controlled-button.x : parent.width) - self.x - 12px);
+                    enabled: !root.connection-pending && !root.lan-connecting;
+                    checked: root.lan-mode;
+                    left-label: GalleryStrings.texts[67];
+                    right-label: GalleryStrings.texts[66];
+                    tooltip: root.lan-mode ? GalleryStrings.texts[63] : GalleryStrings.texts[64];
+                    accessible-label: GalleryStrings.texts[65];
+                    toggled(lan) => { root.select-connection-mode(lan); }
+                }
+                controlled-button := WorkbenchButton {
+                    visible: !root.gallery-mode && root.controllers.length > 0;
+                    x: parent.width - self.width;
+                    y: (parent.height - self.height) / 2;
+                    width: badge-content.preferred-width; height: 26px;
+                    normal-background: #fff1d4; hover-background: #ffe7b5; pressed-background: #ffdc98;
+                    normal-outline-color: #eab95f; text-color: #784308;
+                    tooltip: ServerStrings.heading + " · " + GalleryStrings.device-count(root.controllers.length);
+                    tooltip-suppressed: root.controller-panel-open;
+                    accessible-expandable: true;
+                    accessible-expanded: root.controller-panel-open;
+                    clicked => { root.menu-open = false; root.controller-panel-open = !root.controller-panel-open; }
+                    badge-content := HorizontalLayout {
+                        alignment: center; padding-left: 9px; padding-right: 8px; spacing: 4px;
+                        Text {
+                            text: FontAwesomeIcons.display; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
+                            color: controlled-button.text-color; vertical-alignment: center; accessible-role: none;
+                        }
+                        Text {
+                            text: ServerStrings.controlled-prefix + root.controllers.length + ServerStrings.controlled-suffix;
+                            font-size: 12px; font-weight: 600; color: controlled-button.text-color;
+                            vertical-alignment: center; accessible-role: none;
+                        }
+                        Text {
+                            text: root.controller-panel-open ? FontAwesomeIcons.angle-up : FontAwesomeIcons.angle-down;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                            color: controlled-button.text-color; vertical-alignment: center; accessible-role: none;
+                        }
+                    }
+                }
+            }
+
+        // Two balanced cards keep identity, cross-server pass, and connection actions distinct.
         Rectangle {
-            y: 0px; height: parent.height - 28px; visible: !root.gallery-mode;
-        // Two balanced cards keep identity and connection actions distinct.
-        Rectangle {
-            x: 20px; y: 40px; width: parent.width - 40px; height: 208px;
+            x: 18px; y: 46px; width: parent.width - 36px; height: 246px;
             // Button tooltips extend below these cards into the recent section.
             z: 1;
             local-card := WorkbenchCard {
                 x: 0px; y: 0px;
-                width: (parent.width - 16px) / 2; height: parent.height;
-                Text { x: 16px; y: 14px; width: parent.width - 32px; height: 24px; overflow: elide; text: UiStrings.local-desktop; font-size: 16px; font-weight: 600; color: WorkbenchStyle.text; }
-                Text { x: 16px; y: 38px; width: parent.width - 32px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[69] : GalleryStrings.texts[70]; font-size: 11px; color: WorkbenchStyle.muted; overflow: elide; }
-                local-address-label := Text { x: 16px; y: 68px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[71] : UiStrings.local-id; font-size: 12px; color: WorkbenchStyle.muted; vertical-alignment: top; }
+                width: (parent.width - 14px) / 2; height: parent.height;
+                Rectangle {
+                    x: 16px; y: 12px; width: 24px; height: 24px;
+                    border-radius: 6px; background: #eff6ff;
+                    Text {
+                        text: FontAwesomeIcons.display; font-family: "Font Awesome 6 Free"; font-weight: 900;
+                        font-size: 11px; color: WorkbenchStyle.accent;
+                        horizontal-alignment: center; vertical-alignment: center; accessible-role: none;
+                    }
+                }
+                Text { x: 46px; y: 12px; width: parent.width - 62px; height: 24px; overflow: elide; text: UiStrings.local-desktop; font-size: 15px; font-weight: 600; color: WorkbenchStyle.text; vertical-alignment: center; }
+                Text { x: 16px; y: 38px; width: parent.width - 32px; height: 16px; text: root.lan-mode ? GalleryStrings.texts[69] : GalleryStrings.texts[70]; font-size: 11px; color: WorkbenchStyle.muted; overflow: elide; }
+                local-address-label := Text { x: 16px; y: 60px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[71] : UiStrings.local-id; font-size: 12px; color: WorkbenchStyle.muted; vertical-alignment: top; }
                 lan-switch-ip-metrics := Text {
                     visible: false; accessible-role: none;
                     text: GalleryStrings.texts[72];
@@ -1861,21 +2016,8 @@ export component MainWindow inherits Window {
                         lan-port-editor.select-all();
                     }
                 }
-                WorkbenchButton {
-                    visible: !root.lan-mode && root.local-id != "";
-                    x: parent.width - 112px;
-                    y: 65px;
-                    width: 96px; height: 22px;
-                    quiet: true; text: "一次性跨服码";
-                    text-size: 11px; text-color: WorkbenchStyle.accent;
-                    tooltip: "生成 10 分钟有效、用完即焚的随机跨服凭证 (YD-XXXX-XXXX)，不暴露真实服务器 IP";
-                    clicked => {
-                        let copied = root.copy-share-code();
-                        root.show-copy-feedback(CopyTarget.address, copied);
-                    }
-                }
                 local-address-field := FlatSurface {
-                    x: 16px; y: 90px; width: parent.width - 32px; height: 40px;
+                    x: 16px; y: 80px; width: parent.width - 32px; height: 40px;
                     // Reserve five port digits. Long IPv6 addresses elide at a
                     // readable size; the picker and Copy retain the full value.
                     private property <float> lan-font-scale: max(0.75, min(1,
@@ -2035,28 +2177,83 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
+                // Dedicated one-time cross-server pass bar beneath Local ID.
+                if !root.lan-mode && root.local-id != "": FlatSurface {
+                    x: local-address-field.x; y: 126px;
+                    width: local-address-field.width; height: 32px;
+                    background: #f3f7ff;
+                    outline-color: #d6e4fb;
+                    border-radius: UiRadius.control;
+                    z: 1;
+
+                    Text {
+                        x: 10px; width: 14px; height: parent.height;
+                        text: FontAwesomeIcons.key;
+                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                        color: WorkbenchStyle.accent;
+                        horizontal-alignment: center; vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                    Rectangle {
+                        x: 28px; y: 0px;
+                        width: share-code-action.x - self.x - 6px;
+                        height: parent.height;
+                        background: transparent;
+                        Text {
+                            width: parent.width; height: parent.height;
+                            text: root.latest-share-code != "" ? root.latest-share-code : "一次性跨服码 · 10分钟有效";
+                            font-size: root.latest-share-code != "" ? 12px : 11px;
+                            font-weight: root.latest-share-code != "" ? 700 : 500;
+                            color: root.latest-share-code != "" ? #1d4ed8 : #365285;
+                            vertical-alignment: center; overflow: elide;
+                        }
+                        if root.latest-share-code != "": TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                let ok = root.copy-latest-share-code(root.latest-share-code);
+                                root.show-share-code-notice(
+                                    ok ? ("已复制一次性跨服码 " + root.latest-share-code) : "复制失败，请重试",
+                                    !ok);
+                            }
+                        }
+                    }
+                    share-code-action := WorkbenchButton {
+                        x: parent.width - self.width - 4px;
+                        y: (parent.height - self.height) / 2;
+                        width: root.share-code-pending ? 58px : (root.latest-share-code != "" ? 58px : 72px);
+                        height: 24px;
+                        normal-background: white;
+                        normal-outline-color: #bfdbfe;
+                        text-color: #1d4ed8;
+                        text-size: 11px;
+                        text: root.share-code-pending ? "生成中…" : (root.latest-share-code != "" ? "重新生成" : "生成并复制");
+                        tooltip: "生成 10 分钟有效、用完即焚的随机跨服凭证 (YD-XXXX-XXXX)，不暴露真实服务器 IP";
+                        enabled: !root.share-code-pending;
+                        clicked => { root.copy-share-code(); }
+                    }
+                }
                 HorizontalLayout {
                     x: local-address-field.x; width: local-address-field.width;
-                    y: local-address-field.y + local-address-field.height + 2px; height: 24px;
+                    y: root.lan-mode ? 132px : 166px; height: 22px;
                     spacing: 2px; z: 1;
                     Text {
                         text: UiStrings.password; font-size: 12px; color: WorkbenchStyle.muted;
                         vertical-alignment: center; horizontal-stretch: 1;
                     }
                     WorkbenchButton {
-                        width: 28px; height: parent.height; quiet: true;
+                        width: 26px; height: parent.height; quiet: true;
                         icon: root.active-password-visible ? FontAwesomeIcons.eye : FontAwesomeIcons.eye-slash;
                         tooltip: root.active-password-visible ? GalleryStrings.texts[80] : GalleryStrings.texts[81];
                         clicked => { if root.lan-mode { root.lan-password-visible = !root.lan-password-visible; } else { root.toggle-password-visibility(); } }
                     }
                     WorkbenchButton {
-                        width: 28px; height: parent.height; quiet: true;
+                        width: 26px; height: parent.height; quiet: true;
                         icon: FontAwesomeIcons.rotate; tooltip: UiStrings.refresh-password;
                         enabled: root.lan-mode ? !root.lan-password-pending : !root.password-change-pending;
                         clicked => { if root.lan-mode { root.lan-reset-password(); } else { root.refresh-password(); } }
                     }
                     WorkbenchButton {
-                        width: 28px; height: parent.height; quiet: true;
+                        width: 26px; height: parent.height; quiet: true;
                         icon: FontAwesomeIcons.pen;
                         tooltip: GalleryStrings.texts[82];
                         enabled: root.lan-mode ? !root.lan-password-pending : !root.password-change-pending;
@@ -2064,8 +2261,8 @@ export component MainWindow inherits Window {
                     }
                 }
                 FlatSurface {
-                    x: local-address-field.x; y: 158px;
-                    width: local-address-field.width; height: local-address-field.height;
+                    x: local-address-field.x; y: root.lan-mode ? 158px : 192px;
+                    width: local-address-field.width; height: 38px;
                     background: ControlStyle.input-surface; border-radius: UiRadius.control;
                     outline-color: UiSurface.edge;
                     Text {
@@ -2075,11 +2272,11 @@ export component MainWindow inherits Window {
                         color: WorkbenchStyle.text; vertical-alignment: center;
                     }
                     SurfaceSeparator {
-                        x: copy-separator.x; y: copy-separator.y; width: 1px; height: copy-separator.height;
+                        x: copy-separator.x; y: 9px; width: 1px; height: parent.height - 18px;
                         vertical: true; outline-color: UiSurface.separator;
                     }
                     CopyButton {
-                        x: copy-button.x; y: copy-button.y;
+                        x: copy-button.x; y: 1px;
                         feedback: root.copy-target == CopyTarget.password ? root.copy-feedback : CopyFeedback.idle;
                         tooltip: GalleryStrings.texts[241];
                         enabled: root.active-password != "" && !(root.lan-mode ? root.lan-password-pending : root.password-change-pending);
@@ -2089,12 +2286,21 @@ export component MainWindow inherits Window {
                 }
             }
             WorkbenchCard {
-                x: local-card.width + 16px; y: 0px; width: local-card.width; height: parent.height;
-                Text { x: 16px; y: 14px; width: parent.width - 32px; height: 24px; overflow: elide; text: UiStrings.remote-desktop; font-size: 16px; font-weight: 600; color: WorkbenchStyle.text; }
-                Text { x: 16px; y: 38px; width: parent.width - 32px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[235] : GalleryStrings.texts[84]; font-size: 11px; color: WorkbenchStyle.muted; overflow: elide; }
-                Text { x: 16px; y: 68px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[234] : UiStrings.remote-id; font-size: 12px; color: WorkbenchStyle.muted; }
+                x: local-card.width + 14px; y: 0px; width: local-card.width; height: parent.height;
+                Rectangle {
+                    x: 16px; y: 12px; width: 24px; height: 24px;
+                    border-radius: 6px; background: #eef2ff;
+                    Text {
+                        text: FontAwesomeIcons.arrow-right-long; font-family: "Font Awesome 6 Free"; font-weight: 900;
+                        font-size: 11px; color: #4f46e5;
+                        horizontal-alignment: center; vertical-alignment: center; accessible-role: none;
+                    }
+                }
+                Text { x: 46px; y: 12px; width: parent.width - 62px; height: 24px; overflow: elide; text: UiStrings.remote-desktop; font-size: 15px; font-weight: 600; color: WorkbenchStyle.text; vertical-alignment: center; }
+                Text { x: 16px; y: 38px; width: parent.width - 32px; height: 16px; text: root.lan-mode ? GalleryStrings.texts[235] : GalleryStrings.texts[84]; font-size: 11px; color: WorkbenchStyle.muted; overflow: elide; }
+                Text { x: 16px; y: 60px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[234] : UiStrings.remote-id; font-size: 12px; color: WorkbenchStyle.muted; }
                 FlatSurface {
-                    x: 16px; y: 90px; width: parent.width - 32px; height: 40px;
+                    x: 16px; y: 80px; width: parent.width - 32px; height: 42px;
                     background: remote-id-editor.has-focus ? ControlStyle.input-focused : ControlStyle.input-surface;
                     border-radius: UiRadius.control;
                     outline-color: root.connection-input-error != "" ? UiSurface.error : remote-id-editor.has-focus ? UiSurface.focus : UiSurface.edge;
@@ -2130,24 +2336,24 @@ export component MainWindow inherits Window {
                     }
                 }
                 Text {
-                    x: 16px; y: 135px; width: parent.width - 32px; height: 18px;
+                    x: 16px; y: 126px; width: parent.width - 32px; height: 18px;
                     text: root.connection-input-error != "" ? root.connection-input-error
                         : root.lan-mode ? GalleryStrings.texts[87] : "支持 9 位 ID 或一次性跨服码 (YD-XXXX-XXXX)";
                     font-size: 11px; color: root.connection-input-error != "" ? #be3d42 : WorkbenchStyle.muted;
                     overflow: elide;
                 }
                 WorkbenchButton {
-                    x: 16px; y: 158px;
-                    width: root.lan-mode ? (parent.width - 32px) : (parent.width - 32px - 96px);
-                    height: 36px;
+                    x: 16px; y: 148px;
+                    width: root.lan-mode ? (parent.width - 32px) : (parent.width - 32px - 92px);
+                    height: 38px;
                     primary: true;
                     text: root.connection-pending || root.lan-connecting ? GalleryStrings.texts[56] : UiStrings.connect;
                     enabled: !root.connection-pending && !root.lan-connecting;
                     clicked => { root.submit-connection(); }
                 }
                 if !root.lan-mode: WorkbenchButton {
-                    x: parent.width - 16px - 88px; y: 158px;
-                    width: 88px; height: 36px;
+                    x: parent.width - 16px - 84px; y: 148px;
+                    width: 84px; height: 38px;
                     soft: true;
                     icon: FontAwesomeIcons.code;
                     text: "终端";
@@ -2156,12 +2362,49 @@ export component MainWindow inherits Window {
                     enabled: !root.connection-pending && !root.lan-connecting;
                     clicked => { root.terminal-connect-requested(root.remote-id-input); }
                 }
+                // Quick-access footer strip balances both cards vertically.
+                if !root.lan-mode: FlatSurface {
+                    x: 16px; y: 196px;
+                    width: parent.width - 32px; height: 34px;
+                    background: quick-dir-touch.pressed ? #e6edf8 : quick-dir-touch.has-hover ? #eef3fb : #f7f9fc;
+                    outline-color: UiSurface.edge;
+                    border-radius: UiRadius.control;
+                    animate background { duration: 100ms; }
+                    Text {
+                        x: 10px; width: 14px; height: parent.height;
+                        text: root.account-signed-in ? FontAwesomeIcons.share-nodes : FontAwesomeIcons.shield-halved;
+                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                        color: root.account-signed-in ? WorkbenchStyle.accent : #64748b;
+                        horizontal-alignment: center; vertical-alignment: center; accessible-role: none;
+                    }
+                    Text {
+                        x: 28px; width: parent.width - 48px; height: parent.height;
+                        text: root.account-signed-in ? "从「我的设备」免输 ID 一键直连" : "登录账号，同步云端设备一键直连";
+                        font-size: 11px; font-weight: 500;
+                        color: root.account-signed-in ? #1d4ed8 : WorkbenchStyle.muted;
+                        vertical-alignment: center; overflow: elide;
+                    }
+                    Text {
+                        x: parent.width - 20px; width: 12px; height: parent.height;
+                        text: FontAwesomeIcons.angle-right;
+                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                        color: WorkbenchStyle.muted;
+                        horizontal-alignment: center; vertical-alignment: center; accessible-role: none;
+                    }
+                    quick-dir-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if root.account-signed-in { root.open-cloud-devices(); }
+                            else { root.open-account-dialog(); }
+                        }
+                    }
+                }
             }
         }
 
         // Recent connections: previews, presence badges, and separate primary/overflow actions.
         recent-panel := TouchArea {
-            y: 260px;
+            y: 302px;
             height: parent.height - self.y;
             // This observer survives model resets that destroy hovered cards
             // before their has-hover changed handler can dismiss the details.
@@ -2180,7 +2423,7 @@ export component MainWindow inherits Window {
             }
 
             recent-heading := Text {
-                x: 20px; y: 0px; height: 32px;
+                x: 18px; y: 0px; height: 30px;
                 width: min(self.preferred-width, recent-group-filter.x - history-switch.width - self.x - 24px);
                 text: UiStrings.recent-connections; font-size: 15px; font-weight: 600;
                 color: WorkbenchStyle.text; vertical-alignment: center; overflow: elide;
@@ -2198,8 +2441,8 @@ export component MainWindow inherits Window {
             }
             recent-group-filter := GroupFilter {
                 visible: !root.lan-mode && !root.recent-incoming;
-                x: parent.width - self.width - 20px; y: 0px;
-                width: 155px; height: 32px;
+                x: parent.width - self.width - 18px; y: 0px;
+                width: 155px; height: 30px;
                 normal-background: white;
                 normal-outline-color: UiSurface.edge;
                 hover-outline-color: UiSurface.hover;
@@ -2214,10 +2457,10 @@ export component MainWindow inherits Window {
             }
 
             recent-list := FlatSurface {
-                x: 20px;
-                y: 36px;
-                width: parent.width - 40px;
-                height: 142px;
+                x: 18px;
+                y: 34px;
+                width: parent.width - 36px;
+                height: 140px;
                 // A light flat surface groups the cards and their scrollbar.
                 background: root.recent-connections.length > 0 ? #f5f7fb : transparent;
                 outline-enabled: root.recent-connections.length > 0;
@@ -2409,10 +2652,10 @@ export component MainWindow inherits Window {
                                     root.recent-tooltip-index = index;
                                     root.recent-tooltip-card-x = connection-card.x;
                                     root.recent-tooltip-id = connection.remote-id;
-                                    root.recent-tooltip-pointer-x = recent-panel.x + recent-list.x
+                                    root.recent-tooltip-pointer-x = workspace-pane.x + recent-panel.x + recent-list.x
                                         + recent-scroll.x + recent-scroll.content-x
                                         + connection-card.x + card-touch.x + self.x + self.mouse-x;
-                                    root.recent-tooltip-pointer-y = recent-panel.y + recent-list.y
+                                    root.recent-tooltip-pointer-y = workspace-pane.y + recent-panel.y + recent-list.y
                                         + recent-scroll.y + recent-scroll.content-y
                                         + connection-card.y + card-touch.y + self.y + self.mouse-y;
                                     root.recent-tooltip-visible = true;
@@ -2577,8 +2820,8 @@ export component MainWindow inherits Window {
         // the startup correction is visible. Dialogs keep their usual priority.
         config-notice := Rectangle {
             visible: !root.gallery-mode && (root.config-warning != "" || root.autostart-warning != "");
-            x: 0px; y: parent.height - 28px - self.height;
-            width: parent.width;
+            x: 184px; y: parent.height - 28px - self.height;
+            width: parent.width - 184px;
             height: self.visible ? max(36px, notice-text.preferred-height + 12px) : 0px;
             background: #fff5df;
             notice-text := Text {
@@ -2602,7 +2845,9 @@ export component MainWindow inherits Window {
             private property <bool> online: root.host-presence == HostPresence.unused
                 ? root.signal-connected : root.host-presence == HostPresence.online;
             private property <bool> show-version: root.lan-mode || (self.online && !root.signal-tls-error);
+            x: 184px;
             y: parent.height - 28px;
+            width: parent.width - 184px;
             height: 28px;
             background: white;
             SurfaceSeparator {
@@ -2797,8 +3042,8 @@ export component MainWindow inherits Window {
 
     controller-panel := ServerPanel {
         visible: !root.gallery-mode && root.controller-panel-open;
-        base-x: controlled-button.x + controlled-button.width - self.width;
-        base-y: controlled-button.y + controlled-button.height + 6px;
+        base-x: workspace-pane.x + workspace-header.x + controlled-button.x + controlled-button.width - self.width;
+        base-y: workspace-pane.y + workspace-header.y + controlled-button.y + controlled-button.height + 6px;
         bounds-width: parent.width;
         bounds-height: parent.height;
         drag-dx <=> root.controller-panel-dx;
@@ -2860,14 +3105,20 @@ export component MainWindow inherits Window {
         running: root.copy-feedback != CopyFeedback.idle;
         triggered => { root.copy-feedback = CopyFeedback.idle; }
     }
+    share-code-notice-timer := Timer {
+        interval: 4s;
+        running: root.share-code-notice != "";
+        triggered => { root.share-code-notice = ""; }
+    }
     // Float above the workbench while keeping modal dialogs in front.
-    if !root.gallery-mode && root.copy-feedback == CopyFeedback.failed: WorkbenchNotice {
-        x: (parent.width - self.width) / 2;
+    if !root.gallery-mode && (root.copy-feedback == CopyFeedback.failed || root.share-code-notice != ""): WorkbenchNotice {
+        private property <bool> showing-share: root.share-code-notice != "";
+        x: 184px + (parent.width - 184px - self.width) / 2;
         y: (parent.height - self.height) / 2 - 24px;
-        width-limit: min(440px, parent.width - 40px);
-        error: true;
-        icon: FontAwesomeIcons.xmark;
-        text: GalleryStrings.texts[102];
+        width-limit: min(460px, parent.width - 220px);
+        error: self.showing-share ? root.share-code-notice-error : true;
+        icon: self.showing-share && !root.share-code-notice-error ? FontAwesomeIcons.check : FontAwesomeIcons.xmark;
+        text: self.showing-share ? root.share-code-notice : GalleryStrings.texts[102];
         z: 30;
     }
 

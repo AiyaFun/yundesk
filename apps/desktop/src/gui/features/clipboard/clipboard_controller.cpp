@@ -444,8 +444,19 @@ bool ClipboardController::SetLocalTextWithoutSync(std::string text) {
     return true;
   }
   if (!SDL_SetClipboardText(text.c_str())) {
-    LOG_ERROR("Failed to write clipboard text: {}", SDL_GetError());
+    const char* sdl_err = SDL_GetError();
+#ifndef __OHOS__
+    if (!Clipboard::SetText(text)) {
+      LOG_ERROR("Failed to write clipboard text (SDL: {}, native fallback also failed)",
+                sdl_err ? sdl_err : "unknown");
+      return false;
+    }
+    LOG_WARN("SDL_SetClipboardText failed ({}), succeeded via native clipboard fallback",
+             sdl_err ? sdl_err : "unknown");
+#else
+    LOG_ERROR("Failed to write clipboard text: {}", sdl_err ? sdl_err : "unknown");
     return false;
+#endif
   }
 
   // Record the write AND updated ChangeCount before SDL delivers its event.

@@ -2697,25 +2697,52 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     main->hide();
   });
   main->on_copy_local_id([this] {
+    if (client_id_[0] == '\0') return false;
     if (!SDL_SetClipboardText(client_id_)) {
-      LOG_WARN("Copy local id failed: {}", SDL_GetError());
+      const char* sdl_err = SDL_GetError();
+#ifndef __OHOS__
+      if (Clipboard::SetText(client_id_)) {
+        LOG_WARN("Copy local id via SDL failed ({}), succeeded via native clipboard",
+                 sdl_err ? sdl_err : "unknown");
+        return true;
+      }
+#endif
+      LOG_WARN("Copy local id failed: {}", sdl_err ? sdl_err : "unknown");
       return false;
     }
     return true;
   });
-  main->on_copy_share_code([this] {
+  main->on_copy_share_code([this, main] {
     const std::string local_id = CompactPeerId(client_id_);
     if (!gallery::Workspace::ValidId(local_id) || !config_center_ || !public_account_) {
+      main->invoke_show_share_code_notice(UiText("当前设备未就绪，请稍后重试"), true);
       return false;
     }
-    const std::string host = config_center_->GetSignalServerHost();
-    int port = config_center_->GetSignalServerPort();
-    if (host.empty()) return false;
+    const auto [self_hosted, configured_host, configured_port] =
+        GetSignalServerSettings(*config_center_);
+    (void)self_hosted;
+    std::string host = configured_host;
+    int port = configured_port;
+    if (host.empty()) {
+      host = kOfficialPublicSignalHost;
+      port = kOfficialPublicSignalPort;
+    }
     if (port <= 0 || port > 65535) {
       port = (host == kOfficialPublicSignalHost) ? 443 : 9099;
     }
+    main->set_share_code_pending(true);
     public_account_->CreateCrossServerPassAsync(local_id, host, port, 600);
     return true;
+  });
+  main->on_copy_latest_share_code([this](slint::SharedString code) {
+    const std::string text(code);
+    if (text.empty()) return false;
+    if (SDL_SetClipboardText(text.c_str())) return true;
+#ifndef __OHOS__
+    if (Clipboard::SetText(text)) return true;
+#endif
+    LOG_WARN("Copy share code failed: {}", SDL_GetError());
+    return false;
   });
   main->on_copy_password([this](slint::SharedString password) {
     return !password.empty() && clipboard_.SetLocalTextWithoutSync(std::string(password));
@@ -2816,7 +2843,12 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     }
   });
   main->on_lan_copy_text([this](slint::SharedString value) {
-    if (!SDL_SetClipboardText(std::string(value).c_str())) {
+    const std::string text(value);
+    if (text.empty()) return false;
+    if (!SDL_SetClipboardText(text.c_str())) {
+#ifndef __OHOS__
+      if (Clipboard::SetText(text)) return true;
+#endif
       lan_error_ = "Cannot copy text";
       return false;
     }
@@ -4932,17 +4964,32 @@ void GuiApplication::PollPublicAccount() {
           break;
         case PublicAccountClient::EventKind::kDevicesUpdated:
           break;
-        case PublicAccountClient::EventKind::kPassCreated:
+        case PublicAccountClient::EventKind::kPassCreated: {
+          main->set_share_code_pending(false);
+          bool copied = false;
           if (!ev.pass_code.empty()) {
-            SDL_SetClipboardText(ev.pass_code.c_str());
+            main->set_latest_share_code(UiText(ev.pass_code));
+            copied = SDL_SetClipboardText(ev.pass_code.c_str());
+#ifndef __OHOS__
+            if (!copied) copied = Clipboard::SetText(ev.pass_code);
+#endif
           }
-          main->set_connection_input_error(UiText(ev.message));
+          if (copied) {
+            main->invoke_show_share_code_notice(UiText(ev.message), false);
+          } else if (!ev.pass_code.empty()) {
+            main->invoke_show_share_code_notice(
+                UiText("已生成跨服码 " + ev.pass_code + "（剪贴板写入失败，请点击复制）"), true);
+          } else {
+            main->invoke_show_share_code_notice(UiText(ev.message), false);
+          }
           break;
+        }
         case PublicAccountClient::EventKind::kPassResolved:
           main->set_connection_input_error("");
           break;
         case PublicAccountClient::EventKind::kPassError:
-          main->set_connection_input_error(UiText(ev.message));
+          main->set_share_code_pending(false);
+          main->invoke_show_share_code_notice(UiText(ev.message), true);
           break;
         case PublicAccountClient::EventKind::kError:
           main->set_account_feedback(UiText(localize_reason(ev.reason, ev.message)));
