@@ -53,6 +53,7 @@ class PublicAccountClient {
     bool can_host = true;
     bool online = false;
     std::int64_t last_seen_at = 0;
+    std::string mutual_token;
   };
 
   struct ParsedConnectTarget {
@@ -100,7 +101,8 @@ class PublicAccountClient {
 
   void ReportDeviceAsync(const std::string& peer_id,
                          const std::string& signal_host, int signal_port,
-                         const std::string& device_name);
+                         const std::string& device_name,
+                         const std::string& mutual_token = {});
   void ReportSavedDevicesAsync(std::vector<CloudDevice> devices);
   void FetchDevicesAsync();
   void RemoveDeviceAsync(const std::string& device_key);

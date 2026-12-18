@@ -774,7 +774,8 @@ PublicAccountClient::ParseConnectTarget(const std::string& raw) {
 void PublicAccountClient::ReportDeviceAsync(const std::string& peer_id,
                                             const std::string& signal_host,
                                             int signal_port,
-                                            const std::string& device_name) {
+                                            const std::string& device_name,
+                                            const std::string& mutual_token) {
   if (stopping_.load() || !IsSignedIn()) return;
   const std::string digits = DigitsOnly(peer_id);
   const std::string host = Trim(signal_host);
@@ -790,7 +791,7 @@ void PublicAccountClient::ReportDeviceAsync(const std::string& peer_id,
   if (report_inflight_.exchange(true)) return;
   if (report_worker_.joinable()) report_worker_.join();
   if (saved_report_worker_.joinable()) saved_report_worker_.join();
-  report_worker_ = std::thread([this, digits, host, signal_port, device_name, dev_id]() {
+  report_worker_ = std::thread([this, digits, host, signal_port, device_name, dev_id, mutual_token]() {
     if (!stopping_.load()) {
       std::string tok;
       if (RefreshAccessToken(&tok) && !tok.empty()) {
@@ -805,6 +806,7 @@ void PublicAccountClient::ReportDeviceAsync(const std::string& peer_id,
             {"device_name", device_name.empty() ? "YunDesk Desktop" : device_name},
             {"platform", DesktopPlatformKey()},
             {"can_host", true},
+            {"mutual_token", mutual_token},
         };
         const auto reg_res = cli.Post("/api/auth/devices/register", headers, body.dump(),
                                       "application/json");
@@ -917,6 +919,7 @@ void PublicAccountClient::FetchDevicesAsync() {
             d.platform = JsonStr(item, "platform");
             d.can_host = item.value("can_host", true);
             d.online = item.value("online", false);
+            d.mutual_token = JsonStr(item, "mutual_token");
             if (item.contains("last_seen_at") &&
                 item["last_seen_at"].is_number_integer()) {
               d.last_seen_at = item["last_seen_at"].get<std::int64_t>();
@@ -950,21 +953,51 @@ void PublicAccountClient::FetchDevicesAsync() {
               }
             }
           }
-          // Drop stale "saved-" ghost entries when a real self-reported device with the same name exists.
+          // Drop stale "saved-" ghost entries when a real self-reported device with the same name exists,
+          // and deduplicate offline legacy "android-<peerId>" entries when a newer/online Android card
+          // with the same device_name exists (e.g. after switching servers).
           std::unordered_set<std::string> real_names;
-          for (const auto& d : list) {
+          std::unordered_map<std::string, std::size_t> best_android_by_name;
+          for (std::size_t i = 0; i < list.size(); ++i) {
+            const auto& d = list[i];
             if (d.device_key.rfind("saved-", 0) != 0 && !d.device_name.empty()) {
               std::string nl = d.device_name;
               for (auto& ch : nl) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-              real_names.insert(std::move(nl));
+              real_names.insert(nl);
+              if (d.platform == "android") {
+                auto it = best_android_by_name.find(nl);
+                if (it == best_android_by_name.end()) {
+                  best_android_by_name.emplace(nl, i);
+                } else {
+                  const auto& cur_best = list[it->second];
+                  if ((d.online && !cur_best.online) ||
+                      (d.online == cur_best.online && d.last_seen_at > cur_best.last_seen_at)) {
+                    it->second = i;
+                  }
+                }
+              }
             }
           }
-          list.erase(std::remove_if(list.begin(), list.end(), [&](const CloudDevice& d) {
-            if (d.device_key.rfind("saved-", 0) != 0 || d.device_name.empty()) return false;
-            std::string nl = d.device_name;
-            for (auto& ch : nl) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            return real_names.count(nl) > 0;
-          }), list.end());
+          std::vector<CloudDevice> filtered;
+          filtered.reserve(list.size());
+          for (std::size_t i = 0; i < list.size(); ++i) {
+            const auto& d = list[i];
+            if (!d.device_name.empty()) {
+              std::string nl = d.device_name;
+              for (auto& ch : nl) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+              if (d.device_key.rfind("saved-", 0) == 0 && real_names.count(nl) > 0) {
+                continue;
+              }
+              if (d.platform == "android" && d.device_key.rfind("saved-", 0) != 0) {
+                auto it = best_android_by_name.find(nl);
+                if (it != best_android_by_name.end() && it->second != i && !d.online) {
+                  continue;
+                }
+              }
+            }
+            filtered.push_back(std::move(list[i]));
+          }
+          list = std::move(filtered);
           std::lock_guard<std::mutex> lock(mutex_);
           cloud_devices_ = std::move(list);
           devices_dirty_.store(true);

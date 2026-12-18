@@ -405,6 +405,16 @@ static bool TryConsumeDisplayShortcut(CGKeyCode key_code, CGEventFlags flags,
     }
     return true;
   }
+  // Intercept Ctrl+Space (when not bound to voice panel) and Ctrl+Option+Space
+  // to switch the REMOTE host's input method without toggling the local Mac IME.
+  if (key_code == kVK_Space &&
+      ((mods == kCGEventFlagMaskControl && vs != 2) ||
+       mods == (kCGEventFlagMaskControl | kCGEventFlagMaskAlternate))) {
+    if (is_key_down) {
+      capturer->RequestDisplayShortcut(-12, g_user_ptr);
+    }
+    return true;
+  }
   if ((flags & kModMask) != (kCGEventFlagMaskControl | kCGEventFlagMaskAlternate)) {
     return false;
   }
@@ -551,6 +561,213 @@ static CGEventRef ProcessReleaseCallback(CGEventTapProxy, CGEventType type,
   return event;
 }
 
+static int64_t SteadyNowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+static std::string CfStringToStdString(CFStringRef str) {
+  if (!str) return {};
+  const CFIndex len = CFStringGetLength(str);
+  if (len <= 0) return {};
+  const CFIndex max_size =
+      CFStringGetMaximumSizeForEncoding(len, kCFStringEncodingUTF8) + 1;
+  std::string buf(static_cast<size_t>(max_size), '\0');
+  if (!CFStringGetCString(str, buf.data(), max_size, kCFStringEncodingUTF8)) {
+    return {};
+  }
+  buf.resize(std::strlen(buf.c_str()));
+  return buf;
+}
+
+static bool SelectMacInputSourceById(const std::string& target_id) {
+  if (target_id.empty()) return false;
+  CFStringRef cf_id = CFStringCreateWithCString(
+      kCFAllocatorDefault, target_id.c_str(), kCFStringEncodingUTF8);
+  if (!cf_id) return false;
+  const void* keys[] = {kTISPropertyInputSourceID};
+  const void* vals[] = {cf_id};
+  CFDictionaryRef filter = CFDictionaryCreate(
+      kCFAllocatorDefault, keys, vals, 1,
+      &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  CFRelease(cf_id);
+  if (!filter) return false;
+  CFArrayRef list = TISCreateInputSourceList(filter, false);
+  CFRelease(filter);
+  if (!list) return false;
+  bool ok = false;
+  if (CFArrayGetCount(list) > 0) {
+    auto src = static_cast<TISInputSourceRef>(
+        const_cast<void*>(CFArrayGetValueAtIndex(list, 0)));
+    if (src) {
+      ok = (TISSelectInputSource(src) == noErr);
+    }
+  }
+  CFRelease(list);
+  return ok;
+}
+
+std::string SwitchMacHostInputMethod() {
+  std::string current_id;
+  if (TISInputSourceRef cur = TISCopyCurrentKeyboardInputSource()) {
+    current_id = CfStringToStdString(static_cast<CFStringRef>(
+        TISGetInputSourceProperty(cur, kTISPropertyInputSourceID)));
+    CFRelease(cur);
+  }
+
+  const void* keys[] = {
+      kTISPropertyInputSourceCategory,
+      kTISPropertyInputSourceIsSelectCapable,
+      kTISPropertyInputSourceIsEnabled};
+  const void* vals[] = {
+      kTISCategoryKeyboardInputSource,
+      kCFBooleanTrue,
+      kCFBooleanTrue};
+  CFDictionaryRef filter = CFDictionaryCreate(
+      kCFAllocatorDefault, keys, vals, 3,
+      &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  if (!filter) return {};
+  CFArrayRef list = TISCreateInputSourceList(filter, false);
+  CFRelease(filter);
+  if (!list) return {};
+
+  struct Candidate {
+    TISInputSourceRef ref;
+    std::string id;
+    std::string name;
+  };
+  std::vector<Candidate> candidates;
+  const CFIndex count = CFArrayGetCount(list);
+  for (CFIndex i = 0; i < count; ++i) {
+    auto src = static_cast<TISInputSourceRef>(
+        const_cast<void*>(CFArrayGetValueAtIndex(list, i)));
+    if (!src) continue;
+    CFStringRef type = static_cast<CFStringRef>(
+        TISGetInputSourceProperty(src, kTISPropertyInputSourceType));
+    if (!type) continue;
+    const bool is_kbd =
+        CFEqual(type, kTISTypeKeyboardLayout) ||
+        CFEqual(type, kTISTypeKeyboardInputMode);
+    if (!is_kbd) continue;
+    std::string id = CfStringToStdString(static_cast<CFStringRef>(
+        TISGetInputSourceProperty(src, kTISPropertyInputSourceID)));
+    if (id.empty() ||
+        id.find("CharacterPalette") != std::string::npos ||
+        id.find("KeyboardViewer") != std::string::npos ||
+        id.find("PressAndHold") != std::string::npos ||
+        id.find("EmojiFunctionRow") != std::string::npos) {
+      continue;
+    }
+    std::string name = CfStringToStdString(static_cast<CFStringRef>(
+        TISGetInputSourceProperty(src, kTISPropertyLocalizedName)));
+    candidates.push_back({src, std::move(id), std::move(name)});
+  }
+
+  std::string chosen_name;
+  if (candidates.size() >= 2) {
+    size_t cur_idx = 0;
+    for (size_t i = 0; i < candidates.size(); ++i) {
+      if (candidates[i].id == current_id) {
+        cur_idx = i;
+        break;
+      }
+    }
+    const auto& next = candidates[(cur_idx + 1) % candidates.size()];
+    if (TISSelectInputSource(next.ref) == noErr) {
+      chosen_name = next.name.empty() ? next.id : next.name;
+    }
+  } else if (candidates.size() == 1) {
+    chosen_name = candidates[0].name.empty() ? candidates[0].id : candidates[0].name;
+  }
+  CFRelease(list);
+  return chosen_name;
+}
+
+static void OnMacDistributedInputSourceChanged(CFNotificationCenterRef,
+                                               void* observer,
+                                               CFNotificationName,
+                                               const void*,
+                                               CFDictionaryRef) {
+  if (!observer) return;
+  static_cast<PlatformKeyboardCapturer*>(observer)->OnLocalInputSourceChanged();
+}
+
+void PlatformKeyboardCapturer::LockLocalInputSourceToAscii() {
+  saved_local_ime_id_.clear();
+  ascii_ime_id_.clear();
+  if (TISInputSourceRef cur = TISCopyCurrentKeyboardInputSource()) {
+    saved_local_ime_id_ = CfStringToStdString(static_cast<CFStringRef>(
+        TISGetInputSourceProperty(cur, kTISPropertyInputSourceID)));
+    CFRelease(cur);
+  }
+  if (TISInputSourceRef ascii = TISCopyCurrentASCIICapableKeyboardInputSource()) {
+    ascii_ime_id_ = CfStringToStdString(static_cast<CFStringRef>(
+        TISGetInputSourceProperty(ascii, kTISPropertyInputSourceID)));
+    if (!ascii_ime_id_.empty() && ascii_ime_id_ != saved_local_ime_id_) {
+      suppress_ime_notify_until_ms_ = SteadyNowMs() + 180;
+      TISSelectInputSource(ascii);
+    }
+    CFRelease(ascii);
+  }
+  if (!observing_ime_changes_) {
+    CFNotificationCenterAddObserver(
+        CFNotificationCenterGetDistributedCenter(), this,
+        OnMacDistributedInputSourceChanged,
+        kTISNotifySelectedKeyboardInputSourceChanged, nullptr,
+        CFNotificationSuspensionBehaviorDeliverImmediately);
+    observing_ime_changes_ = true;
+  }
+}
+
+void PlatformKeyboardCapturer::RestoreLocalInputSource() {
+  if (observing_ime_changes_) {
+    CFNotificationCenterRemoveObserver(
+        CFNotificationCenterGetDistributedCenter(), this,
+        kTISNotifySelectedKeyboardInputSourceChanged, nullptr);
+    observing_ime_changes_ = false;
+  }
+  if (!saved_local_ime_id_.empty()) {
+    std::string cur_id;
+    if (TISInputSourceRef cur = TISCopyCurrentKeyboardInputSource()) {
+      cur_id = CfStringToStdString(static_cast<CFStringRef>(
+          TISGetInputSourceProperty(cur, kTISPropertyInputSourceID)));
+      CFRelease(cur);
+    }
+    if (!cur_id.empty() && cur_id != saved_local_ime_id_) {
+      suppress_ime_notify_until_ms_ = SteadyNowMs() + 180;
+      SelectMacInputSourceById(saved_local_ime_id_);
+    }
+    saved_local_ime_id_.clear();
+  }
+}
+
+void PlatformKeyboardCapturer::OnLocalInputSourceChanged() {
+  const int64_t now = SteadyNowMs();
+  if (!event_tap_ || now < suppress_ime_notify_until_ms_ || !CaptureAllowed()) {
+    return;
+  }
+  std::string cur_id;
+  if (TISInputSourceRef cur = TISCopyCurrentKeyboardInputSource()) {
+    cur_id = CfStringToStdString(static_cast<CFStringRef>(
+        TISGetInputSourceProperty(cur, kTISPropertyInputSourceID)));
+    CFRelease(cur);
+  }
+  // When the user presses Ctrl+Space, CapsLock (中/英), or Fn/Globe while focused
+  // inside the remote desktop window, macOS WindowServer/HID switches the local
+  // Mac's IME before session CGEventTap can block it. Immediately revert the
+  // local Mac to ASCII so local IME never hijacks remote typing, and forward a
+  // remote IME switch command so the REMOTE host switches its input method!
+  if (!ascii_ime_id_.empty() && !cur_id.empty() && cur_id != ascii_ime_id_) {
+    suppress_ime_notify_until_ms_ = now + 180;
+    SelectMacInputSourceById(ascii_ime_id_);
+    if (now - last_remote_ime_switch_ms_ >= 160) {
+      last_remote_ime_switch_ms_ = now;
+      RequestDisplayShortcut(-12, g_user_ptr);
+    }
+  }
+}
+
 PlatformKeyboardCapturer::PlatformKeyboardCapturer()
     : event_tap_(nullptr), run_loop_source_(nullptr) {}
 
@@ -616,10 +833,12 @@ int PlatformKeyboardCapturer::Hook(OnKeyAction on_key_action, void* user_ptr) {
   }
 
   CGEventTapEnable(event_tap_, true);
+  LockLocalInputSourceToAscii();
   return 0;
 }
 
 int PlatformKeyboardCapturer::Unhook() {
+  RestoreLocalInputSource();
   presses_.clear();
   if (release_source_) {
     CFRunLoopRemoveSource(CFRunLoopGetCurrent(), release_source_, kCFRunLoopCommonModes);

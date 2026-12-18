@@ -3552,6 +3552,8 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     props->remember_password_ = remember;
     props->rejoin_ = true;
     need_to_rejoin_ = true;
+    last_rejoin_check_time_ = {};
+    HandlePendingRejoins();
   });
   main->on_open_permissions([this, main] {
 #ifdef __APPLE__
@@ -4322,6 +4324,18 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     MiniRtcSendReliableDataFrame(view.session->peer_, payload.data(),
                                  payload.size(), control_data_label_.c_str());
   });
+  stream->on_switch_remote_ime([this, &view] {
+    const auto& props = view.session;
+    if (!props || !props->peer_ || props->closing_ || props->view_only_ ||
+        props->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      return;
+    }
+    const std::string payload = nlohmann::json{{"type", "yundesk_switch_ime"}}.dump();
+    if (MiniRtcSendReliableDataFrame(props->peer_, payload.data(), payload.size(),
+                                     props->control_data_label_.c_str()) == 0) {
+      view.window->invoke_show_ime_toast(UiText("正在切换远端输入法…"));
+    }
+  });
   stream->on_toggle_fullscreen([this, &view] {
 #if defined(__APPLE__)
     if (IsStreamWindowFullscreenTransitioning(view.window->window().appkit_view())) return;
@@ -4756,6 +4770,17 @@ void GuiApplication::Tick() {
     focused_stream->window->invoke_toggle_fullscreen();
   if (const int display_action = devices_.TakeDisplayShortcut();
       display_action != -999 && focused_stream && ui_->gallery_control_id.empty()) {
+    if (display_action == -12) {
+      const auto& props = focused_stream->session;
+      if (props && props->peer_ && !props->closing_ && !props->view_only_ &&
+          props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+        const std::string payload = nlohmann::json{{"type", "yundesk_switch_ime"}}.dump();
+        if (MiniRtcSendReliableDataFrame(props->peer_, payload.data(), payload.size(),
+                                         props->control_data_label_.c_str()) == 0) {
+          focused_stream->window->invoke_show_ime_toast(UiText("正在切换远端输入法…"));
+        }
+      }
+    } else
 #ifdef __APPLE__
     if (display_action == -10 || display_action == -11) {
       const bool one_shot = (display_action == -10);
@@ -5213,7 +5238,12 @@ void GuiApplication::ReportLocalDeviceToCloud(bool force) {
     dev_name = "YunDesk Linux";
 #endif
   }
-  public_account_->ReportDeviceAsync(local_id, host, port, dev_name);
+  const std::string mutual_tok =
+      (account_allow_mutual_control_ && password_saved_[0] != '\0')
+          ? endpoint_shield::SealMutualPass(public_account_->SignedInEmail(),
+                                            local_id, password_saved_)
+          : std::string{};
+  public_account_->ReportDeviceAsync(local_id, host, port, dev_name, mutual_tok);
   // Also sync remembered non-temporary outgoing connections (excluding LAN, incoming
   // controllers, and one-time/unremembered temporary sessions) to My Devices so own
   // devices sync across all clients signed into the same account, while temporary
@@ -7425,6 +7455,16 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   stream->set_swap_macos_ctrl_cmd_visible(
       MacosModifierSwap::AppliesTo(remote_platform));
   stream->set_remote_is_android(remote_platform == HostPlatform::Android);
+  {
+    std::string ime_toast;
+    {
+      std::lock_guard lock(props->ime_toast_mutex_);
+      ime_toast.swap(props->pending_ime_toast_);
+    }
+    if (!ime_toast.empty()) {
+      stream->invoke_show_ime_toast(UiText("远端输入法：" + ime_toast));
+    }
+  }
   stream->set_service_warning(UiText(
       status == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
               remote_platform == HostPlatform::Windows &&
@@ -8421,10 +8461,27 @@ void GuiApplication::ConnectTerminalFromUi(const std::string& input) {
   auto existing = FindRemoteSession(remote_id);
   const bool headless_new = !(existing && !existing->closing_ && existing->stream_window_open_);
   if (!existing || existing->closing_) {
-    const auto password =
+    auto password =
         thumbnail_ ? thumbnail_->LoadConnectionPassword(remote_id, Thumbnail::ConnectionOrigin::Foreground)
                    : std::string{};
-    ConnectTo(remote_id, password.c_str(), !password.empty(), /*rejoin=*/false, /*background=*/true);
+    bool known_cloud_online = false;
+    if (public_account_ && public_account_->IsSignedIn()) {
+      const std::string email = public_account_->SignedInEmail();
+      for (const auto& d : public_account_->CloudDevices()) {
+        if (d.peer_id == remote_id) {
+          if (d.online) known_cloud_online = true;
+          if (account_allow_mutual_control_ && !d.mutual_token.empty()) {
+            const std::string unsealed =
+                endpoint_shield::UnsealMutualPass(email, remote_id, d.mutual_token);
+            if (!unsealed.empty()) {
+              password = unsealed;
+              break;
+            }
+          }
+        }
+      }
+    }
+    ConnectTo(remote_id, password.c_str(), !password.empty(), /*bypass_presence_check=*/known_cloud_online, /*background=*/true);
   }
   OpenRemoteTerminal(remote_id, headless_new);
 }
@@ -9477,8 +9534,25 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
     return;
   }
 
-  const auto password = thumbnail_->LoadConnectionPassword(remote_id, Thumbnail::ConnectionOrigin::Foreground);
-  ConnectTo(remote_id, password.c_str(), !password.empty());
+  auto password = thumbnail_->LoadConnectionPassword(remote_id, Thumbnail::ConnectionOrigin::Foreground);
+  bool known_cloud_online = false;
+  if (public_account_ && public_account_->IsSignedIn()) {
+    const std::string email = public_account_->SignedInEmail();
+    for (const auto& d : public_account_->CloudDevices()) {
+      if (d.peer_id == remote_id) {
+        if (d.online) known_cloud_online = true;
+        if (account_allow_mutual_control_ && !d.mutual_token.empty()) {
+          const std::string unsealed =
+              endpoint_shield::UnsealMutualPass(email, remote_id, d.mutual_token);
+          if (!unsealed.empty()) {
+            password = unsealed;
+            break;
+          }
+        }
+      }
+    }
+  }
+  ConnectTo(remote_id, password.c_str(), !password.empty(), /*bypass_presence_check=*/known_cloud_online);
 }
 
 void GuiApplication::ShowStreamWindow(const std::shared_ptr<RemoteSession>& session) {

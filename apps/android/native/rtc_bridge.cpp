@@ -545,7 +545,8 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
       ctx->owner->Event(12, data, size);
       return;
     }
-    if (fb.is_object() && fb.value("type", json{}) == "yundesk_display_orientation_status") {
+    if (fb.is_object() && (fb.value("type", json{}) == "yundesk_display_orientation_status" ||
+                           fb.value("type", json{}) == "yundesk_ime_status")) {
       ctx->owner->Event(4, data, size);
       return;
     }

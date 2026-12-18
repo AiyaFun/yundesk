@@ -72,7 +72,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 if (devName.isEmpty()) devName = "Android";
                 String effHost = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_HOST : host;
                 int effPort = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_PORT : port;
-                publicAccount.registerLocalHostDevice(localIdentity, effHost, effPort, devName, null);
+                String hostPwd = signaling != null ? signaling.hostPassword() : "";
+                publicAccount.registerLocalHostDevice(localIdentity, effHost, effPort, devName, hostPwd, null);
             }
         }
         mainHandler.postDelayed(this,1000);
@@ -132,7 +133,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private PublicAccountManager publicAccount;
     private final Runnable publicHeartbeatTick = new Runnable() {
         @Override public void run() {
-            if (foreground && publicAccount != null && isUsingOfficialPublicService() && publicAccount.isSignedIn()) {
+            boolean keepForHost = hostModeActive || AndroidScreenHostService.isRunning();
+            if ((foreground || keepForHost) && publicAccount != null && isUsingOfficialPublicService() && publicAccount.isSignedIn()) {
                 publicAccount.heartbeat(ok -> {
                     if (!ok) {
                         stopSignaling();
@@ -1023,7 +1025,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 }
                 if (effOnline != d.online) {
                     merged.add(new PublicAccountManager.CloudDevice(
-                            d.deviceKey, digits, h, p, d.deviceName, d.platform, d.canHost, effOnline, d.lastSeenAt
+                            d.deviceKey, digits, h, p, d.deviceName, d.platform, d.canHost, effOnline, d.lastSeenAt, d.mutualToken
                     ));
                 } else {
                     merged.add(d);
@@ -1046,7 +1048,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             boolean online = curSrv.equalsIgnoreCase(srv) && recentPresence.isOnline(digits, now);
             merged.add(new PublicAccountManager.CloudDevice(
                     "local-" + digits + "@" + srv,
-                    digits, h, p, title, plat, true, online, 0L
+                    digits, h, p, title, plat, true, online, 0L, ""
             ));
         }
         return merged;
@@ -1408,8 +1410,22 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void connectOrPrompt(String id){
         String sk = effectiveSessionServerKey();
         expectedHostKey=history.fingerprint(sk,id);
-        String stored;
-        try{stored=history.password(sk,id);}catch(Exception error){passwordSheet(id,L10n.tr("已保存密码无法读取，请重新输入"),true);return;}
+        String stored = "";
+        if (!sessionEphemeralPass && publicAccount != null && publicAccount.isSignedIn()) {
+            for (PublicAccountManager.CloudDevice d : publicAccount.cloudDevices()) {
+                if (id.equals(d.peerId) && d.mutualToken != null && !d.mutualToken.isEmpty()) {
+                    String unsealed = ServerEndpointShield.unsealMutualPass(
+                            publicAccount.signedInEmail(), id, d.mutualToken);
+                    if (!unsealed.isEmpty()) {
+                        stored = unsealed;
+                        break;
+                    }
+                }
+            }
+        }
+        if (stored.isEmpty()) {
+            try{stored=history.password(sk,id);}catch(Exception error){passwordSheet(id,L10n.tr("已保存密码无法读取，请重新输入"),true);return;}
+        }
         if(!stored.isEmpty()){rememberPassword=true;begin(id,stored,true);return;}
         boolean remember=history.remembersPassword(sk,id);
         passwordSheet(id,remember?L10n.tr("已保存的密码未能保留，请重新输入一次"):"",remember);
@@ -1689,6 +1705,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             public void cancelTransfer(){MainActivity.this.cancelActiveTransfer();}
             public void showRemoteDesktop(){MainActivity.this.showRemoteDesktop();}
             public void reshareLastFile(){MainActivity.this.reshareLastReceivedFile();}
+            public void switchRemoteIme(){MainActivity.this.switchRemoteIme();}
             public void pickFiles(){pickLocalFilesToUpload();}
             public void sendFile(){chooseFile();}public void saveFile(){saveReceivedFile();}public void secureAttention(){MainActivity.this.secureAttention();}
             public void releasePhysicalKeys(){ releaseKeys(); }
@@ -2165,35 +2182,53 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }
     }
 
+    private void bindActiveHostToSignaling(NativeSession targetSig) {
+        if (targetSig == null || targetSig.isClosed()) return;
+        if (!hostModeActive && !AndroidScreenHostService.isRunning()) return;
+        hostModeActive = true;
+        String devName = (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim();
+        if (devName.isEmpty()) devName = "Android";
+        String effHost = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_HOST : host;
+        int effPort = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_PORT : port;
+        AndroidScreenHostService.bindHostSession(targetSig, publicAccount, effHost, effPort, devName);
+        targetSig.setHostMode(true, AndroidScreenHostService.captureWidth(),
+                AndroidScreenHostService.captureHeight(), devName);
+    }
+
     private void startAndroidHostMode(int resultCode, Intent data) {
         hostModeActive = true;
         String devName = (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim();
+        if (devName.isEmpty()) devName = "Android";
         String effHost = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_HOST : host;
         int effPort = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_PORT : port;
         AndroidScreenHostService.bindHostSession(signaling, publicAccount, effHost, effPort, devName);
+        final String hostDevName = devName;
         AndroidScreenHostService.setFrameSink(new AndroidScreenHostService.FrameSink() {
             @Override public void onFrame(java.nio.ByteBuffer rgba, int width, int height, int rowStride) {
-                NativeSession sig = signaling;
+                NativeSession sig = AndroidScreenHostService.getRetainedHostSession();
+                if (sig == null) sig = signaling;
                 if (sig != null && hostModeActive) {
                     sig.sendHostVideoRgba(rgba, width, height, rowStride);
                 }
             }
             @Override public void onKeepalive() {
-                NativeSession sig = signaling;
+                NativeSession sig = AndroidScreenHostService.getRetainedHostSession();
+                if (sig == null) sig = signaling;
                 if (sig != null && hostModeActive) {
                     sig.resendCachedHostFrame();
                 }
             }
             @Override public void onDimensionsChanged(int width, int height) {
-                NativeSession sig = signaling;
+                NativeSession sig = AndroidScreenHostService.getRetainedHostSession();
+                if (sig == null) sig = signaling;
                 if (sig != null && hostModeActive) {
-                    sig.setHostMode(true, width, height, devName);
+                    sig.setHostMode(true, width, height, hostDevName);
                 }
             }
             @Override public void onStopped() {
                 mainHandler.post(() -> {
                     hostModeActive = false;
-                    if (signaling != null) signaling.setHostMode(false, 0, 0, devName);
+                    if (signaling != null) signaling.setHostMode(false, 0, 0, hostDevName);
                     refreshHomeHostBar();
                     if ("settings".equals(page)) settings();
                 });
@@ -2204,9 +2239,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             signaling.setHostMode(true, AndroidScreenHostService.captureWidth(),
                     AndroidScreenHostService.captureHeight(), devName);
         }
-        // Register this Android phone to My Devices with real device_key ("android-...") so Desktop sees it online!
+        // Register this Android phone to My Devices with stable physical device_key + sealed mutual_token!
         if (publicAccount != null && publicAccount.isSignedIn() && localIdentity != null && !localIdentity.isEmpty()) {
-            publicAccount.registerLocalHostDevice(localIdentity, effHost, effPort, devName, null);
+            String hostPwd = signaling != null ? signaling.hostPassword() : "";
+            publicAccount.registerLocalHostDevice(localIdentity, effHost, effPort, devName, hostPwd, null);
         }
         toast(L10n.tr("已开启后台常驻被控，切后台或打开其他应用均可稳定远控"));
         refreshHomeHostBar();
@@ -3338,6 +3374,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             }
         }, 90);
         toast(L10n.tr("已发送退出全屏 / 显示电脑桌面"));
+    }
+
+    private void switchRemoteIme() {
+        if (!ready || session == null || session.isViewOnly()) return;
+        session.terminalSend("{\"type\":\"yundesk_switch_ime\"}");
+        toast(L10n.tr("正在切换远端输入法…"));
     }
 
     private void reshareLastReceivedFile() {
@@ -4566,17 +4608,23 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             return;
         }
         if (isUsingOfficialPublicService()) {
-            stopSignaling();
-            signalState = 0;
-            signalError = "";
-            renderSignaling();
+            // Start WebSocket signaling in parallel with the IP-grant heartbeat instead of blocking
+            // for an extra 300-800ms HTTPS round-trip when already signed in; if the IP grant
+            // wasn't warm yet, heartbeat completion immediately verifies/resumes the signaling socket.
+            startSignalingSession();
             publicAccount.heartbeat(ok -> {
-                if (!ok || !foreground || !isUsingOfficialPublicService() || !publicAccount.isSignedIn()) {
-                    stopSignaling();
-                    if ("home".equals(page)) home("");
+                boolean stillKeepForHost = hostModeActive || AndroidScreenHostService.isRunning();
+                if (!ok || (!foreground && !stillKeepForHost) || !isUsingOfficialPublicService() || !publicAccount.isSignedIn()) {
+                    if (!ok || !publicAccount.isSignedIn()) {
+                        stopSignaling();
+                        if ("home".equals(page)) home("");
+                    }
                     return;
                 }
-                startSignalingSession();
+                if (signaling != null && !signaling.isClosed() && signalState != 1) {
+                    signaling.verifySignaling(true);
+                }
+                mainHandler.removeCallbacks(publicHeartbeatTick);
                 mainHandler.postDelayed(publicHeartbeatTick, 240_000L);
             });
             return;
@@ -4587,6 +4635,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(!announcementServer.equals(serverKey())){announcementInbox.reset();announcementServer=serverKey();}
         stopSignaling();signalState=0;signalError="";signalingServer=serverKey();
         signaling=new NativeSession(this,host,port,"","",this);
+        if (hostModeActive || AndroidScreenHostService.isRunning()) {
+            bindActiveHostToSignaling(signaling);
+        }
         renderSignaling();signaling.start();
     }
     private void stopSignaling(){
@@ -4638,9 +4689,19 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(state==1&&headlessTerminalSession!=null)headlessTerminalSession.connectAs(deviceId);
         long now=android.os.SystemClock.elapsedRealtime();updatePresenceWatchList(now);
         recentPresence.setConnected(foreground&&preferences.getBoolean("networkConsent",false)&&state==1&&!deviceId.isEmpty(),now);
-        if (state == 1 && !deviceId.isEmpty() && !AndroidScreenHostService.isRunning()
-                && publicAccount != null && publicAccount.isSignedIn()) {
-            publicAccount.unregisterLocalHostDevice(deviceId);
+        if (state == 1 && !deviceId.isEmpty() && publicAccount != null && publicAccount.isSignedIn()) {
+            if (AndroidScreenHostService.isRunning()) {
+                bindActiveHostToSignaling(signaling);
+                String devName = (Build.MANUFACTURER + " " + Build.MODEL).trim();
+                if (devName.isEmpty()) devName = "Android";
+                String effHost = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_HOST : host;
+                int effPort = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_PORT : port;
+                String hostPwd = signaling != null ? signaling.hostPassword() : "";
+                lastAndroidHostReportMs = now;
+                publicAccount.registerLocalHostDevice(deviceId, effHost, effPort, devName, hostPwd, null);
+            } else {
+                publicAccount.unregisterLocalHostDevice(deviceId);
+            }
         }
         mainHandler.removeCallbacks(presenceTick);if(recentPresence.isConnected())mainHandler.postDelayed(presenceTick,1000);
         if(preferences.getBoolean("networkConsent",false)){announcementInbox.configure(host,port,deviceId);announcementInbox.setConnected(state==1);}
@@ -4802,6 +4863,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(session==null)return;
         if ("yundesk_display_orientation_status".equals(message.opt("type"))) {
             receiveRemoteOrientation(message);
+            return;
+        }
+        if ("yundesk_ime_status".equals(message.opt("type"))) {
+            String imeName = message.optString("name", "");
+            if (!imeName.isEmpty()) {
+                toast(L10n.tr("远端输入法：") + imeName);
+            }
             return;
         }
         if(message.optInt("type",-1)==3||message.optInt("type",-1)==16){

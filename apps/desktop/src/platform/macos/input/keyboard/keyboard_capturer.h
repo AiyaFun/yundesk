@@ -45,8 +45,12 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   void ReleaseCapturedKeys(CGEventFlags flags);
   void ObserveModifierFlags(CGEventFlags flags, CGEventTimestamp time,
                             int changing_key = -1);
+  void OnLocalInputSourceChanged();
 
  private:
+  void LockLocalInputSourceToAscii();
+  void RestoreLocalInputSource();
+
   CFMachPortRef event_tap_ = nullptr;
   CFRunLoopSourceRef run_loop_source_ = nullptr;
   CFMachPortRef release_tap_ = nullptr;
@@ -54,11 +58,18 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   std::unordered_map<CGKeyCode, CapturedKeyPress<CGEventTimestamp>> presses_;
   MacFullscreenShortcut fullscreen_shortcut_;
   CGEventFlags captured_modifier_sides_ = 0;
+  std::string saved_local_ime_id_;
+  std::string ascii_ime_id_;
+  int64_t suppress_ime_notify_until_ms_ = 0;
+  int64_t last_remote_ime_switch_ms_ = 0;
+  bool observing_ime_changes_ = false;
 
  public:
   bool caps_lock_flag_ = false;
   int fn_key_code_ = 0x3F;
   MacKeyboardModifierState injected_modifier_state_;
 };
+
+std::string SwitchMacHostInputMethod();
 }  // namespace crossdesk
 #endif

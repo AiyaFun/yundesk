@@ -441,6 +441,10 @@ public final class AndroidRemoteAccessibilityService extends AccessibilityServic
             main.post(() -> performNavAction(nav));
             return;
         }
+        if ("yundesk_switch_ime".equals(type)) {
+            main.post(this::switchAndroidInputMethod);
+            return;
+        }
         JSONObject textObj = action.optJSONObject("text_input");
         if (textObj != null) {
             String text = textObj.optString("text", "");
@@ -506,6 +510,9 @@ public final class AndroidRemoteAccessibilityService extends AccessibilityServic
             case "notifications":
                 performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS);
                 break;
+            case "ime":
+                switchAndroidInputMethod();
+                break;
             case "lock":
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
@@ -513,6 +520,20 @@ public final class AndroidRemoteAccessibilityService extends AccessibilityServic
                 break;
             default:
                 break;
+        }
+    }
+
+    private void switchAndroidInputMethod() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                getSoftKeyboardController().setShowMode(SHOW_MODE_AUTO);
+            }
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.showInputMethodPicker();
+            }
+        } catch (Exception ignored) {
         }
     }
 

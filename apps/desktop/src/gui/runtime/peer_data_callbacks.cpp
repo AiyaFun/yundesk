@@ -1,3 +1,4 @@
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_timer.h>
 
 #include "runtime/peer_event_handler.h"
@@ -471,6 +472,38 @@ void PeerEventHandler::OnReceiveDataBuffer(
       const int display_id = preview_json.value("display_id", 0);
       const std::string mode = preview_json.value("mode", std::string("toggle"));
       runtime->QueueDisplayOrientationChange(remote_id, handler, display_id, mode);
+    }
+    return;
+  }
+  if (preview_json.is_object() &&
+      preview_json.value("type", nlohmann::json{}) == "yundesk_switch_ime") {
+    if ((source_id == runtime->control_data_label_ ||
+         source_id == kWebControlStream) &&
+        runtime->IsAuthorizedController(remote_id)) {
+      runtime->QueueHostImeSwitch(remote_id, handler);
+      if (const uint32_t ev = runtime->clipboard_.event_type()) {
+        SDL_Event wake{};
+        wake.type = ev;
+        SDL_PushEvent(&wake);
+      }
+    }
+    return;
+  }
+  if (preview_json.is_object() &&
+      preview_json.value("type", nlohmann::json{}) == "yundesk_ime_status") {
+    if (viewer && source_id == viewer->control_data_label_ && !viewer->closing_) {
+      const std::string ime_name = preview_json.value("name", std::string{});
+      if (!ime_name.empty() && ime_name.size() <= 128) {
+        {
+          std::lock_guard lock(viewer->ime_toast_mutex_);
+          viewer->pending_ime_toast_ = ime_name;
+        }
+        if (const uint32_t ev = runtime->clipboard_.event_type()) {
+          SDL_Event wake{};
+          wake.type = ev;
+          SDL_PushEvent(&wake);
+        }
+      }
     }
     return;
   }

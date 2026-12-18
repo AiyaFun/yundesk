@@ -9,6 +9,9 @@
 #include "platform/windows/screen_capturer/display_resolution_win.h"
 #elif defined(__APPLE__)
 #include "platform/macos/screen_capturer/display_resolution_mac.h"
+namespace crossdesk {
+std::string SwitchMacHostInputMethod();
+}
 #elif defined(__linux__) && !defined(__OHOS__)
 #include "platform/linux/screen_capturer/display_resolution_linux.h"
 #include "platform/linux/screen_capturer/screen_capturer_x11.h"
@@ -80,6 +83,18 @@ void GuiRuntime::QueueDisplayOrientationChange(
   if (display_orientation_commands_.size() >= 16)
     return;
   display_orientation_commands_.push_back({id, events, display_id, mode, epoch});
+}
+
+void GuiRuntime::QueueHostImeSwitch(const std::string &id,
+                                    PeerEventHandler *source) {
+  const auto epoch = display_resolution_epoch_.load();
+  const auto events = ControllerEvents(id);
+  if (events.get() != source || !IsAuthorizedController(id))
+    return;
+  std::lock_guard lock(display_resolution_commands_mutex_);
+  if (ime_switch_commands_.size() >= 16)
+    return;
+  ime_switch_commands_.push_back({id, events, epoch});
 }
 
 bool GuiRuntime::ApplyHostDisplayOrientation(int display_id,
@@ -312,10 +327,51 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
 #endif
   std::deque<PendingDisplayResolution> commands;
   std::deque<PendingDisplayOrientation> orientation_commands;
+  std::deque<PendingImeSwitch> ime_commands;
   {
     std::lock_guard lock(display_resolution_commands_mutex_);
     commands.swap(display_resolution_commands_);
     orientation_commands.swap(display_orientation_commands_);
+    ime_commands.swap(ime_switch_commands_);
+  }
+  for (const auto &command : ime_commands) {
+    const auto source = command.source.lock();
+    if (stopping_ || command.epoch != display_resolution_epoch_.load() ||
+        !source || !source->IsActive() ||
+        source != ControllerEvents(command.remote_id) ||
+        !IsAuthorizedController(command.remote_id))
+      continue;
+    std::string switched_name;
+#ifdef __APPLE__
+    switched_name = SwitchMacHostInputMethod();
+#elif defined(_WIN32)
+    const int layouts = GetKeyboardLayoutList(0, nullptr);
+    if (layouts > 1) {
+      if (HWND fg = GetForegroundWindow()) {
+        PostMessageW(fg, WM_INPUTLANGCHANGEREQUEST, INPUTLANGCHANGE_FORWARD, 0);
+      }
+      switched_name = "已切换系统输入法";
+    } else {
+      // Single keyboard layout (e.g. Chinese Windows Microsoft Pinyin / Sogou):
+      // tap Left Shift cleanly so the active IME toggles Chinese/English mode.
+      keyboard_.ApplyRemoteKey(command.remote_id, VK_LSHIFT, true, 0x2A, false);
+      keyboard_.ApplyRemoteKey(command.remote_id, VK_LSHIFT, false, 0x2A, false);
+      switched_name = "已切换中/英输入状态";
+    }
+#else
+    keyboard_.ApplyRemoteKey(command.remote_id, 0x11, true, 0x1D, false);
+    keyboard_.ApplyRemoteKey(command.remote_id, 0x20, true, 0x39, false);
+    keyboard_.ApplyRemoteKey(command.remote_id, 0x20, false, 0x39, false);
+    keyboard_.ApplyRemoteKey(command.remote_id, 0x11, false, 0x1D, false);
+    switched_name = "已切换远端输入法";
+#endif
+    if (!switched_name.empty()) {
+      const auto reply = nlohmann::json{
+          {"type", "yundesk_ime_status"},
+          {"name", switched_name}}.dump();
+      SendControllerData(command.remote_id, reply.data(), reply.size(),
+                         control_data_label_.c_str());
+    }
   }
   for (const auto &command : orientation_commands) {
     RestoreHostDisplayResolutions();

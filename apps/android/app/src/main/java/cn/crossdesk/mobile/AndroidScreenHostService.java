@@ -154,7 +154,7 @@ public final class AndroidScreenHostService extends Service {
                 String h = retainedHostEndpointHost;
                 int p = retainedHostEndpointPort;
                 if (id != null && id.length() == 9 && h != null && !h.isEmpty() && p > 0) {
-                    acct.registerLocalHostDevice(id, h, p, retainedDeviceName, null);
+                    acct.registerLocalHostDevice(id, h, p, retainedDeviceName, hostSess.hostPassword(), null);
                 }
             }
             mainHandler.postDelayed(this, CLOUD_HEARTBEAT_INTERVAL_MS);

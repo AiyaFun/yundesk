@@ -39,6 +39,7 @@ final class SessionControls extends FrameLayout {
         default void cancelTransfer() { }
         default void showRemoteDesktop() { }
         default void reshareLastFile() { }
+        default void switchRemoteIme() { }
     }
     private final MobileUi ui;
     private final Actions actions;
@@ -877,7 +878,7 @@ final class SessionControls extends FrameLayout {
             if (!gameActive && (gameSession == null || !gameSession.isViewOnly())) {
                 int primaryMod = "macos".equals(hostPlatform) ? 91 : 17;
                 LinearLayout quickRow = ui.row();
-                String[] qLabels = {L10n.tr("全选"), L10n.tr("局部选"), L10n.tr("复制"), L10n.tr("粘贴"), L10n.tr("撤销")};
+                String[] qLabels = {L10n.tr("全选"), L10n.tr("局部选"), L10n.tr("复制"), L10n.tr("粘贴"), L10n.tr("输入法")};
                 Runnable[] qClicks = {
                     () -> { closeMenu(); actions.chord(65, new int[]{primaryMod}); },
                     () -> {
@@ -888,7 +889,7 @@ final class SessionControls extends FrameLayout {
                     },
                     () -> { closeMenu(); actions.chord(67, new int[]{primaryMod}); },
                     () -> { closeMenu(); actions.chord(86, new int[]{primaryMod}); },
-                    () -> { closeMenu(); actions.chord(90, new int[]{primaryMod}); }
+                    () -> { closeMenu(); actions.switchRemoteIme(); }
                 };
                 for (int i = 0; i < qLabels.length; i++) {
                     final int idx = i;

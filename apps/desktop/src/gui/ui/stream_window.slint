@@ -589,6 +589,17 @@ export component StreamWindow inherits Window {
     in property <string> video-warning: "";
     in property <bool> remote-is-android: false;
     callback send-android-nav(string);
+    callback switch-remote-ime;
+    private property <string> ime-toast-text;
+    public function show-ime-toast(message: string) {
+        root.ime-toast-text = message;
+        ime-toast-timer.restart();
+    }
+    ime-toast-timer := Timer {
+        running: root.ime-toast-text != "";
+        interval: 2200ms;
+        triggered => { root.ime-toast-text = ""; }
+    }
     private property <string> drop-error;
     public function show-drop-error(message: string) {
         root.drop-error = message;
@@ -1993,7 +2004,7 @@ export component StreamWindow inherits Window {
                         : max(self.height, root.immersive-control-pos-y), parent.height - self.height)
                     : min(max(0px, root.control-pos-y), parent.height - self.height);
                 width: root.control-visual-expanded
-                    ? min(80px + 11 * root.control-button-step
+                    ? min(80px + 12 * root.control-button-step
                         + root.control-privacy-width + root.control-game-width + root.control-microphone-width + root.control-minimize-width
                         + root.control-disconnect-gap, parent.width)
                     : root.control-toolbar-height;
@@ -2165,11 +2176,26 @@ export component StreamWindow inherits Window {
                         }
                     }
                 }
+                ime-switch-button := ControlBarButton {
+                    reveal-progress: root.control-content-progress;
+                    visible: root.control-content-visible;
+                    action-enabled: root.control-expanded && !root.view-only;
+                    muted: root.view-only;
+                    x: voice-input-button.x + root.control-button-step;
+                    y: (parent.height - self.height) / 2;
+                    icon: "\u{f1ab}";
+                    tooltip: "切换远端输入法（中/英 · 按 Ctrl+Space 或中/英键直达被控端）";
+                    clicked => {
+                        root.close-control-menus();
+                        root.switch-remote-ime();
+                        input-focus.focus();
+                    }
+                }
                 chat-button := ControlBarButton {
                     reveal-progress: root.control-content-progress;
                     visible: root.control-content-visible;
                     action-enabled: root.control-expanded;
-                    x: voice-input-button.x + root.control-button-step;
+                    x: ime-switch-button.x + root.control-button-step;
                     y: (parent.height - self.height) / 2;
                     icon: "\u{f075}";
                     selected: root.drop-paste-enabled;
@@ -3505,11 +3531,35 @@ export component StreamWindow inherits Window {
 
         }
 
+        if root.ime-toast-text != "" && !root.modal-visible: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 54px;
+            width: min(parent.width - 32px, ime-toast-lbl.preferred-width + 28px);
+            height: 32px;
+            border-radius: 16px;
+            background: #0f172ae6;
+            border-width: 1px;
+            border-color: #3b82f680;
+            z: 196;
+            ime-toast-lbl := Text {
+                x: 14px;
+                width: parent.width - 28px;
+                height: parent.height;
+                text: root.ime-toast-text;
+                font-size: 12.5px;
+                font-weight: 600;
+                color: #f8fafc;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
         // Floating Android remote navigation bar when controlling an Android host
         if root.remote-is-android && !root.modal-visible: Rectangle {
             x: (parent.width - self.width) / 2;
             y: parent.height - self.height - 16px;
-            width: 316px;
+            width: 376px;
             height: 40px;
             border-radius: 20px;
             background: #0f172ad9;
@@ -3526,6 +3576,7 @@ export component StreamWindow inherits Window {
                     { label: "主页", action: "home" },
                     { label: "多任务", action: "recents" },
                     { label: "通知", action: "notifications" },
+                    { label: "输入法", action: "ime" },
                     { label: "锁屏", action: "lock" },
                 ]: Rectangle {
                     width: 54px; height: 28px;

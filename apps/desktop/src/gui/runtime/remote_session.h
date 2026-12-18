@@ -285,6 +285,9 @@ struct RemoteSession {
   using FileTransferInfo = FileTransferState::FileTransferInfo;
   FileTransferState file_transfer_;
 
+  std::mutex ime_toast_mutex_;
+  std::string pending_ime_toast_;
+
   void UpdatePresentationFps(bool connected,
                              std::chrono::steady_clock::time_point now) {
     if (!connected) {

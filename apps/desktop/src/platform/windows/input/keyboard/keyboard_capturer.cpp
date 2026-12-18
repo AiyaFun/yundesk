@@ -472,6 +472,16 @@ bool PlatformKeyboardCapturer::HandleKeyboardInput(
                                  : KeyboardKey{}, keyboard.time};
     return true;
   }
+  // Intercept Ctrl+Space / Win+Space / Ctrl+Alt+Space on Windows controller so
+  // it switches the remote host's input method without toggling local Windows IME.
+  if (key_code == VK_SPACE &&
+      (held(VK_LCONTROL) || held(VK_RCONTROL) || held(VK_LWIN) || held(VK_RWIN)) &&
+      !held(VK_LSHIFT) && !held(VK_RSHIFT)) {
+    if (is_down && !repeat) {
+      RequestDisplayShortcut(-12, user_ptr_);
+    }
+    return true;
+  }
   // Let Windows track Ctrl on both edges, including repeats after a missed
   // first press. Its state can then repair a missed key-up without cancelling
   // a genuine Ctrl+drag. The other keys in shortcuts are still intercepted.

@@ -846,7 +846,14 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
     if (exists && !stale->closing_.load() &&
         !stale->connection_established_) {
       const auto status = stale->connection_status_.load();
-      if (status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
+      const auto sig_status = stale->signal_status_;
+      const bool sig_dead =
+          sig_status == MiniRtcSignalStatus::MiniRtcSignalFailed ||
+          sig_status == MiniRtcSignalStatus::MiniRtcSignalClosed ||
+          sig_status == MiniRtcSignalStatus::MiniRtcSignalServerClosed ||
+          sig_status == MiniRtcSignalStatus::MiniRtcSignalTlsCertError;
+      if (sig_dead ||
+          status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
           status == MiniRtcConnectionStatus::MiniRtcConnectionFailed ||
           status == MiniRtcConnectionStatus::MiniRtcConnectionClosed) {
         // The recreated session starts with an empty password; callers that
@@ -857,8 +864,8 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
                                  : std::string(password),
             remember_password, background};
         CloseRemoteSession(stale);
-        LOG_INFO("Reconnecting after terminal peer status {}",
-                 static_cast<int>(status));
+        LOG_INFO("Reconnecting after terminal peer/signal status {}/{}",
+                 static_cast<int>(status), static_cast<int>(sig_status));
         return 0;
       }
     }
@@ -928,6 +935,12 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
           props->params_.video_frame_rate = 30;
           props->params_.relay_start_bitrate_bps = 1000000;
         }
+        // Outgoing controller sessions ("C-<id>") are ephemeral guests, never hosts
+        // claiming a 9-digit device identity. Clearing on_signal_exchange avoids
+        // sending host device_key challenges to foreign cross-server nodes (which
+        // rejected cross-server Desktop->Mobile logins with AUTHENTICATION_FAILED)
+        // and saves an entire signaling challenge round-trip on every connection.
+        props->params_.on_signal_exchange = nullptr;
         props->params_.user_id = props->local_id_.c_str();
         props->params_.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
         props->peer_events_ = std::make_shared<PeerEventHandler>(*this);

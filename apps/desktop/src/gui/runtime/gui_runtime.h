@@ -238,6 +238,7 @@ class GuiRuntime : protected gui_detail::GuiState {
                                      PeerEventHandler* source,
                                      int display_id,
                                      const std::string& mode);
+  void QueueHostImeSwitch(const std::string& id, PeerEventHandler* source);
   bool ApplyHostDisplayOrientation(int display_id, const std::string& mode,
                                    int& resulting_orientation);
   void HandleDisplayResolutionChanges();
@@ -377,9 +378,15 @@ class GuiRuntime : protected gui_detail::GuiState {
     std::string mode;
     uint64_t epoch = 0;
   };
+  struct PendingImeSwitch {
+    std::string remote_id;
+    std::weak_ptr<PeerEventHandler> source;
+    uint64_t epoch = 0;
+  };
   std::mutex display_resolution_commands_mutex_;
   std::deque<PendingDisplayResolution> display_resolution_commands_;
   std::deque<PendingDisplayOrientation> display_orientation_commands_;
+  std::deque<PendingImeSwitch> ime_switch_commands_;
   struct InitialDisplayResolutions {
     std::weak_ptr<PeerEventHandler> source;
     DisplayResolutionStartup state;

@@ -73,9 +73,17 @@ final class PublicAccountManager {
         final boolean canHost;
         final boolean online;
         final long lastSeenAt;
+        final String mutualToken;
 
         CloudDevice(String deviceKey, String peerId, String signalHost, int signalPort,
-                    String deviceName, String platform, boolean canHost, boolean online, long lastSeenAt) {
+                    String deviceName, String platform, boolean canHost, boolean online,
+                    long lastSeenAt) {
+            this(deviceKey, peerId, signalHost, signalPort, deviceName, platform, canHost, online, lastSeenAt, "");
+        }
+
+        CloudDevice(String deviceKey, String peerId, String signalHost, int signalPort,
+                    String deviceName, String platform, boolean canHost, boolean online,
+                    long lastSeenAt, String mutualToken) {
             this.deviceKey = deviceKey;
             this.peerId = peerId;
             this.signalHost = signalHost;
@@ -85,6 +93,7 @@ final class PublicAccountManager {
             this.canHost = canHost;
             this.online = online;
             this.lastSeenAt = lastSeenAt;
+            this.mutualToken = mutualToken == null ? "" : mutualToken;
         }
     }
 
@@ -360,7 +369,8 @@ final class PublicAccountManager {
                         o.optString("platform", ""),
                         true,
                         freshOnline,
-                        seenAt
+                        seenAt,
+                        cleanJsonStr(o, "mutual_token")
                 ));
             }
             synchronized (this) {
@@ -383,7 +393,8 @@ final class PublicAccountManager {
                         .put("device_name", d.deviceName)
                         .put("platform", d.platform)
                         .put("online", d.online)
-                        .put("last_seen_at", d.lastSeenAt));
+                        .put("last_seen_at", d.lastSeenAt)
+                        .put("mutual_token", d.mutualToken));
             }
             prefs.edit().putString("cached_devices_json", arr.toString()).apply();
         } catch (Exception ignored) {
@@ -1227,7 +1238,8 @@ final class PublicAccountManager {
                                         o.optString("platform", ""),
                                         true,
                                         freshOnline,
-                                        seenAt
+                                        seenAt,
+                                        cleanJsonStr(o, "mutual_token")
                                 );
                                 String endpointKey = pid + "@" + h.toLowerCase(java.util.Locale.ROOT) + ":" + p;
                                 CloudDevice prev = dedup.get(endpointKey);
@@ -1241,17 +1253,35 @@ final class PublicAccountManager {
                                 }
                             }
                             java.util.Set<String> realNames = new java.util.HashSet<>();
+                            java.util.Map<String, CloudDevice> bestAndroidByName = new java.util.HashMap<>();
                             for (CloudDevice d : dedup.values()) {
                                 if (d.deviceKey != null && !d.deviceKey.startsWith("saved-")
                                         && d.deviceName != null && !d.deviceName.trim().isEmpty()) {
-                                    realNames.add(d.deviceName.trim().toLowerCase(java.util.Locale.ROOT));
+                                    String nl = d.deviceName.trim().toLowerCase(java.util.Locale.ROOT);
+                                    realNames.add(nl);
+                                    if ("android".equalsIgnoreCase(d.platform)) {
+                                        CloudDevice curBest = bestAndroidByName.get(nl);
+                                        if (curBest == null
+                                                || (d.online && !curBest.online)
+                                                || (d.online == curBest.online && d.lastSeenAt > curBest.lastSeenAt)) {
+                                            bestAndroidByName.put(nl, d);
+                                        }
+                                    }
                                 }
                             }
                             for (CloudDevice d : dedup.values()) {
                                 boolean isSaved = d.deviceKey != null && d.deviceKey.startsWith("saved-");
-                                if (isSaved && d.deviceName != null && !d.deviceName.trim().isEmpty()
-                                        && realNames.contains(d.deviceName.trim().toLowerCase(java.util.Locale.ROOT))) {
-                                    continue;
+                                if (d.deviceName != null && !d.deviceName.trim().isEmpty()) {
+                                    String nl = d.deviceName.trim().toLowerCase(java.util.Locale.ROOT);
+                                    if (isSaved && realNames.contains(nl)) {
+                                        continue;
+                                    }
+                                    if (!isSaved && "android".equalsIgnoreCase(d.platform)) {
+                                        CloudDevice best = bestAndroidByName.get(nl);
+                                        if (best != null && best != d && !d.online) {
+                                            continue;
+                                        }
+                                    }
                                 }
                                 list.add(d);
                             }
@@ -1261,6 +1291,15 @@ final class PublicAccountManager {
                             cachedDevices.addAll(list);
                         }
                         saveCachedDevicesToPrefs(list);
+                        java.util.Set<String> prewarmHosts = new java.util.HashSet<>();
+                        for (CloudDevice d : list) {
+                            if (d.signalHost != null && !d.signalHost.isEmpty()) {
+                                prewarmHosts.add(d.signalHost);
+                            }
+                        }
+                        for (String ph : prewarmHosts) {
+                            NativeSession.prewarmDns(ph);
+                        }
                     } else {
                         fetchErr = L10n.tr("云端设备同步失败，已保留本地缓存");
                     }
@@ -1335,8 +1374,17 @@ final class PublicAccountManager {
         });
     }
 
+    synchronized String localAndroidHostDeviceKey() {
+        String key = prefs.getString("android_host_device_key", "");
+        if (key == null || !key.startsWith("android-yd-") || key.length() < 20) {
+            key = "android-yd-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
+            prefs.edit().putString("android_host_device_key", key).apply();
+        }
+        return key;
+    }
+
     void registerLocalHostDevice(String peerId, String signalHost, int signalPort,
-                                 String deviceName, Runnable onDone) {
+                                 String deviceName, String hostPassword, Runnable onDone) {
         if (!isSignedIn() || peerId == null || signalHost == null) {
             if (onDone != null) mainHandler.post(onDone);
             return;
@@ -1349,8 +1397,12 @@ final class PublicAccountManager {
             if (onDone != null) mainHandler.post(onDone);
             return;
         }
-        String devKey = "android-" + digits;
-        String name = (deviceName != null && !deviceName.trim().isEmpty()) ? deviceName.trim() : "Android";
+        final String devKey = localAndroidHostDeviceKey();
+        final String legacyKey = "android-" + digits;
+        final String name = (deviceName != null && !deviceName.trim().isEmpty()) ? deviceName.trim() : "Android";
+        final String mutualTok = (hostPassword != null && !hostPassword.isEmpty())
+                ? ServerEndpointShield.sealMutualPass(signedInEmail, digits, hostPassword)
+                : "";
         executor.execute(() -> {
             try {
                 String tok = ensureFreshAccessTokenSync(false);
@@ -1362,9 +1414,14 @@ final class PublicAccountManager {
                             .put("signal_port", p)
                             .put("device_name", name)
                             .put("platform", "android")
-                            .put("can_host", true);
+                            .put("can_host", true)
+                            .put("mutual_token", mutualTok);
                     requestJson("POST", PUBLIC_NODE_URL + "/api/auth/devices/register",
                             body, tok, langHeader(), signedInEmail, 10000);
+                    // Clean up any legacy per-peerId "android-<digits>" card so only one phone card exists.
+                    JSONObject rmLegacy = new JSONObject().put("device_key", legacyKey);
+                    requestJson("POST", PUBLIC_NODE_URL + "/api/auth/devices/remove",
+                            rmLegacy, tok, langHeader(), signedInEmail, 6000);
                 }
             } catch (Exception ignored) {
             }
@@ -1375,10 +1432,14 @@ final class PublicAccountManager {
     }
 
     void unregisterLocalHostDevice(String peerId) {
-        if (!isSignedIn() || peerId == null) return;
-        String digits = peerId.replaceAll("[^0-9]", "");
-        if (digits.length() != 9) return;
-        markDeviceOffline("android-" + digits);
+        if (!isSignedIn()) return;
+        markDeviceOffline(localAndroidHostDeviceKey());
+        if (peerId != null) {
+            String digits = peerId.replaceAll("[^0-9]", "");
+            if (digits.length() == 9) {
+                markDeviceOffline("android-" + digits);
+            }
+        }
     }
 
     void markDeviceOffline(String deviceKey) {

@@ -150,4 +150,90 @@ public final class ServerEndpointShield {
             return null;
         }
     }
+
+    public static final String MUTUAL_PREFIX = "YDM-";
+    private static final byte[] MUTUAL_AAD = "YDM1".getBytes(StandardCharsets.UTF_8);
+
+    private static String normalizeMutualEmail(String email) {
+        if (email == null) return "";
+        StringBuilder sb = new StringBuilder(email.length());
+        for (int i = 0; i < email.length(); i++) {
+            char c = email.charAt(i);
+            if (!Character.isWhitespace(c)) sb.append(Character.toLowerCase(c));
+        }
+        return sb.toString();
+    }
+
+    public static String sealMutualPass(String email, String peerId, String password) {
+        String normEmail = normalizeMutualEmail(email);
+        String digits = peerId == null ? "" : peerId.replaceAll("[^0-9]", "");
+        if (normEmail.isEmpty() || digits.length() != 9 || password == null
+                || password.isEmpty() || password.length() > 32) {
+            return "";
+        }
+        try {
+            byte[] kEnc = sha256(("YunDesk-Mutual-Pass-Enc-v1::" + normEmail + "::" + digits)
+                    .getBytes(StandardCharsets.UTF_8));
+            byte[] kMac = sha256(("YunDesk-Mutual-Pass-Mac-v1::" + normEmail + "::" + digits)
+                    .getBytes(StandardCharsets.UTF_8));
+            byte[] nonce = new byte[NONCE_LEN];
+            RNG.nextBytes(nonce);
+            byte[] plain = password.getBytes(StandardCharsets.UTF_8);
+            byte[] cipher = streamXor(kEnc, nonce, plain);
+            byte[] fullTag = hmacSha256(kMac, MUTUAL_AAD, nonce, cipher);
+
+            byte[] packet = new byte[NONCE_LEN + cipher.length + TAG_LEN];
+            System.arraycopy(nonce, 0, packet, 0, NONCE_LEN);
+            System.arraycopy(cipher, 0, packet, NONCE_LEN, cipher.length);
+            System.arraycopy(fullTag, 0, packet, NONCE_LEN + cipher.length, TAG_LEN);
+
+            String b64 = Base64.encodeToString(packet,
+                    Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+            return MUTUAL_PREFIX + b64;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public static String unsealMutualPass(String email, String peerId, String token) {
+        if (token == null || !token.startsWith(MUTUAL_PREFIX) || token.length() <= MUTUAL_PREFIX.length() + 16) {
+            return "";
+        }
+        String normEmail = normalizeMutualEmail(email);
+        String digits = peerId == null ? "" : peerId.replaceAll("[^0-9]", "");
+        if (normEmail.isEmpty() || digits.length() != 9) return "";
+        try {
+            byte[] packet = Base64.decode(token.substring(MUTUAL_PREFIX.length()), Base64.URL_SAFE);
+            if (packet == null || packet.length <= NONCE_LEN + TAG_LEN
+                    || packet.length > NONCE_LEN + TAG_LEN + 32) {
+                return "";
+            }
+            int cipherLen = packet.length - NONCE_LEN - TAG_LEN;
+            byte[] nonce = new byte[NONCE_LEN];
+            byte[] cipher = new byte[cipherLen];
+            byte[] tag = new byte[TAG_LEN];
+            System.arraycopy(packet, 0, nonce, 0, NONCE_LEN);
+            System.arraycopy(packet, NONCE_LEN, cipher, 0, cipherLen);
+            System.arraycopy(packet, NONCE_LEN + cipherLen, tag, 0, TAG_LEN);
+
+            byte[] kEnc = sha256(("YunDesk-Mutual-Pass-Enc-v1::" + normEmail + "::" + digits)
+                    .getBytes(StandardCharsets.UTF_8));
+            byte[] kMac = sha256(("YunDesk-Mutual-Pass-Mac-v1::" + normEmail + "::" + digits)
+                    .getBytes(StandardCharsets.UTF_8));
+            byte[] expectedFull = hmacSha256(kMac, MUTUAL_AAD, nonce, cipher);
+            int diff = 0;
+            for (int i = 0; i < TAG_LEN; i++) diff |= (tag[i] ^ expectedFull[i]);
+            if (diff != 0) return "";
+
+            byte[] plain = streamXor(kEnc, nonce, cipher);
+            String out = new String(plain, StandardCharsets.UTF_8);
+            for (int i = 0; i < out.length(); i++) {
+                char ch = out.charAt(i);
+                if (ch < 0x20 || ch >= 0x7F) return "";
+            }
+            return out;
+        } catch (Exception e) {
+            return "";
+        }
+    }
 }

@@ -283,6 +283,111 @@ inline bool LooksLikeEncryptedEndpoint(std::string_view raw) {
          raw.find(kConfigPrefix) != std::string_view::npos;
 }
 
+inline constexpr std::string_view kMutualPrefix = "YDM-";
+
+inline std::string NormalizeMutualEmail(std::string_view email) {
+  std::string out;
+  out.reserve(email.size());
+  for (char ch : email) {
+    unsigned char uc = static_cast<unsigned char>(ch);
+    if (!std::isspace(uc)) out.push_back(static_cast<char>(std::tolower(uc)));
+  }
+  return out;
+}
+
+inline std::string SealMutualPass(std::string_view email,
+                                  std::string_view peer_id,
+                                  std::string_view password) {
+  const std::string norm_email = NormalizeMutualEmail(email);
+  std::string digits;
+  for (char c : peer_id) {
+    if (c >= '0' && c <= '9') digits.push_back(c);
+  }
+  if (norm_email.empty() || digits.size() != 9 || password.empty() || password.size() > 32) {
+    return {};
+  }
+  const auto k_enc = detail::Sha256Str(
+      "YunDesk-Mutual-Pass-Enc-v1::" + norm_email + "::" + digits);
+  const auto k_mac = detail::Sha256Str(
+      "YunDesk-Mutual-Pass-Mac-v1::" + norm_email + "::" + digits);
+
+  uint8_t nonce[8]{};
+  std::random_device rd;
+  for (int i = 0; i < 8; i += 4) {
+    uint32_t r = rd();
+    nonce[i] = static_cast<uint8_t>((r >> 24) & 0xFFu);
+    nonce[i + 1] = static_cast<uint8_t>((r >> 16) & 0xFFu);
+    nonce[i + 2] = static_cast<uint8_t>((r >> 8) & 0xFFu);
+    nonce[i + 3] = static_cast<uint8_t>(r & 0xFFu);
+  }
+
+  const auto cipher = detail::StreamXor(
+      k_enc, nonce, reinterpret_cast<const uint8_t*>(password.data()), password.size());
+
+  std::vector<uint8_t> mac_input;
+  mac_input.reserve(4 + 8 + cipher.size());
+  mac_input.insert(mac_input.end(), {'Y', 'D', 'M', '1'});
+  mac_input.insert(mac_input.end(), nonce, nonce + 8);
+  mac_input.insert(mac_input.end(), cipher.begin(), cipher.end());
+  const auto tag = detail::HmacSha256(k_mac, mac_input);
+
+  std::vector<uint8_t> packet;
+  packet.reserve(8 + cipher.size() + 12);
+  packet.insert(packet.end(), nonce, nonce + 8);
+  packet.insert(packet.end(), cipher.begin(), cipher.end());
+  packet.insert(packet.end(), tag.begin(), tag.begin() + 12);
+
+  return std::string(kMutualPrefix) + detail::Base64UrlEncode(packet.data(), packet.size());
+}
+
+inline std::string UnsealMutualPass(std::string_view email,
+                                    std::string_view peer_id,
+                                    std::string_view token) {
+  if (token.size() <= kMutualPrefix.size() + 16 ||
+      token.substr(0, kMutualPrefix.size()) != kMutualPrefix) {
+    return {};
+  }
+  const std::string norm_email = NormalizeMutualEmail(email);
+  std::string digits;
+  for (char c : peer_id) {
+    if (c >= '0' && c <= '9') digits.push_back(c);
+  }
+  if (norm_email.empty() || digits.size() != 9) return {};
+
+  std::vector<uint8_t> packet;
+  if (!detail::Base64UrlDecode(token.substr(kMutualPrefix.size()), packet) ||
+      packet.size() <= 8 + 12 || packet.size() > 8 + 12 + 32) {
+    return {};
+  }
+  const size_t cipher_len = packet.size() - 8 - 12;
+  const uint8_t* nonce = packet.data();
+  const uint8_t* cipher = packet.data() + 8;
+  const uint8_t* tag = packet.data() + 8 + cipher_len;
+
+  const auto k_enc = detail::Sha256Str(
+      "YunDesk-Mutual-Pass-Enc-v1::" + norm_email + "::" + digits);
+  const auto k_mac = detail::Sha256Str(
+      "YunDesk-Mutual-Pass-Mac-v1::" + norm_email + "::" + digits);
+
+  std::vector<uint8_t> mac_input;
+  mac_input.reserve(4 + 8 + cipher_len);
+  mac_input.insert(mac_input.end(), {'Y', 'D', 'M', '1'});
+  mac_input.insert(mac_input.end(), nonce, nonce + 8);
+  mac_input.insert(mac_input.end(), cipher, cipher + cipher_len);
+  const auto expected = detail::HmacSha256(k_mac, mac_input);
+
+  uint8_t diff = 0;
+  for (size_t i = 0; i < 12; ++i) diff |= static_cast<uint8_t>(tag[i] ^ expected[i]);
+  if (diff != 0) return {};
+
+  const auto plain_bytes = detail::StreamXor(k_enc, nonce, cipher, cipher_len);
+  std::string out(reinterpret_cast<const char*>(plain_bytes.data()), plain_bytes.size());
+  for (unsigned char ch : out) {
+    if (ch < 0x20 || ch >= 0x7F) return {};
+  }
+  return out;
+}
+
 }  // namespace crossdesk::endpoint_shield
 
 #endif  // CROSSDESK_COMMON_SERVER_ENDPOINT_SHIELD_H_

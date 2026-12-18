@@ -82,6 +82,10 @@ final class RemoteKeyboard extends LinearLayout {
         header.addView(toolbar,new FrameLayout.LayoutParams(-1,-1));
         switchButton=button(L10n.tr("电脑键盘"),()->{shortcuts=false;switchKeyboard();});switchButton.setPadding(ui.dp(8),0,ui.dp(8),0);
         toolbar.addView(switchButton,new LayoutParams(-2,-1));
+        TextView remoteImeBtn=button(L10n.tr("远端中/英"),actions::switchRemoteIme);
+        remoteImeBtn.setPadding(ui.dp(7),0,ui.dp(7),0);
+        remoteImeBtn.setTextColor(0xFF1A73E8);
+        toolbar.addView(remoteImeBtn,new LayoutParams(-2,ui.dp(32)));
         draftToggle=button("直发",this::toggleDraftMode);draftToggle.setPadding(ui.dp(8),0,ui.dp(8),0);
         draftToggle.setVisibility(GONE);
         toolbar.addView(draftToggle,new LayoutParams(-2,ui.dp(32)));
