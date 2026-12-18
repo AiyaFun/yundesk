@@ -3239,7 +3239,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     if (prefill_port <= 0 || prefill_port > 65535) prefill_port = 9099;
     main->set_account_custom_host(UiText(prefill_host));
     main->set_account_custom_port(UiText(std::to_string(prefill_port)));
-    main->set_account_dialog_open(true);
+    main->set_sidebar_tab(3);
   });
   main->on_account_send_code([this, main](slint::SharedString email) {
     if (!public_account_) return;

@@ -118,7 +118,7 @@ export component TrustedDevicesDialog inherits Rectangle {
     private property <bool> local-fingerprint-open: false;
     callback close;
     callback action(string, string, string);
-    background: #15223835;
+    background: #0f172a52;
     TouchArea { }
     forward-focus: focus;
     focus := FocusScope {
@@ -138,10 +138,9 @@ export component TrustedDevicesDialog inherits Rectangle {
         title: TrustStrings.title; close-label: TrustStrings.close;
         close => { root.close(); }
         ScrollView {
-            x: 24px; y: 64px;
-            // Extend into the right margin to preserve the existing card width.
-            width: parent.width - 56px + dialog.scrollbar-gutter;
-            height: parent.height - 84px;
+            x: 20px; y: dialog.content-top;
+            width: parent.width - 40px + dialog.scrollbar-gutter;
+            height: parent.height - dialog.content-top - 16px;
             horizontal-scrollbar-policy: always-off;
             vertical-scrollbar-policy: as-needed;
             content-width: self.visible-width;
@@ -149,26 +148,27 @@ export component TrustedDevicesDialog inherits Rectangle {
             content := VerticalLayout {
                 x: 0px; y: 0px;
                 width: max(0px, parent.visible-width - dialog.scrollbar-gutter); height: self.preferred-height;
-                spacing: 16px; padding: 0px; alignment: start;
+                spacing: 14px; padding: 0px; alignment: start;
                 FlatSurface {
-                    background: #f1f6ff; outline-color: #d7e3f7; border-radius: UiRadius.surface;
+                    background: @linear-gradient(135deg, #f2f7ff 0%, #e0edff 100%);
+                    outline-color: #bfdbfe; border-radius: 14px;
                     height: add-content.preferred-height;
                     add-content := VerticalLayout {
                         width: parent.width; height: self.preferred-height; padding: 14px; spacing: 10px;
                         Text {
-                            text: TrustStrings.import-title; font-size: 14px; font-weight: 600;
-                            color: WorkbenchStyle.text; min-width: 0px; wrap: word-wrap;
+                            text: TrustStrings.import-title; font-size: 13px; font-weight: 700;
+                            color: #0f172a; min-width: 0px; wrap: word-wrap;
                         }
                         HorizontalLayout {
                             spacing: 8px;
                             RoundedLineEdit {
-                                horizontal-stretch: 1; height: 32px; text <=> root.pairing-input;
-                                placeholder-text: TrustStrings.placeholder; surrounding-background: #f1f6ff;
+                                horizontal-stretch: 1; height: 34px; text <=> root.pairing-input;
+                                placeholder-text: TrustStrings.placeholder; surrounding-background: #ffffff;
                                 edited => { root.action("edit", "", ""); }
                                 accepted => { root.action("import", "", ""); }
                             }
                             SettingsButton {
-                                width: max(64px, self.label-width); height: 32px; primary: true;
+                                width: max(68px, self.label-width); height: 34px; primary: true;
                                 text: TrustStrings.add; enabled: root.pairing-input != "" && root.local-fingerprint != "";
                                 clicked => { root.action("import", "", ""); }
                             }

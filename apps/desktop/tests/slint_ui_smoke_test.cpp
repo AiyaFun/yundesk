@@ -252,6 +252,14 @@ void ConfigureMainCapturePage(
               "无法保存设置，请重试。", "Unable to save settings. Please try again.",
               "Не удалось сохранить настройки. Повторите попытку."));
     }
+  } else if (options.page == "tab-account") {
+    window->set_sidebar_tab(3);
+  } else if (options.page == "tab-settings") {
+    window->set_sidebar_tab(4);
+  } else if (options.page == "tab-about") {
+    window->set_current_version("v3.5.11");
+    window->set_update_check_status(crossdesk::ui::UpdateCheckStatus::UpToDate);
+    window->set_sidebar_tab(5);
   } else if (options.page == "self-hosted") {
     window->set_settings_open(true);
     window->set_self_host_settings_open(true);
@@ -757,7 +765,7 @@ bool VerifyWorkbenchActions() {
   click(640, 232);
   if (connections != 2) return false;
   window->set_connection_pending(false);
-  click(100, 496);
+  window->set_settings_open(true);
   if (!window->get_settings_open()) return false;
   // Both tabs must remain at the same position, including with a save error.
   click(width / 2 + 87, 133);

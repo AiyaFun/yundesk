@@ -1877,28 +1877,48 @@ export component MainWindow inherits Window {
                 }
                 Rectangle { height: 4px; background: transparent; }
 
-                SidebarNavItem {
-                    icon: FontAwesomeIcons.shield-halved;
-                    label: "受信任设备";
+                account-toolbar-button := SidebarNavItem {
+                    icon: root.account-signed-in ? FontAwesomeIcons.check : FontAwesomeIcons.key;
+                    label: "账号与服务器";
+                    subtitle: root.account-signed-in ? root.account-signed-in-email
+                            : root.account-using-public-service ? "官方公共服务" : "自有服务器";
+                    active: root.sidebar-tab == 3;
+                    badge-dot: root.account-signed-in;
+                    badge-color: #16a34a;
                     clicked => {
                         root.gallery-action("release", "");
                         root.menu-open = false;
-                        root.trusted-devices-open = true;
-                        root.trust-action("open", "", "");
+                        root.open-account-dialog();
+                        focus-sink.focus();
                     }
                 }
-                SidebarNavItem {
-                    icon: FontAwesomeIcons.signal;
-                    label: "自建服务器";
+                menu-button := SidebarNavItem {
+                    icon: FontAwesomeIcons.bars;
+                    label: UiStrings.settings;
+                    active: root.sidebar-tab == 4;
                     clicked => {
                         root.gallery-action("release", "");
                         root.menu-open = false;
-                        root.self-host-settings-open = true;
+                        root.sidebar-tab = 4;
+                        focus-sink.focus();
+                    }
+                }
+                about-sidebar-button := SidebarNavItem {
+                    icon: FontAwesomeIcons.circle-dot;
+                    label: UiStrings.about;
+                    subtitle: root.current-version;
+                    active: root.sidebar-tab == 5;
+                    clicked => {
+                        root.gallery-action("release", "");
+                        root.menu-open = false;
+                        root.about-page = AboutPage.overview;
+                        root.sidebar-tab = 5;
+                        focus-sink.focus();
                     }
                 }
             }
 
-            // Bottom utility section: Account, Check Updates, Settings, About.
+            // Bottom utility section: Check Updates.
             sidebar-bottom := VerticalLayout {
                 x: 12px;
                 y: parent.height - self.preferred-height - 10px;
@@ -1912,15 +1932,6 @@ export component MainWindow inherits Window {
                 }
                 Rectangle { height: 4px; background: transparent; }
 
-                account-toolbar-button := SidebarNavItem {
-                    icon: root.account-signed-in ? FontAwesomeIcons.check : FontAwesomeIcons.key;
-                    label: root.account-using-public-service ? "公共服务"
-                         : root.account-signed-in ? "自有部署" : "账号与服务";
-                    subtitle: root.account-signed-in ? root.account-signed-in-email : "未登录";
-                    badge-dot: root.account-signed-in;
-                    badge-color: #16a34a;
-                    clicked => { root.open-account-dialog(); }
-                }
                 check-update-toolbar-button := SidebarNavItem {
                     icon: FontAwesomeIcons.circle-arrow-up;
                     label: root.update-check-status == UpdateCheckStatus.checking ? UiStrings.checking-for-updates
@@ -1930,21 +1941,6 @@ export component MainWindow inherits Window {
                     badge-dot: root.update-available;
                     badge-color: #ef4444;
                     clicked => { root.check-for-updates(); }
-                }
-                menu-button := SidebarNavItem {
-                    icon: FontAwesomeIcons.bars;
-                    label: UiStrings.settings;
-                    clicked => { root.gallery-action("release", ""); root.menu-open = false; root.settings-open = true; }
-                }
-                about-sidebar-button := SidebarNavItem {
-                    icon: FontAwesomeIcons.circle-dot;
-                    label: UiStrings.about;
-                    clicked => {
-                        root.gallery-action("release", "");
-                        root.menu-open = false;
-                        root.about-page = AboutPage.overview;
-                        root.about-open = true;
-                    }
                 }
             }
         }
@@ -1971,7 +1967,11 @@ export component MainWindow inherits Window {
                 Text {
                     x: 28px; y: 0px; height: parent.height;
                     text: root.sidebar-tab == 1 ? GalleryStrings.texts[54]
-                        : root.sidebar-tab == 2 ? "我的设备" : "远程控制";
+                        : root.sidebar-tab == 2 ? "我的设备"
+                        : root.sidebar-tab == 3 ? "账号与服务器"
+                        : root.sidebar-tab == 4 ? UiStrings.settings
+                        : root.sidebar-tab == 5 ? UiStrings.about
+                        : "远程控制";
                     font-size: 17px; font-weight: 700;
                     color: #0f172a;
                     vertical-alignment: center;
@@ -1996,6 +1996,26 @@ export component MainWindow inherits Window {
                     text-size: 12px;
                     clicked => { root.refresh-cloud-devices(); }
                 }
+                if root.sidebar-tab == 4: WorkbenchButton {
+                    x: parent.width - self.width - 24px;
+                    y: 10px;
+                    width: 96px; height: 32px;
+                    primary: true;
+                    text: GalleryStrings.texts[34];
+                    text-size: 12px;
+                    enabled: !root.receive-folder-pending;
+                    clicked => { root.save-settings(); }
+                }
+                if root.sidebar-tab == 5: WorkbenchButton {
+                    x: parent.width - self.width - 24px;
+                    y: 10px;
+                    width: 96px; height: 32px;
+                    soft: true;
+                    text: UiStrings.check-for-updates;
+                    text-size: 12px;
+                    enabled: root.update-check-status != UpdateCheckStatus.checking;
+                    clicked => { root.check-for-updates(); }
+                }
                 connection-mode-switch := ModeSwitch {
                     visible: false;
                     x: 120px; y: 8px;
@@ -2012,7 +2032,8 @@ export component MainWindow inherits Window {
                     visible: !root.gallery-mode && root.controllers.length > 0;
                     x: parent.width - self.width - 24px
                         - (root.sidebar-tab == 1 ? 132px
-                           : (root.sidebar-tab == 2 && root.account-signed-in) ? 88px : 0px);
+                           : (root.sidebar-tab == 2 && root.account-signed-in) ? 88px
+                           : (root.sidebar-tab == 4 || root.sidebar-tab == 5) ? 106px : 0px);
                     y: (parent.height - self.height) / 2;
                     width: badge-content.preferred-width; height: 26px;
                     normal-background: #fff1d4; hover-background: #ffe7b5; pressed-background: #ffdc98;
@@ -3050,6 +3071,561 @@ export component MainWindow inherits Window {
                             x: parent.width - 84px; y: 18px; width: 72px; height: 32px;
                             primary: true; text: "连接"; text-size: 12px;
                             clicked => { root.connect-cloud-device(dev.peer-id, dev.signal-host, dev.signal-port); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Full-canvas Account & Server page (sidebar-tab == 3)
+        if root.sidebar-tab == 3: Rectangle {
+            x: 28px; y: 68px;
+            width: parent.width - 56px;
+            height: parent.height - 84px;
+            background: transparent;
+
+            // Luminous Ice-Blue Overview Hero Strip
+            FlatSurface {
+                x: 0px; y: 0px; width: parent.width; height: 74px;
+                background: @linear-gradient(135deg, #f2f7ff 0%, #dbe9ff 100%);
+                border-radius: 16px; outline-color: #bfdbfe;
+                Rectangle {
+                    x: 16px; y: 17px; width: 40px; height: 40px; border-radius: 11px;
+                    background: #ffffff; border-width: 1px; border-color: #dbeafe;
+                    Text {
+                        text: root.account-signed-in ? FontAwesomeIcons.check : FontAwesomeIcons.key;
+                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 16px;
+                        color: root.account-signed-in ? #16a34a : #2563eb;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                }
+                Text {
+                    x: 68px; y: 15px; width: parent.width - 220px; height: 22px;
+                    text: root.account-signed-in ? root.account-signed-in-email : "未登录云磁统一账户";
+                    font-size: 15px; font-weight: 700; color: #0f172a; overflow: elide;
+                }
+                Text {
+                    x: 68px; y: 40px; width: parent.width - 220px; height: 18px;
+                    text: root.account-using-public-service
+                        ? "当前连接：官方公共服务（登录统一账户可同步「我的设备」）"
+                        : "当前连接：自有服务器" + (root.account-custom-host != "" ? ("（" + root.account-custom-host + ":" + root.account-custom-port + "）") : "");
+                    font-size: 12px; color: #3b82f6; overflow: elide;
+                }
+                Rectangle {
+                    x: parent.width - 134px; y: 23px; width: 118px; height: 28px;
+                    border-radius: 14px;
+                    background: root.account-using-public-service ? #ffffff : #ecfdf5;
+                    border-width: 1px;
+                    border-color: root.account-using-public-service ? #bfdbfe : #a7f3d0;
+                    Text {
+                        text: root.account-using-public-service ? "官方公共服务" : "自有服务器";
+                        font-size: 11px; font-weight: 600;
+                        color: root.account-using-public-service ? #1d4ed8 : #047857;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Two-column spacious porcelain white cards matching Home layout
+            HorizontalLayout {
+                x: 0px; y: 88px; width: parent.width; height: 306px;
+                spacing: 16px;
+
+                // Left Card: Unified Account (Email only)
+                FlatSurface {
+                    horizontal-stretch: 1;
+                    background: #ffffff; border-radius: 16px; outline-color: #e2e8f0;
+                    Text {
+                        x: 20px; y: 18px; width: parent.width - 40px; height: 22px;
+                        text: "云磁统一账户"; font-size: 15px; font-weight: 700; color: #0f172a;
+                    }
+                    Text {
+                        x: 20px; y: 42px; width: parent.width - 40px; height: 18px;
+                        text: "登录后跨设备同步「我的设备」，支持自有服务器共用";
+                        font-size: 11px; color: #64748b; overflow: elide;
+                    }
+                    SurfaceSeparator { x: 20px; y: 68px; width: parent.width - 40px; height: 1px; outline-color: #eef2f7; }
+
+                    if !root.account-signed-in: Rectangle {
+                        x: 20px; y: 80px; width: parent.width - 40px; height: parent.height - 96px;
+                        if root.account-has-sso-candidate: SettingsButton {
+                            x: 0px; y: 0px; width: parent.width; height: 34px; primary: true;
+                            text: "以 " + root.account-sso-label + " 继续";
+                            enabled: !root.account-busy;
+                            clicked => { root.account-sso-continue(); }
+                        }
+                        SettingsButton {
+                            x: 0px; y: root.account-has-sso-candidate ? 42px : 0px;
+                            width: parent.width; height: 34px;
+                            primary: !root.account-has-sso-candidate && !root.account-oauth-waiting;
+                            text: root.account-oauth-waiting ? "等待浏览器授权…（点击取消）" : "浏览器一键登录";
+                            enabled: root.account-oauth-waiting || !root.account-busy;
+                            clicked => {
+                                if root.account-oauth-waiting { root.account-cancel-browser-login(); }
+                                else { root.account-browser-login(); }
+                            }
+                        }
+                        Text {
+                            x: 0px; y: root.account-has-sso-candidate ? 86px : 46px;
+                            width: parent.width; height: 18px;
+                            text: "或使用邮箱验证码登录"; font-size: 11px; font-weight: 600; color: #64748b;
+                        }
+                        RoundedLineEdit {
+                            x: 0px; y: root.account-has-sso-candidate ? 108px : 68px;
+                            width: parent.width - 96px; height: 34px;
+                            surrounding-background: #ffffff; normal-outline-color: #cbd5e1;
+                            placeholder-text: "输入常用邮箱";
+                            enabled: !root.account-busy || root.account-oauth-waiting;
+                            text <=> root.account-email-input;
+                        }
+                        SettingsButton {
+                            x: parent.width - 88px; y: root.account-has-sso-candidate ? 108px : 68px;
+                            width: 88px; height: 34px;
+                            text: root.account-cooldown-seconds > 0 ? (root.account-cooldown-seconds + "s") : "获取验证码";
+                            enabled: (!root.account-busy || root.account-oauth-waiting) && root.account-cooldown-seconds <= 0 && root.account-email-input != "";
+                            clicked => { root.account-send-code(root.account-email-input); }
+                        }
+                        RoundedLineEdit {
+                            x: 0px; y: root.account-has-sso-candidate ? 150px : 112px;
+                            width: parent.width - 96px; height: 34px;
+                            surrounding-background: #ffffff; normal-outline-color: #cbd5e1;
+                            placeholder-text: "6 位验证码";
+                            enabled: !root.account-busy || root.account-oauth-waiting;
+                            text <=> root.account-code-input;
+                        }
+                        SettingsButton {
+                            x: parent.width - 88px; y: root.account-has-sso-candidate ? 150px : 112px;
+                            width: 88px; height: 34px; primary: true;
+                            text: (root.account-busy && !root.account-oauth-waiting) ? "登录中" : "登录";
+                            enabled: (!root.account-busy || root.account-oauth-waiting) && root.account-email-input != "" && root.account-code-input != "";
+                            clicked => { root.account-verify-code(root.account-email-input, root.account-code-input); }
+                        }
+                    }
+
+                    if root.account-signed-in: VerticalLayout {
+                        x: 20px; y: 82px; width: parent.width - 40px; height: self.preferred-height;
+                        spacing: 10px;
+                        Rectangle {
+                            height: 60px; border-radius: 12px; background: #f8fafc;
+                            border-width: 1px; border-color: #e2e8f0;
+                            Text {
+                                x: 14px; y: 10px; width: parent.width - 28px; height: 20px;
+                                text: root.account-signed-in-email;
+                                font-size: 13px; font-weight: 600; color: #0f172a; overflow: elide;
+                            }
+                            Text {
+                                x: 14px; y: 32px; width: parent.width - 28px; height: 18px;
+                                text: "本机已自动同步至「我的设备」";
+                                font-size: 11px; color: #16a34a;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px; height: 34px;
+                            SettingsButton {
+                                horizontal-stretch: 1; height: 34px;
+                                text: "管理账户"; enabled: !root.account-busy;
+                                clicked => { root.account-open-manage(); }
+                            }
+                            SettingsButton {
+                                horizontal-stretch: 1; height: 34px;
+                                text: "退出登录"; enabled: !root.account-busy;
+                                clicked => { root.account-confirm-delete = false; root.account-sign-out(); }
+                            }
+                        }
+                        SettingsButton {
+                            width: parent.width; height: 34px;
+                            destructive: root.account-confirm-delete;
+                            text: root.account-confirm-delete ? "确认移除本应用授权？" : "移除本应用授权";
+                            enabled: !root.account-busy;
+                            clicked => {
+                                if root.account-confirm-delete {
+                                    root.account-confirm-delete = false;
+                                    root.account-delete-account();
+                                } else {
+                                    root.account-confirm-delete = true;
+                                    root.account-feedback = "再次点击「确认移除本应用授权？」将注销 YunDesk 会话";
+                                    root.account-feedback-error = true;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Right Card: Server Deployment (Official vs Self-Hosted)
+                FlatSurface {
+                    horizontal-stretch: 1;
+                    background: #ffffff; border-radius: 16px; outline-color: #e2e8f0;
+                    Text {
+                        x: 20px; y: 18px; width: parent.width - 40px; height: 22px;
+                        text: "服务器模式"; font-size: 15px; font-weight: 700; color: #0f172a;
+                    }
+                    Text {
+                        x: 20px; y: 42px; width: parent.width - 40px; height: 18px;
+                        text: "自由切换官方公共服务或高速自有服务器";
+                        font-size: 11px; color: #64748b; overflow: elide;
+                    }
+                    SurfaceSeparator { x: 20px; y: 68px; width: parent.width - 40px; height: 1px; outline-color: #eef2f7; }
+
+                    // Clean 2-mode pill switch
+                    Rectangle {
+                        x: 20px; y: 80px; width: parent.width - 40px; height: 34px;
+                        border-radius: 10px; background: #eef2f7;
+                        Rectangle {
+                            x: root.account-dialog-tab == 0 ? 3px : (parent.width / 2) + 1px;
+                            y: 3px; width: (parent.width - 8px) / 2; height: 28px;
+                            border-radius: 8px; background: #ffffff;
+                            animate x { duration: 160ms; easing: ease-in-out; }
+                        }
+                        HorizontalLayout {
+                            width: parent.width; height: parent.height;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: "官方公共服务"; font-size: 12px;
+                                    font-weight: root.account-dialog-tab == 0 ? 600 : 500;
+                                    color: root.account-dialog-tab == 0 ? #1d4ed8 : #475569;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                TouchArea { mouse-cursor: pointer; clicked => { root.account-dialog-tab = 0; root.account-feedback = ""; } }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: "自有服务器"; font-size: 12px;
+                                    font-weight: root.account-dialog-tab == 1 ? 600 : 500;
+                                    color: root.account-dialog-tab == 1 ? #1d4ed8 : #475569;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                TouchArea { mouse-cursor: pointer; clicked => { root.account-dialog-tab = 1; root.account-feedback = ""; } }
+                            }
+                        }
+                    }
+
+                    if root.account-dialog-tab == 0: VerticalLayout {
+                        x: 20px; y: 126px; width: parent.width - 40px; height: self.preferred-height;
+                        spacing: 12px;
+                        Rectangle {
+                            height: 82px; border-radius: 12px; background: #f8fafc;
+                            border-width: 1px; border-color: #e2e8f0;
+                            Text {
+                                x: 14px; y: 12px; width: parent.width - 28px; height: 58px;
+                                text: "开箱即用，无需自建服务器。适合快速连通体验；如需不限速高帧率远控，可随时切换至「自有服务器」。";
+                                font-size: 12px; color: #475569; wrap: word-wrap; vertical-alignment: center;
+                            }
+                        }
+                        if !root.account-using-public-service: SettingsButton {
+                            width: parent.width; height: 36px; primary: true;
+                            text: "切换至官方公共服务";
+                            enabled: !root.account-busy && !root.settings-session-active;
+                            clicked => { root.account-use-public-service(); }
+                        }
+                        if root.account-using-public-service: Rectangle {
+                            height: 36px; border-radius: 10px; background: #ecfdf5;
+                            border-width: 1px; border-color: #a7f3d0;
+                            Text {
+                                text: "当前正在使用官方公共服务";
+                                font-size: 12px; font-weight: 600; color: #047857;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.account-dialog-tab == 1: Rectangle {
+                        x: 20px; y: 124px; width: parent.width - 40px; height: 168px;
+                        Text {
+                            x: 0px; y: 0px; width: parent.width; height: 18px;
+                            text: UiStrings.server-host; font-size: 12px; font-weight: 600; color: #334155;
+                        }
+                        RoundedLineEdit {
+                            x: 0px; y: 22px; width: parent.width; height: 34px;
+                            surrounding-background: #ffffff; normal-outline-color: #cbd5e1;
+                            placeholder-text: "填写服务器域名或 IP 地址";
+                            enabled: !root.settings-session-active;
+                            text <=> root.account-custom-host;
+                        }
+                        Text {
+                            x: 0px; y: 64px; width: parent.width; height: 18px;
+                            text: UiStrings.server-port; font-size: 12px; font-weight: 600; color: #334155;
+                        }
+                        RoundedLineEdit {
+                            x: 0px; y: 86px; width: parent.width; height: 34px;
+                            surrounding-background: #ffffff; normal-outline-color: #cbd5e1;
+                            placeholder-text: "9099"; input-type: InputType.number;
+                            enabled: !root.settings-session-active;
+                            text <=> root.account-custom-port;
+                        }
+                        SettingsButton {
+                            x: 0px; y: 132px; width: parent.width; height: 36px; primary: true;
+                            text: "保存并连接自有服务器";
+                            enabled: !root.settings-session-active;
+                            clicked => { root.account-save-self-hosted(root.account-custom-host, root.account-custom-port); }
+                        }
+                    }
+                }
+            }
+
+            if root.account-feedback != "": Text {
+                x: 4px; y: 406px; width: parent.width - 8px; height: 24px;
+                text: root.account-feedback;
+                font-size: 12px; font-weight: 500;
+                color: root.account-feedback-error ? #dc2626 : #16a34a;
+                overflow: elide;
+            }
+        }
+
+        // Full-canvas Settings page (sidebar-tab == 4)
+        if root.sidebar-tab == 4: Rectangle {
+            x: 28px; y: 68px;
+            width: parent.width - 56px;
+            height: parent.height - 84px;
+            background: transparent;
+
+            // Clean segmented switch (General / DeskHub)
+            Rectangle {
+                x: 0px; y: 0px; width: 240px; height: 34px;
+                border-radius: 10px; background: #e2e8f0;
+                Rectangle {
+                    x: root.settings-tab == 1 ? parent.width / 2 + 1px : 3px;
+                    y: 3px; width: (parent.width - 8px) / 2; height: 28px;
+                    border-radius: 8px; background: #ffffff;
+                    animate x { duration: 160ms; easing: ease-in-out; }
+                }
+                for label[index] in [GalleryStrings.texts[113], GalleryStrings.texts[54]]: Rectangle {
+                    x: index == 1 ? parent.width / 2 + 1px : 3px;
+                    y: 3px; width: (parent.width - 8px) / 2; height: 28px;
+                    Text {
+                        text: label; font-size: 12px;
+                        font-weight: root.settings-tab == index ? 600 : 500;
+                        color: root.settings-tab == index ? #1d4ed8 : #475569;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.settings-tab = index; focus-sink.focus(); } }
+                }
+            }
+            if root.settings-save-error != "": Text {
+                x: 256px; y: 0px; width: parent.width - 256px; height: 34px;
+                text: root.settings-save-error; font-size: 12px; color: #dc2626;
+                vertical-alignment: center; overflow: elide;
+            }
+
+            if root.settings-tab == 0: ScrollView {
+                x: 0px; y: 46px; width: parent.width + 14px; height: parent.height - 46px;
+                viewport-width: self.visible-width;
+                VerticalLayout {
+                    spacing: 14px; padding-right: 14px; padding-bottom: 16px;
+                    SettingsGroup {
+                        title: GalleryStrings.texts[114];
+                        rows: 1 + (root.slint-backend-options.length > 0 ? 1 : 0) + (root.immersive-fullscreen-available ? 1 : 0);
+                        SettingsRow {
+                            label: UiStrings.language; divider: root.immersive-fullscreen-available || root.slint-backend-options.length > 0;
+                            SettingsSelect { x: parent.width - 196px; y: 5px; width: 182px; model: root.language-options; current-index <=> root.language-index; }
+                        }
+                        if root.immersive-fullscreen-available: SettingsToggleRow {
+                            label: UiStrings.immersive-fullscreen;
+                            divider: root.slint-backend-options.length > 0;
+                            checked <=> root.immersive-fullscreen;
+                        }
+                        if root.slint-backend-options.length > 0: SettingsRow {
+                            label: UiStrings.slint-backend; divider: false;
+                            SettingsSelect { x: parent.width - 166px; y: 5px; width: 152px; model: root.slint-backend-options; current-index <=> root.slint-backend-index; }
+                        }
+                    }
+                    if !root.ip-only-draft: SettingsGroup {
+                        title: GalleryStrings.texts[116];
+                        rows: 2;
+                        SettingsToggleRow {
+                            label: UiStrings.disable-relay; divider: true;
+                            checked <=> root.disable-relay-enabled;
+                        }
+                        SettingsRow {
+                            label: root.language-index == 0 ? "网络协议 (IPv4 / IPv6)" : "IP Protocol (IPv4 / IPv6)";
+                            divider: false;
+                            SettingsSelect {
+                                x: parent.width - 182px; y: 5px; width: 168px;
+                                model: root.language-index == 0
+                                    ? ["自动 (IPv4 + IPv6)", "仅 IPv4", "仅 IPv6"]
+                                    : ["Auto (IPv4 + IPv6)", "IPv4 Only", "IPv6 Only"];
+                                current-index <=> root.ip-protocol-index;
+                            }
+                        }
+                    }
+                    SettingsGroup {
+                        title: "安全与设备信任";
+                        rows: 1;
+                        SettingsRow {
+                            label: "受信任设备（免密互信与配对指纹管理）"; divider: false;
+                            SettingsButton {
+                                x: parent.width - 116px; y: 5px; width: 102px; height: 28px;
+                                text: "管理设备 ›";
+                                clicked => {
+                                    root.trusted-devices-open = true;
+                                    root.trust-action("open", "", "");
+                                }
+                            }
+                        }
+                    }
+                    SettingsGroup {
+                        title: GalleryStrings.texts[115];
+                        rows: root.show-advanced-settings ? (4 + (root.auto-virtual-display-available ? 1 : 0)) : 1;
+                        SettingsRow {
+                            label: UiStrings.codec; enabled: !root.settings-session-active;
+                            divider: root.show-advanced-settings;
+                            SettingsSelect {
+                                x: parent.width - 122px; y: 5px; width: 108px;
+                                enabled: !root.settings-session-active;
+                                model: ["H.264", "H.265", "AV1"];
+                                current-index <=> root.codec-index;
+                            }
+                        }
+                        if root.show-advanced-settings: SettingsToggleRow {
+                            label: UiStrings.desktop-rate-control;
+                            checked <=> root.desktop-realtime-rate-control;
+                        }
+                        if root.show-advanced-settings: SettingsToggleRow {
+                            label: UiStrings.pause-video-when-minimized;
+                            checked <=> root.pause-video-when-minimized;
+                        }
+                        if root.show-advanced-settings: SettingsToggleRow {
+                            label: UiStrings.use-remote-cursor;
+                            checked <=> root.use-remote-cursor;
+                            divider: root.auto-virtual-display-available;
+                        }
+                        if root.show-advanced-settings && root.auto-virtual-display-available: SettingsToggleRow {
+                            label: UiStrings.auto-virtual-display; divider: false;
+                            checked <=> root.auto-virtual-display;
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        SettingsButton {
+                            width: 180px; height: 32px;
+                            text: root.show-advanced-settings ? "收起高级设置 ▴" : "展开高级设置 ▾";
+                            clicked => { root.show-advanced-settings = !root.show-advanced-settings; }
+                        }
+                    }
+                }
+            }
+
+            if root.settings-tab == 1: GallerySettings {
+                x: 0px; y: 46px; width: parent.width; height: parent.height - 46px;
+                resolution-index <=> root.gallery-resolution-draft;
+                frame-rate-index <=> root.gallery-frame-rate-draft;
+                bandwidth-index <=> root.gallery-bandwidth-draft;
+                error: root.gallery-settings-error;
+            }
+        }
+
+        // Full-canvas About page (sidebar-tab == 5)
+        if root.sidebar-tab == 5: Rectangle {
+            x: 28px; y: 68px;
+            width: parent.width - 56px;
+            height: parent.height - 84px;
+            background: transparent;
+
+            // Grand Luminous Ice-Blue Hero Banner
+            FlatSurface {
+                x: 0px; y: 0px; width: parent.width; height: 84px;
+                background: @linear-gradient(135deg, #f2f7ff 0%, #dbe9ff 100%);
+                border-radius: 16px; outline-color: #bfdbfe;
+                Rectangle {
+                    x: 18px; y: 18px; width: 48px; height: 48px; border-radius: 13px;
+                    background: #ffffff; border-width: 1px; border-color: #dbeafe;
+                    Image {
+                        x: 8px; y: 8px; width: 32px; height: 32px;
+                        source: @image-url("../../../resources/linux/crossdesk_128x128.png");
+                        image-fit: contain;
+                    }
+                }
+                Text {
+                    x: 78px; y: 18px; width: parent.width - 260px; height: 24px;
+                    text: "YunDesk"; font-size: 18px; font-weight: 700; color: #0f172a;
+                }
+                Text {
+                    x: 78px; y: 45px; width: parent.width - 260px; height: 18px;
+                    text: UiStrings.version + " " + root.current-version + " · 开源免费跨平台远程桌面";
+                    font-size: 12px; font-weight: 500; color: #2563eb; overflow: elide;
+                }
+                if root.update-status-text != "": Rectangle {
+                    x: parent.width - 156px; y: 27px; width: 138px; height: 30px;
+                    border-radius: 15px; background: #ffffff;
+                    border-width: 1px; border-color: #bfdbfe;
+                    Text {
+                        text: root.update-status-text;
+                        font-size: 11px; font-weight: 600;
+                        color: root.update-check-status == UpdateCheckStatus.up-to-date ? #16a34a : #2563eb;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Two-column spacious porcelain white cards (Links + Support QR, zero scrolling!)
+            HorizontalLayout {
+                x: 0px; y: 98px; width: parent.width; height: 324px;
+                spacing: 16px;
+
+                FlatSurface {
+                    horizontal-stretch: 1;
+                    background: #ffffff; border-radius: 16px; outline-color: #e2e8f0;
+                    Text {
+                        x: 20px; y: 18px; width: parent.width - 40px; height: 22px;
+                        text: "开源与许可信息"; font-size: 15px; font-weight: 700; color: #0f172a;
+                    }
+                    VerticalLayout {
+                        x: 12px; y: 50px; width: parent.width - 24px; height: self.preferred-height;
+                        spacing: 0px;
+                        AboutNavigationRow {
+                            grouped: true; external: true;
+                            title: "GitHub 开源仓库";
+                            subtitle: "https://github.com/AiyaFun/yundesk";
+                            clicked => { root.open-about-link("https://github.com/AiyaFun/yundesk"); }
+                        }
+                        AboutRowSeparator { }
+                        AboutNavigationRow {
+                            grouped: true;
+                            title: AboutStrings.software-license; detail: "GPL v3";
+                            clicked => { root.about-component-index = 0; root.about-page = AboutPage.component; root.about-open = true; }
+                        }
+                        AboutRowSeparator { }
+                        AboutNavigationRow {
+                            grouped: true;
+                            title: AboutStrings.components;
+                            clicked => { root.about-page = AboutPage.components; root.about-open = true; }
+                        }
+                        AboutRowSeparator { }
+                        AboutNavigationRow {
+                            grouped: true;
+                            title: AboutStrings.source;
+                            clicked => { root.about-page = AboutPage.source; root.about-open = true; }
+                        }
+                    }
+                    Text {
+                        x: 20px; y: parent.height - 44px; width: parent.width - 40px; height: 32px;
+                        text: UiStrings.copyright + "\n" + UiStrings.license;
+                        font-size: 10px; color: #94a3b8; wrap: word-wrap;
+                    }
+                }
+
+                FlatSurface {
+                    width: 248px;
+                    background: #ffffff; border-radius: 16px; outline-color: #e2e8f0;
+                    VerticalLayout {
+                        x: 16px; y: 18px; width: parent.width - 32px; height: parent.height - 32px;
+                        spacing: 8px; alignment: center;
+                        Text {
+                            text: "赞赏支持"; font-size: 15px; font-weight: 700; color: #0f172a;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "免费开源维护，欢迎微信扫码支持";
+                            font-size: 11px; color: #64748b; horizontal-alignment: center; wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Image {
+                                width: 168px; height: 220px;
+                                source: @image-url("../assets/images/donate_wechat.png");
+                                image-fit: contain;
+                            }
                         }
                     }
                 }
@@ -4098,60 +4674,77 @@ export component MainWindow inherits Window {
 
     // Both tabs share one draft and the same save/cancel actions.
     if root.settings-open: Rectangle {
-        background: #15223850;
+        background: #0f172a52;
         z: 45;
         TouchArea { clicked => { focus-sink.focus(); } }
         settings-dialog := DialogSurface {
             // Center every content section; the scrollbar sits in the right margin.
-            private property <length> content-inset: 26px;
+            private property <length> content-inset: 22px;
             private property <length> scrollbar-gutter: 22px;
             private property <length> error-space: settings-error.visible ? settings-error.height + 8px : 0px;
             private property <length> base-x: (parent.width - self.width) / 2;
             private property <length> base-y: (parent.height - self.height) / 2;
             x: clamp(self.base-x + root.settings-drag-dx, 4px, max(4px, parent.width - self.width - 4px));
             y: clamp(self.base-y + root.settings-drag-dy, 4px, max(4px, parent.height - self.height - 4px));
-            width: min(400px, parent.width - 40px);
-            height: min(446px, parent.height - 16px);
-            background: #f8fafc; border-radius: UiRadius.surface; outline-color: UiSurface.edge;
+            width: min(460px, parent.width - 40px);
+            height: min(472px, parent.height - 20px);
+            background: #eef2f7; border-radius: 16px; outline-color: #cbd5e1;
+            clip: true;
 
-            PanelDragArea {
-                offset-x <=> root.settings-drag-dx;
-                offset-y <=> root.settings-drag-dy;
-                base-x: parent.base-x;
-                base-y: parent.base-y;
-                panel-width: parent.width;
-                panel-height: parent.height;
-                bounds-width: root.width;
-                bounds-height: root.height;
-                tapped => { focus-sink.focus(); }
+            // Unified pure-white 54px modal header bar
+            Rectangle {
+                x: 0px; y: 0px; width: parent.width; height: 54px;
+                background: #ffffff;
+                PanelDragArea {
+                    offset-x <=> root.settings-drag-dx;
+                    offset-y <=> root.settings-drag-dy;
+                    base-x: settings-dialog.base-x;
+                    base-y: settings-dialog.base-y;
+                    panel-width: settings-dialog.width;
+                    panel-height: settings-dialog.height;
+                    bounds-width: root.width;
+                    bounds-height: root.height;
+                    tapped => { focus-sink.focus(); }
+                }
+                Text {
+                    x: 20px; y: 0px;
+                    width: parent.width - 76px; height: 53px;
+                    text: UiStrings.settings; font-size: 16px; font-weight: 700; color: #0f172a;
+                    vertical-alignment: center;
+                }
+                IconButton {
+                    x: parent.width - 48px; y: 12px; width: 30px; height: 30px;
+                    icon: FontAwesomeIcons.xmark; icon-size: 13px;
+                    icon-color: #64748b;
+                    normal-background: #f8fafc;
+                    hover-background: #f1f5f9;
+                    pressed-background: #e2e8f0;
+                    accessible-role: button; accessible-label: MessageStrings.close;
+                    clicked => { root.cancel-settings(); root.settings-open = false; root.self-host-settings-open = false; }
+                }
+                Rectangle { x: 0px; y: 53px; width: parent.width; height: 1px; background: #e2e8f0; }
             }
-            Text {
-                x: settings-dialog.content-inset; y: 18px;
-                width: parent.width - 2 * settings-dialog.content-inset; height: 27px;
-                text: UiStrings.settings; font-size: 20px; font-weight: 600; color: #22324a;
-            }
-            // Match the compact connection-mode switch, centered in the tab row.
-            FlatSurface {
-                x: settings-dialog.content-inset; y: 62px;
-                width: parent.width - 2 * settings-dialog.content-inset; height: 28px;
-                background: WorkbenchStyle.field-surface; border-radius: UiRadius.control;
-                border-width: 1px; border-color: WorkbenchStyle.accent;
-                outline-color: UiSurface.edge;
+            // Unified segmented mode switch matching Account modal
+            Rectangle {
+                x: settings-dialog.content-inset; y: 66px;
+                width: parent.width - 2 * settings-dialog.content-inset; height: 34px;
+                background: #e2e8f0; border-radius: 10px;
                 Rectangle {
-                    x: root.settings-tab == 1 ? parent.width / 2 + 1px : 2px;
-                    y: 2px; width: (parent.width - 6px) / 2; height: parent.height - 4px;
-                    background: WorkbenchStyle.accent; border-radius: UiRadius.control;
-                    animate x { duration: 180ms; easing: ease-in-out; }
+                    x: root.settings-tab == 1 ? parent.width / 2 + 1px : 3px;
+                    y: 3px; width: (parent.width - 8px) / 2; height: parent.height - 6px;
+                    background: #ffffff; border-radius: 8px;
+                    animate x { duration: 160ms; easing: ease-in-out; }
                 }
                 for label[index] in [GalleryStrings.texts[113], GalleryStrings.texts[54]]: Rectangle {
-                    x: index == 1 ? parent.width / 2 + 1px : 2px;
-                    y: 2px; width: (parent.width - 6px) / 2; height: parent.height - 4px;
+                    x: index == 1 ? parent.width / 2 + 1px : 3px;
+                    y: 3px; width: (parent.width - 8px) / 2; height: parent.height - 6px;
                     accessible-role: button; accessible-label: label;
                     accessible-action-default => { tab-touch.clicked(); }
                     Text {
-                        text: label; font-size: 12px; font-weight: 500;
-                        color: root.settings-tab == index ? white : WorkbenchStyle.muted;
-                        animate color { duration: 180ms; }
+                        text: label; font-size: 12px;
+                        font-weight: root.settings-tab == index ? 600 : 500;
+                        color: root.settings-tab == index ? #1d4ed8 : #475569;
+                        animate color { duration: 160ms; }
                         horizontal-alignment: center; vertical-alignment: center;
                     }
                     tab-touch := TouchArea {
@@ -4161,10 +4754,10 @@ export component MainWindow inherits Window {
                 }
             }
             if root.settings-tab == 0: settings-scroll := ScrollView {
-                x: settings-dialog.content-inset; y: 108px;
+                x: settings-dialog.content-inset; y: 112px;
                 width: parent.width - 2 * settings-dialog.content-inset
                     + settings-dialog.scrollbar-gutter;
-                height: max(0px, parent.height - 174px - settings-dialog.error-space);
+                height: max(0px, parent.height - 178px - settings-dialog.error-space);
                 content-width: self.visible-width;
                 content-height: settings-content.preferred-height;
                 content-y <=> root.settings-scroll-y;
@@ -4529,9 +5122,9 @@ export component MainWindow inherits Window {
                 }
             }
             if root.settings-tab == 1: GallerySettings {
-                x: settings-dialog.content-inset; y: 108px;
+                x: settings-dialog.content-inset; y: 112px;
                 width: parent.width - 2 * settings-dialog.content-inset;
-                height: max(0px, parent.height - 174px - settings-dialog.error-space);
+                height: max(0px, parent.height - 178px - settings-dialog.error-space);
                 resolution-index <=> root.gallery-resolution-draft;
                 frame-rate-index <=> root.gallery-frame-rate-draft;
                 bandwidth-index <=> root.gallery-bandwidth-draft;
@@ -4539,27 +5132,29 @@ export component MainWindow inherits Window {
             }
             settings-error := Text {
                 visible: root.settings-save-error != "";
-                x: settings-dialog.content-inset; y: parent.height - 68px - self.height;
+                x: settings-dialog.content-inset; y: parent.height - 62px - self.height;
                 width: parent.width - 2 * settings-dialog.content-inset; height: self.preferred-height;
-                text: root.settings-save-error; font-size: 11px; color: #c53e3e; wrap: word-wrap;
+                text: root.settings-save-error; font-size: 11px; color: #dc2626; wrap: word-wrap;
             }
-            SurfaceSeparator {
-                x: settings-dialog.content-inset; y: parent.height - 64px;
-                width: parent.width - 2 * settings-dialog.content-inset; height: 1px; outline-color: UiSurface.separator;
-            }
-            HorizontalLayout {
-                x: settings-dialog.content-inset; y: parent.height - 50px;
-                width: parent.width - 2 * settings-dialog.content-inset; height: 32px; spacing: 10px;
-                Rectangle { horizontal-stretch: 1; }
-                SettingsButton {
-                    width: max(80px, self.label-width); text: UiStrings.cancel;
-                    clicked => { root.cancel-settings(); root.settings-open = false; root.self-host-settings-open = false; }
-                }
-                SettingsButton {
-                    width: max(92px, self.label-width); primary: true;
-                    text: GalleryStrings.texts[34];
-                    enabled: !root.receive-folder-pending;
-                    clicked => { if root.save-settings() { root.settings-open = false; root.self-host-settings-open = false; } }
+            // Unified pure-white 56px modal footer bar
+            Rectangle {
+                x: 0px; y: parent.height - 56px; width: parent.width; height: 56px;
+                background: #ffffff;
+                Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: #e2e8f0; }
+                HorizontalLayout {
+                    x: 20px; y: 12px;
+                    width: parent.width - 40px; height: 32px; spacing: 10px;
+                    Rectangle { horizontal-stretch: 1; }
+                    SettingsButton {
+                        width: max(80px, self.label-width); text: UiStrings.cancel;
+                        clicked => { root.cancel-settings(); root.settings-open = false; root.self-host-settings-open = false; }
+                    }
+                    SettingsButton {
+                        width: max(92px, self.label-width); primary: true;
+                        text: GalleryStrings.texts[34];
+                        enabled: !root.receive-folder-pending;
+                        clicked => { if root.save-settings() { root.settings-open = false; root.self-host-settings-open = false; } }
+                    }
                 }
             }
             if root.window-active && root.settings-tab == 0 && root.settings-toggle-hint-visible: Rectangle {
@@ -4646,48 +5241,60 @@ export component MainWindow inherits Window {
     }
 
     if root.account-dialog-open: Rectangle {
-        background: #15223845;
+        background: #0f172a52;
         z: 52;
         TouchArea { clicked => { focus-sink.focus(); } }
         DialogSurface {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: min(parent.width - 32px, 456px);
+            width: min(parent.width - 32px, 468px);
             height: root.account-dialog-tab == 0
-                ? (root.account-signed-in ? 356px : (root.account-has-sso-candidate ? 468px : 424px))
-                : 420px;
-            border-radius: UiRadius.surface;
-            outline-color: UiSurface.edge;
-            background: #f8fafc;
+                ? (root.account-signed-in ? 368px : (root.account-has-sso-candidate ? 464px : 420px))
+                : 432px;
+            border-radius: 16px;
+            outline-color: #cbd5e1;
+            background: #eef2f7;
+            clip: true;
             TouchArea { clicked => { focus-sink.focus(); } }
 
-            Text {
-                x: 20px; y: 16px; width: parent.width - 72px; height: 24px;
-                text: "云磁统一账户与服务模式";
-                font-size: 16px; font-weight: 600; color: #1e293b;
-                vertical-alignment: center;
-            }
-            SettingsButton {
-                x: parent.width - 80px; y: 14px; width: 60px; height: 28px;
-                text: "关闭";
-                clicked => {
-                    if root.account-oauth-waiting {
-                        root.account-cancel-browser-login();
-                    }
-                    root.account-confirm-delete = false;
-                    root.account-dialog-open = false;
+            // Unified pure-white 54px modal header bar
+            Rectangle {
+                x: 0px; y: 0px; width: parent.width; height: 54px;
+                background: #ffffff;
+                Text {
+                    x: 20px; y: 0px; width: parent.width - 76px; height: 53px;
+                    text: "云磁统一账户与服务模式";
+                    font-size: 16px; font-weight: 700; color: #0f172a;
+                    vertical-alignment: center;
                 }
+                IconButton {
+                    x: parent.width - 48px; y: 12px; width: 30px; height: 30px;
+                    icon: FontAwesomeIcons.xmark; icon-size: 13px;
+                    icon-color: #64748b;
+                    normal-background: #f8fafc;
+                    hover-background: #f1f5f9;
+                    pressed-background: #e2e8f0;
+                    accessible-role: button; accessible-label: MessageStrings.close;
+                    clicked => {
+                        if root.account-oauth-waiting {
+                            root.account-cancel-browser-login();
+                        }
+                        root.account-confirm-delete = false;
+                        root.account-dialog-open = false;
+                    }
+                }
+                Rectangle { x: 0px; y: 53px; width: parent.width; height: 1px; background: #e2e8f0; }
             }
 
-            // Segmented mode selector
+            // Unified segmented mode selector
             Rectangle {
-                x: 20px; y: 50px; width: parent.width - 40px; height: 34px;
-                border-radius: 8px; background: #e2e8f0;
+                x: 20px; y: 66px; width: parent.width - 40px; height: 34px;
+                border-radius: 10px; background: #e2e8f0;
                 Rectangle {
                     x: root.account-dialog-tab == 0 ? 3px : (parent.width / 2) + 1px;
-                    y: 3px; width: (parent.width / 2) - 4px; height: 28px;
-                    border-radius: 6px; background: white;
-                    animate x { duration: 140ms; }
+                    y: 3px; width: (parent.width - 8px) / 2; height: 28px;
+                    border-radius: 8px; background: #ffffff;
+                    animate x { duration: 160ms; easing: ease-in-out; }
                 }
                 HorizontalLayout {
                     width: parent.width; height: parent.height;
@@ -4731,25 +5338,26 @@ export component MainWindow inherits Window {
             }
 
             if root.account-dialog-tab == 0: Rectangle {
-                x: 20px; y: 94px; width: parent.width - 40px; height: parent.height - 108px;
-                // Rate-limited public server warning banner
+                x: 20px; y: 112px; width: parent.width - 40px; height: parent.height - 126px;
+                // Calm ice-blue info strip matching Luminous Light palette
                 Rectangle {
-                    x: 0px; y: 0px; width: parent.width; height: 54px;
-                    border-radius: 8px; background: #fff7ed;
-                    border-width: 1px; border-color: #fed7aa;
+                    x: 0px; y: 0px; width: parent.width; height: 48px;
+                    border-radius: 12px; background: #f0f7ff;
+                    border-width: 1px; border-color: #bfdbfe;
                     Text {
-                        x: 10px; y: 6px; width: parent.width - 20px; height: parent.height - 12px;
-                        text: "提示：云磁统一账户同时支持「官方公共服务」与「自有服务器部署」。若已配置自有服务器，登录后会自动保留自有服务器并将本机同步至「我的设备」。";
-                        font-size: 11px; color: #9a3412; wrap: word-wrap;
+                        x: 12px; y: 6px; width: parent.width - 24px; height: parent.height - 12px;
+                        text: "支持官方公共服务与自有服务器共用；若已配置自有服务器，登录后会自动保留配置并同步本机至「我的设备」。";
+                        font-size: 11px; color: #1e40af; wrap: word-wrap;
                         vertical-alignment: center;
                     }
                 }
 
-                if !root.account-signed-in: Rectangle {
-                    x: 0px; y: 64px; width: parent.width; height: root.account-has-sso-candidate ? 244px : 200px;
+                if !root.account-signed-in: FlatSurface {
+                    x: 0px; y: 58px; width: parent.width; height: root.account-has-sso-candidate ? 236px : 194px;
+                    background: #ffffff; border-radius: 14px; outline-color: #e2e8f0;
 
                     if root.account-has-sso-candidate: SettingsButton {
-                        x: 0px; y: 0px; width: parent.width; height: 34px;
+                        x: 14px; y: 14px; width: parent.width - 28px; height: 34px;
                         primary: true;
                         text: "以 " + root.account-sso-label + " 继续（本机已登录免验证码）";
                         enabled: !root.account-busy;
@@ -4757,9 +5365,9 @@ export component MainWindow inherits Window {
                     }
 
                     SettingsButton {
-                        x: 0px;
-                        y: root.account-has-sso-candidate ? 44px : 0px;
-                        width: parent.width; height: 32px;
+                        x: 14px;
+                        y: root.account-has-sso-candidate ? 56px : 14px;
+                        width: parent.width - 28px; height: 34px;
                         primary: !root.account-has-sso-candidate && !root.account-oauth-waiting;
                         text: root.account-oauth-waiting
                             ? "等待浏览器统一账户授权中…（点击取消）"
@@ -4775,27 +5383,27 @@ export component MainWindow inherits Window {
                     }
 
                     Text {
-                        x: 0px;
-                        y: root.account-has-sso-candidate ? 88px : 44px;
-                        width: parent.width; height: 18px;
+                        x: 14px;
+                        y: root.account-has-sso-candidate ? 100px : 58px;
+                        width: parent.width - 28px; height: 18px;
                         text: "或使用邮箱验证码登录";
-                        font-size: 11px; font-weight: 600; color: #334155;
+                        font-size: 11px; font-weight: 600; color: #64748b;
                         overflow: elide;
                     }
                     RoundedLineEdit {
-                        x: 0px;
-                        y: root.account-has-sso-candidate ? 112px : 68px;
-                        width: parent.width - 114px; height: 32px;
-                        surrounding-background: #f8fafc;
-                        normal-outline-color: UiSurface.edge;
+                        x: 14px;
+                        y: root.account-has-sso-candidate ? 122px : 80px;
+                        width: parent.width - 142px; height: 34px;
+                        surrounding-background: #ffffff;
+                        normal-outline-color: #cbd5e1;
                         placeholder-text: "输入常用邮箱";
                         enabled: !root.account-busy || root.account-oauth-waiting;
                         text <=> root.account-email-input;
                     }
                     SettingsButton {
-                        x: parent.width - 106px;
-                        y: root.account-has-sso-candidate ? 112px : 68px;
-                        width: 106px; height: 32px;
+                        x: parent.width - 120px;
+                        y: root.account-has-sso-candidate ? 122px : 80px;
+                        width: 106px; height: 34px;
                         text: root.account-cooldown-seconds > 0
                             ? (root.account-cooldown-seconds + "s 后重发")
                             : "获取验证码";
@@ -4804,19 +5412,19 @@ export component MainWindow inherits Window {
                     }
 
                     RoundedLineEdit {
-                        x: 0px;
-                        y: root.account-has-sso-candidate ? 154px : 110px;
-                        width: parent.width - 126px; height: 32px;
-                        surrounding-background: #f8fafc;
-                        normal-outline-color: UiSurface.edge;
+                        x: 14px;
+                        y: root.account-has-sso-candidate ? 164px : 122px;
+                        width: parent.width - 154px; height: 34px;
+                        surrounding-background: #ffffff;
+                        normal-outline-color: #cbd5e1;
                         placeholder-text: "输入 6 位数字验证码";
                         enabled: !root.account-busy || root.account-oauth-waiting;
                         text <=> root.account-code-input;
                     }
                     SettingsButton {
-                        x: parent.width - 118px;
-                        y: root.account-has-sso-candidate ? 154px : 110px;
-                        width: 118px; height: 32px;
+                        x: parent.width - 132px;
+                        y: root.account-has-sso-candidate ? 164px : 122px;
+                        width: 118px; height: 34px;
                         primary: true;
                         text: (root.account-busy && !root.account-oauth-waiting) ? "登录中…" : "验证码登录";
                         enabled: (!root.account-busy || root.account-oauth-waiting) && root.account-email-input != "" && root.account-code-input != "";
@@ -4824,45 +5432,48 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                if root.account-signed-in: Rectangle {
-                    x: 0px; y: 64px; width: parent.width; height: 150px;
+                if root.account-signed-in: FlatSurface {
+                    x: 0px; y: 58px; width: parent.width; height: root.account-using-public-service ? 142px : 180px;
+                    background: #ffffff; border-radius: 14px; outline-color: #e2e8f0;
+                    // Luminous Ice-Blue hero card for signed-in identity
                     Rectangle {
-                        x: 0px; y: 0px; width: parent.width; height: 58px;
-                        border-radius: 8px; background: #eff6ff;
+                        x: 14px; y: 14px; width: parent.width - 28px; height: 62px;
+                        border-radius: 12px;
+                        background: @linear-gradient(135deg, #f2f7ff 0%, #dbe9ff 100%);
                         border-width: 1px; border-color: #bfdbfe;
                         Text {
-                            x: 12px; y: 8px; width: parent.width - 24px; height: 20px;
-                            text: "云磁统一账户：" + root.account-signed-in-email;
-                            font-size: 13px; font-weight: 600; color: #1e3a8a;
+                            x: 14px; y: 10px; width: parent.width - 28px; height: 20px;
+                            text: root.account-signed-in-email;
+                            font-size: 14px; font-weight: 700; color: #0f172a;
                             overflow: elide;
                         }
                         Text {
-                            x: 12px; y: 30px; width: parent.width - 24px; height: 18px;
-                            text: root.account-using-public-service ? "状态：已启用官方公共服务" : "状态：已登录（当前正在使用自有服务器）";
-                            font-size: 11px; color: #3b82f6;
+                            x: 14px; y: 34px; width: parent.width - 28px; height: 18px;
+                            text: root.account-using-public-service ? "已登录 · 当前使用官方公共服务" : "已登录 · 当前使用自有服务器";
+                            font-size: 11px; font-weight: 500; color: #2563eb;
                             overflow: elide;
                         }
                     }
 
                     if !root.account-using-public-service: SettingsButton {
-                        x: 0px; y: 68px; width: parent.width; height: 30px;
+                        x: 14px; y: 86px; width: parent.width - 28px; height: 32px;
                         primary: true;
                         text: "切换至官方公共服务";
                         enabled: !root.account-busy && !root.settings-session-active;
                         clicked => { root.account-use-public-service(); }
                     }
                     SettingsButton {
-                        x: 0px;
-                        y: root.account-using-public-service ? 70px : 106px;
-                        width: 112px; height: 32px;
+                        x: 14px;
+                        y: root.account-using-public-service ? 90px : 128px;
+                        width: 112px; height: 34px;
                         text: "管理统一账户";
                         enabled: !root.account-busy;
                         clicked => { root.account-open-manage(); }
                     }
                     SettingsButton {
-                        x: 120px;
-                        y: root.account-using-public-service ? 70px : 106px;
-                        width: 92px; height: 32px;
+                        x: 134px;
+                        y: root.account-using-public-service ? 90px : 128px;
+                        width: 92px; height: 34px;
                         text: "退出登录";
                         enabled: !root.account-busy;
                         clicked => {
@@ -4871,9 +5482,10 @@ export component MainWindow inherits Window {
                         }
                     }
                     SettingsButton {
-                        x: parent.width - self.width;
-                        y: root.account-using-public-service ? 70px : 106px;
-                        width: root.account-confirm-delete ? 136px : 124px; height: 32px;
+                        x: parent.width - self.width - 14px;
+                        y: root.account-using-public-service ? 90px : 128px;
+                        width: root.account-confirm-delete ? 136px : 124px; height: 34px;
+                        destructive: root.account-confirm-delete;
                         text: root.account-confirm-delete ? "确认移除本应用？" : "移除本应用授权";
                         enabled: !root.account-busy;
                         clicked => {
@@ -4890,7 +5502,7 @@ export component MainWindow inherits Window {
                 }
 
                 if root.account-feedback != "": Text {
-                    x: 0px; y: parent.height - 44px; width: parent.width; height: 36px;
+                    x: 2px; y: parent.height - 38px; width: parent.width - 4px; height: 34px;
                     text: root.account-feedback;
                     font-size: 12px;
                     color: root.account-feedback-error ? #dc2626 : #16a34a;
@@ -4899,62 +5511,66 @@ export component MainWindow inherits Window {
             }
 
             if root.account-dialog-tab == 1: Rectangle {
-                x: 20px; y: 94px; width: parent.width - 40px; height: parent.height - 108px;
-                Text {
-                    x: 0px; y: 0px; width: parent.width; height: 34px;
-                    text: "使用您自行部署的信令与中转服务器，不限速、低延迟高速直连；登录统一账户为可选项。";
-                    font-size: 12px; color: #475569; wrap: word-wrap;
-                }
-                Text {
-                    x: 0px; y: 40px; width: parent.width; height: 18px;
-                    text: UiStrings.server-host; font-size: 12px; color: #334155;
-                }
-                RoundedLineEdit {
-                    x: 0px; y: 62px; width: parent.width; height: 32px;
-                    surrounding-background: #f8fafc;
-                    normal-outline-color: UiSurface.edge;
-                    placeholder-text: "填写服务器域名或 IP 地址";
-                    enabled: !root.settings-session-active;
-                    text <=> root.account-custom-host;
-                }
-                Text {
-                    x: 0px; y: 102px; width: parent.width; height: 18px;
-                    text: UiStrings.server-port; font-size: 12px; color: #334155;
-                }
-                RoundedLineEdit {
-                    x: 0px; y: 124px; width: parent.width; height: 32px;
-                    surrounding-background: #f8fafc;
-                    normal-outline-color: UiSurface.edge;
-                    placeholder-text: "9099";
-                    input-type: InputType.number;
-                    enabled: !root.settings-session-active;
-                    text <=> root.account-custom-port;
+                x: 20px; y: 112px; width: parent.width - 40px; height: parent.height - 126px;
+                FlatSurface {
+                    x: 0px; y: 0px; width: parent.width; height: 186px;
+                    background: #ffffff; border-radius: 14px; outline-color: #e2e8f0;
+                    Text {
+                        x: 14px; y: 12px; width: parent.width - 28px; height: 32px;
+                        text: "使用您自行部署的信令与中转服务器，不限速高速直连；登录统一账户为可选项。";
+                        font-size: 11px; color: #64748b; wrap: word-wrap;
+                    }
+                    Text {
+                        x: 14px; y: 48px; width: parent.width - 28px; height: 18px;
+                        text: UiStrings.server-host; font-size: 12px; font-weight: 600; color: #334155;
+                    }
+                    RoundedLineEdit {
+                        x: 14px; y: 70px; width: parent.width - 28px; height: 34px;
+                        surrounding-background: #ffffff;
+                        normal-outline-color: #cbd5e1;
+                        placeholder-text: "填写服务器域名或 IP 地址";
+                        enabled: !root.settings-session-active;
+                        text <=> root.account-custom-host;
+                    }
+                    Text {
+                        x: 14px; y: 112px; width: parent.width - 28px; height: 18px;
+                        text: UiStrings.server-port; font-size: 12px; font-weight: 600; color: #334155;
+                    }
+                    RoundedLineEdit {
+                        x: 14px; y: 134px; width: parent.width - 28px; height: 34px;
+                        surrounding-background: #ffffff;
+                        normal-outline-color: #cbd5e1;
+                        placeholder-text: "9099";
+                        input-type: InputType.number;
+                        enabled: !root.settings-session-active;
+                        text <=> root.account-custom-port;
+                    }
                 }
                 // Optional unified account: devices on your own server appear in "My Devices".
                 Rectangle {
-                    x: 0px; y: 166px; width: parent.width; height: 64px;
-                    border-radius: 10px;
-                    background: root.account-signed-in ? #ecfdf5 : #eff6ff;
+                    x: 0px; y: 196px; width: parent.width; height: 62px;
+                    border-radius: 12px;
+                    background: root.account-signed-in ? #ecfdf5 : #f0f7ff;
                     border-width: 1px;
                     border-color: root.account-signed-in ? #a7f3d0 : #bfdbfe;
                     Text {
-                        x: 12px; y: 9px; width: parent.width - (root.account-signed-in ? 24px : 148px); height: 18px;
+                        x: 14px; y: 10px; width: parent.width - (root.account-signed-in ? 28px : 152px); height: 18px;
                         text: root.account-signed-in ? ("已关联统一账户 · " + root.account-signed-in-email) : "可选：关联云磁统一账户";
                         font-size: 12px; font-weight: 600;
                         color: root.account-signed-in ? #047857 : #1e3a8a;
                         overflow: elide;
                     }
                     Text {
-                        x: 12px; y: 30px; width: parent.width - (root.account-signed-in ? 24px : 148px); height: 28px;
+                        x: 14px; y: 31px; width: parent.width - (root.account-signed-in ? 28px : 152px); height: 24px;
                         text: root.account-signed-in
-                            ? "本机会同步到「我的设备」，同账号的其他设备可免输 ID 直连"
+                            ? "本机会同步到「我的设备」，同账号设备可免输 ID 直连"
                             : "登录后自有服务器上的设备也会显示在「我的设备」";
                         font-size: 11px;
                         color: root.account-signed-in ? #059669 : #3b82f6;
                         wrap: word-wrap;
                     }
                     if !root.account-signed-in: SettingsButton {
-                        x: parent.width - 132px; y: 16px; width: 120px; height: 32px;
+                        x: parent.width - 134px; y: 15px; width: 120px; height: 32px;
                         primary: !root.account-oauth-waiting;
                         text: root.account-oauth-waiting ? "等待授权…取消"
                             : root.account-has-sso-candidate ? "本机已登录，一键关联" : "一键登录关联";
@@ -4967,15 +5583,15 @@ export component MainWindow inherits Window {
                     }
                 }
                 if root.account-feedback != "": Text {
-                    x: 0px; y: 238px; width: parent.width; height: 24px;
+                    x: 2px; y: 264px; width: parent.width - 4px; height: 20px;
                     text: root.account-feedback;
                     font-size: 12px;
                     color: root.account-feedback-error ? #dc2626 : #16a34a;
                     overflow: elide;
                 }
                 SettingsButton {
-                    x: parent.width - 144px; y: parent.height - 38px;
-                    width: 144px; height: 32px;
+                    x: parent.width - 152px; y: parent.height - 36px;
+                    width: 152px; height: 34px;
                     primary: true;
                     text: "保存并免登录直连";
                     enabled: !root.settings-session-active;
@@ -5082,42 +5698,69 @@ export component MainWindow inherits Window {
     }
 
     if root.self-host-settings-open: Rectangle {
-        background: #15223835;
+        background: #0f172a52;
         z: 49;
         TouchArea { clicked => { focus-sink.focus(); } }
         DialogSurface {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: min(parent.width - 32px, max(360px, self-host-title.preferred-width + 36px));
-            height: root.self-host-settings-error == "" ? 266px : 322px;
-            border-radius: UiRadius.surface; outline-color: UiSurface.edge; background: #f8fafc;
+            width: min(parent.width - 32px, max(400px, self-host-title.preferred-width + 96px));
+            height: root.self-host-settings-error == "" ? 304px : 356px;
+            border-radius: 16px; outline-color: #cbd5e1; background: #eef2f7;
+            clip: true;
             TouchArea { clicked => { focus-sink.focus(); } }
-            self-host-title := Text {
-                x: 18px; y: 18px; width: parent.width - 36px; height: 24px;
-                text: UiStrings.self-hosted-settings; font-size: 16px; font-weight: 600; color: #22324a;
-                overflow: elide;
+            // Unified pure-white 54px modal header bar
+            Rectangle {
+                x: 0px; y: 0px; width: parent.width; height: 54px;
+                background: #ffffff;
+                self-host-title := Text {
+                    x: 20px; y: 0px; width: parent.width - 76px; height: 53px;
+                    text: UiStrings.self-hosted-settings; font-size: 16px; font-weight: 700; color: #0f172a;
+                    vertical-alignment: center; overflow: elide;
+                }
+                IconButton {
+                    x: parent.width - 48px; y: 12px; width: 30px; height: 30px;
+                    icon: FontAwesomeIcons.xmark; icon-size: 13px;
+                    icon-color: #64748b;
+                    normal-background: #f8fafc;
+                    hover-background: #f1f5f9;
+                    pressed-background: #e2e8f0;
+                    accessible-role: button; accessible-label: MessageStrings.close;
+                    clicked => { root.cancel-self-hosted-settings(); root.self-host-settings-open = false; }
+                }
+                Rectangle { x: 0px; y: 53px; width: parent.width; height: 1px; background: #e2e8f0; }
             }
-            Text { x: 18px; y: 56px; width: parent.width - 36px; height: 20px; text: UiStrings.server-host; color: #34445a; font-size: 12px; overflow: elide; vertical-alignment: center; }
-            RoundedLineEdit {
-                x: 18px; y: 80px; width: parent.width - 36px; height: 30px;
-                surrounding-background: #f8fafc;
-                normal-outline-color: UiSurface.edge;
-                text <=> root.server-host;
-            }
-            Text { x: 18px; y: 120px; width: parent.width - 36px; height: 20px; text: UiStrings.server-port; color: #34445a; font-size: 12px; overflow: elide; vertical-alignment: center; }
-            RoundedLineEdit {
-                x: 18px; y: 144px; width: parent.width - 36px; height: 30px;
-                surrounding-background: #f8fafc;
-                normal-outline-color: UiSurface.edge;
-                text <=> root.server-port; input-type: InputType.number;
+            // Porcelain white form card
+            FlatSurface {
+                x: 20px; y: 68px; width: parent.width - 40px; height: 158px;
+                background: #ffffff; border-radius: 14px; outline-color: #e2e8f0;
+                Text { x: 14px; y: 14px; width: parent.width - 28px; height: 18px; text: UiStrings.server-host; color: #334155; font-size: 12px; font-weight: 600; overflow: elide; vertical-alignment: center; }
+                RoundedLineEdit {
+                    x: 14px; y: 36px; width: parent.width - 28px; height: 34px;
+                    surrounding-background: #ffffff;
+                    normal-outline-color: #cbd5e1;
+                    text <=> root.server-host;
+                }
+                Text { x: 14px; y: 82px; width: parent.width - 28px; height: 18px; text: UiStrings.server-port; color: #334155; font-size: 12px; font-weight: 600; overflow: elide; vertical-alignment: center; }
+                RoundedLineEdit {
+                    x: 14px; y: 104px; width: parent.width - 28px; height: 34px;
+                    surrounding-background: #ffffff;
+                    normal-outline-color: #cbd5e1;
+                    text <=> root.server-port; input-type: InputType.number;
+                }
             }
             if root.self-host-settings-error != "": Text {
-                x: 18px; y: 186px; width: parent.width - 36px; height: 48px;
-                text: root.self-host-settings-error; color: #c53e3e; font-size: 11px; wrap: word-wrap;
+                x: 22px; y: 234px; width: parent.width - 44px; height: 48px;
+                text: root.self-host-settings-error; color: #dc2626; font-size: 11px; wrap: word-wrap;
             }
-            SurfaceSeparator { x: 18px; y: parent.height - 66px; width: parent.width - 36px; height: 1px; outline-color: UiSurface.separator; }
-            SettingsButton { x: parent.width - 114px; y: parent.height - 50px; width: 92px; primary: true; text: UiStrings.ok; clicked => { if root.save-self-hosted-settings() { root.self-host-settings-open = false; } } }
-            SettingsButton { x: parent.width - 124px - self.width; y: parent.height - 50px; width: max(80px, self.label-width); text: UiStrings.cancel; clicked => { root.cancel-self-hosted-settings(); root.self-host-settings-open = false; } }
+            // Unified pure-white 56px modal footer bar
+            Rectangle {
+                x: 0px; y: parent.height - 56px; width: parent.width; height: 56px;
+                background: #ffffff;
+                Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: #e2e8f0; }
+                SettingsButton { x: parent.width - 112px; y: 12px; width: 92px; height: 32px; primary: true; text: UiStrings.ok; clicked => { if root.save-self-hosted-settings() { root.self-host-settings-open = false; } } }
+                SettingsButton { x: parent.width - 122px - self.width; y: 12px; width: max(80px, self.label-width); height: 32px; text: UiStrings.cancel; clicked => { root.cancel-self-hosted-settings(); root.self-host-settings-open = false; } }
+            }
         }
     }
 
@@ -5187,7 +5830,7 @@ export component MainWindow inherits Window {
         // Use the same bounds throughout the About navigation stack.
         private property <length> dialog-width: min(480px, self.width - 40px);
         private property <length> dialog-height: min(520px, self.height - 32px);
-        background: #15223850;
+        background: #0f172a52;
         z: 46;
         TouchArea { clicked => { focus-sink.focus(); } }
         if root.about-page != AboutPage.overview: AboutPanel {
@@ -5236,26 +5879,33 @@ export component MainWindow inherits Window {
                     // Keep the expanding scrollbar outside the content.
                     padding: 0px; padding-right: 22px; spacing: 16px;
                     FlatSurface {
-                        height: product-info.preferred-height + 16px;
-                        background: WorkbenchStyle.surface;
-                        border-radius: UiRadius.surface;
-                        outline-color: UiSurface.edge;
+                        height: product-info.preferred-height + 24px;
+                        background: @linear-gradient(135deg, #f2f7ff 0%, #dbe9ff 100%);
+                        border-radius: 14px;
+                        outline-color: #bfdbfe;
                         product-info := HorizontalLayout {
-                            x: 12px; y: 8px; width: parent.width - 24px;
-                            height: self.preferred-height; spacing: 10px;
-                            Image {
-                                width: 32px; height: 32px;
-                                source: @image-url("../../../resources/linux/crossdesk_128x128.png");
-                                image-fit: contain;
+                            x: 14px; y: 12px; width: parent.width - 28px;
+                            height: self.preferred-height; spacing: 12px;
+                            Rectangle {
+                                width: 40px; height: 40px; border-radius: 11px;
+                                background: #ffffff;
+                                border-width: 1px; border-color: #dbeafe;
+                                Image {
+                                    x: 6px; y: 6px; width: 28px; height: 28px;
+                                    source: @image-url("../../../resources/linux/crossdesk_128x128.png");
+                                    image-fit: contain;
+                                }
                             }
-                            Text {
-                                text: "YunDesk"; font-size: 16px; font-weight: 600;
-                                color: WorkbenchStyle.text; vertical-alignment: center;
-                            }
-                            Text {
-                                text: UiStrings.version + " " + root.current-version;
-                                color: WorkbenchStyle.muted; font-size: 12px; wrap: word-wrap;
-                                horizontal-stretch: 1; vertical-alignment: center;
+                            VerticalLayout {
+                                horizontal-stretch: 1; alignment: center; spacing: 2px;
+                                Text {
+                                    text: "YunDesk"; font-size: 16px; font-weight: 700;
+                                    color: #0f172a;
+                                }
+                                Text {
+                                    text: UiStrings.version + " " + root.current-version;
+                                    color: #2563eb; font-size: 12px; font-weight: 500; wrap: word-wrap;
+                                }
                             }
                         }
                     }
@@ -5362,19 +6012,22 @@ export component MainWindow inherits Window {
                     }
                 }
             }
-            about-footer := VerticalLayout {
-                x: 24px; y: parent.height - self.height - 24px;
-                width: parent.width - 48px; height: self.preferred-height;
-                spacing: 16px;
-                SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
-                if root.update-status-text != "": Text {
-                    text: root.update-status-text;
-                    color: (root.update-check-status == UpdateCheckStatus.failed || root.update-check-status == UpdateCheckStatus.certificate-error) ? #b3261e
-                        : root.update-check-status == UpdateCheckStatus.up-to-date ? WorkbenchStyle.success : WorkbenchStyle.muted;
-                    font-size: 12px; wrap: word-wrap;
-                }
+            about-footer := Rectangle {
+                x: 0px; y: parent.height - self.height;
+                width: parent.width; height: 56px;
+                background: #ffffff;
+                Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: #e2e8f0; }
                 HorizontalLayout {
-                    alignment: end; spacing: 8px;
+                    x: 20px; y: 12px; width: parent.width - 40px; height: 32px;
+                    spacing: 8px;
+                    if root.update-status-text != "": Text {
+                        horizontal-stretch: 1;
+                        text: root.update-status-text;
+                        color: (root.update-check-status == UpdateCheckStatus.failed || root.update-check-status == UpdateCheckStatus.certificate-error) ? #dc2626
+                            : root.update-check-status == UpdateCheckStatus.up-to-date ? #16a34a : #64748b;
+                        font-size: 12px; font-weight: 500; vertical-alignment: center; overflow: elide;
+                    }
+                    if root.update-status-text == "": Rectangle { horizontal-stretch: 1; }
                     if root.update-available: WorkbenchButton {
                         width: max(80px, about-update-button-metrics.preferred-width + 24px);
                         height: 32px;
@@ -5386,7 +6039,7 @@ export component MainWindow inherits Window {
                         about-update-button-metrics := Text { visible: false; text: root.update-action-text; font-size: 12px; }
                     }
                     SettingsButton {
-                        width: max(116px, check-button-metrics.preferred-width + 24px);
+                        width: max(100px, check-button-metrics.preferred-width + 24px);
                         text: UiStrings.check-for-updates;
                         enabled: root.update-check-status != UpdateCheckStatus.checking;
                         clicked => { root.check-for-updates(); }

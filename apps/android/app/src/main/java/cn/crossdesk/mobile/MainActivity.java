@@ -3320,7 +3320,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         final int[] activeTab = { isUsingOfficialPublicService() ? 0 : 1 };
         LinearLayout modeSlot = column();
         SegmentedControl seg = segments(
-                new String[]{ L10n.tr("官方公共服务"), L10n.tr("自有服务器部署") },
+                new String[]{ L10n.tr("云磁统一账户"), L10n.tr("自有服务器部署") },
                 activeTab[0], true, idx -> {
                     activeTab[0] = idx;
                     renderAccountTab(modeSlot, idx, afterApply, dialogRef);
@@ -3337,11 +3337,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if (tab == 0) {
             LinearLayout warn = column();
             warn.setPadding(dp(12), dp(10), dp(12), dp(10));
-            GradientDrawable warnBg = ui.background(0xFFFFF7ED, 12);
-            warnBg.setStroke(Math.max(1, dp(0.75f)), 0xFFFED7AA);
+            GradientDrawable warnBg = ui.background(0xFFF0F7FF, 12);
+            warnBg.setStroke(Math.max(1, dp(0.75f)), 0xFFBFDBFE);
             warn.setBackground(warnBg);
-            TextView warnTxt = text(L10n.tr("提示：官方公共服务采用小规格限流服务器，连接、画面与文件传输较慢，仅供基础连通体验。如需高速流畅远控，请切换至「自有服务器部署」。"), 12, false);
-            warnTxt.setTextColor(0xFF9A3412);
+            TextView warnTxt = text(L10n.tr("支持官方公共服务与自有服务器共用；若已配置自有服务器，登录后会自动保留配置并同步本机至「我的设备」。"), 12, false);
+            warnTxt.setTextColor(0xFF1E40AF);
             warnTxt.setLineSpacing(dp(2), 1f);
             warn.addView(warnTxt);
             slot.addView(warn, ui.size(-1, -2));
