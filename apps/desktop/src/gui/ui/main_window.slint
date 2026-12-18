@@ -3704,16 +3704,10 @@ export component MainWindow inherits Window {
                             title: AboutStrings.components;
                             clicked => { root.about-page = AboutPage.components; root.about-open = true; }
                         }
-                        AboutRowSeparator { }
-                        AboutNavigationRow {
-                            grouped: true;
-                            title: AboutStrings.source;
-                            clicked => { root.about-page = AboutPage.source; root.about-open = true; }
-                        }
                     }
                     Text {
-                        x: 20px; y: parent.height - 44px; width: parent.width - 40px; height: 32px;
-                        text: UiStrings.copyright + "\n" + UiStrings.license;
+                        x: 20px; y: parent.height - 34px; width: parent.width - 40px; height: 22px;
+                        text: UiStrings.license;
                         font-size: 10px; color: #94a3b8; wrap: word-wrap;
                     }
                 }
@@ -6062,7 +6056,6 @@ export component MainWindow inherits Window {
                     }
                     VerticalLayout {
                         spacing: 5px;
-                        Text { text: UiStrings.copyright; color: WorkbenchStyle.muted; font-size: 11px; wrap: word-wrap; }
                         Text { text: UiStrings.license; color: WorkbenchStyle.muted; font-size: 11px; wrap: word-wrap; }
                     }
                     AboutNavigationGroup {
@@ -6085,12 +6078,6 @@ export component MainWindow inherits Window {
                             grouped: true;
                             title: AboutStrings.components;
                             clicked => { root.about-page = AboutPage.components; }
-                        }
-                        AboutRowSeparator { }
-                        AboutNavigationRow {
-                            grouped: true;
-                            title: AboutStrings.source;
-                            clicked => { root.about-page = AboutPage.source; }
                         }
                     }
                     FlatSurface {
