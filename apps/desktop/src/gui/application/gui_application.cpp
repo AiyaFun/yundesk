@@ -3405,7 +3405,16 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
                                        int port) {
     const std::string id = CompactPeerId(std::string(peer_id));
     const std::string h = Trim(std::string(host));
-    if (!h.empty() && port > 0) {
+    std::string cur_host;
+    int cur_port = 0;
+    if (config_center_) {
+      const auto [is_sh, sh, sp] = GetSignalServerSettings(*config_center_);
+      (void)is_sh;
+      cur_host = sh;
+      cur_port = sp;
+    }
+    const bool same_server = !h.empty() && h == cur_host && (port <= 0 || port == cur_port);
+    if (!h.empty() && port > 0 && !same_server) {
       ConnectFromUi(id + "@" + h + ":" + std::to_string(port));
     } else {
       ConnectFromUi(id);
@@ -4892,7 +4901,20 @@ bool GuiApplication::SwitchToOfficialPublicService() {
   }
   (void)PublishSharedIdentity(true);
   const bool route_changed = previous_route != GetSignalingRoute(*config_center_);
+  if (route_changed) {
+    signal_connected_ = false;
+    client_id_[0] = '\0';
+    last_reported_device_sig_.clear();
+    next_device_report_at_ = {};
+    {
+      std::unique_lock<std::shared_mutex> lock(remote_sessions_mutex_);
+      remote_signal_overrides_.clear();
+    }
+  }
   ApplySettingsFromConfig(route_changed || !peer_);
+  if (public_account_ && public_account_->IsSignedIn()) {
+    public_account_->FetchDevicesAsync();
+  }
   return true;
 }
 
@@ -4954,7 +4976,20 @@ bool GuiApplication::SwitchToSelfHostedServer(const std::string& raw_host,
   SyncPublicAccountGate();
   (void)PublishSharedIdentity(true);
   const bool route_changed = previous_route != GetSignalingRoute(*config_center_);
+  if (route_changed) {
+    signal_connected_ = false;
+    client_id_[0] = '\0';
+    last_reported_device_sig_.clear();
+    next_device_report_at_ = {};
+    {
+      std::unique_lock<std::shared_mutex> lock(remote_sessions_mutex_);
+      remote_signal_overrides_.clear();
+    }
+  }
   ApplySettingsFromConfig(route_changed || !peer_);
+  if (public_account_ && public_account_->IsSignedIn()) {
+    public_account_->FetchDevicesAsync();
+  }
   return true;
 }
 
@@ -4989,6 +5024,7 @@ void GuiApplication::SyncCloudDevicesModel() {
 void GuiApplication::ReportLocalDeviceToCloud(bool force) {
   if (!public_account_ || !public_account_->IsSignedIn() || !config_center_) return;
   if (!account_allow_mutual_control_) return;
+  if (!signal_connected_) return;
   const std::string local_id = CompactPeerId(client_id_);
   if (!gallery::Workspace::ValidId(local_id)) return;
   const std::string host = std::get<1>(GetSignalServerSettings(*config_center_));

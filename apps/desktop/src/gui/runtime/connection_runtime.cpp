@@ -902,6 +902,21 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
                         sizeof(props->params_.signal_server_ip), "%s",
                         props->signal_host_override_.c_str());
           props->params_.signal_server_port = props->signal_port_override_;
+          props->params_.turn_mode = MiniRtcTurnAutoUdpTcp;
+          props->params_.video_degradation_preference =
+              MiniRtcVideoDegradationPreference::MaintainFrameRate;
+          if (props->params_.video_frame_rate > 30) {
+            props->params_.video_frame_rate = 30;
+          }
+          if (override_host == "signal.iyunci.cn") {
+            props->params_.video_quality = MiniRtcVideoQualityLow;
+          }
+        } else if (effective_host == "signal.iyunci.cn") {
+          props->params_.turn_mode = MiniRtcTurnAutoUdpTcp;
+          props->params_.video_degradation_preference =
+              MiniRtcVideoDegradationPreference::MaintainFrameRate;
+          props->params_.video_quality = MiniRtcVideoQualityLow;
+          props->params_.video_frame_rate = 30;
         }
         props->params_.user_id = props->local_id_.c_str();
         props->params_.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;

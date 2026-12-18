@@ -993,13 +993,15 @@ final class PublicAccountManager {
                                 if (!canHost) continue;
                                 String h = o.optString("signal_host", OFFICIAL_HOST).trim();
                                 int p = o.optInt("signal_port", OFFICIAL_PORT);
+                                String devKey = o.optString("device_key", "");
+                                boolean isSaved = devKey.startsWith("saved-");
                                 CloudDevice cand = new CloudDevice(
-                                        o.optString("device_key", ""),
+                                        devKey,
                                         pid, h, p,
                                         o.optString("device_name", ""),
                                         o.optString("platform", ""),
                                         true,
-                                        o.optBoolean("online", false),
+                                        !isSaved && o.optBoolean("online", false),
                                         o.optLong("last_seen_at", 0L)
                                 );
                                 String endpointKey = pid + "@" + h.toLowerCase(java.util.Locale.ROOT) + ":" + p;
@@ -1008,13 +1010,26 @@ final class PublicAccountManager {
                                     dedup.put(endpointKey, cand);
                                 } else {
                                     boolean prevSaved = prev.deviceKey != null && prev.deviceKey.startsWith("saved-");
-                                    boolean candSaved = cand.deviceKey != null && cand.deviceKey.startsWith("saved-");
-                                    if ((prevSaved && !candSaved) || (prevSaved == candSaved && cand.online && !prev.online)) {
+                                    if ((prevSaved && !isSaved) || (prevSaved == isSaved && cand.online && !prev.online)) {
                                         dedup.put(endpointKey, cand);
                                     }
                                 }
                             }
-                            list.addAll(dedup.values());
+                            java.util.Set<String> realNames = new java.util.HashSet<>();
+                            for (CloudDevice d : dedup.values()) {
+                                if (d.deviceKey != null && !d.deviceKey.startsWith("saved-")
+                                        && d.deviceName != null && !d.deviceName.trim().isEmpty()) {
+                                    realNames.add(d.deviceName.trim().toLowerCase(java.util.Locale.ROOT));
+                                }
+                            }
+                            for (CloudDevice d : dedup.values()) {
+                                boolean isSaved = d.deviceKey != null && d.deviceKey.startsWith("saved-");
+                                if (isSaved && d.deviceName != null && !d.deviceName.trim().isEmpty()
+                                        && realNames.contains(d.deviceName.trim().toLowerCase(java.util.Locale.ROOT))) {
+                                    continue;
+                                }
+                                list.add(d);
+                            }
                         }
                         synchronized (PublicAccountManager.this) {
                             cachedDevices.clear();

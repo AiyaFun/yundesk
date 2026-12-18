@@ -786,8 +786,11 @@ void PublicAccountClient::ReportDeviceAsync(const std::string& peer_id,
             {"platform", DesktopPlatformKey()},
             {"can_host", true},
         };
-        (void)cli.Post("/api/auth/devices/register", headers, body.dump(),
-                       "application/json");
+        const auto reg_res = cli.Post("/api/auth/devices/register", headers, body.dump(),
+                                      "application/json");
+        if (reg_res && reg_res->status == 200) {
+          FetchDevicesAsync();
+        }
       }
     }
     report_inflight_.store(false);
@@ -900,6 +903,8 @@ void PublicAccountClient::FetchDevicesAsync() {
             }
             if (d.peer_id.size() == 9 && !d.signal_host.empty() &&
                 d.signal_port > 0) {
+              const bool is_saved = d.device_key.rfind("saved-", 0) == 0;
+              if (is_saved) d.online = false;
               std::string host_lower = d.signal_host;
               for (auto& ch : host_lower) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
               const std::string ep = d.peer_id + "@" + host_lower + ":" + std::to_string(d.signal_port);
@@ -910,13 +915,27 @@ void PublicAccountClient::FetchDevicesAsync() {
               } else {
                 const auto& prev = list[it->second];
                 const bool prev_saved = prev.device_key.rfind("saved-", 0) == 0;
-                const bool cand_saved = d.device_key.rfind("saved-", 0) == 0;
-                if ((prev_saved && !cand_saved) || (prev_saved == cand_saved && d.online && !prev.online)) {
+                if ((prev_saved && !is_saved) || (prev_saved == is_saved && d.online && !prev.online)) {
                   list[it->second] = std::move(d);
                 }
               }
             }
           }
+          // Drop stale "saved-" ghost entries when a real self-reported device with the same name exists.
+          std::unordered_set<std::string> real_names;
+          for (const auto& d : list) {
+            if (d.device_key.rfind("saved-", 0) != 0 && !d.device_name.empty()) {
+              std::string nl = d.device_name;
+              for (auto& ch : nl) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+              real_names.insert(std::move(nl));
+            }
+          }
+          list.erase(std::remove_if(list.begin(), list.end(), [&](const CloudDevice& d) {
+            if (d.device_key.rfind("saved-", 0) != 0 || d.device_name.empty()) return false;
+            std::string nl = d.device_name;
+            for (auto& ch : nl) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            return real_names.count(nl) > 0;
+          }), list.end());
           std::lock_guard<std::mutex> lock(mutex_);
           cloud_devices_ = std::move(list);
           devices_dirty_.store(true);

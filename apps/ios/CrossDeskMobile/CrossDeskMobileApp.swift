@@ -949,20 +949,21 @@ final class PublicAccountManager: ObservableObject {
             guard canHost else { continue }
             let host = ((item["signal_host"] as? String) ?? Self.officialHost).trimmingCharacters(in: .whitespacesAndNewlines)
             let port = (item["signal_port"] as? Int) ?? Self.officialPort
+            let devKey = (item["device_key"] as? String) ?? pid
+            let isSaved = devKey.hasPrefix("saved-")
             let cand = CloudDevice(
-                deviceKey: (item["device_key"] as? String) ?? pid,
+                deviceKey: devKey,
                 peerId: pid,
                 signalHost: host,
                 signalPort: port,
                 deviceName: (item["device_name"] as? String) ?? "",
                 platform: (item["platform"] as? String) ?? "",
-                online: (item["online"] as? Bool) ?? false
+                online: !isSaved && ((item["online"] as? Bool) ?? false)
             )
             let epKey = "\(pid)@\(host.lowercased()):\(port)"
             if let prev = dedupMap[epKey] {
                 let prevSaved = prev.deviceKey.hasPrefix("saved-")
-                let candSaved = cand.deviceKey.hasPrefix("saved-")
-                if (prevSaved && !candSaved) || (prevSaved == candSaved && cand.online && !prev.online) {
+                if (prevSaved && !isSaved) || (prevSaved == isSaved && cand.online && !prev.online) {
                     dedupMap[epKey] = cand
                 }
             } else {
@@ -970,7 +971,14 @@ final class PublicAccountManager: ObservableObject {
                 dedupMap[epKey] = cand
             }
         }
-        cloudDevices = dedupOrder.compactMap { dedupMap[$0] }
+        let all = dedupOrder.compactMap { dedupMap[$0] }
+        let realNames = Set(all.filter { !$0.deviceKey.hasPrefix("saved-") && !$0.deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .map { $0.deviceName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        cloudDevices = all.filter { d in
+            let isSaved = d.deviceKey.hasPrefix("saved-")
+            let nm = d.deviceName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return !(isSaved && !nm.isEmpty && realNames.contains(nm))
+        }
     }
 
     private var syncedSavedDeviceKeys: Set<String> = []
