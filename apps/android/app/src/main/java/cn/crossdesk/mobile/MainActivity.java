@@ -176,6 +176,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         publicAccount.setOnChange(() -> {
             if (accountDialogRefresh != null) accountDialogRefresh.run();
             renderSignaling();
+            if ("home".equals(page) && cloudDevicesBox != null) renderCloudDevices();
         });
         if (!publicAccount.isSignedIn()) {
             publicAccount.probeCrossAppSso();
@@ -986,7 +987,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         });
         heading.addView(actionBtn);
         cloudDevicesBox.addView(heading);
-        String syncErr = (signedIn && publicAccount != null) ? publicAccount.lastDevicesError() : "";
+        String syncErr = publicAccount != null ? publicAccount.lastDevicesError() : "";
         if (!syncErr.isEmpty()) {
             ui.gap(cloudDevicesBox, 8);
             LinearLayout errBar = row();
@@ -1004,6 +1005,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             fixBtn.setBackground(ui.background(Color.WHITE, 9));
             fixBtn.setOnClickListener(v -> {
                 if (publicAccount.isLastDevicesAuthExpired()) {
+                    publicAccount.expireSessionForRelogin();
+                    publicAccount.probeCrossAppSso();
                     showAccountAndModeDialog(() -> home(""));
                 } else {
                     publicAccount.fetchDevices(ignored -> {

@@ -272,14 +272,33 @@ final class PublicAccountManager {
         }
         this.deviceId = devId;
 
-        String savedToken = readSecret(SECRET_SCOPE, KEY_FALLBACK_TOKEN);
-        String savedRefresh = readSecret(SECRET_REFRESH_SCOPE, KEY_FALLBACK_REFRESH);
+        String savedToken = sanitizeToken(readSecret(SECRET_SCOPE, KEY_FALLBACK_TOKEN));
+        String savedRefresh = sanitizeToken(readSecret(SECRET_REFRESH_SCOPE, KEY_FALLBACK_REFRESH));
         loadCachedDevicesFromPrefs();
         if (!savedEmail.isEmpty() && (!savedToken.isEmpty() || !savedRefresh.isEmpty())) {
             this.signedInEmail = savedEmail;
             this.token = savedToken;
             this.refreshToken = savedRefresh;
         }
+    }
+
+    private static String sanitizeToken(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.isEmpty() || "null".equalsIgnoreCase(s)) return "";
+        return s;
+    }
+
+    private static String cleanJsonStr(JSONObject obj, String key) {
+        if (obj == null || key == null || obj.isNull(key)) return "";
+        return sanitizeToken(obj.optString(key, ""));
+    }
+
+    synchronized void expireSessionForRelogin() {
+        clearSession();
+        lastDevicesError = "";
+        lastDevicesAuthExpired = false;
+        notifyChanged();
     }
 
     String lastEmail() {
@@ -592,7 +611,13 @@ final class PublicAccountManager {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }
             if (accountLabel != null && !accountLabel.isEmpty()) {
-                conn.setRequestProperty("X-Account-Label", accountLabel);
+                boolean asciiOnly = true;
+                for (int i = 0; i < accountLabel.length(); i++) {
+                    char ch = accountLabel.charAt(i);
+                    if (ch < 0x20 || ch > 0x7e) { asciiOnly = false; break; }
+                }
+                conn.setRequestProperty("X-Account-Label",
+                        asciiOnly ? accountLabel : URLEncoder.encode(accountLabel, "UTF-8"));
             }
             if (payload != null && !"GET".equals(method)) {
                 conn.setDoOutput(true);
@@ -626,6 +651,57 @@ final class PublicAccountManager {
         return Locale.getDefault().getLanguage().startsWith("zh") ? "zh" : "en";
     }
 
+    private String trySilentSsoRecoverySync(String fallbackUid, String fallbackEmail) {
+        LinkedHashSet<String> candidates = new LinkedHashSet<>();
+        String local = sanitizeToken(IyunciSsoShare.localToken(appContext));
+        if (local.length() >= 20) candidates.add(local);
+        for (String other : IyunciSsoShare.readAllFromOtherApps(appContext)) {
+            String clean = sanitizeToken(other);
+            if (clean.length() >= 20) candidates.add(clean);
+        }
+        if (candidates.isEmpty()) return null;
+        final String devName = (Build.MANUFACTURER + " " + Build.MODEL).trim();
+        for (String candTok : candidates) {
+            try {
+                JSONObject dev = new JSONObject();
+                dev.put("device_id", deviceId);
+                dev.put("device_group", IyunciSsoShare.deviceGroup(appContext));
+                dev.put("device_name", devName.isEmpty() ? "YunDesk Android" : devName);
+                dev.put("platform", "android");
+
+                JSONObject req = new JSONObject();
+                req.put("device_sso_token", candTok);
+                req.put("app_id", IYUNCI_APP_ID);
+                req.put("device", dev);
+
+                HttpResult res = requestJson("POST", IYUNCI_ISSUER + "/v1/auth/sso/exchange", req, null, langHeader(), null, 12000);
+                if (res.status == 200 && res.json != null && res.json.optJSONObject("data") != null) {
+                    JSONObject d = res.json.optJSONObject("data");
+                    String newAt = cleanJsonStr(d, "access_token");
+                    String newRt = cleanJsonStr(d, "refresh_token");
+                    String newSso = cleanJsonStr(d, "device_sso_token");
+                    int ttl = Math.max(60, d.optInt("expires_in", 7200));
+                    JSONObject userObj = d.optJSONObject("user");
+                    String uid = cleanJsonStr(userObj, "uid");
+                    if (uid.isEmpty()) uid = fallbackUid != null ? fallbackUid : "";
+                    String label = extractUserLabel(userObj, fallbackEmail);
+                    if (!newAt.isEmpty()) {
+                        IyunciSsoShare.publish(appContext, !newSso.isEmpty() ? newSso : candTok);
+                        saveSession(uid, label, newAt, newRt, (System.currentTimeMillis() / 1000L) + ttl);
+                        try {
+                            JSONObject hb = new JSONObject().put("account", label);
+                            requestJson("POST", PUBLIC_NODE_URL + "/api/auth/heartbeat", hb, newAt, langHeader(), label, 8000);
+                        } catch (Exception ignored) {
+                        }
+                        return newAt;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
     private String ensureFreshAccessTokenSync(boolean forceRefresh) {
         String curTok;
         String curRefresh;
@@ -633,39 +709,60 @@ final class PublicAccountManager {
         String uid;
         String email;
         synchronized (this) {
-            curTok = this.token;
-            curRefresh = this.refreshToken;
+            curTok = sanitizeToken(this.token);
+            curRefresh = sanitizeToken(this.refreshToken);
             exp = this.expiresAtSec;
             uid = this.signedInUid;
             email = this.signedInEmail;
         }
         long now = System.currentTimeMillis() / 1000L;
-        if (curRefresh == null || curRefresh.isEmpty()) {
-            return curTok;
-        }
         if (!forceRefresh && !curTok.isEmpty() && exp > now + 300L) {
             return curTok;
         }
-        try {
-            JSONObject req = new JSONObject();
-            req.put("refresh_token", curRefresh);
-            HttpResult res = requestJson("POST", IYUNCI_ISSUER + "/v1/auth/refresh", req, null, langHeader(), null, 12000);
-            if (res.status == 401 || res.status == 403) {
-                return null;
-            }
-            if (res.status == 200 && res.json != null) {
-                JSONObject data = res.json.optJSONObject("data");
-                if (data != null) {
-                    String newAt = data.optString("access_token", "");
-                    String newRt = data.optString("refresh_token", curRefresh);
-                    int ttl = Math.max(60, data.optInt("expires_in", 7200));
-                    if (!newAt.isEmpty()) {
-                        saveSession(uid, email, newAt, newRt, (System.currentTimeMillis() / 1000L) + ttl);
-                        return newAt;
+        boolean definitiveAuthFailure = false;
+        if (curRefresh.length() >= 20) {
+            try {
+                JSONObject req = new JSONObject();
+                req.put("refresh_token", curRefresh);
+                HttpResult res = requestJson("POST", IYUNCI_ISSUER + "/v1/auth/refresh", req, null, langHeader(), null, 12000);
+                if (res.status == 400 || res.status == 401 || res.status == 403) {
+                    definitiveAuthFailure = true;
+                } else if (res.status == 200 && res.json != null) {
+                    JSONObject data = res.json.optJSONObject("data");
+                    if (data != null) {
+                        String newAt = cleanJsonStr(data, "access_token");
+                        String rotatedRt = cleanJsonStr(data, "refresh_token");
+                        String effectiveRt = rotatedRt.length() >= 20 ? rotatedRt : curRefresh;
+                        int ttl = Math.max(60, data.optInt("expires_in", 7200));
+                        if (!newAt.isEmpty()) {
+                            saveSession(uid, email, newAt, effectiveRt, (System.currentTimeMillis() / 1000L) + ttl);
+                            try {
+                                JSONObject hb = new JSONObject().put("account", email);
+                                requestJson("POST", PUBLIC_NODE_URL + "/api/auth/heartbeat", hb, newAt, langHeader(), email, 8000);
+                            } catch (Exception ignored) {
+                            }
+                            return newAt;
+                        }
                     }
                 }
+            } catch (Exception ignored) {
+                // Transient network error: keep curTok if not forced
+                if (!forceRefresh && !curTok.isEmpty()) return curTok;
             }
-        } catch (Exception ignored) {
+        } else {
+            definitiveAuthFailure = forceRefresh || curTok.isEmpty() || exp <= now;
+        }
+
+        if (definitiveAuthFailure || forceRefresh) {
+            String recovered = trySilentSsoRecoverySync(uid, email);
+            if (recovered != null && !recovered.isEmpty()) {
+                return recovered;
+            }
+            if (definitiveAuthFailure) {
+                clearSession();
+                mainHandler.post(this::notifyChanged);
+                return null;
+            }
         }
         return curTok;
     }
@@ -742,15 +839,16 @@ final class PublicAccountManager {
                 HttpResult res = requestJson("POST", IYUNCI_ISSUER + "/v1/auth/sso/exchange", req, null, langHeader(), null, 15000);
                 if (res.status == 200 && res.json != null && res.json.optJSONObject("data") != null) {
                     JSONObject d = res.json.optJSONObject("data");
-                    newAt = d.optString("access_token", "");
-                    newRt = d.optString("refresh_token", "");
+                    newAt = cleanJsonStr(d, "access_token");
+                    newRt = cleanJsonStr(d, "refresh_token");
+                    String rotatedSso = cleanJsonStr(d, "device_sso_token");
                     int ttl = Math.max(60, d.optInt("expires_in", 7200));
                     expSec = (System.currentTimeMillis() / 1000L) + ttl;
                     JSONObject userObj = d.optJSONObject("user");
-                    uid = userObj != null ? userObj.optString("uid", "") : "";
+                    uid = cleanJsonStr(userObj, "uid");
                     label = extractUserLabel(userObj, candLbl);
                     if (!newAt.isEmpty()) {
-                        IyunciSsoShare.publish(appContext, candTok);
+                        IyunciSsoShare.publish(appContext, !rotatedSso.isEmpty() ? rotatedSso : candTok);
                         try {
                             JSONObject hb = new JSONObject().put("account", label);
                             requestJson("POST", PUBLIC_NODE_URL + "/api/auth/heartbeat", hb, newAt, langHeader(), label, 10000);
@@ -776,7 +874,10 @@ final class PublicAccountManager {
             mainHandler.post(() -> {
                 busy = false;
                 if (fErr == null && !fAt.isEmpty()) {
+                    lastDevicesError = "";
+                    lastDevicesAuthExpired = false;
                     saveSession(fUid, fLabel, fAt, fRt, fExp);
+                    fetchDevices(null);
                 } else {
                     ssoCandidateToken = "";
                     ssoCandidateLabel = "";
@@ -874,13 +975,13 @@ final class PublicAccountManager {
                 HttpResult res = requestJson("POST", IYUNCI_ISSUER + path, req, null, lang, null, 15000);
                 if (res.status == 200 && res.json != null && res.json.optJSONObject("data") != null) {
                     JSONObject d = res.json.optJSONObject("data");
-                    newAt = d.optString("access_token", "");
-                    newRt = d.optString("refresh_token", "");
-                    String ssoTok = d.optString("device_sso_token", "");
+                    newAt = cleanJsonStr(d, "access_token");
+                    newRt = cleanJsonStr(d, "refresh_token");
+                    String ssoTok = cleanJsonStr(d, "device_sso_token");
                     int ttl = Math.max(60, d.optInt("expires_in", 7200));
                     expSec = (System.currentTimeMillis() / 1000L) + ttl;
                     JSONObject userObj = d.optJSONObject("user");
-                    uid = userObj != null ? userObj.optString("uid", "") : "";
+                    uid = cleanJsonStr(userObj, "uid");
                     verifiedLabel = extractUserLabel(userObj, acc.normalized);
                     if (!newAt.isEmpty()) {
                         if (!ssoTok.isEmpty()) {
@@ -911,7 +1012,10 @@ final class PublicAccountManager {
             mainHandler.post(() -> {
                 busy = false;
                 if (finalErr == null && !finalAt.isEmpty()) {
+                    lastDevicesError = "";
+                    lastDevicesAuthExpired = false;
                     saveSession(finalUid, finalLabel, finalAt, finalRt, finalExp);
+                    fetchDevices(null);
                 }
                 notifyChanged();
                 onResult.accept(finalErr);
@@ -1050,7 +1154,7 @@ final class PublicAccountManager {
                 } else {
                     HttpResult res = requestJson("GET", PUBLIC_NODE_URL + "/api/auth/devices",
                             null, tok, langHeader(), signedInEmail, 10000);
-                    if (res.status == 401 && !refreshToken.isEmpty()) {
+                    if (res.status == 401) {
                         tok = ensureFreshAccessTokenSync(true);
                         if (tok != null && !tok.isEmpty()) {
                             res = requestJson("GET", PUBLIC_NODE_URL + "/api/auth/devices",
@@ -1058,6 +1162,7 @@ final class PublicAccountManager {
                         }
                     }
                     if (res.status == 401) {
+                        clearSession();
                         authExpired = true;
                         fetchErr = L10n.tr("云端账号登录已过期，请点击重新登录");
                     } else if (res.status == 200 && res.json != null) {
