@@ -3368,8 +3368,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                             feedback.setVisibility(View.GONE);
                             publicAccount.loginWithSso(err -> {
                                 if (err == null) {
-                                    applyServiceEndpoint(PublicAccountManager.OFFICIAL_HOST, PublicAccountManager.OFFICIAL_PORT);
-                                    toast(L10n.tr("已通过云磁统一账户一键登录"));
+                                    if (isUsingOfficialPublicService()) {
+                                        applyServiceEndpoint(PublicAccountManager.OFFICIAL_HOST, PublicAccountManager.OFFICIAL_PORT);
+                                        toast(L10n.tr("已通过云磁统一账户一键登录"));
+                                    } else {
+                                        toast(L10n.tr("云磁统一账户登录成功（已保留自有服务器）"));
+                                    }
                                     if (afterApply != null) afterApply.run();
                                 } else {
                                     feedback.setVisibility(View.VISIBLE);
@@ -3417,8 +3421,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                     feedback.setVisibility(View.GONE);
                     publicAccount.verifyCode(emailInput.getText().toString(), codeInput.getText().toString(), err -> {
                         if (err == null) {
-                            applyServiceEndpoint(PublicAccountManager.OFFICIAL_HOST, PublicAccountManager.OFFICIAL_PORT);
-                            toast(L10n.tr("云磁统一账户登录成功，已启用官方公共服务"));
+                            if (isUsingOfficialPublicService()) {
+                                applyServiceEndpoint(PublicAccountManager.OFFICIAL_HOST, PublicAccountManager.OFFICIAL_PORT);
+                                toast(L10n.tr("云磁统一账户登录成功，已启用官方公共服务"));
+                            } else {
+                                toast(L10n.tr("云磁统一账户登录成功（已保留自有服务器）"));
+                            }
                             if (afterApply != null) afterApply.run();
                         } else {
                             feedback.setVisibility(View.VISIBLE);

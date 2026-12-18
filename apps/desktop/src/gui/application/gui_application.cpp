@@ -5051,11 +5051,11 @@ void GuiApplication::PollPublicAccount() {
       }
     }
   } else if (ev.kind == PublicAccountClient::EventKind::kVerified) {
-    // Signing in from the self-hosted tab keeps the user's own server and only
-    // links this device to the unified account ("My Devices").
-    const bool keep_self_hosted = ui_ && ui_->main->get_account_dialog_tab() == 1 &&
-                                  !IsUsingOfficialPublicService();
-    if (!keep_self_hosted) SwitchToOfficialPublicService();
+    // Never overwrite an already-configured self-hosted server when signing into
+    // the unified account; unified accounts work seamlessly with self-hosted servers.
+    if (IsUsingOfficialPublicService()) {
+      SwitchToOfficialPublicService();
+    }
     ReportLocalDeviceToCloud(true);
     public_account_->FetchDevicesAsync();
   } else if (ev.kind == PublicAccountClient::EventKind::kSignedOut ||

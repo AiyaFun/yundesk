@@ -1410,7 +1410,9 @@ private struct CustomServerQuickSheet: View {
                                         authIsError = true
                                         authMessage = err
                                     } else {
-                                        session.setNetworkSettings(server: nil, proxy: session.signalingProxy)
+                                        if session.customServer == nil {
+                                            session.setNetworkSettings(server: nil, proxy: session.signalingProxy)
+                                        }
                                         dismiss()
                                     }
                                 }
@@ -1497,7 +1499,9 @@ private struct CustomServerQuickSheet: View {
                                     authIsError = true
                                     authMessage = err
                                 } else {
-                                    session.setNetworkSettings(server: nil, proxy: session.signalingProxy)
+                                    if session.customServer == nil {
+                                        session.setNetworkSettings(server: nil, proxy: session.signalingProxy)
+                                    }
                                     dismiss()
                                 }
                             }
