@@ -306,16 +306,31 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
       return;
     }
 
-    std::string remote_id(client_id.begin() + 2, client_id.end());
-    auto props = runtime->FindRemoteSession(remote_id);
+    decltype(runtime->FindRemoteSession("")) props;
+    {
+      std::shared_lock lock(runtime->remote_sessions_mutex_);
+      for (const auto& [_, candidate] : runtime->remote_sessions_) {
+        if (candidate && candidate->peer_events_.get() == handler) {
+          props = candidate;
+          break;
+        }
+      }
+    }
+    if (!props) {
+      std::string remote_id(client_id.begin() + 2, client_id.end());
+      props = runtime->FindRemoteSession(remote_id);
+    }
     if (!props) return;
     props->signal_status_ = status;
     if (MiniRtcSignalStatus::MiniRtcSignalConnecting == status) {
       props->signal_connected_ = false;
     } else if (MiniRtcSignalStatus::MiniRtcSignalConnected == status) {
       props->signal_connected_ = true;
-      LOG_INFO("Connected to signal server");
+      LOG_INFO("Connected to signal server (controller session)");
       SendClientInfo(props->peer_, client_id);
+      if (props->rejoin_ && !props->closing_) {
+        runtime->need_to_rejoin_ = true;
+      }
     } else if (MiniRtcSignalStatus::MiniRtcSignalFailed == status) {
       props->signal_connected_ = false;
     } else if (MiniRtcSignalStatus::MiniRtcSignalClosed == status) {

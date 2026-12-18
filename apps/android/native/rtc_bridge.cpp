@@ -621,9 +621,16 @@ MiniRtcParams Parameters(Session* s, bool controller) {
   p.turn_mode = MiniRtcTurnAutoUdpTcp;
   p.enable_srtp = true;
   p.video_content_type = MiniRtcVideoContentType::ScreenContent;
-  p.video_quality = MiniRtcVideoQualityMedium;
+  const bool is_official =
+      (s->host == "yundesk-pub.iyunci.cn" || s->host == "signal.iyunci.cn");
+  p.video_quality = is_official ? MiniRtcVideoQualityLow : MiniRtcVideoQualityMedium;
   p.video_frame_rate = 30;
-  p.video_degradation_preference = MiniRtcVideoDegradationPreference::Balanced;
+  p.video_degradation_preference = is_official
+      ? MiniRtcVideoDegradationPreference::MaintainFrameRate
+      : MiniRtcVideoDegradationPreference::Balanced;
+  if (is_official) {
+    p.relay_start_bitrate_bps = 800000;
+  }
   p.on_signal_status = Signal; p.on_connection_status = Connection;
   p.on_signal_message = SignalMessage;
   p.on_net_status_report = Network; p.on_receive_data_buffer = Data;
@@ -718,9 +725,15 @@ extern "C" JNIEXPORT jlong JNICALL JNI_METHOD(nCreate)(
     // loads this path: OpenSSL's default loader ignores SSL_CERT_FILE in an
     // Android app process (AT_SECURE=1). Chain and hostname checks stay enabled.
     const auto bundle = String(env, certificates);
-    // An ID-based controller starts after the identity peer has configured TLS.
-    if (!controller_only && (bundle.empty() || setenv("SSL_CERT_FILE", bundle.c_str(), 1) != 0))
+    // Always configure SSL_CERT_FILE when a trust bundle is provided so cross-server
+    // controller sessions to TLS endpoints (e.g. yundesk-pub.iyunci.cn:443) work even
+    // before the local identity peer has started.
+    if (!bundle.empty()) {
+      if (setenv("SSL_CERT_FILE", bundle.c_str(), 1) != 0 && !controller_only)
+        throw std::runtime_error("Unable to configure Android trust bundle");
+    } else if (!controller_only) {
       throw std::runtime_error("Unable to configure Android trust bundle");
+    }
     // MiniRTC's diagnostic log includes login identities. Keep credentials
     // solely in Keystore-backed storage; do not persist its session logging.
     if (MiniRtcConfigureLogging(MiniRtcLogOff, nullptr, nullptr) != 0)

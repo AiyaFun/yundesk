@@ -432,6 +432,15 @@ int GuiRuntime::CreateConnectionPeer() {
   params_.video_frame_rate = 60;
   params_.video_degradation_preference =
       MiniRtcVideoDegradationPreference::MaintainResolution;
+  if (signal_server_ip == "yundesk-pub.iyunci.cn" ||
+      signal_server_ip == "signal.iyunci.cn") {
+    params_.turn_mode = MiniRtcTurnAutoUdpTcp;
+    params_.video_quality = MiniRtcVideoQuality::MiniRtcVideoQualityLow;
+    params_.video_frame_rate = 30;
+    params_.video_degradation_preference =
+        MiniRtcVideoDegradationPreference::MaintainFrameRate;
+    params_.relay_start_bitrate_bps = 1000000;
+  }
   params_.on_receive_video_buffer = nullptr;
   params_.on_receive_audio_buffer = PeerEventHandler::OnReceiveAudioBuffer;
   params_.on_receive_data_buffer = PeerEventHandler::OnReceiveDataBuffer;

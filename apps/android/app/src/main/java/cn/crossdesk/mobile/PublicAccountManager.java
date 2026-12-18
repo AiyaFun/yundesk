@@ -60,6 +60,8 @@ final class PublicAccountManager {
     private boolean busy = false;
     private Runnable onChange;
     private final List<CloudDevice> cachedDevices = new ArrayList<>();
+    private volatile String lastDevicesError = "";
+    private volatile boolean lastDevicesAuthExpired = false;
 
     static final class CloudDevice {
         final String deviceKey;
@@ -231,8 +233,18 @@ final class PublicAccountManager {
         return new ArrayList<>(cachedDevices);
     }
 
+    String lastDevicesError() {
+        return lastDevicesError != null ? lastDevicesError : "";
+    }
+
+    boolean isLastDevicesAuthExpired() {
+        return lastDevicesAuthExpired;
+    }
+
     synchronized void clearCloudDevices() {
         cachedDevices.clear();
+        lastDevicesError = "";
+        lastDevicesAuthExpired = false;
     }
 
     private final Runnable cooldownTick = new Runnable() {
@@ -262,11 +274,11 @@ final class PublicAccountManager {
 
         String savedToken = readSecret(SECRET_SCOPE, KEY_FALLBACK_TOKEN);
         String savedRefresh = readSecret(SECRET_REFRESH_SCOPE, KEY_FALLBACK_REFRESH);
+        loadCachedDevicesFromPrefs();
         if (!savedEmail.isEmpty() && (!savedToken.isEmpty() || !savedRefresh.isEmpty())) {
             this.signedInEmail = savedEmail;
             this.token = savedToken;
             this.refreshToken = savedRefresh;
-            loadCachedDevicesFromPrefs();
         }
     }
 
@@ -284,7 +296,7 @@ final class PublicAccountManager {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
-                String pid = o.optString("peer_id", "");
+                String pid = o.optString("peer_id", "").replaceAll("[^0-9]", "");
                 if (pid.length() != 9) continue;
                 restored.add(new CloudDevice(
                         o.optString("device_key", ""),
@@ -956,6 +968,8 @@ final class PublicAccountManager {
         final String currentToken = this.token;
         final String currentRefresh = this.refreshToken;
         clearSession();
+        clearCloudDevices();
+        prefs.edit().remove("cached_devices_json").apply();
         notifyChanged();
         executor.execute(() -> {
             if (!currentToken.isEmpty()) {
@@ -1021,15 +1035,19 @@ final class PublicAccountManager {
 
     void fetchDevices(Consumer<List<CloudDevice>> onResult) {
         if (!isSignedIn()) {
-            clearCloudDevices();
-            if (onResult != null) mainHandler.post(() -> onResult.accept(new ArrayList<>()));
+            if (onResult != null) mainHandler.post(() -> onResult.accept(cloudDevices()));
             return;
         }
         executor.execute(() -> {
             List<CloudDevice> list = new ArrayList<>();
+            String fetchErr = "";
+            boolean authExpired = false;
             try {
                 String tok = ensureFreshAccessTokenSync(false);
-                if (tok != null && !tok.isEmpty()) {
+                if (tok == null || tok.isEmpty()) {
+                    authExpired = true;
+                    fetchErr = L10n.tr("云端账号登录已过期，请点击重新登录");
+                } else {
                     HttpResult res = requestJson("GET", PUBLIC_NODE_URL + "/api/auth/devices",
                             null, tok, langHeader(), signedInEmail, 10000);
                     if (res.status == 401 && !refreshToken.isEmpty()) {
@@ -1039,14 +1057,17 @@ final class PublicAccountManager {
                                     null, tok, langHeader(), signedInEmail, 10000);
                         }
                     }
-                    if (res.status == 200 && res.json != null) {
+                    if (res.status == 401) {
+                        authExpired = true;
+                        fetchErr = L10n.tr("云端账号登录已过期，请点击重新登录");
+                    } else if (res.status == 200 && res.json != null) {
                         JSONArray arr = res.json.optJSONArray("devices");
                         if (arr != null) {
                             java.util.LinkedHashMap<String, CloudDevice> dedup = new java.util.LinkedHashMap<>();
                             for (int i = 0; i < arr.length(); i++) {
                                 JSONObject o = arr.optJSONObject(i);
                                 if (o == null) continue;
-                                String pid = o.optString("peer_id", "").trim();
+                                String pid = o.optString("peer_id", "").replaceAll("[^0-9]", "");
                                 if (pid.length() != 9) continue;
                                 boolean canHost = o.optBoolean("can_host", true);
                                 if (!canHost) continue;
@@ -1095,10 +1116,15 @@ final class PublicAccountManager {
                             cachedDevices.addAll(list);
                         }
                         saveCachedDevicesToPrefs(list);
+                    } else {
+                        fetchErr = L10n.tr("云端设备同步失败，已保留本地缓存");
                     }
                 }
             } catch (Exception ignored) {
+                fetchErr = L10n.tr("网络异常，已显示本地缓存设备");
             }
+            lastDevicesError = fetchErr;
+            lastDevicesAuthExpired = authExpired;
             List<CloudDevice> copy = cloudDevices();
             mainHandler.post(() -> {
                 notifyChanged();

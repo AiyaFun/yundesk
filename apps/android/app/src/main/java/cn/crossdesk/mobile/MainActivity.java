@@ -183,7 +183,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         physicalKeyboard.setRightCtrlAsWin(preferences.getBoolean(RIGHT_CTRL_AS_WIN, false));
         physicalKeyboard.setAltCapsAsAltTab(preferences.getBoolean(ALT_CAPS_AS_ALT_TAB, false));
         recentPresence.sender=ids->{if(signaling!=null&&!signaling.isClosed())signaling.presenceRequest(ids);};
-        recentPresence.changed=this::renderRecentConnections;
+        recentPresence.changed=()->{if("home".equals(page)){if(cloudDevicesBox!=null)renderCloudDevices();else renderRecentConnections();}};
         sessionDefaults = preferences;
         remoteVersionCheck=new RemoteVersionCheck(this::showRemoteUpdate);
         appUpdates=new AppUpdateChecker(applicationVersion(),this::renderAppUpdates);
@@ -208,7 +208,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private boolean isCrossServerSession() { return sessionTargetHost != null && !sessionTargetHost.isEmpty() && (!sessionTargetHost.equals(host) || sessionTargetPort != port); }
     private String effectiveControllerIdentity() {
         if (localIdentity != null && !localIdentity.isEmpty()) return localIdentity;
-        return "C-" + Integer.toHexString((int)(System.currentTimeMillis() & 0xFFFFFF));
+        return Long.toHexString(System.currentTimeMillis() & 0xFFFFFFFL);
     }
     private void toast(String value){Toast.makeText(this,value,Toast.LENGTH_SHORT).show();}
     private void hideKeyboard(){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);root.clearFocus();}
@@ -477,46 +477,26 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(18);
         content.addView(recent,p);
         ScrollView devicesScroll=new ScrollView(this);devicesScroll.setClipToPadding(false);devicesScroll.setPadding(0,0,0,dp(16));
+        devicesScroll.setOnTouchListener((v, ev) -> {
+            if (v.canScrollVertically(-1) || v.canScrollVertically(1)) {
+                android.view.ViewParent parent = v.getParent();
+                if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
+            }
+            return false;
+        });
         LinearLayout devicesInner=column();devicesScroll.addView(devicesInner,new ViewGroup.LayoutParams(-1,-2));
         recent.addView(devicesScroll,new LinearLayout.LayoutParams(-1,0,1));
 
         recentGrid = null;
         cloudDevicesBox = column();
+        devicesInner.addView(cloudDevicesBox, new LinearLayout.LayoutParams(-1, -2));
+        recentPresence.watch(history.list(serverKey()), android.os.SystemClock.elapsedRealtime());
+        renderCloudDevices();
         if (publicAccount.isSignedIn()) {
-            devicesInner.addView(cloudDevicesBox, new LinearLayout.LayoutParams(-1, -2));
-            renderCloudDevices();
             publicAccount.fetchDevices(list -> {
                 if ("home".equals(page)) renderCloudDevices();
                 syncHistoryToCloudDevices();
             });
-        } else {
-            JSONArray records=history.list(serverKey());recentPresence.watch(records,android.os.SystemClock.elapsedRealtime());LinearLayout heading=row();heading.setPadding(dp(2),0,dp(2),0);heading.addView(text(L10n.tr("我的设备"),17,true),new LinearLayout.LayoutParams(0,-2,1));
-            if(!serverKey().equals(recentFilterServer)){recentFilter=null;recentFilterServer=serverKey();}
-            if(records.length()>0){
-                recentCount=text("",11,true);recentCount.setTextColor(SECONDARY);recentCount.setPadding(dp(8),dp(4),dp(8),dp(4));recentCount.setBackground(ui.background(0xFFE8EEF7,10));heading.addView(recentCount);
-                recentFilterButton=text("",12,true);recentFilterButton.setTextColor(BLUE);
-                recentFilterButton.setSingleLine();recentFilterButton.setEllipsize(TextUtils.TruncateAt.END);
-                recentFilterButton.setMaxWidth(dp(120));recentFilterButton.setPadding(dp(10),dp(5),dp(10),dp(5));
-                recentFilterButton.setBackground(ui.background(0xFFEFF6FF,10));
-                recentFilterButton.setGravity(Gravity.CENTER);recentFilterButton.setOnClickListener(v->showRecentFilter());
-                LinearLayout.LayoutParams fp=ui.size(-2,-2);fp.leftMargin=dp(8);
-                heading.addView(recentFilterButton,fp);
-            }
-            devicesInner.addView(heading);
-            if(records.length()==0){
-                LinearLayout empty=column();empty.setGravity(Gravity.CENTER);empty.setPadding(dp(24),dp(30),dp(24),dp(30));
-                empty.addView(ui.icon("history",0xFF94A3B8),ui.size(34,34));ui.gap(empty,12);
-                TextView emptyTitle=text(L10n.tr("还没有连接记录"),16,true);emptyTitle.setGravity(Gravity.CENTER);empty.addView(emptyTitle);ui.gap(empty,6);
-                TextView hint=text(L10n.tr("输入 9 位设备 ID 连接后，设备将固定在这里。"),13,false);hint.setTextColor(SECONDARY);hint.setGravity(Gravity.CENTER);empty.addView(hint);
-                FrameLayout emptyCard=ui.shadowCard(empty,20);LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(-1,-2);ep.topMargin=dp(12);devicesInner.addView(emptyCard,ep);
-            }else{
-                ui.gap(devicesInner,12);recentGrid=column();devicesInner.addView(recentGrid,new LinearLayout.LayoutParams(-1,-2));
-                recentGrid.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
-                    int width=right-left;if(width<=0)return;
-                    int columns=width<dp(300)?1:Math.max(2,Math.min(4,(width+dp(12))/dp(192)));
-                    if(columns!=recentColumns){recentColumns=columns;view.post(()->{if(view==recentGrid)renderRecentConnections();});}
-                });renderRecentConnections();
-            }
         }
         if(!message.isEmpty())pendingConnectionMessage=message;
         showConnectionMessage();
@@ -869,7 +849,14 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 idx -> {
                     if (idx == 0) promptConnection(d.peerId, d.signalHost, d.signalPort);
                     else if (idx == 1) promptTerminalConnection(d.peerId);
-                    else if (idx == 2) publicAccount.removeDevice(d.deviceKey, () -> { if ("home".equals(page)) renderCloudDevices(); });
+                    else if (idx == 2) {
+                        if (d.deviceKey != null && d.deviceKey.startsWith("local-")) {
+                            history.delete(devServer, d.peerId);
+                            if ("home".equals(page)) renderCloudDevices();
+                        } else {
+                            publicAccount.removeDevice(d.deviceKey, () -> { if ("home".equals(page)) renderCloudDevices(); });
+                        }
+                    }
                 });
         GradientDrawable capsule = ui.background(0xCCFFFFFF, 10);
         ImageButton more = new ImageButton(this);
@@ -923,14 +910,57 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         return wrapped;
     }
 
+    private java.util.List<PublicAccountManager.CloudDevice> buildMergedMyDevices() {
+        java.util.List<PublicAccountManager.CloudDevice> merged = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        java.util.List<PublicAccountManager.CloudDevice> cloud = publicAccount != null
+                ? publicAccount.cloudDevices() : new java.util.ArrayList<>();
+        for (PublicAccountManager.CloudDevice d : cloud) {
+            if (d == null || d.peerId == null) continue;
+            String digits = d.peerId.replaceAll("[^0-9]", "");
+            if (digits.length() != 9) continue;
+            String h = (d.signalHost != null && !d.signalHost.trim().isEmpty())
+                    ? d.signalHost.trim() : PublicAccountManager.OFFICIAL_HOST;
+            int p = (d.signalPort > 0 && d.signalPort <= 65535)
+                    ? d.signalPort
+                    : (PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(h) ? PublicAccountManager.OFFICIAL_PORT : 9099);
+            String ep = digits + "@" + h.toLowerCase(java.util.Locale.ROOT) + ":" + p;
+            if (seen.add(ep)) {
+                merged.add(d);
+            }
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        String curSrv = serverKey();
+        JSONArray localAll = history.listAllServers(curSrv);
+        for (int i = 0; i < localAll.length(); i++) {
+            JSONObject rec = localAll.optJSONObject(i);
+            if (rec == null) continue;
+            String digits = rec.optString("id", "").replaceAll("[^0-9]", "");
+            if (digits.length() != 9) continue;
+            String h = rec.optString("_signalHost", host);
+            int p = rec.optInt("_signalPort", port);
+            String srv = rec.optString("_serverKey", h + ":" + p);
+            String ep = digits + "@" + h.toLowerCase(java.util.Locale.ROOT) + ":" + p;
+            if (!seen.add(ep)) continue;
+            String title = RecentConnections.displayName(rec);
+            String plat = rec.optString("platform", "");
+            boolean online = curSrv.equalsIgnoreCase(srv) && recentPresence.isOnline(digits, now);
+            merged.add(new PublicAccountManager.CloudDevice(
+                    "local-" + digits + "@" + srv,
+                    digits, h, p, title, plat, true, online, 0L
+            ));
+        }
+        return merged;
+    }
+
     private void renderCloudDevices() {
-        if (cloudDevicesBox == null || !publicAccount.isSignedIn()) return;
+        if (cloudDevicesBox == null) return;
         cloudDevicesBox.removeAllViews();
         LinearLayout heading = row();
         heading.setGravity(Gravity.CENTER_VERTICAL);
         heading.setPadding(dp(2), 0, dp(2), 0);
         heading.addView(text(L10n.tr("我的设备"), 17, true), new LinearLayout.LayoutParams(0, -2, 1));
-        java.util.List<PublicAccountManager.CloudDevice> list = publicAccount.cloudDevices();
+        java.util.List<PublicAccountManager.CloudDevice> list = buildMergedMyDevices();
         if (!list.isEmpty()) {
             TextView countPill = text(L10n.format("{0} 台设备", list.size()), 11, true);
             countPill.setTextColor(SECONDARY);
@@ -940,15 +970,52 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             cpLp.rightMargin = dp(8);
             heading.addView(countPill, cpLp);
         }
-        TextView refreshBtn = text(L10n.tr("刷新"), 12, true);
-        refreshBtn.setTextColor(BLUE);
-        refreshBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
-        refreshBtn.setBackground(ui.background(0xFFEFF6FF, 10));
-        refreshBtn.setOnClickListener(v -> publicAccount.fetchDevices(ignored -> {
-            if ("home".equals(page)) renderCloudDevices();
-        }));
-        heading.addView(refreshBtn);
+        boolean signedIn = publicAccount != null && publicAccount.isSignedIn();
+        TextView actionBtn = text(signedIn ? L10n.tr("刷新") : L10n.tr("登录同步"), 12, true);
+        actionBtn.setTextColor(BLUE);
+        actionBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+        actionBtn.setBackground(ui.background(0xFFEFF6FF, 10));
+        actionBtn.setOnClickListener(v -> {
+            if (signedIn) {
+                publicAccount.fetchDevices(ignored -> {
+                    if ("home".equals(page)) renderCloudDevices();
+                });
+            } else {
+                showAccountAndModeDialog(() -> home(""));
+            }
+        });
+        heading.addView(actionBtn);
         cloudDevicesBox.addView(heading);
+        String syncErr = (signedIn && publicAccount != null) ? publicAccount.lastDevicesError() : "";
+        if (!syncErr.isEmpty()) {
+            ui.gap(cloudDevicesBox, 8);
+            LinearLayout errBar = row();
+            errBar.setGravity(Gravity.CENTER_VERTICAL);
+            errBar.setPadding(dp(12), dp(8), dp(10), dp(8));
+            GradientDrawable errBg = ui.background(0xFFFFF7ED, 11);
+            errBg.setStroke(Math.max(1, dp(1)), 0xFFFED7AA);
+            errBar.setBackground(errBg);
+            TextView errTxt = text(syncErr, 12, false);
+            errTxt.setTextColor(0xFF9A3412);
+            errBar.addView(errTxt, new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView fixBtn = text(publicAccount.isLastDevicesAuthExpired() ? L10n.tr("重新登录") : L10n.tr("重试"), 11, true);
+            fixBtn.setTextColor(BLUE);
+            fixBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+            fixBtn.setBackground(ui.background(Color.WHITE, 9));
+            fixBtn.setOnClickListener(v -> {
+                if (publicAccount.isLastDevicesAuthExpired()) {
+                    showAccountAndModeDialog(() -> home(""));
+                } else {
+                    publicAccount.fetchDevices(ignored -> {
+                        if ("home".equals(page)) renderCloudDevices();
+                    });
+                }
+            });
+            LinearLayout.LayoutParams fLp = ui.size(-2, -2);
+            fLp.leftMargin = dp(8);
+            errBar.addView(fixBtn, fLp);
+            cloudDevicesBox.addView(errBar, ui.size(-1, -2));
+        }
         ui.gap(cloudDevicesBox, 12);
         if (list.isEmpty()) {
             LinearLayout empty = column();
@@ -960,7 +1027,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             emptyTitle.setGravity(Gravity.CENTER);
             empty.addView(emptyTitle);
             ui.gap(empty, 6);
-            TextView emptyHint = text(L10n.tr("在电脑端登录同一云磁账号，或连接过的设备会自动显示在这里。"), 12, false);
+            TextView emptyHint = text(signedIn
+                    ? L10n.tr("在电脑端登录同一云磁账号，或输入 9 位 ID 连接过的设备会自动显示在这里。")
+                    : L10n.tr("输入 9 位设备 ID 连接后将自动保存在这里，登录云磁账号可跨端同步设备。"), 12, false);
             emptyHint.setTextColor(SECONDARY);
             emptyHint.setGravity(Gravity.CENTER);
             empty.addView(emptyHint);
@@ -1008,7 +1077,20 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             else toast(L10n.tr("请输入 9 位设备 ID 或一次性跨服码"));
             return;
         }
-        promptConnection(parsed.peerId, parsed.hasOverride ? parsed.signalHost : "", parsed.hasOverride ? parsed.signalPort : 0);
+        String targetHost = parsed.hasOverride ? parsed.signalHost : "";
+        int targetPort = parsed.hasOverride ? parsed.signalPort : 0;
+        if (targetHost.isEmpty()) {
+            for (PublicAccountManager.CloudDevice d : buildMergedMyDevices()) {
+                if (parsed.peerId.equals(d.peerId) && d.signalHost != null && !d.signalHost.isEmpty() && d.signalPort > 0) {
+                    if (!d.signalHost.equalsIgnoreCase(host) || d.signalPort != port) {
+                        targetHost = d.signalHost;
+                        targetPort = d.signalPort;
+                        if (d.online) break;
+                    }
+                }
+            }
+        }
+        promptConnection(parsed.peerId, targetHost, targetPort);
     }
 
     private void promptConnection(String peerId, String overrideHost, int overridePort){
@@ -3574,25 +3656,20 @@ public final class MainActivity extends Activity implements NativeSession.Listen
 
     private void syncHistoryToCloudDevices() {
         if (publicAccount == null || !publicAccount.isSignedIn()) return;
-        String activeHost = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_HOST : host;
-        int activePort = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_PORT : port;
-        JSONArray records = history.list(serverKey());
-        boolean any = false;
+        JSONArray records = history.listAllServers(serverKey());
         for (int i = 0; i < records.length(); i++) {
             JSONObject rec = records.optJSONObject(i);
-            if (rec == null) continue;
+            if (rec == null || !rec.optBoolean("remember", false)) continue;
             String rid = rec.optString("id", "").replaceAll("[^0-9]", "");
             if (rid.length() != 9) continue;
+            String recHost = rec.optString("_signalHost", isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_HOST : host);
+            int recPort = rec.optInt("_signalPort", isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_PORT : port);
             String alias = rec.optString("alias", "").trim();
             String name = !alias.isEmpty() ? alias : rec.optString("name", rid);
             String plat = rec.optString("platform", "");
             boolean isLast = (i == records.length() - 1);
-            any = true;
-            publicAccount.registerSavedDevice(rid, activeHost, activePort, name, plat,
+            publicAccount.registerSavedDevice(rid, recHost, recPort, name, plat,
                     isLast ? () -> { if ("home".equals(page)) renderCloudDevices(); } : null);
-        }
-        if (any && records.length() == 1) {
-            // already triggers refresh on last item
         }
     }
 
@@ -4081,7 +4158,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         ready=true;if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
         if (!sessionEphemeralPass) {
             try{history.save(effectiveSessionServerKey(),connectedRemote,connectedRemote,hostPlatform,rememberPassword,pendingPassword,session.verifiedKey);}catch(Exception error){toast(L10n.tr("密码保存失败，本次连接仍可使用"));}
-            if (publicAccount != null && publicAccount.isSignedIn()) {
+            if (rememberPassword && publicAccount != null && publicAccount.isSignedIn()) {
                 publicAccount.registerSavedDevice(connectedRemote, effectiveSessionHost(), effectiveSessionPort(), connectedRemote, hostPlatform,
                         () -> { if ("home".equals(page)) renderCloudDevices(); });
             }

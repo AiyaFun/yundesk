@@ -895,6 +895,9 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->enable_mouse_control_ = !background;
         props->audio_capture_button_pressed_ = !background;
         memcpy(&props->params_, &params_, sizeof(MiniRtcParams));
+        const bool is_official_target =
+            effective_host == "yundesk-pub.iyunci.cn" ||
+            effective_host == "signal.iyunci.cn";
         if (has_signal_override) {
           props->signal_host_override_ = override_host;
           props->signal_port_override_ = override_port;
@@ -908,15 +911,17 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
           if (props->params_.video_frame_rate > 30) {
             props->params_.video_frame_rate = 30;
           }
-          if (override_host == "signal.iyunci.cn") {
+          if (is_official_target) {
             props->params_.video_quality = MiniRtcVideoQualityLow;
+            props->params_.relay_start_bitrate_bps = 1000000;
           }
-        } else if (effective_host == "signal.iyunci.cn") {
+        } else if (is_official_target) {
           props->params_.turn_mode = MiniRtcTurnAutoUdpTcp;
           props->params_.video_degradation_preference =
               MiniRtcVideoDegradationPreference::MaintainFrameRate;
           props->params_.video_quality = MiniRtcVideoQualityLow;
           props->params_.video_frame_rate = 30;
+          props->params_.relay_start_bitrate_bps = 1000000;
         }
         props->params_.user_id = props->local_id_.c_str();
         props->params_.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;

@@ -44,6 +44,54 @@ final class RecentConnections {
         }
         catch(org.json.JSONException error){return new JSONArray();}
     }
+    JSONArray listAllServers(String preferredServer) {
+        JSONArray merged = new JSONArray();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        java.util.List<String> serverKeys = new java.util.ArrayList<>();
+        if (preferredServer != null && !preferredServer.isEmpty()) {
+            serverKeys.add(preferredServer);
+        }
+        java.util.Map<String, ?> all = preferences.getAll();
+        if (all != null) {
+            for (String k : all.keySet()) {
+                if (k != null && k.startsWith("recentList:")) {
+                    String srv = k.substring("recentList:".length());
+                    if (!srv.isEmpty() && !serverKeys.contains(srv)) {
+                        serverKeys.add(srv);
+                    }
+                }
+            }
+        }
+        for (String srv : serverKeys) {
+            String srvHost = srv;
+            int srvPort = PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(srv)
+                    ? PublicAccountManager.OFFICIAL_PORT : 9099;
+            int colon = srv.lastIndexOf(':');
+            if (colon > 0 && colon + 1 < srv.length()) {
+                srvHost = srv.substring(0, colon);
+                try { srvPort = Integer.parseInt(srv.substring(colon + 1)); } catch (Exception ignored) {}
+            }
+            JSONArray arr = list(srv);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item == null) continue;
+                String id = item.optString("id", "").trim();
+                String digits = id.replaceAll("[^0-9]", "");
+                if (digits.length() != 9) continue;
+                String ep = digits + "@" + srvHost.toLowerCase(Locale.ROOT) + ":" + srvPort;
+                if (!seen.add(ep)) continue;
+                try {
+                    JSONObject copy = new JSONObject(item.toString());
+                    copy.put("_signalHost", srvHost);
+                    copy.put("_signalPort", srvPort);
+                    copy.put("_serverKey", srv);
+                    merged.put(copy);
+                } catch (JSONException ignored) {
+                }
+            }
+        }
+        return merged;
+    }
     boolean remembersPassword(String server,String id){
         JSONObject item = find(list(server), id);
         return item != null && item.optBoolean("remember");

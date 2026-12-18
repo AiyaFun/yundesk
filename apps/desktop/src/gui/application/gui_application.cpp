@@ -5055,11 +5055,14 @@ void GuiApplication::ReportLocalDeviceToCloud(bool force) {
 #endif
   }
   public_account_->ReportDeviceAsync(local_id, host, port, dev_name);
-  // Also sync non-temporary recent connections (excluding LAN and ephemeral pass overrides)
-  // to My Devices so previously connected devices appear automatically.
+  // Also sync remembered non-temporary outgoing connections (excluding LAN, incoming
+  // controllers, and one-time/unremembered temporary sessions) to My Devices so own
+  // devices sync across all clients signed into the same account, while temporary
+  // one-way sessions to others never pollute My Devices.
   std::vector<PublicAccountClient::CloudDevice> saved_recents;
   for (const auto& [rid, rec] : recent_connections_) {
-    if (!rec.lan.address.empty()) continue;
+    if (!rec.lan.address.empty() || !rec.controller_id.empty()) continue;
+    if (!rec.remember_password) continue;
     const std::string digits = CompactPeerId(rec.remote_id);
     if (!gallery::Workspace::ValidId(digits) || digits == local_id) continue;
     PublicAccountClient::CloudDevice cd;
@@ -8177,9 +8180,34 @@ void GuiApplication::ConnectTerminalFromUi(const std::string& input) {
     return;
   }
   {
-    std::unique_lock<std::shared_mutex> lock(remote_sessions_mutex_);
+    std::string override_host;
+    int override_port = 0;
     if (parsed.has_server_override) {
-      remote_signal_overrides_[remote_id] = {parsed.signal_host, parsed.signal_port};
+      override_host = parsed.signal_host;
+      override_port = parsed.signal_port;
+    } else if (public_account_ && public_account_->IsSignedIn()) {
+      std::string cur_host;
+      int cur_port = 0;
+      if (config_center_) {
+        const auto [is_sh, sh, sp] = GetSignalServerSettings(*config_center_);
+        (void)is_sh;
+        cur_host = sh;
+        cur_port = sp;
+      }
+      for (const auto& d : public_account_->CloudDevices()) {
+        if (d.peer_id == remote_id && !d.signal_host.empty() && d.signal_port > 0) {
+          const bool same_srv = (d.signal_host == cur_host && d.signal_port == cur_port);
+          if (!same_srv) {
+            override_host = d.signal_host;
+            override_port = d.signal_port;
+            if (d.online) break;
+          }
+        }
+      }
+    }
+    std::unique_lock<std::shared_mutex> lock(remote_sessions_mutex_);
+    if (!override_host.empty() && override_port > 0) {
+      remote_signal_overrides_[remote_id] = {override_host, override_port};
     } else {
       remote_signal_overrides_.erase(remote_id);
     }
@@ -9205,9 +9233,34 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
     return;
   }
   {
-    std::unique_lock<std::shared_mutex> lock(remote_sessions_mutex_);
+    std::string override_host;
+    int override_port = 0;
     if (parsed.has_server_override) {
-      remote_signal_overrides_[remote_id] = {parsed.signal_host, parsed.signal_port};
+      override_host = parsed.signal_host;
+      override_port = parsed.signal_port;
+    } else if (public_account_ && public_account_->IsSignedIn()) {
+      std::string cur_host;
+      int cur_port = 0;
+      if (config_center_) {
+        const auto [is_sh, sh, sp] = GetSignalServerSettings(*config_center_);
+        (void)is_sh;
+        cur_host = sh;
+        cur_port = sp;
+      }
+      for (const auto& d : public_account_->CloudDevices()) {
+        if (d.peer_id == remote_id && !d.signal_host.empty() && d.signal_port > 0) {
+          const bool same_srv = (d.signal_host == cur_host && d.signal_port == cur_port);
+          if (!same_srv) {
+            override_host = d.signal_host;
+            override_port = d.signal_port;
+            if (d.online) break;
+          }
+        }
+      }
+    }
+    std::unique_lock<std::shared_mutex> lock(remote_sessions_mutex_);
+    if (!override_host.empty() && override_port > 0) {
+      remote_signal_overrides_[remote_id] = {override_host, override_port};
     } else {
       remote_signal_overrides_.erase(remote_id);
     }

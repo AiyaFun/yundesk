@@ -163,7 +163,10 @@ final class NativeSession implements AutoCloseable {
             try {
                 boolean controllerOnly = !remote.isEmpty();
                 identity = controllerOnly ? "" : secrets.get(scope);
-                String certificates = controllerOnly ? "" : exportTrust().getAbsolutePath();
+                File trustFile = new File(context.getNoBackupFilesDir(), "trusted-roots.pem");
+                String certificates = (!controllerOnly || !trustFile.isFile() || trustFile.length() == 0)
+                        ? exportTrust().getAbsolutePath()
+                        : trustFile.getAbsolutePath();
                 File logs = new File(context.getNoBackupFilesDir(), "logs");
                 if (!logs.isDirectory() && !logs.mkdirs()) throw new IllegalStateException("Log directory unavailable");
                 handle = nCreate(this, host, port, identity, logs.getAbsolutePath(), certificates, trustKey(context), controllerOnly);
