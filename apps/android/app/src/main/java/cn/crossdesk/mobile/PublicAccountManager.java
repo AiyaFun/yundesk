@@ -266,6 +266,62 @@ final class PublicAccountManager {
             this.signedInEmail = savedEmail;
             this.token = savedToken;
             this.refreshToken = savedRefresh;
+            loadCachedDevicesFromPrefs();
+        }
+    }
+
+    String lastEmail() {
+        String last = prefs.getString("last_email", "");
+        return last != null ? last : "";
+    }
+
+    private void loadCachedDevicesFromPrefs() {
+        String raw = prefs.getString("cached_devices_json", "");
+        if (raw == null || raw.isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            List<CloudDevice> restored = new ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String pid = o.optString("peer_id", "");
+                if (pid.length() != 9) continue;
+                restored.add(new CloudDevice(
+                        o.optString("device_key", ""),
+                        pid,
+                        o.optString("signal_host", OFFICIAL_HOST),
+                        o.optInt("signal_port", OFFICIAL_PORT),
+                        o.optString("device_name", ""),
+                        o.optString("platform", ""),
+                        true,
+                        o.optBoolean("online", false),
+                        o.optLong("last_seen_at", 0L)
+                ));
+            }
+            synchronized (this) {
+                cachedDevices.clear();
+                cachedDevices.addAll(restored);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void saveCachedDevicesToPrefs(List<CloudDevice> list) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (CloudDevice d : list) {
+                arr.put(new JSONObject()
+                        .put("device_key", d.deviceKey)
+                        .put("peer_id", d.peerId)
+                        .put("signal_host", d.signalHost)
+                        .put("signal_port", d.signalPort)
+                        .put("device_name", d.deviceName)
+                        .put("platform", d.platform)
+                        .put("online", d.online)
+                        .put("last_seen_at", d.lastSeenAt));
+            }
+            prefs.edit().putString("cached_devices_json", arr.toString()).apply();
+        } catch (Exception ignored) {
         }
     }
 
@@ -355,6 +411,9 @@ final class PublicAccountManager {
                 .putString(KEY_UID, this.signedInUid)
                 .putString(KEY_EMAIL, this.signedInEmail)
                 .putLong(KEY_EXPIRES_AT, this.expiresAtSec);
+        if (!this.signedInEmail.isEmpty()) {
+            editor.putString("last_email", this.signedInEmail);
+        }
         writeSecret(editor, SECRET_SCOPE, KEY_FALLBACK_TOKEN, this.token);
         writeSecret(editor, SECRET_REFRESH_SCOPE, KEY_FALLBACK_REFRESH, this.refreshToken);
         editor.apply();
@@ -1035,6 +1094,7 @@ final class PublicAccountManager {
                             cachedDevices.clear();
                             cachedDevices.addAll(list);
                         }
+                        saveCachedDevicesToPrefs(list);
                     }
                 }
             } catch (Exception ignored) {

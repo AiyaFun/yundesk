@@ -431,6 +431,45 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         pairBar.setOnClickListener(v->showPairingInfo());
         quickRow.addView(pairBar,new LinearLayout.LayoutParams(0,dp(38),1));
         connection.addView(quickRow,ui.size(-1,38));
+        ui.gap(connection,10);
+        // Home Local ID + Desktop->Android Host control bar (always visible on Home!)
+        LinearLayout hostBar=row();hostBar.setGravity(Gravity.CENTER_VERTICAL);
+        hostBar.setPadding(dp(12),dp(9),dp(10),dp(9));
+        GradientDrawable hostBg=ui.background(0xF5FFFFFF,12);
+        hostBg.setStroke(Math.max(1,dp(1)),0xFFC7DCFE);
+        hostBar.setBackground(hostBg);
+        LinearLayout hostMeta=column();
+        homeHostIdView=text("",13,true);
+        homeHostIdView.setTextColor(INK);
+        homeHostIdView.setSingleLine(true);
+        homeHostIdView.setEllipsize(TextUtils.TruncateAt.END);
+        hostMeta.addView(homeHostIdView);
+        homeHostPwdView=text("",11,false);
+        homeHostPwdView.setTextColor(SECONDARY);
+        homeHostPwdView.setSingleLine(true);
+        homeHostPwdView.setEllipsize(TextUtils.TruncateAt.END);
+        hostMeta.addView(homeHostPwdView);
+        hostMeta.setOnClickListener(v->{
+            if(localIdentity!=null&&!localIdentity.isEmpty()){
+                String myId=formatId(localIdentity);
+                String myPwd=(signaling!=null&&!signaling.hostPassword().isEmpty())?signaling.hostPassword():"";
+                android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                if(cm!=null){
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("YunDesk",
+                            "YunDesk ID: "+myId+(myPwd.isEmpty()?"":("\n密码: "+myPwd))));
+                    toast(L10n.tr("已复制本机 ID 与密码"));
+                }
+            }
+        });
+        hostBar.addView(hostMeta,new LinearLayout.LayoutParams(0,-2,1f));
+        homeHostToggleBtn=text("",12,true);
+        homeHostToggleBtn.setPadding(dp(12),dp(6),dp(12),dp(6));
+        homeHostToggleBtn.setGravity(Gravity.CENTER);
+        homeHostToggleBtn.setOnClickListener(v->showAndroidHostDialog());
+        LinearLayout.LayoutParams htbLp=ui.size(-2,-2);htbLp.leftMargin=dp(8);
+        hostBar.addView(homeHostToggleBtn,htbLp);
+        connection.addView(hostBar,ui.size(-1,-2));
+        refreshHomeHostBar();
         Runnable update=()->{boolean ok=!remote.getText().toString().trim().isEmpty();connect.setEnabled(ok);connect.setAlpha(ok?1f:.45f);termBar.setEnabled(ok);termBar.setAlpha(ok?1f:.5f);};update.run();
         remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String raw=value.toString();if(raw.length()>12){java.util.regex.Matcher pm=java.util.regex.Pattern.compile("(?i)YD-[A-Z0-9]{4}-[A-Z0-9]{4}").matcher(raw);if(pm.find()){String code=pm.group().toUpperCase(java.util.Locale.US);editing=true;remote.setTextSize(19);remote.setLetterSpacing(0.03f);remote.setText(code);remote.setSelection(code.length());editing=false;return;}}boolean isShare=raw.contains("@")||raw.contains(":")||raw.contains("/")||raw.contains("?")||raw.contains("-")||raw.matches(".*[A-Za-z].*");remote.setTextSize(raw.length()>12||isShare?14:19);remote.setLetterSpacing(raw.length()>12||isShare?0f:0.03f);if(isShare)return;String formatted=formatId(raw);if(!formatted.equals(raw)){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
         }
@@ -1602,6 +1641,23 @@ public final class MainActivity extends Activity implements NativeSession.Listen
 
     private static final int REQUEST_HOST_PROJECTION = 1091;
     private boolean hostModeActive = false;
+    private TextView homeHostIdView;
+    private TextView homeHostPwdView;
+    private TextView homeHostToggleBtn;
+
+    private void refreshHomeHostBar() {
+        if (homeHostIdView == null || homeHostPwdView == null || homeHostToggleBtn == null) return;
+        String myId = (localIdentity != null && !localIdentity.isEmpty()) ? formatId(localIdentity) : L10n.tr("连接中…");
+        String myPwd = (signaling != null && !signaling.hostPassword().isEmpty()) ? signaling.hostPassword() : "—";
+        homeHostIdView.setText(L10n.tr("本机 ID：") + myId);
+        homeHostPwdView.setText(L10n.tr("密码：") + myPwd + " · " + L10n.tr("点此复制"));
+        boolean active = AndroidScreenHostService.isRunning();
+        homeHostToggleBtn.setText(active ? L10n.tr("● 被控中") : L10n.tr("允许被控"));
+        homeHostToggleBtn.setTextColor(active ? 0xFF16A34A : BLUE);
+        GradientDrawable btnBg = ui.background(active ? 0xFFECFDF5 : 0xFFEFF6FF, 10);
+        btnBg.setStroke(Math.max(1, dp(0.75f)), active ? 0xFFA7F3D0 : 0xFFBFDBFE);
+        homeHostToggleBtn.setBackground(btnBg);
+    }
 
     private void showAndroidHostDialog() {
         LinearLayout card = ui.dialogCard();
@@ -1744,6 +1800,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             publicAccount.registerLocalHostDevice(localIdentity, effHost, effPort, devName, null);
         }
         toast(L10n.tr("已开启允许被控制，桌面端可直接连接本手机"));
+        refreshHomeHostBar();
         if ("settings".equals(page)) settings();
     }
 
@@ -1758,6 +1815,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             publicAccount.unregisterLocalHostDevice(localIdentity);
         }
         toast(L10n.tr("已关闭远程被控"));
+        refreshHomeHostBar();
     }
 
     @Override public void hostConnectionChanged(boolean connected, String peerId) {
@@ -3689,6 +3747,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 emailRow.setGravity(Gravity.CENTER_VERTICAL);
                 EditText emailInput = field(L10n.tr("输入常用邮箱"),
                         InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+                String rememberedEmail = publicAccount != null ? publicAccount.lastEmail() : "";
+                if (rememberedEmail != null && !rememberedEmail.isEmpty()) {
+                    emailInput.setText(rememberedEmail);
+                    emailInput.setSelection(rememberedEmail.length());
+                }
                 GradientDrawable efBg = ui.background(MobileUi.SURFACE_SUBTLE, 12);
                 efBg.setStroke(dp(1), LINE);
                 emailInput.setBackground(efBg);
@@ -3975,6 +4038,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             signalBadge.setText(label);signalBadge.setTextColor(tint);signalBadge.setBackground(ui.background(background,20));signalBadge.setContentDescription(signalError.isEmpty()?label:signalError+L10n.tr("，点击重试"));
         }
         if(identitySummary!=null)identitySummary.setText(!consent?L10n.tr("完成隐私授权后登记本机身份"):needLogin?L10n.tr("请先登录官方公共服务或配置自有服务器"):!localIdentity.isEmpty()?L10n.format("本机 ID  {0}",localIdentity):!signalError.isEmpty()?signalError:L10n.tr("正在获取本机 ID…"));
+        refreshHomeHostBar();
     }
     @Override public void signaling(int state,String deviceId){
         int prevState=signalState;
@@ -4018,7 +4082,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if (!sessionEphemeralPass) {
             try{history.save(effectiveSessionServerKey(),connectedRemote,connectedRemote,hostPlatform,rememberPassword,pendingPassword,session.verifiedKey);}catch(Exception error){toast(L10n.tr("密码保存失败，本次连接仍可使用"));}
             if (publicAccount != null && publicAccount.isSignedIn()) {
-                publicAccount.registerSavedDevice(connectedRemote, effectiveSessionHost(), effectiveSessionPort(), connectedRemote, hostPlatform, null);
+                publicAccount.registerSavedDevice(connectedRemote, effectiveSessionHost(), effectiveSessionPort(), connectedRemote, hostPlatform,
+                        () -> { if ("home".equals(page)) renderCloudDevices(); });
             }
         }
         pendingPassword="";
