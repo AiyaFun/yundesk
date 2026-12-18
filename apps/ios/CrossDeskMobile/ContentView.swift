@@ -319,20 +319,19 @@ private struct ConnectionHomeView: View {
 
                 ScrollView(.vertical) {
                     layout {
+                        Group {
+                            if session.hasNetworkConsent && session.customServer == nil && !publicAccount.isSignedIn {
+                                DeploymentAuthCard(session: session)
+                            } else {
+                                remoteConnectionPanel
+                            }
+                        }
+                        .frame(width: isWide ? 372 : nil)
+
                         if publicAccount.isSignedIn {
                             cloudDevicesPanel
                                 .frame(maxHeight: .infinity)
-                            remoteConnectionPanel
-                                .frame(width: isWide ? 372 : nil)
                         } else {
-                            Group {
-                                if session.hasNetworkConsent && session.customServer == nil && !publicAccount.isSignedIn {
-                                    DeploymentAuthCard(session: session)
-                                } else {
-                                    remoteConnectionPanel
-                                }
-                            }
-                            .frame(width: isWide ? 372 : nil)
                             VStack(alignment: .leading, spacing: 18) {
                                 recentConnectionsPanel(windowWidth: proxy.size.width)
                                     .id(session.history.key)
@@ -769,47 +768,65 @@ private struct ConnectionHomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(publicAccount.cloudDevices.enumerated()), id: \.element.id) { idx, dev in
-                        if idx > 0 { Divider().padding(.leading, 14) }
-                        HStack(spacing: 10) {
-                            Circle()
-                                .fill(dev.online ? Color.green : Color.secondary.opacity(0.45))
-                                .frame(width: 9, height: 9)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(dev.deviceName.isEmpty ? formatRemoteID(dev.peerId) : dev.deviceName)
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1)
-                                let srv = dev.signalHost.lowercased() == PublicAccountManager.officialHost
-                                    ? NSLocalizedString("官方公共", comment: "")
-                                    : "\(dev.signalHost):\(dev.signalPort)"
-                                Text("\(formatRemoteID(dev.peerId)) · \(srv)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(publicAccount.cloudDevices) { dev in
+                        let plat = dev.platform.lowercased()
+                        let gradColors: [Color] = plat.contains("win")
+                            ? [Color(red: 0.11, green: 0.31, blue: 0.85), Color(red: 0.23, green: 0.51, blue: 0.96)]
+                            : (plat.contains("mac") || plat.contains("darwin"))
+                            ? [Color(red: 0.06, green: 0.09, blue: 0.16), Color(red: 0.20, green: 0.25, blue: 0.33)]
+                            : [Color(red: 0.12, green: 0.23, blue: 0.54), Color(red: 0.15, green: 0.39, blue: 0.92)]
+                        let platTitle = plat.contains("win") ? "Windows"
+                            : (plat.contains("mac") || plat.contains("darwin")) ? "macOS"
+                            : plat.contains("linux") ? "Linux" : NSLocalizedString("远程电脑", comment: "")
+                        Button {
+                            let overrideSrv = SignalServerConfiguration(host: dev.signalHost, signalPort: dev.signalPort)
+                            connectOrPromptForPassword(for: dev.peerId, overrideServer: overrideSrv)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ZStack(alignment: .topLeading) {
+                                    LinearGradient(colors: gradColors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                                        .aspectRatio(16.0 / 9.0, contentMode: .fill)
+                                    Text(platTitle)
+                                        .font(.headline.weight(.bold))
+                                        .foregroundStyle(.white.opacity(0.92))
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    HStack(spacing: 4) {
+                                        Circle()
+                                            .fill(dev.online ? Color(red: 0.43, green: 0.91, blue: 0.72) : Color.white.opacity(0.6))
+                                            .frame(width: 6, height: 6)
+                                        Text(dev.online ? NSLocalizedString("在线", comment: "") : NSLocalizedString("离线", comment: ""))
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(dev.online ? Color(red: 0.43, green: 0.91, blue: 0.72) : Color.white.opacity(0.85))
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.black.opacity(0.45), in: Capsule())
+                                    .padding(8)
+                                }
+                                .clipped()
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(dev.deviceName.isEmpty ? formatRemoteID(dev.peerId) : dev.deviceName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text(formatRemoteID(dev.peerId))
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                .padding(10)
                             }
-                            Spacer(minLength: 6)
-                            Button {
-                                let overrideSrv = SignalServerConfiguration(host: dev.signalHost, signalPort: dev.signalPort)
-                                connectOrPromptForPassword(for: dev.peerId, overrideServer: overrideSrv)
-                            } label: {
-                                Text(NSLocalizedString("连接", comment: ""))
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(connectionAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(Color(.separator).opacity(0.25), lineWidth: 1)
                             }
-                            .buttonStyle(.plain)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                        .buttonStyle(.plain)
                     }
-                }
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(Color(.separator).opacity(0.25), lineWidth: 1)
                 }
             }
         }
@@ -818,7 +835,7 @@ private struct ConnectionHomeView: View {
     @ViewBuilder
     private func recentConnectionsPanel(windowWidth: CGFloat) -> some View {
         let connections = orderedRecentConnections
-        let title = Text(NSLocalizedString("最近连接", comment: "")).font(.title3.bold())
+        let title = Text(NSLocalizedString("我的设备", comment: "")).font(.title3.bold())
         VStack(alignment: .leading, spacing: 14) {
             if session.recentConnections.isEmpty {
                 title

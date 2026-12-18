@@ -358,18 +358,6 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         LinearLayout homeInner=column();homeScroll.addView(homeInner,new ViewGroup.LayoutParams(-1,-2));
         content.addView(homeScroll,new LinearLayout.LayoutParams(-1,0,1));
 
-        cloudDevicesBox = column();
-        if (publicAccount.isSignedIn()) {
-            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
-            cp.setMargins(dp(2), dp(4), dp(2), dp(16));
-            homeInner.addView(cloudDevicesBox, cp);
-            renderCloudDevices();
-            publicAccount.fetchDevices(list -> {
-                if ("home".equals(page)) renderCloudDevices();
-                syncHistoryToCloudDevices();
-            });
-        }
-
         LinearLayout connection=column();connection.setPadding(dp(18),dp(16),dp(18),dp(16));
         GradientDrawable heroBg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xFFF2F7FF,0xFFE5F0FF,0xFFDBE9FF});
         heroBg.setCornerRadius(dp(20));
@@ -450,12 +438,22 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String raw=value.toString();if(raw.length()>12){java.util.regex.Matcher pm=java.util.regex.Pattern.compile("(?i)YD-[A-Z0-9]{4}-[A-Z0-9]{4}").matcher(raw);if(pm.find()){String code=pm.group().toUpperCase(java.util.Locale.US);editing=true;remote.setTextSize(19);remote.setLetterSpacing(0.03f);remote.setText(code);remote.setSelection(code.length());editing=false;return;}}boolean isShare=raw.contains("@")||raw.contains(":")||raw.contains("/")||raw.contains("?")||raw.contains("-")||raw.matches(".*[A-Za-z].*");remote.setTextSize(raw.length()>12||isShare?14:19);remote.setLetterSpacing(raw.length()>12||isShare?0f:0.03f);if(isShare)return;String formatted=formatId(raw);if(!formatted.equals(raw)){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
         }
         recentGrid = null;
-        if (!publicAccount.isSignedIn()) {
+        cloudDevicesBox = column();
+        if (publicAccount.isSignedIn()) {
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
+            cp.setMargins(dp(2), dp(18), dp(2), 0);
+            homeInner.addView(cloudDevicesBox, cp);
+            renderCloudDevices();
+            publicAccount.fetchDevices(list -> {
+                if ("home".equals(page)) renderCloudDevices();
+                syncHistoryToCloudDevices();
+            });
+        } else {
             LinearLayout devicesInner = column();
             LinearLayout.LayoutParams dpLp = new LinearLayout.LayoutParams(-1, -2);
             dpLp.setMargins(dp(2), dp(18), dp(2), 0);
             homeInner.addView(devicesInner, dpLp);
-            JSONArray records=history.list(serverKey());recentPresence.watch(records,android.os.SystemClock.elapsedRealtime());LinearLayout heading=row();heading.setPadding(dp(2),0,dp(2),0);heading.addView(text(L10n.tr("最近设备"),17,true),new LinearLayout.LayoutParams(0,-2,1));
+            JSONArray records=history.list(serverKey());recentPresence.watch(records,android.os.SystemClock.elapsedRealtime());LinearLayout heading=row();heading.setPadding(dp(2),0,dp(2),0);heading.addView(text(L10n.tr("我的设备"),17,true),new LinearLayout.LayoutParams(0,-2,1));
             if(!serverKey().equals(recentFilterServer)){recentFilter=null;recentFilterServer=serverKey();}
             if(records.length()>0){
                 recentCount=text("",11,true);recentCount.setTextColor(SECONDARY);recentCount.setPadding(dp(8),dp(4),dp(8),dp(4));recentCount.setBackground(ui.background(0xFFE8EEF7,10));heading.addView(recentCount);
@@ -759,73 +757,197 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         });
         updateUngrouped.run();
     }
+    private View cloudVisualCard(PublicAccountManager.CloudDevice d) {
+        String id = d.peerId != null ? d.peerId : "";
+        String plat = d.platform != null ? d.platform.toLowerCase(java.util.Locale.ROOT) : "";
+        LinearLayout card = column();
+        FrameLayout preview = new FrameLayout(this) {
+            @Override protected void onMeasure(int w, int h) {
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w) * 9 / 16, MeasureSpec.EXACTLY));
+            }
+        };
+        int[] gradColors = plat.contains("win") ? new int[]{0xFF1D4ED8, 0xFF3B82F6}
+                : plat.contains("mac") || plat.contains("darwin") ? new int[]{0xFF0F172A, 0xFF334155}
+                : plat.contains("linux") ? new int[]{0xFF1E293B, 0xFF475569}
+                : new int[]{0xFF1E3A8A, 0xFF2563EB};
+        preview.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, gradColors));
+        String platLabel = plat.contains("win") ? "Windows"
+                : (plat.contains("mac") || plat.contains("darwin")) ? "macOS"
+                : plat.contains("linux") ? "Linux" : L10n.tr("远程电脑");
+        TextView label = text(platLabel, 17, true);
+        label.setGravity(Gravity.CENTER);
+        label.setTextColor(0xF0FFFFFF);
+        preview.addView(label, new FrameLayout.LayoutParams(-1, -1));
+        card.addView(preview, ui.size(-1, 88));
+
+        ImageView image = new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setVisibility(View.GONE);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        preview.addView(image, new FrameLayout.LayoutParams(-1, -1));
+        String devServer = d.signalHost + ":" + d.signalPort;
+        Runnable load = () -> {
+            if (!image.isAttachedToWindow()) return;
+            Object binding = new Object();
+            image.setTag(binding);
+            image.setImageDrawable(null);
+            image.setVisibility(View.GONE);
+            label.setVisibility(View.VISIBLE);
+            previews.load(devServer, id, bitmap -> {
+                if (image.getTag() != binding || !image.isAttachedToWindow()) {
+                    if (bitmap != null) bitmap.recycle();
+                    return;
+                }
+                if (bitmap != null) {
+                    image.setImageBitmap(bitmap);
+                    image.setVisibility(View.VISIBLE);
+                    label.setVisibility(View.GONE);
+                }
+            });
+        };
+        image.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            public void onViewAttachedToWindow(View view) { load.run(); }
+            public void onViewDetachedFromWindow(View view) { image.setTag(null); }
+        });
+        if (image.isAttachedToWindow()) load.run();
+
+        String availability = d.online ? L10n.tr("在线") : L10n.tr("离线");
+        TextView statusPill = text((d.online ? "● " : "") + availability, 10, true);
+        statusPill.setTextColor(d.online ? 0xFF6EE7B7 : 0xFFE2E8F0);
+        GradientDrawable statusBg = ui.background(d.online ? 0xD90F172A : 0xAD334155, 11);
+        statusBg.setStroke(Math.max(1, dp(.5f)), 0x26FFFFFF);
+        statusPill.setPadding(dp(9), dp(3), dp(9), dp(3));
+        statusPill.setBackground(statusBg);
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        sp.leftMargin = dp(8);
+        sp.topMargin = dp(8);
+        preview.addView(statusPill, sp);
+
+        Runnable actions = () -> ui.showChoiceCard(this, "desktop",
+                (d.deviceName != null && !d.deviceName.isEmpty()) ? d.deviceName : formatId(id),
+                formatId(id) + " · " + (PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(d.signalHost) ? L10n.tr("官方公共") : devServer),
+                new String[]{ L10n.tr("连接桌面"), L10n.tr("远程终端"), L10n.tr("移除设备") },
+                -1,
+                new boolean[]{ false, false, true },
+                idx -> {
+                    if (idx == 0) promptConnection(d.peerId, d.signalHost, d.signalPort);
+                    else if (idx == 1) promptTerminalConnection(d.peerId);
+                    else if (idx == 2) publicAccount.removeDevice(d.deviceKey, () -> { if ("home".equals(page)) renderCloudDevices(); });
+                });
+        GradientDrawable capsule = ui.background(0xCCFFFFFF, 10);
+        ImageButton more = new ImageButton(this);
+        more.setImageResource(R.drawable.ic_more_horizontal);
+        more.setScaleType(ImageView.ScaleType.CENTER);
+        more.setBackground(new InsetDrawable(capsule, dp(8), dp(12), dp(8), dp(12)));
+        more.setPadding(0, 0, 0, 0);
+        more.setColorFilter(INK);
+        more.setContentDescription(L10n.tr("更多操作"));
+        more.setOnClickListener(v -> actions.run());
+        preview.addView(more, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP | Gravity.END));
+
+        String title = (d.deviceName != null && !d.deviceName.isEmpty()) ? d.deviceName : formatId(id);
+        LinearLayout caption = column();
+        caption.setPadding(dp(12), dp(10), dp(12), dp(12));
+        TextView name = text(title, 14, true);
+        name.setSingleLine();
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        caption.addView(name);
+        ui.gap(caption, 4);
+
+        LinearLayout details = row();
+        details.setGravity(Gravity.CENTER_VERTICAL);
+        TextView detail = text(formatId(id), 11, false);
+        detail.setTypeface(Typeface.MONOSPACE);
+        detail.setTextColor(SECONDARY);
+        detail.setSingleLine();
+        detail.setEllipsize(TextUtils.TruncateAt.END);
+        details.addView(detail, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView termQuick = text(">_ " + L10n.tr("终端"), 10, true);
+        termQuick.setTextColor(BLUE);
+        termQuick.setPadding(dp(7), dp(2), dp(7), dp(2));
+        GradientDrawable tqBg = ui.background(MobileUi.BLUE_SOFT, 8);
+        tqBg.setStroke(Math.max(1, dp(0.5f)), MobileUi.BLUE_BORDER);
+        termQuick.setBackground(tqBg);
+        termQuick.setClickable(true);
+        termQuick.setFocusable(true);
+        termQuick.setOnClickListener(v -> promptTerminalConnection(d.peerId));
+        LinearLayout.LayoutParams tqLp = ui.size(-2, -2);
+        tqLp.leftMargin = dp(6);
+        details.addView(termQuick, tqLp);
+        caption.addView(details);
+        card.addView(caption);
+
+        FrameLayout wrapped = ui.shadowCard(card, 20);
+        card.setClickable(true);
+        card.setFocusable(true);
+        ui.attachSpringTouch(card);
+        card.setOnClickListener(v -> promptConnection(d.peerId, d.signalHost, d.signalPort));
+        card.setOnLongClickListener(v -> { actions.run(); return true; });
+        return wrapped;
+    }
+
     private void renderCloudDevices() {
         if (cloudDevicesBox == null || !publicAccount.isSignedIn()) return;
         cloudDevicesBox.removeAllViews();
         LinearLayout heading = row();
-        heading.setPadding(dp(4), 0, dp(4), 0);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setPadding(dp(2), 0, dp(2), 0);
         heading.addView(text(L10n.tr("我的设备"), 17, true), new LinearLayout.LayoutParams(0, -2, 1));
+        java.util.List<PublicAccountManager.CloudDevice> list = publicAccount.cloudDevices();
+        if (!list.isEmpty()) {
+            TextView countPill = text(L10n.format("{0} 台设备", list.size()), 11, true);
+            countPill.setTextColor(SECONDARY);
+            countPill.setPadding(dp(8), dp(4), dp(8), dp(4));
+            countPill.setBackground(ui.background(0xFFE8EEF7, 10));
+            LinearLayout.LayoutParams cpLp = ui.size(-2, -2);
+            cpLp.rightMargin = dp(8);
+            heading.addView(countPill, cpLp);
+        }
         TextView refreshBtn = text(L10n.tr("刷新"), 12, true);
         refreshBtn.setTextColor(BLUE);
         refreshBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
         refreshBtn.setBackground(ui.background(0xFFEFF6FF, 10));
-        refreshBtn.setOnClickListener(v -> publicAccount.fetchDevices(list -> {
+        refreshBtn.setOnClickListener(v -> publicAccount.fetchDevices(ignored -> {
             if ("home".equals(page)) renderCloudDevices();
         }));
         heading.addView(refreshBtn);
         cloudDevicesBox.addView(heading);
-        ui.gap(cloudDevicesBox, 8);
-        java.util.List<PublicAccountManager.CloudDevice> list = publicAccount.cloudDevices();
+        ui.gap(cloudDevicesBox, 12);
         if (list.isEmpty()) {
-            LinearLayout card = column();
-            card.setPadding(dp(14), dp(12), dp(14), dp(12));
-            TextView empty = text(L10n.tr("在电脑端登录同一云磁账号后，设备会自动出现在这里，免输 ID 一键直连。"), 12, false);
-            empty.setTextColor(SECONDARY);
-            card.addView(empty);
-            cloudDevicesBox.addView(ui.shadowCard(card, 16));
+            LinearLayout empty = column();
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(24), dp(28), dp(24), dp(28));
+            empty.addView(ui.icon("desktop", 0xFF94A3B8), ui.size(34, 34));
+            ui.gap(empty, 10);
+            TextView emptyTitle = text(L10n.tr("暂无设备"), 15, true);
+            emptyTitle.setGravity(Gravity.CENTER);
+            empty.addView(emptyTitle);
+            ui.gap(empty, 6);
+            TextView emptyHint = text(L10n.tr("在电脑端登录同一云磁账号，或连接过的设备会自动显示在这里。"), 12, false);
+            emptyHint.setTextColor(SECONDARY);
+            emptyHint.setGravity(Gravity.CENTER);
+            empty.addView(emptyHint);
+            cloudDevicesBox.addView(ui.shadowCard(empty, 20));
             return;
         }
-        LinearLayout listCard = column();
-        listCard.setPadding(dp(12), dp(6), dp(12), dp(6));
-        for (int i = 0; i < list.size(); i++) {
-            final PublicAccountManager.CloudDevice d = list.get(i);
-            if (i > 0) ui.divider(listCard);
-            LinearLayout itemRow = row();
-            itemRow.setGravity(Gravity.CENTER_VERTICAL);
-            itemRow.setPadding(dp(4), dp(10), dp(4), dp(10));
-            View dot = new View(this);
-            dot.setBackground(ui.background(d.online ? 0xFF16A34A : 0xFF94A3B8, 5));
-            LinearLayout.LayoutParams dotP = ui.size(9, 9);
-            dotP.rightMargin = dp(10);
-            itemRow.addView(dot, dotP);
-            LinearLayout meta = column();
-            String title = (d.deviceName != null && !d.deviceName.isEmpty()) ? d.deviceName : formatId(d.peerId);
-            TextView tvTitle = text(title, 15, true);
-            tvTitle.setSingleLine(true);
-            tvTitle.setEllipsize(TextUtils.TruncateAt.END);
-            meta.addView(tvTitle);
-            String srvLabel = PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(d.signalHost)
-                    ? L10n.tr("官方公共")
-                    : (d.signalHost + ":" + d.signalPort);
-            TextView tvSub = text(formatId(d.peerId) + " · " + srvLabel + (d.online ? " · 在线" : " · 离线"), 12, false);
-            tvSub.setTextColor(SECONDARY);
-            tvSub.setSingleLine(true);
-            tvSub.setEllipsize(TextUtils.TruncateAt.END);
-            meta.addView(tvSub);
-            itemRow.addView(meta, new LinearLayout.LayoutParams(0, -2, 1));
-            TextView connBtn = text(L10n.tr("连接"), 13, true);
-            connBtn.setTextColor(Color.WHITE);
-            connBtn.setGravity(Gravity.CENTER);
-            connBtn.setPadding(dp(14), dp(7), dp(14), dp(7));
-            connBtn.setBackground(ui.background(BLUE, 10));
-            connBtn.setOnClickListener(v -> promptConnection(d.peerId, d.signalHost, d.signalPort));
-            LinearLayout.LayoutParams bp = ui.size(-2, -2);
-            bp.leftMargin = dp(8);
-            itemRow.addView(connBtn, bp);
-            itemRow.setOnClickListener(v -> promptConnection(d.peerId, d.signalHost, d.signalPort));
-            listCard.addView(itemRow);
+        int cols = getResources().getDisplayMetrics().widthPixels >= dp(600) ? 3 : 2;
+        LinearLayout grid = column();
+        for (int i = 0; i < list.size(); i += cols) {
+            LinearLayout gridRow = row();
+            for (int c = 0; c < cols; c++) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+                if (c > 0) lp.leftMargin = dp(12);
+                if (i + c < list.size()) {
+                    gridRow.addView(cloudVisualCard(list.get(i + c)), lp);
+                } else {
+                    gridRow.addView(new View(this), lp);
+                }
+            }
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
+            if (i > 0) rp.topMargin = dp(12);
+            grid.addView(gridRow, rp);
         }
-        cloudDevicesBox.addView(ui.shadowCard(listCard, 18));
+        cloudDevicesBox.addView(grid, ui.size(-1, -2));
     }
 
     private void promptConnection(String rawInput){
