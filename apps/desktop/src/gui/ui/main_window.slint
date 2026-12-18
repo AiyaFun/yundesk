@@ -1199,6 +1199,8 @@ export component MainWindow inherits Window {
     callback account-save-self-hosted(string, string) -> bool;
 
     in-out property <bool> cloud-devices-open: false;
+    in-out property <bool> account-allow-mutual-control: true;
+    callback set-account-mutual-control(bool);
     in-out property <int> sidebar-tab: 0; // 0 = Remote Control, 1 = Embedded Desktop Wall, 2 = My Devices
     in property <[CloudDeviceItem]> cloud-devices: [];
     callback open-cloud-devices();
@@ -3299,8 +3301,27 @@ export component MainWindow inherits Window {
                             }
                             Text {
                                 x: 14px; y: 32px; width: parent.width - 28px; height: 18px;
-                                text: "本机已自动同步至「我的设备」";
-                                font-size: 11px; color: #16a34a;
+                                text: root.account-allow-mutual-control
+                                    ? "已开启相互控制 · 本机已同步至「我的设备」"
+                                    : "已关闭相互控制 · 其他设备无法从「我的设备」控制本机";
+                                font-size: 11px;
+                                color: root.account-allow-mutual-control ? #16a34a : #64748b;
+                                overflow: elide;
+                            }
+                        }
+                        Rectangle {
+                            height: 40px; border-radius: 10px; background: #f8fafc;
+                            border-width: 1px; border-color: #e2e8f0;
+                            Text {
+                                x: 12px; y: 0px; width: parent.width - 68px; height: parent.height;
+                                text: "允许同账号设备相互控制";
+                                font-size: 12px; font-weight: 600; color: #1e293b;
+                                vertical-alignment: center; overflow: elide;
+                            }
+                            ToggleSwitch {
+                                x: parent.width - 48px; y: 10px;
+                                checked <=> root.account-allow-mutual-control;
+                                toggled(v) => { root.set-account-mutual-control(v); }
                             }
                         }
                         HorizontalLayout {
@@ -3535,7 +3556,15 @@ export component MainWindow inherits Window {
                     }
                     SettingsGroup {
                         title: "安全与设备信任";
-                        rows: 1;
+                        rows: 2;
+                        SettingsRow {
+                            label: "允许同账号设备相互控制（同步本机至「我的设备」）"; divider: true;
+                            ToggleSwitch {
+                                x: parent.width - 50px; y: 9px;
+                                checked <=> root.account-allow-mutual-control;
+                                toggled(v) => { root.set-account-mutual-control(v); }
+                            }
+                        }
                         SettingsRow {
                             label: "受信任设备（免密互信与配对指纹管理）"; divider: false;
                             SettingsButton {

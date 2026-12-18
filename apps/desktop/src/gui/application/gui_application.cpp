@@ -3346,6 +3346,46 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     return true;
   });
   main->set_cloud_devices(ui_->cloud_devices_model);
+  if (path_manager_) {
+    try {
+      const auto p = path_manager_->GetCachePath() / "account_mutual_control.json";
+      std::ifstream ifs(p);
+      if (ifs.is_open()) {
+        const auto j = nlohmann::json::parse(ifs);
+        account_allow_mutual_control_ = j.value("allow_mutual_control", true);
+      }
+    } catch (...) {}
+  }
+  main->set_account_allow_mutual_control(account_allow_mutual_control_);
+  main->on_set_account_mutual_control([this](bool enabled) {
+    account_allow_mutual_control_ = enabled;
+    if (path_manager_) {
+      try {
+        const auto p = path_manager_->GetCachePath() / "account_mutual_control.json";
+        std::ofstream ofs(p, std::ios::trunc);
+        if (ofs.is_open()) {
+          ofs << nlohmann::json{{"allow_mutual_control", enabled}}.dump();
+        }
+      } catch (...) {}
+    }
+    if (ui_) {
+      for (const auto& w : {ui_->main, ui_->wall}) {
+        w->set_account_allow_mutual_control(enabled);
+      }
+    }
+    if (public_account_ && public_account_->IsSignedIn()) {
+      if (!enabled) {
+        last_reported_device_sig_.clear();
+        const std::string key = public_account_->LocalDeviceKey();
+        if (!key.empty()) {
+          public_account_->RemoveDeviceAsync(key);
+        }
+      } else {
+        ReportLocalDeviceToCloud(true);
+        public_account_->FetchDevicesAsync();
+      }
+    }
+  });
   main->on_open_cloud_devices([this, main] {
     if (!public_account_ || !public_account_->IsSignedIn()) {
       main->invoke_open_account_dialog();
@@ -4939,6 +4979,7 @@ void GuiApplication::SyncCloudDevicesModel() {
 
 void GuiApplication::ReportLocalDeviceToCloud(bool force) {
   if (!public_account_ || !public_account_->IsSignedIn() || !config_center_) return;
+  if (!account_allow_mutual_control_) return;
   const std::string local_id = CompactPeerId(client_id_);
   if (!gallery::Workspace::ValidId(local_id)) return;
   const std::string host = std::get<1>(GetSignalServerSettings(*config_center_));

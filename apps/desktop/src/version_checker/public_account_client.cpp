@@ -856,6 +856,11 @@ void PublicAccountClient::ReportSavedDevicesAsync(std::vector<CloudDevice> devic
   });
 }
 
+std::string PublicAccountClient::LocalDeviceKey() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return device_id_;
+}
+
 void PublicAccountClient::FetchDevicesAsync() {
   if (stopping_.load() || !IsSignedIn()) return;
   if (devices_inflight_.exchange(true)) return;

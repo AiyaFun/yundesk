@@ -221,6 +221,7 @@ private:
   std::chrono::steady_clock::time_point next_public_account_heartbeat_{};
   std::chrono::steady_clock::time_point next_device_report_at_{};
   std::string last_reported_device_sig_;
+  bool account_allow_mutual_control_ = true;
 #if CROSSDESK_HAS_UPDATER
   std::unique_ptr<updater::Controller> updater_;
 #endif

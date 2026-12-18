@@ -95,6 +95,7 @@ class PublicAccountClient {
 
   std::string BuildManageAccountUrl() const;
   std::vector<CloudDevice> CloudDevices() const;
+  std::string LocalDeviceKey() const;
   bool ConsumeDevicesDirty() { return devices_dirty_.exchange(false); }
 
   void ReportDeviceAsync(const std::string& peer_id,
