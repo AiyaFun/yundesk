@@ -5033,8 +5033,8 @@ void GuiApplication::SyncCloudDevicesModel() {
     item.platform = UiText(d.platform);
     const std::string server_label =
         (d.signal_host == kOfficialPublicSignalHost)
-            ? std::string("官方公共")
-            : (d.signal_host + ":" + std::to_string(d.signal_port));
+            ? std::string("官方公共服务")
+            : (std::string("自有部署 · ") + d.signal_host + ":" + std::to_string(d.signal_port));
     item.server_label = UiText(server_label);
     item.signal_host = UiText(d.signal_host);
     item.signal_port = d.signal_port;

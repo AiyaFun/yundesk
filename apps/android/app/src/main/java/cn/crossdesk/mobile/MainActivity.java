@@ -353,7 +353,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         });
         toolbar.addView(brandOrb,ui.size(36,36));
         TextView brandTitle=text("YunDesk",18,true);brandTitle.setPadding(dp(6),0,dp(6),0);brandTitle.setSingleLine(true);toolbar.addView(brandTitle);
-        signalBadge=text("",11,true);signalBadge.setGravity(Gravity.CENTER);signalBadge.setPadding(dp(8),0,dp(8),0);signalBadge.setSingleLine(true);signalBadge.setEllipsize(TextUtils.TruncateAt.END);signalBadge.setMaxWidth(dp(112));
+        signalBadge=text("",11,true);signalBadge.setGravity(Gravity.CENTER);signalBadge.setPadding(dp(8),0,dp(8),0);signalBadge.setSingleLine(true);signalBadge.setEllipsize(TextUtils.TruncateAt.END);signalBadge.setMaxWidth(dp(152));
         ui.attachSpringTouch(signalBadge);
         signalBadge.setOnClickListener(v->{
             brandOrb.triggerBurst();
@@ -398,10 +398,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         boolean usingPub=isUsingOfficialPublicService();
         boolean signedIn=publicAccount!=null && publicAccount.isSignedIn();
         String modeChipText=usingPub
-            ? (signedIn ? publicAccount.signedInEmail() : L10n.tr("公共服务"))
-            : (signedIn ? (L10n.tr("自有 · ")+publicAccount.signedInEmail()) : L10n.tr("自有部署"));
+            ? (signedIn ? (L10n.tr("官方公共 · ")+publicAccount.signedInEmail()) : L10n.tr("官方公共服务"))
+            : (signedIn ? (L10n.tr("自有部署 · ")+publicAccount.signedInEmail()) : L10n.tr("自有服务器部署"));
         TextView modeChip=text(modeChipText+" ›",11,true);
-        modeChip.setTextColor(BLUE);modeChip.setSingleLine(true);modeChip.setEllipsize(TextUtils.TruncateAt.END);modeChip.setMaxWidth(dp(146));
+        modeChip.setTextColor(usingPub ? BLUE : 0xFF047857);modeChip.setSingleLine(true);modeChip.setEllipsize(TextUtils.TruncateAt.END);modeChip.setMaxWidth(dp(168));
         modeChip.setPadding(dp(10),dp(5),dp(10),dp(5));
         GradientDrawable mcBg=ui.background(Color.WHITE,12);mcBg.setStroke(Math.max(1,dp(1)),0xFFC7DCFE);
         modeChip.setBackground(mcBg);
@@ -885,14 +885,32 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         more.setOnClickListener(v -> actions.run());
         preview.addView(more, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP | Gravity.END));
 
+        boolean isOfficialDev = PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(d.signalHost);
+        TextView srvPill = text(isOfficialDev ? L10n.tr("官方公共") : L10n.tr("自有部署"), 10, true);
+        srvPill.setTextColor(Color.WHITE);
+        GradientDrawable srvBg = ui.background(isOfficialDev ? 0xCC1D4ED8 : 0xD9065F46, 10);
+        srvBg.setStroke(Math.max(1, dp(.5f)), 0x26FFFFFF);
+        srvPill.setPadding(dp(7), dp(2), dp(7), dp(2));
+        srvPill.setBackground(srvBg);
+        FrameLayout.LayoutParams srvLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+        srvLp.leftMargin = dp(8);
+        srvLp.bottomMargin = dp(8);
+        preview.addView(srvPill, srvLp);
+
         String title = (d.deviceName != null && !d.deviceName.isEmpty()) ? d.deviceName : formatId(id);
         LinearLayout caption = column();
-        caption.setPadding(dp(12), dp(10), dp(12), dp(12));
+        caption.setPadding(dp(12), dp(9), dp(12), dp(11));
         TextView name = text(title, 14, true);
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.END);
         caption.addView(name);
-        ui.gap(caption, 4);
+        ui.gap(caption, 2);
+        TextView srvLine = text(isOfficialDev ? L10n.tr("官方公共服务") : (L10n.tr("自有 · ") + devServer), 10, false);
+        srvLine.setTextColor(isOfficialDev ? BLUE : 0xFF047857);
+        srvLine.setSingleLine();
+        srvLine.setEllipsize(TextUtils.TruncateAt.END);
+        caption.addView(srvLine);
+        ui.gap(caption, 3);
 
         LinearLayout details = row();
         details.setGravity(Gravity.CENTER_VERTICAL);
@@ -4175,7 +4193,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(!consent){label=L10n.tr("等待隐私授权");tint=0xFFB76A00;background=0xFFFFEBD2;}
         else if(needLogin){label=L10n.tr("请先邮箱登录或配置自有部署");tint=BLUE;background=MobileUi.BLUE_SOFT;}
         else if(!signalError.isEmpty()){label=signalError.contains("TLS")?L10n.tr("证书校验失败 · 点击重试"):L10n.tr("连接失败 · 点击重试");tint=RED;background=0xFFFFE8E6;}
-        else if(connected){label=L10n.tr("已连接服务器");tint=GREEN;background=0xFFE5F4E8;}
+        else if(connected){label=isUsingOfficialPublicService()?L10n.tr("已连接 · 官方公共"):L10n.tr("已连接 · 自有部署");tint=GREEN;background=0xFFE5F4E8;}
         else{label=signalState==0?L10n.tr("正在连接服务器…"):signalState==4?L10n.tr("正在重连服务器…"):L10n.tr("未连接服务器 · 点击重试");tint=0xFFB76A00;background=0xFFFFEBD2;}
         if(signalBadge!=null){
             android.graphics.drawable.Drawable icon=connected?getDrawable(R.drawable.ic_check_circle):null;

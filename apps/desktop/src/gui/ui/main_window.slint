@@ -1882,8 +1882,9 @@ export component MainWindow inherits Window {
                 account-toolbar-button := SidebarNavItem {
                     icon: root.account-signed-in ? FontAwesomeIcons.check : FontAwesomeIcons.key;
                     label: "账号与服务器";
-                    subtitle: root.account-signed-in ? root.account-signed-in-email
-                            : root.account-using-public-service ? "官方公共服务" : "自有服务器";
+                    subtitle: root.account-signed-in
+                            ? ((root.account-using-public-service ? "官方 · " : "自有 · ") + root.account-signed-in-email)
+                            : (root.account-using-public-service ? "官方公共服务" : "自有服务器部署");
                     active: root.sidebar-tab == 3;
                     badge-dot: root.account-signed-in;
                     badge-color: #16a34a;
@@ -1977,6 +1978,35 @@ export component MainWindow inherits Window {
                     font-size: 17px; font-weight: 700;
                     color: #0f172a;
                     vertical-alignment: center;
+                }
+                if root.sidebar-tab == 0: Rectangle {
+                    x: (controlled-button.visible ? controlled-button.x - 10px : parent.width - 24px) - self.width;
+                    y: 12px;
+                    width: mode-badge-row.preferred-width + 22px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: mode-badge-touch.has-hover ? #e0ecff : (root.account-using-public-service ? #eff6ff : #ecfdf5);
+                    border-width: 1px;
+                    border-color: root.account-using-public-service ? #bfdbfe : #a7f3d0;
+                    mode-badge-row := HorizontalLayout {
+                        x: 11px; y: 0px; height: parent.height; spacing: 6px; alignment: center;
+                        Rectangle {
+                            y: 10px; width: 7px; height: 7px; border-radius: 4px;
+                            background: root.account-using-public-service ? #2563eb : #059669;
+                        }
+                        Text {
+                            text: root.account-using-public-service
+                                ? "官方公共服务"
+                                : ("自有服务器部署" + (root.account-custom-host != "" ? (" · " + root.account-custom-host) : ""));
+                            font-size: 11px; font-weight: 600;
+                            color: root.account-using-public-service ? #1d4ed8 : #047857;
+                            vertical-alignment: center;
+                        }
+                    }
+                    mode-badge-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-account-dialog(); }
+                    }
                 }
                 if root.sidebar-tab == 1: popout-gallery-button := WorkbenchButton {
                     x: parent.width - self.width - 24px;
@@ -2627,16 +2657,32 @@ export component MainWindow inherits Window {
                                         horizontal-alignment: center; vertical-alignment: center;
                                     }
                                 }
+                                Rectangle {
+                                    x: parent.width - self.width - 8px; y: 8px;
+                                    width: dev.signal-host == "yundesk-pub.iyunci.cn" ? 56px : 56px;
+                                    height: 18px; border-radius: 9px;
+                                    background: dev.signal-host == "yundesk-pub.iyunci.cn" ? #1d4ed8cc : #065f46d9;
+                                    Text {
+                                        text: dev.signal-host == "yundesk-pub.iyunci.cn" ? "官方公共" : "自有部署";
+                                        font-size: 10px; font-weight: 600; color: #ffffff;
+                                        horizontal-alignment: center; vertical-alignment: center;
+                                    }
+                                }
                             }
                             Text {
-                                x: 10px; y: 64px; width: parent.width - 20px; height: 18px;
+                                x: 10px; y: 62px; width: parent.width - 20px; height: 17px;
                                 text: dev.device-name != "" ? dev.device-name : dev.formatted-id;
                                 font-size: 12px; font-weight: 600; color: #0f172a; overflow: elide;
                             }
                             Text {
-                                x: 10px; y: 86px; width: parent.width - 78px; height: 22px;
+                                x: 10px; y: 80px; width: parent.width - 74px; height: 15px;
                                 text: dev.formatted-id;
-                                font-size: 11px; color: #64748b; vertical-alignment: center; overflow: elide;
+                                font-size: 11px; color: #475569; vertical-alignment: center; overflow: elide;
+                            }
+                            Text {
+                                x: 10px; y: 96px; width: parent.width - 74px; height: 14px;
+                                text: dev.server-label;
+                                font-size: 10px; color: #64748b; vertical-alignment: center; overflow: elide;
                             }
                             WorkbenchButton {
                                 x: parent.width - 62px; y: 84px; width: 52px; height: 24px;
@@ -3848,7 +3894,7 @@ export component MainWindow inherits Window {
                           : root.signal-tls-error ? UiStrings.tls-error
                           : root.identity-rejected ? UiStrings.identity-rejected
                           : root.host-presence == HostPresence.checking ? UiStrings.signal-checking
-                          : status-bar.online ? UiStrings.signal-connected
+                          : status-bar.online ? (UiStrings.signal-connected + " · " + (root.account-using-public-service ? "官方公共服务" : ("自有服务器部署" + (root.account-custom-host != "" ? (" (" + root.account-custom-host + ":" + root.account-custom-port + ")") : ""))))
                           : root.signal-reconnecting ? UiStrings.signal-reconnecting
                           : UiStrings.signal-disconnected);
                     color: WorkbenchStyle.muted;
