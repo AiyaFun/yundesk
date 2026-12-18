@@ -55,6 +55,9 @@ fs::path HelperPath(const fs::path& application) {
 }
 std::shared_ptr<void> PinHelper(const fs::path&) { return {}; }
 void RestoreServices() {}
+#ifndef __APPLE__
+void PauseAutoRestartForUpdate() {}
+#endif
 
 int Run(const fs::path& executable, const std::vector<std::string>& arguments, bool elevate) {
   // Platform-specific elevation builds a fixed argv and calls this with false.

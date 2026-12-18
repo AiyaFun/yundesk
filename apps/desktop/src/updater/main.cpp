@@ -135,6 +135,7 @@ int Coordinate(const fs::path& job) {
                                    std::to_string(elevated.get()) + ")");
       }
       committed = true;
+      PauseAutoRestartForUpdate();
 #endif
       const auto exit_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
       while (true) {

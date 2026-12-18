@@ -319,33 +319,37 @@ private struct ConnectionHomeView: View {
 
                 ScrollView(.vertical) {
                     layout {
-                        Group {
-                            if session.hasNetworkConsent && session.customServer == nil && !publicAccount.isSignedIn {
-                                DeploymentAuthCard(session: session)
-                            } else {
-                                remoteConnectionPanel
-                            }
-                        }
-                        .frame(width: isWide ? 372 : nil)
-                        VStack(alignment: .leading, spacing: 18) {
-                            if publicAccount.isSignedIn {
-                                cloudDevicesPanel
-                            }
-                            recentConnectionsPanel(windowWidth: proxy.size.width)
-                                .id(session.history.key)
-                                .alert(NSLocalizedString("删除分组", comment: ""),
-                                       isPresented: Binding(get: { groupToDelete != nil },
-                                                            set: { if !$0 { groupToDelete = nil } }),
-                                       presenting: groupToDelete) { group in
-                                    Button(NSLocalizedString("删除", comment: ""), role: .destructive) {
-                                        session.deleteGroup(group.name, in: group.history)
-                                    }
-                                    Button(NSLocalizedString("取消", comment: ""), role: .cancel) {}
-                                } message: { group in
-                                    Text(verbatim: group.name + "\n" + NSLocalizedString("组内设备和连接记录将保留。", comment: ""))
+                        if publicAccount.isSignedIn {
+                            cloudDevicesPanel
+                                .frame(maxHeight: .infinity)
+                            remoteConnectionPanel
+                                .frame(width: isWide ? 372 : nil)
+                        } else {
+                            Group {
+                                if session.hasNetworkConsent && session.customServer == nil && !publicAccount.isSignedIn {
+                                    DeploymentAuthCard(session: session)
+                                } else {
+                                    remoteConnectionPanel
                                 }
+                            }
+                            .frame(width: isWide ? 372 : nil)
+                            VStack(alignment: .leading, spacing: 18) {
+                                recentConnectionsPanel(windowWidth: proxy.size.width)
+                                    .id(session.history.key)
+                                    .alert(NSLocalizedString("删除分组", comment: ""),
+                                           isPresented: Binding(get: { groupToDelete != nil },
+                                                                set: { if !$0 { groupToDelete = nil } }),
+                                           presenting: groupToDelete) { group in
+                                        Button(NSLocalizedString("删除", comment: ""), role: .destructive) {
+                                            session.deleteGroup(group.name, in: group.history)
+                                        }
+                                        Button(NSLocalizedString("取消", comment: ""), role: .cancel) {}
+                                    } message: { group in
+                                        Text(verbatim: group.name + "\n" + NSLocalizedString("组内设备和连接记录将保留。", comment: ""))
+                                    }
+                            }
+                            .frame(maxHeight: .infinity)
                         }
-                        .frame(maxHeight: .infinity)
                     }
                     .frame(maxWidth: MobileLayout.homeMaximumWidth)
                     // Short multitasking windows and the onscreen keyboard

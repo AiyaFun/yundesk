@@ -354,6 +354,22 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         toolbar.addView(settingsButton,ui.size(38,38));renderAppUpdates();
         View topDivider=new View(this);topDivider.setBackgroundColor(0xFFDCE4EF);root.addView(topDivider,new LinearLayout.LayoutParams(-1,Math.max(1,dp(1))));
         HomeLayout layout=new HomeLayout(ui);layout.setBackgroundColor(0xFFEEF2F7);root.addView(layout,new LinearLayout.LayoutParams(-1,0,1));LinearLayout content=layout.panels;
+        ScrollView homeScroll=new ScrollView(this);homeScroll.setClipToPadding(false);homeScroll.setPadding(0,0,0,dp(18));
+        LinearLayout homeInner=column();homeScroll.addView(homeInner,new ViewGroup.LayoutParams(-1,-2));
+        content.addView(homeScroll,new LinearLayout.LayoutParams(-1,0,1));
+
+        cloudDevicesBox = column();
+        if (publicAccount.isSignedIn()) {
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
+            cp.setMargins(dp(2), dp(4), dp(2), dp(16));
+            homeInner.addView(cloudDevicesBox, cp);
+            renderCloudDevices();
+            publicAccount.fetchDevices(list -> {
+                if ("home".equals(page)) renderCloudDevices();
+                syncHistoryToCloudDevices();
+            });
+        }
+
         LinearLayout connection=column();connection.setPadding(dp(18),dp(16),dp(18),dp(16));
         GradientDrawable heroBg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xFFF2F7FF,0xFFE5F0FF,0xFFDBE9FF});
         heroBg.setCornerRadius(dp(20));
@@ -362,7 +378,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         connection.setElevation(dp(4));
         LinearLayout.LayoutParams heroLp=new LinearLayout.LayoutParams(-1,-2);
         heroLp.setMargins(0,dp(4),0,0);
-        content.addView(connection,heroLp);
+        homeInner.addView(connection,heroLp);
         if (isUsingOfficialPublicService() && !publicAccount.isSignedIn()) {
             addHomeAccountModeBar(connection);
             ui.gap(connection,12);
@@ -433,47 +449,39 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         Runnable update=()->{boolean ok=!remote.getText().toString().trim().isEmpty();connect.setEnabled(ok);connect.setAlpha(ok?1f:.45f);termBar.setEnabled(ok);termBar.setAlpha(ok?1f:.5f);};update.run();
         remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String raw=value.toString();if(raw.length()>12){java.util.regex.Matcher pm=java.util.regex.Pattern.compile("(?i)YD-[A-Z0-9]{4}-[A-Z0-9]{4}").matcher(raw);if(pm.find()){String code=pm.group().toUpperCase(java.util.Locale.US);editing=true;remote.setTextSize(19);remote.setLetterSpacing(0.03f);remote.setText(code);remote.setSelection(code.length());editing=false;return;}}boolean isShare=raw.contains("@")||raw.contains(":")||raw.contains("/")||raw.contains("?")||raw.contains("-")||raw.matches(".*[A-Za-z].*");remote.setTextSize(raw.length()>12||isShare?14:19);remote.setLetterSpacing(raw.length()>12||isShare?0f:0.03f);if(isShare)return;String formatted=formatId(raw);if(!formatted.equals(raw)){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
         }
-        LinearLayout recent=column();recent.setPadding(dp(2),dp(6),dp(2),0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(18);content.addView(recent,p);
-        ScrollView devicesScroll=new ScrollView(this);devicesScroll.setClipToPadding(false);devicesScroll.setPadding(0,0,0,dp(16));
-        LinearLayout devicesInner=column();devicesScroll.addView(devicesInner,new ViewGroup.LayoutParams(-1,-2));
-        recent.addView(devicesScroll,new LinearLayout.LayoutParams(-1,0,1));
-        cloudDevicesBox = column();
-        if (publicAccount.isSignedIn()) {
-            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
-            cp.bottomMargin = dp(16);
-            devicesInner.addView(cloudDevicesBox, cp);
-            renderCloudDevices();
-            publicAccount.fetchDevices(list -> {
-                if ("home".equals(page)) renderCloudDevices();
-                syncHistoryToCloudDevices();
-            });
-        }
-        JSONArray records=history.list(serverKey());recentPresence.watch(records,android.os.SystemClock.elapsedRealtime());LinearLayout heading=row();heading.setPadding(dp(2),0,dp(2),0);heading.addView(text(L10n.tr("最近设备"),17,true),new LinearLayout.LayoutParams(0,-2,1));
-        if(!serverKey().equals(recentFilterServer)){recentFilter=null;recentFilterServer=serverKey();}
-        if(records.length()>0){
-            recentCount=text("",11,true);recentCount.setTextColor(SECONDARY);recentCount.setPadding(dp(8),dp(4),dp(8),dp(4));recentCount.setBackground(ui.background(0xFFE8EEF7,10));heading.addView(recentCount);
-            recentFilterButton=text("",12,true);recentFilterButton.setTextColor(BLUE);
-            recentFilterButton.setSingleLine();recentFilterButton.setEllipsize(TextUtils.TruncateAt.END);
-            recentFilterButton.setMaxWidth(dp(120));recentFilterButton.setPadding(dp(10),dp(5),dp(10),dp(5));
-            recentFilterButton.setBackground(ui.background(0xFFEFF6FF,10));
-            recentFilterButton.setGravity(Gravity.CENTER);recentFilterButton.setOnClickListener(v->showRecentFilter());
-            LinearLayout.LayoutParams fp=ui.size(-2,-2);fp.leftMargin=dp(8);
-            heading.addView(recentFilterButton,fp);
-        }
-        devicesInner.addView(heading);
-        if(records.length()==0){
-            LinearLayout empty=column();empty.setGravity(Gravity.CENTER);empty.setPadding(dp(24),dp(30),dp(24),dp(30));
-            empty.addView(ui.icon("history",0xFF94A3B8),ui.size(34,34));ui.gap(empty,12);
-            TextView emptyTitle=text(L10n.tr("还没有连接记录"),16,true);emptyTitle.setGravity(Gravity.CENTER);empty.addView(emptyTitle);ui.gap(empty,6);
-            TextView hint=text(L10n.tr("输入 9 位设备 ID 连接后，设备将固定在这里。"),13,false);hint.setTextColor(SECONDARY);hint.setGravity(Gravity.CENTER);empty.addView(hint);
-            FrameLayout emptyCard=ui.shadowCard(empty,20);LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(-1,-2);ep.topMargin=dp(12);devicesInner.addView(emptyCard,ep);
-        }else{
-            ui.gap(devicesInner,12);recentGrid=column();devicesInner.addView(recentGrid,new LinearLayout.LayoutParams(-1,-2));
-            recentGrid.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
-                int width=right-left;if(width<=0)return;
-                int columns=width<dp(300)?1:Math.max(2,Math.min(4,(width+dp(12))/dp(192)));
-                if(columns!=recentColumns){recentColumns=columns;view.post(()->{if(view==recentGrid)renderRecentConnections();});}
-            });renderRecentConnections();
+        recentGrid = null;
+        if (!publicAccount.isSignedIn()) {
+            LinearLayout devicesInner = column();
+            LinearLayout.LayoutParams dpLp = new LinearLayout.LayoutParams(-1, -2);
+            dpLp.setMargins(dp(2), dp(18), dp(2), 0);
+            homeInner.addView(devicesInner, dpLp);
+            JSONArray records=history.list(serverKey());recentPresence.watch(records,android.os.SystemClock.elapsedRealtime());LinearLayout heading=row();heading.setPadding(dp(2),0,dp(2),0);heading.addView(text(L10n.tr("最近设备"),17,true),new LinearLayout.LayoutParams(0,-2,1));
+            if(!serverKey().equals(recentFilterServer)){recentFilter=null;recentFilterServer=serverKey();}
+            if(records.length()>0){
+                recentCount=text("",11,true);recentCount.setTextColor(SECONDARY);recentCount.setPadding(dp(8),dp(4),dp(8),dp(4));recentCount.setBackground(ui.background(0xFFE8EEF7,10));heading.addView(recentCount);
+                recentFilterButton=text("",12,true);recentFilterButton.setTextColor(BLUE);
+                recentFilterButton.setSingleLine();recentFilterButton.setEllipsize(TextUtils.TruncateAt.END);
+                recentFilterButton.setMaxWidth(dp(120));recentFilterButton.setPadding(dp(10),dp(5),dp(10),dp(5));
+                recentFilterButton.setBackground(ui.background(0xFFEFF6FF,10));
+                recentFilterButton.setGravity(Gravity.CENTER);recentFilterButton.setOnClickListener(v->showRecentFilter());
+                LinearLayout.LayoutParams fp=ui.size(-2,-2);fp.leftMargin=dp(8);
+                heading.addView(recentFilterButton,fp);
+            }
+            devicesInner.addView(heading);
+            if(records.length()==0){
+                LinearLayout empty=column();empty.setGravity(Gravity.CENTER);empty.setPadding(dp(24),dp(30),dp(24),dp(30));
+                empty.addView(ui.icon("history",0xFF94A3B8),ui.size(34,34));ui.gap(empty,12);
+                TextView emptyTitle=text(L10n.tr("还没有连接记录"),16,true);emptyTitle.setGravity(Gravity.CENTER);empty.addView(emptyTitle);ui.gap(empty,6);
+                TextView hint=text(L10n.tr("输入 9 位设备 ID 连接后，设备将固定在这里。"),13,false);hint.setTextColor(SECONDARY);hint.setGravity(Gravity.CENTER);empty.addView(hint);
+                FrameLayout emptyCard=ui.shadowCard(empty,20);LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(-1,-2);ep.topMargin=dp(12);devicesInner.addView(emptyCard,ep);
+            }else{
+                ui.gap(devicesInner,12);recentGrid=column();devicesInner.addView(recentGrid,new LinearLayout.LayoutParams(-1,-2));
+                recentGrid.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
+                    int width=right-left;if(width<=0)return;
+                    int columns=width<dp(300)?1:Math.max(2,Math.min(4,(width+dp(12))/dp(192)));
+                    if(columns!=recentColumns){recentColumns=columns;view.post(()->{if(view==recentGrid)renderRecentConnections();});}
+                });renderRecentConnections();
+            }
         }
         if(!message.isEmpty())pendingConnectionMessage=message;
         showConnectionMessage();

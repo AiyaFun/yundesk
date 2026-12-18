@@ -940,23 +940,37 @@ final class PublicAccountManager: ObservableObject {
               let arr = json["devices"] as? [[String: Any]] else {
             return
         }
-        var parsed: [CloudDevice] = []
+        var dedupOrder: [String] = []
+        var dedupMap: [String: CloudDevice] = [:]
         for item in arr {
             let pid = (item["peer_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard pid.count == 9 else { continue }
             let canHost = (item["can_host"] as? Bool) ?? true
             guard canHost else { continue }
-            parsed.append(CloudDevice(
+            let host = ((item["signal_host"] as? String) ?? Self.officialHost).trimmingCharacters(in: .whitespacesAndNewlines)
+            let port = (item["signal_port"] as? Int) ?? Self.officialPort
+            let cand = CloudDevice(
                 deviceKey: (item["device_key"] as? String) ?? pid,
                 peerId: pid,
-                signalHost: (item["signal_host"] as? String) ?? Self.officialHost,
-                signalPort: (item["signal_port"] as? Int) ?? Self.officialPort,
+                signalHost: host,
+                signalPort: port,
                 deviceName: (item["device_name"] as? String) ?? "",
                 platform: (item["platform"] as? String) ?? "",
                 online: (item["online"] as? Bool) ?? false
-            ))
+            )
+            let epKey = "\(pid)@\(host.lowercased()):\(port)"
+            if let prev = dedupMap[epKey] {
+                let prevSaved = prev.deviceKey.hasPrefix("saved-")
+                let candSaved = cand.deviceKey.hasPrefix("saved-")
+                if (prevSaved && !candSaved) || (prevSaved == candSaved && cand.online && !prev.online) {
+                    dedupMap[epKey] = cand
+                }
+            } else {
+                dedupOrder.append(epKey)
+                dedupMap[epKey] = cand
+            }
         }
-        cloudDevices = parsed
+        cloudDevices = dedupOrder.compactMap { dedupMap[$0] }
     }
 
     private var syncedSavedDeviceKeys: Set<String> = []
@@ -970,6 +984,9 @@ final class PublicAccountManager: ObservableObject {
             : (host.lowercased() == Self.officialSignalHost ? Self.officialSignalPort : 9099)
         guard digits.count == 9, !host.isEmpty else { return }
         let devKey = "saved-\(digits)@\(host):\(port)"
+        if cloudDevices.contains(where: { $0.peerId == digits && $0.signalHost.caseInsensitiveCompare(host) == .orderedSame && $0.signalPort == port }) {
+            return
+        }
         if syncedSavedDeviceKeys.contains(devKey) { return }
         syncedSavedDeviceKeys.insert(devKey)
         guard let activeToken = await ensureFreshAccessToken(), !activeToken.isEmpty else {

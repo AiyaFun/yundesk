@@ -396,6 +396,8 @@ void InstallPackage(const fs::path& package, const fs::path& application) {
   if (code != 0) throw std::runtime_error("YunDesk installer failed: " + std::to_string(code));
 }
 
+void PauseAutoRestartForUpdate() {}
+
 void RestoreServices() {
   if (!service_was_running) return;
   SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);

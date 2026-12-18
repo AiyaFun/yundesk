@@ -983,6 +983,7 @@ final class PublicAccountManager {
                     if (res.status == 200 && res.json != null) {
                         JSONArray arr = res.json.optJSONArray("devices");
                         if (arr != null) {
+                            java.util.LinkedHashMap<String, CloudDevice> dedup = new java.util.LinkedHashMap<>();
                             for (int i = 0; i < arr.length(); i++) {
                                 JSONObject o = arr.optJSONObject(i);
                                 if (o == null) continue;
@@ -990,18 +991,30 @@ final class PublicAccountManager {
                                 if (pid.length() != 9) continue;
                                 boolean canHost = o.optBoolean("can_host", true);
                                 if (!canHost) continue;
-                                list.add(new CloudDevice(
+                                String h = o.optString("signal_host", OFFICIAL_HOST).trim();
+                                int p = o.optInt("signal_port", OFFICIAL_PORT);
+                                CloudDevice cand = new CloudDevice(
                                         o.optString("device_key", ""),
-                                        pid,
-                                        o.optString("signal_host", OFFICIAL_HOST),
-                                        o.optInt("signal_port", OFFICIAL_PORT),
+                                        pid, h, p,
                                         o.optString("device_name", ""),
                                         o.optString("platform", ""),
                                         true,
                                         o.optBoolean("online", false),
                                         o.optLong("last_seen_at", 0L)
-                                ));
+                                );
+                                String endpointKey = pid + "@" + h.toLowerCase(java.util.Locale.ROOT) + ":" + p;
+                                CloudDevice prev = dedup.get(endpointKey);
+                                if (prev == null) {
+                                    dedup.put(endpointKey, cand);
+                                } else {
+                                    boolean prevSaved = prev.deviceKey != null && prev.deviceKey.startsWith("saved-");
+                                    boolean candSaved = cand.deviceKey != null && cand.deviceKey.startsWith("saved-");
+                                    if ((prevSaved && !candSaved) || (prevSaved == candSaved && cand.online && !prev.online)) {
+                                        dedup.put(endpointKey, cand);
+                                    }
+                                }
                             }
+                            list.addAll(dedup.values());
                         }
                         synchronized (PublicAccountManager.this) {
                             cachedDevices.clear();
@@ -1036,6 +1049,16 @@ final class PublicAccountManager {
             return;
         }
         String devKey = "saved-" + digits + "@" + h + ":" + p;
+        synchronized (this) {
+            for (CloudDevice existing : cachedDevices) {
+                if (digits.equals(existing.peerId)
+                        && h.equalsIgnoreCase(existing.signalHost)
+                        && p == existing.signalPort) {
+                    if (onDone != null) mainHandler.post(onDone);
+                    return;
+                }
+            }
+        }
         if (!syncedSavedKeys.add(devKey)) {
             if (onDone != null) mainHandler.post(onDone);
             return;

@@ -809,6 +809,14 @@ void PublicAccountClient::ReportSavedDevicesAsync(std::vector<CloudDevice> devic
           ? d.signal_port
           : (d.signal_host == kOfficialPublicSignalHost ? 443 : 9099);
       const std::string key = "saved-" + digits + "@" + d.signal_host + ":" + std::to_string(p);
+      bool already_in_cloud = false;
+      for (const auto& existing : cloud_devices_) {
+        if (existing.peer_id == digits && existing.signal_host == d.signal_host && existing.signal_port == p) {
+          already_in_cloud = true;
+          break;
+        }
+      }
+      if (already_in_cloud) continue;
       if (synced_saved_device_keys_.insert(key).second) {
         d.device_key = key;
         d.peer_id = digits;
@@ -869,6 +877,7 @@ void PublicAccountClient::FetchDevicesAsync() {
         if (j.value("ok", false) && j.contains("devices") &&
             j["devices"].is_array()) {
           std::vector<CloudDevice> list;
+          std::unordered_map<std::string, std::size_t> dedup_idx;
           for (const auto& item : j["devices"]) {
             if (!item.is_object()) continue;
             CloudDevice d;
@@ -886,7 +895,21 @@ void PublicAccountClient::FetchDevicesAsync() {
             }
             if (d.peer_id.size() == 9 && !d.signal_host.empty() &&
                 d.signal_port > 0) {
-              list.push_back(std::move(d));
+              std::string host_lower = d.signal_host;
+              for (auto& ch : host_lower) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+              const std::string ep = d.peer_id + "@" + host_lower + ":" + std::to_string(d.signal_port);
+              auto it = dedup_idx.find(ep);
+              if (it == dedup_idx.end()) {
+                dedup_idx.emplace(ep, list.size());
+                list.push_back(std::move(d));
+              } else {
+                const auto& prev = list[it->second];
+                const bool prev_saved = prev.device_key.rfind("saved-", 0) == 0;
+                const bool cand_saved = d.device_key.rfind("saved-", 0) == 0;
+                if ((prev_saved && !cand_saved) || (prev_saved == cand_saved && d.online && !prev.online)) {
+                  list[it->second] = std::move(d);
+                }
+              }
             }
           }
           std::lock_guard<std::mutex> lock(mutex_);
