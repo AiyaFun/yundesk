@@ -104,8 +104,34 @@ struct Session {
   std::atomic<bool> connected{false};
   std::atomic<int64_t> last_kf_req_ms{0};
   std::atomic<uint64_t> video_generation{0};
-  std::mutex render_mutex, cursor_mutex, unlock_mutex, clipboard_mutex;
+  std::mutex render_mutex, cursor_mutex, unlock_mutex, clipboard_mutex, host_mutex;
+  std::atomic<bool> host_enabled{false};
+  std::string host_peer_id;
+  std::string host_device_name = kAndroidDeviceName;
+  int host_width = 720;
+  int host_height = 1280;
+  std::vector<uint8_t> host_nv12;
   web_clipboard::Assembler clipboard_assembler;
+
+  void SendHostInfo(const std::string& target_peer) {
+    if (!identity || stopping || target_peer.empty()) return;
+    std::string name;
+    int w = 720, h = 1280;
+    {
+      std::lock_guard lock(host_mutex);
+      name = host_device_name.empty() ? kAndroidDeviceName : host_device_name;
+      w = host_width > 0 ? host_width : 720;
+      h = host_height > 0 ? host_height : 1280;
+    }
+    std::vector<HostDisplay> displays;
+    displays.push_back(HostDisplay{"Android", 0, 0, w, h});
+    auto action = MakeHostInformation(name, displays, false, "1.6.0", HostPlatform::Android);
+    action.i.supports_text_input = true;
+    const std::string payload = action.to_json();
+    FreeRemoteAction(action);
+    MiniRtcSendReliableDataFrameToPeer(identity, payload.data(), payload.size(),
+                                       kControlStream, target_peer.data(), target_peer.size());
+  }
   std::optional<VideoPicture> early_picture;
   std::string pending_unlock_secret;
   mobile_controller::MobileCursorPresentation cursor;
@@ -311,7 +337,7 @@ void SignalMessage(const char* data, size_t size, void* user) {
     ctx->owner->Event(9, message);
   }
 }
-void Connection(MiniRtcConnectionStatus status, const char*, size_t, void* user) {
+void Connection(MiniRtcConnectionStatus status, const char* remote_id, size_t remote_id_size, void* user) {
   auto* ctx = static_cast<CallbackContext*>(user);
   if (ctx->controller) {
     if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
@@ -322,6 +348,25 @@ void Connection(MiniRtcConnectionStatus status, const char*, size_t, void* user)
       ctx->owner->connected = false;
     }
     if (!ctx->owner->direct.Status(status)) ctx->owner->Event(2, {{"status", status}});
+    return;
+  }
+  // Host mode (identity peer receiving incoming remote desktop connection)
+  if (!ctx->owner->host_enabled) return;
+  const std::string peer = (remote_id && remote_id_size) ? std::string(remote_id, remote_id_size) : std::string{};
+  if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+    {
+      std::lock_guard lock(ctx->owner->host_mutex);
+      ctx->owner->host_peer_id = peer;
+    }
+    ctx->owner->SendHostInfo(peer);
+    ctx->owner->Event(20, {{"connected", true}, {"peer_id", peer}});
+  } else if (status != MiniRtcConnectionStatus::MiniRtcConnectionConnecting &&
+             status != MiniRtcConnectionStatus::MiniRtcConnectionGathering) {
+    {
+      std::lock_guard lock(ctx->owner->host_mutex);
+      if (peer.empty() || ctx->owner->host_peer_id == peer) ctx->owner->host_peer_id.clear();
+    }
+    ctx->owner->Event(20, {{"connected", false}, {"peer_id", peer}});
   }
 }
 void Network(const char* id, size_t size, MiniRtcTraversalMode mode,
@@ -333,11 +378,25 @@ void Network(const char* id, size_t size, MiniRtcTraversalMode mode,
     ctx->owner->Event(7, android_controller::NetworkReport(*stats, mode));
   }
 }
-void Data(const char* data, size_t size, const char*, size_t,
+void Data(const char* data, size_t size, const char* remote_id, size_t remote_id_size,
           const char* stream, size_t stream_size, void* user) {
   auto* ctx = static_cast<CallbackContext*>(user);
-  if (!ctx->controller || !data || !stream || size > kMaxClipboardBytes) return;
+  if (!data || !stream || size > kMaxClipboardBytes) return;
   const std::string name(stream, stream_size);
+  if (!ctx->controller) {
+    if (!ctx->owner->host_enabled) return;
+    if (name == kMouseStream) {
+      ctx->owner->Event(21, data, size);
+    } else if (name == kKeyboardStream) {
+      ctx->owner->Event(22, data, size);
+    } else if (name == kControlStream) {
+      ctx->owner->Event(23, data, size);
+    } else if (name == kClipboardStream) {
+      ctx->owner->Event(24, data, size);
+    }
+    (void)remote_id; (void)remote_id_size;
+    return;
+  }
   if (name == kFileStream) { ctx->owner->files.Receive(data, size); return; }
   if (name == kFileFeedbackStream) { ctx->owner->files.Ack(data, size); return; }
   if (name == kMouseStream || name == kCursorImageStream) {
@@ -669,6 +728,13 @@ extern "C" JNIEXPORT jlong JNICALL JNI_METHOD(nCreate)(
     if (controller_only) return reinterpret_cast<jlong>(s.release());
     auto params = Parameters(s.get(), false);
     s->identity = MiniRtcCreatePeerWithSignalingProxy(&params, nullptr, MiniRtcVideoCodec::H264, s->proxy.c_str());
+    if (s->identity) {
+      MiniRtcAddVideoStream(s->identity, MakeDisplayStreamId(0).c_str());
+      MiniRtcAddDataStream(s->identity, kDataStream, false);
+      for (const char* name : {kMouseStream, kKeyboardStream, kControlStream, kClipboardStream}) {
+        MiniRtcAddDataStream(s->identity, name, true);
+      }
+    }
     const auto announcement_cache = std::filesystem::path(s->log_path).parent_path() / "announcement_catalog";
     MiniRtcSetAnnouncementCacheDirectory(s->identity, announcement_cache.c_str());
     if (!s->identity || MiniRtcInit(s->identity) != 0) return 0;
@@ -1065,6 +1131,54 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nVerifySignaling)(JNIEnv*, jclass, 
   if (session->identity) verify(session->identity);
   if (session->controller && session->remote.find(':') == std::string::npos)
     verify(session->controller);
+}
+
+extern "C" JNIEXPORT void JNICALL JNI_METHOD(nSetHostMode)(
+    JNIEnv* env, jclass, jlong handle, jboolean enabled, jint width, jint height, jstring device_name) {
+  auto* s = From(handle);
+  if (!s || s->stopping) return;
+  std::string peer;
+  {
+    std::lock_guard lock(s->host_mutex);
+    if (width > 0) s->host_width = width;
+    if (height > 0) s->host_height = height;
+    if (device_name) {
+      auto n = String(env, device_name);
+      if (!n.empty()) s->host_device_name = std::move(n);
+    }
+    peer = s->host_peer_id;
+  }
+  s->host_enabled = enabled;
+  if (enabled && !peer.empty()) {
+    s->SendHostInfo(peer);
+  }
+}
+
+extern "C" JNIEXPORT void JNICALL JNI_METHOD(nSendHostVideoRgba)(
+    JNIEnv* env, jclass, jlong handle, jobject rgba_buffer, jint width, jint height, jint row_stride) {
+  auto* s = From(handle);
+  if (!s || !s->identity || !s->host_enabled || s->stopping || !rgba_buffer) return;
+  auto* src = static_cast<const uint8_t*>(env->GetDirectBufferAddress(rgba_buffer));
+  const jlong capacity = env->GetDirectBufferCapacity(rgba_buffer);
+  const int w = width & ~1;
+  const int h = height & ~1;
+  if (!src || w <= 0 || h <= 0 || row_stride < w * 4 || capacity < static_cast<jlong>(row_stride) * h) return;
+
+  std::lock_guard lock(s->host_mutex);
+  if (s->host_peer_id.empty()) return;
+  const size_t nv12_size = static_cast<size_t>(w) * static_cast<size_t>(h) * 3 / 2;
+  if (s->host_nv12.size() != nv12_size) s->host_nv12.resize(nv12_size);
+  uint8_t* y_plane = s->host_nv12.data();
+  uint8_t* uv_plane = y_plane + static_cast<size_t>(w) * static_cast<size_t>(h);
+  if (libyuv::ABGRToNV12(src, row_stride, y_plane, w, uv_plane, w, w, h) != 0) return;
+
+  MiniRtcVideoFrame frame{};
+  frame.data = reinterpret_cast<const char*>(s->host_nv12.data());
+  frame.size = nv12_size;
+  frame.width = static_cast<uint32_t>(w);
+  frame.height = static_cast<uint32_t>(h);
+  frame.captured_timestamp = MiniRtcGetSystemTimeMicros(s->identity);
+  MiniRtcSendVideoFrame(s->identity, &frame, MakeDisplayStreamId(0).c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nDestroy)(JNIEnv*, jclass, jlong handle) { delete From(handle); }

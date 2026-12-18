@@ -587,6 +587,8 @@ export component StreamWindow inherits Window {
     in property <string> receiving-text: "";
     in property <string> service-warning: "";
     in property <string> video-warning: "";
+    in property <bool> remote-is-android: false;
+    callback send-android-nav(string);
     private property <string> drop-error;
     public function show-drop-error(message: string) {
         root.drop-error = message;
@@ -3501,6 +3503,46 @@ export component StreamWindow inherits Window {
             }
         }
 
+        }
+
+        // Floating Android remote navigation bar when controlling an Android host
+        if root.remote-is-android && !root.modal-visible: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - 16px;
+            width: 316px;
+            height: 40px;
+            border-radius: 20px;
+            background: #0f172ad9;
+            border-width: 1px;
+            border-color: #ffffff2e;
+            z: 195;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                alignment: center;
+                for nav in [
+                    { label: "返回", action: "back" },
+                    { label: "主页", action: "home" },
+                    { label: "多任务", action: "recents" },
+                    { label: "通知", action: "notifications" },
+                    { label: "锁屏", action: "lock" },
+                ]: Rectangle {
+                    width: 54px; height: 28px;
+                    y: 6px;
+                    border-radius: 14px;
+                    background: nav-touch.pressed ? #2563eb : nav-touch.has-hover ? #ffffff24 : transparent;
+                    Text {
+                        text: nav.label;
+                        font-size: 12px; font-weight: 600; color: #f8fafc;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                    nav-touch := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.send-android-nav(nav.action); }
+                    }
+                }
+            }
         }
 
         if (root.game-mouse-active || root.sensitivity-capture-active) && !root.modal-visible: TouchArea {

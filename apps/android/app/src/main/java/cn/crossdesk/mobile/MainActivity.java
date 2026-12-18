@@ -1602,9 +1602,196 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         ui.gap(list, 6);
     }
 
+    private static final int REQUEST_HOST_PROJECTION = 1091;
+    private boolean hostModeActive = false;
+
+    private void showAndroidHostDialog() {
+        LinearLayout card = ui.dialogCard();
+        final AlertDialog[] ref = new AlertDialog[1];
+        boolean a11yOn = AndroidRemoteAccessibilityService.isRunning();
+        boolean capOn = AndroidScreenHostService.isRunning();
+        card.addView(ui.dialogHeader(
+                ui.iconBadge("desktop", 38, 12, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, BLUE),
+                38, L10n.tr("允许桌面端控制本手机"),
+                capOn ? L10n.tr("正在等待/接受桌面端连接") : L10n.tr("免 Root · 需开启无障碍与屏幕共享"),
+                () -> { if (ref[0] != null) ref[0].dismiss(); }));
+        ui.gap(card, 12);
+
+        // Device ID & Password summary card
+        LinearLayout idCard = column();
+        idCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable idBg = ui.background(0xFFF0F7FF, 14);
+        idBg.setStroke(Math.max(1, dp(1)), 0xFFBFDBFE);
+        idCard.setBackground(idBg);
+        String myId = (localIdentity != null && !localIdentity.isEmpty()) ? formatId(localIdentity) : L10n.tr("等待信令分配…");
+        String myPwd = (signaling != null && !signaling.hostPassword().isEmpty()) ? signaling.hostPassword() : "—";
+        TextView idLine = text(L10n.tr("本机 ID：") + myId, 15, true);
+        idLine.setTextColor(0xFF0F172A);
+        idCard.addView(idLine);
+        ui.gap(idCard, 4);
+        TextView pwdLine = text(L10n.tr("连接密码：") + myPwd, 13, false);
+        pwdLine.setTextColor(0xFF1D4ED8);
+        idCard.addView(pwdLine);
+        if (localIdentity != null && !localIdentity.isEmpty()) {
+            ui.gap(idCard, 8);
+            TextView copyBtn = ui.secondaryButton(L10n.tr("复制本机 ID 与密码"), BLUE, () -> {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("YunDesk",
+                            "YunDesk ID: " + myId + "\n密码: " + myPwd));
+                    toast(L10n.tr("已复制本机 ID 与密码"));
+                }
+            });
+            idCard.addView(copyBtn, ui.size(-1, 38));
+        }
+        card.addView(idCard, ui.size(-1, -2));
+        ui.gap(card, 12);
+
+        // Step 1: Accessibility service
+        LinearLayout a11yRow = row();
+        a11yRow.setGravity(Gravity.CENTER_VERTICAL);
+        a11yRow.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable r1Bg = ui.background(Color.WHITE, 12);
+        r1Bg.setStroke(Math.max(1, dp(0.75f)), LINE);
+        a11yRow.setBackground(r1Bg);
+        LinearLayout a11yMeta = column();
+        a11yMeta.addView(text(L10n.tr("1. 无障碍触控服务"), 14, true));
+        TextView a11ySub = text(a11yOn ? L10n.tr("已开启 · 支持桌面端点击/滑动/返回") : L10n.tr("未开启 · 开启后桌面端可操作手机"), 11, false);
+        a11ySub.setTextColor(a11yOn ? 0xFF16A34A : SECONDARY);
+        a11yMeta.addView(a11ySub);
+        a11yRow.addView(a11yMeta, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView a11yBtn = text(a11yOn ? L10n.tr("已开启") : L10n.tr("去开启"), 12, true);
+        a11yBtn.setTextColor(a11yOn ? 0xFF16A34A : BLUE);
+        a11yBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        a11yBtn.setBackground(ui.background(a11yOn ? 0xFFECFDF5 : 0xFFEFF6FF, 10));
+        a11yBtn.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                toast(L10n.tr("请在已下载服务中开启「YunDesk 远程控制服务」"));
+            } catch (Exception e) {
+                toast(L10n.tr("无法打开无障碍设置"));
+            }
+        });
+        a11yRow.addView(a11yBtn);
+        card.addView(a11yRow, ui.size(-1, -2));
+        ui.gap(card, 10);
+
+        // Step 2: Screen capture & host toggle
+        if (capOn) {
+            card.addView(ui.primary(L10n.tr("停止允许被控制"), () -> {
+                stopAndroidHostMode();
+                if (ref[0] != null) ref[0].dismiss();
+                if ("settings".equals(page)) settings();
+            }), ui.size(-1, 44));
+        } else {
+            card.addView(ui.primary(L10n.tr("开启屏幕共享并允许被控"), () -> {
+                if (ref[0] != null) ref[0].dismiss();
+                requestAndroidHostProjection();
+            }), ui.size(-1, 44));
+        }
+        ref[0] = ui.showCardDialog(this, card, true);
+    }
+
+    private void requestAndroidHostProjection() {
+        if (signaling == null || signalState != 1 || localIdentity == null || localIdentity.isEmpty()) {
+            toast(L10n.tr("请先等待连接服务器成功"));
+            return;
+        }
+        android.media.projection.MediaProjectionManager mpm =
+                (android.media.projection.MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+        if (mpm == null) {
+            toast(L10n.tr("当前设备不支持屏幕共享"));
+            return;
+        }
+        try {
+            startActivityForResult(mpm.createScreenCaptureIntent(), REQUEST_HOST_PROJECTION);
+        } catch (Exception e) {
+            toast(L10n.tr("无法启动屏幕共享授权"));
+        }
+    }
+
+    private void startAndroidHostMode(int resultCode, Intent data) {
+        hostModeActive = true;
+        String devName = (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim();
+        AndroidScreenHostService.setFrameSink(new AndroidScreenHostService.FrameSink() {
+            @Override public void onFrame(java.nio.ByteBuffer rgba, int width, int height, int rowStride) {
+                NativeSession sig = signaling;
+                if (sig != null && hostModeActive) {
+                    sig.sendHostVideoRgba(rgba, width, height, rowStride);
+                }
+            }
+            @Override public void onDimensionsChanged(int width, int height) {
+                NativeSession sig = signaling;
+                if (sig != null && hostModeActive) {
+                    sig.setHostMode(true, width, height, devName);
+                }
+            }
+            @Override public void onStopped() {
+                mainHandler.post(() -> {
+                    hostModeActive = false;
+                    if (signaling != null) signaling.setHostMode(false, 0, 0, devName);
+                    if ("settings".equals(page)) settings();
+                });
+            }
+        });
+        AndroidScreenHostService.start(this, resultCode, data);
+        if (signaling != null) {
+            signaling.setHostMode(true, AndroidScreenHostService.captureWidth(),
+                    AndroidScreenHostService.captureHeight(), devName);
+        }
+        // Register this Android phone to My Devices with can_host=true so Desktop can 1-click connect!
+        if (publicAccount != null && publicAccount.isSignedIn() && localIdentity != null && !localIdentity.isEmpty()) {
+            String effHost = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_HOST : host;
+            int effPort = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_PORT : port;
+            publicAccount.registerSavedDevice(localIdentity, effHost, effPort, devName, "android", null);
+        }
+        toast(L10n.tr("已开启允许被控制，桌面端可直接连接本手机"));
+        if ("settings".equals(page)) settings();
+    }
+
+    private void stopAndroidHostMode() {
+        hostModeActive = false;
+        AndroidScreenHostService.setFrameSink(null);
+        AndroidScreenHostService.stop(this);
+        if (signaling != null) {
+            signaling.setHostMode(false, 0, 0, "");
+        }
+        toast(L10n.tr("已关闭远程被控"));
+    }
+
+    @Override public void hostConnectionChanged(boolean connected, String peerId) {
+        if (connected) {
+            toast(L10n.tr("桌面端已连入控制本手机"));
+        } else if (hostModeActive) {
+            toast(L10n.tr("桌面端已断开连接"));
+        }
+    }
+    @Override public void hostMouseEvent(JSONObject action) {
+        AndroidRemoteAccessibilityService svc = AndroidRemoteAccessibilityService.current();
+        if (svc != null) svc.handleMouseAction(action);
+    }
+    @Override public void hostKeyEvent(JSONObject action) {
+        AndroidRemoteAccessibilityService svc = AndroidRemoteAccessibilityService.current();
+        if (svc != null) svc.handleKeyAction(action);
+    }
+    @Override public void hostControlEvent(JSONObject action) {
+        AndroidRemoteAccessibilityService svc = AndroidRemoteAccessibilityService.current();
+        if (svc != null) svc.handleControlAction(action);
+    }
+    @Override public void hostClipboardEvent(String text) {
+        AndroidRemoteAccessibilityService svc = AndroidRemoteAccessibilityService.current();
+        if (svc != null) svc.handleClipboardText(text);
+    }
+
     private void settings(){
         LinearLayout content=formPage("settings",L10n.tr("设置"),()->home(""));
         sessionSettings(content, preferences);
+        ui.gap(content, 12);
+        LinearLayout hostCard = section(content, "", MobileUi.SETTINGS_CARD_RADIUS);
+        String hostDetail = AndroidScreenHostService.isRunning()
+                ? L10n.tr("已开启 · 允许被控")
+                : L10n.tr("未开启");
+        link(hostCard, L10n.tr("允许桌面端控制本手机"), hostDetail, this::showAndroidHostDialog);
         ui.gap(content, 12);
         LinearLayout acctCard = section(content, "", MobileUi.SETTINGS_CARD_RADIUS);
         String acctDetail = isUsingOfficialPublicService()
@@ -2521,6 +2708,14 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if (request == REQUEST_HOST_PROJECTION) {
+            if (result == RESULT_OK && data != null) {
+                startAndroidHostMode(result, data);
+            } else {
+                toast(L10n.tr("已取消屏幕共享授权"));
+            }
+            return;
+        }
         if(request!=PICK_FILE&&request!=SAVE_FILE)return;
         NativeSession source=documentSession;java.io.File saved=documentToSave;
         documentSession=null;documentToSave=null;mainHandler.removeCallbacks(documentTimeout);

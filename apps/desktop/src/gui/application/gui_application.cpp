@@ -4211,6 +4211,15 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     view.session->net_traffic_stats_button_pressed_ =
         !view.session->net_traffic_stats_button_pressed_;
   });
+  stream->on_send_android_nav([this, &view](slint::SharedString action) {
+    if (!view.session || !view.session->peer_) return;
+    const std::string payload = nlohmann::json{
+        {"type", "yundesk_android_nav"},
+        {"action", std::string(action)},
+    }.dump();
+    MiniRtcSendReliableDataFrame(view.session->peer_, payload.data(),
+                                 payload.size(), control_data_label_.c_str());
+  });
   stream->on_toggle_fullscreen([this, &view] {
 #if defined(__APPLE__)
     if (IsStreamWindowFullscreenTransitioning(view.window->window().appkit_view())) return;
@@ -7171,6 +7180,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
 #endif
   stream->set_swap_macos_ctrl_cmd_visible(
       MacosModifierSwap::AppliesTo(remote_platform));
+  stream->set_remote_is_android(remote_platform == HostPlatform::Android);
   stream->set_service_warning(UiText(
       status == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
               remote_platform == HostPlatform::Windows &&

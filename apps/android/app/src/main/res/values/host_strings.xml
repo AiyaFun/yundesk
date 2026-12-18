@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_desc">允许 YunDesk 在您开启「允许被控制」后，响应来自桌面端的远程触控、滑动与返回/主页等系统操作。</string>
+</resources>

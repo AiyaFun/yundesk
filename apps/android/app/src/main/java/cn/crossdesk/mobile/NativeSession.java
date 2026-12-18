@@ -57,6 +57,11 @@ final class NativeSession implements AutoCloseable {
         default void announcementFailed(String requestId) { }
         default void hostKeyChanged(String expected, String observed) { ended(L10n.tr("直连证书无效")); }
         default void passwordRejected() { ended(L10n.tr("远端密码错误")); }
+        default void hostConnectionChanged(boolean connected, String peerId) { }
+        default void hostMouseEvent(JSONObject action) { }
+        default void hostKeyEvent(JSONObject action) { }
+        default void hostControlEvent(JSONObject action) { }
+        default void hostClipboardEvent(String text) { }
     }
     // Serializes all peer creation/API calls/destruction, including across activities.
     private static final ExecutorService RTC = Executors.newSingleThreadExecutor(r -> new Thread(r, "CrossDesk RTC"));
@@ -172,7 +177,19 @@ final class NativeSession implements AutoCloseable {
     void connectAs(String deviceId) {
         if (!direct && !remote.isEmpty() && !deviceId.isEmpty()) execute(() -> join(deviceId));
     }
-    boolean isClosed() { return closed; }
+    String hostPassword() {
+        int at = identity.indexOf('@');
+        return at >= 0 && at + 1 < identity.length() ? identity.substring(at + 1) : "";
+    }
+    void setHostMode(boolean enabled, int width, int height, String deviceName) {
+        execute(() -> {
+            if (handle != 0) nSetHostMode(handle, enabled, width, height, deviceName == null ? "" : deviceName);
+        });
+    }
+    void sendHostVideoRgba(java.nio.ByteBuffer rgba, int width, int height, int rowStride) {
+        if (closed || handle == 0 || rgba == null) return;
+        nSendHostVideoRgba(handle, rgba, width, height, rowStride);
+    }
     static void prewarm(Context context) {
         Context app = context.getApplicationContext();
         AUX.execute(() -> {
@@ -279,7 +296,29 @@ final class NativeSession implements AutoCloseable {
                     if (!viewOnly) ui(() -> { if (!viewOnly) listener.clipboard(value); });
                     return;
                 }
+                if (type == 24) {
+                    ui(() -> listener.hostClipboardEvent(value));
+                    return;
+                }
                 JSONObject event = new JSONObject(value);
+                if (type == 20) {
+                    boolean isConn = event.optBoolean("connected", false);
+                    String pid = event.optString("peer_id", "");
+                    ui(() -> listener.hostConnectionChanged(isConn, pid));
+                    return;
+                }
+                if (type == 21) {
+                    ui(() -> listener.hostMouseEvent(event));
+                    return;
+                }
+                if (type == 22) {
+                    ui(() -> listener.hostKeyEvent(event));
+                    return;
+                }
+                if (type == 23) {
+                    ui(() -> listener.hostControlEvent(event));
+                    return;
+                }
                 if (type == 1) {
                     int status = event.getInt("status");
                     if (!event.getBoolean("controller")) {
@@ -806,5 +845,8 @@ final class NativeSession implements AutoCloseable {
     private static native void nSurface(long handle, Surface surface);
     private static native void nRequestKeyFrame(long handle);
     private static native void nVerifySignaling(long handle, boolean afterBackground);
+    boolean isClosed() { return closed; }
+    private static native void nSetHostMode(long handle, boolean enabled, int width, int height, String deviceName);
+    private static native void nSendHostVideoRgba(long handle, java.nio.ByteBuffer rgba, int width, int height, int rowStride);
     private static native void nDestroy(long handle);
 }
