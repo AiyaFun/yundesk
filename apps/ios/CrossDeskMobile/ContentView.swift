@@ -554,7 +554,10 @@ private struct ConnectionHomeView: View {
                     .foregroundStyle(connectionAccent)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(connectionAccent.opacity(0.1), in: Capsule())
+                    .background(Color.white.opacity(0.92), in: Capsule())
+                    .overlay {
+                        Capsule().stroke(Color(red: 0.78, green: 0.86, blue: 1.0), lineWidth: 1)
+                    }
                 }
                 .buttonStyle(.plain)
             }
@@ -572,14 +575,14 @@ private struct ConnectionHomeView: View {
                     .focused($remoteIDFocused)
                     .padding(.horizontal, 14)
                     .frame(height: 50)
-                    .background(Color(.systemGroupedBackground),
+                    .background(Color.white,
                                 in: RoundedRectangle(cornerRadius: 14,
                                                      style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .stroke(remoteIDFocused
                                     ? connectionAccent
-                                    : Color(.separator).opacity(0.35),
+                                    : Color(red: 0.81, green: 0.88, blue: 0.99),
                                     lineWidth: remoteIDFocused ? 2 : 1)
                     }
                     .shadow(color: remoteIDFocused
@@ -630,10 +633,10 @@ private struct ConnectionHomeView: View {
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, minHeight: 38)
-                    .background(connectionAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .stroke(connectionAccent.opacity(0.22), lineWidth: 1)
+                            .stroke(Color(red: 0.78, green: 0.86, blue: 1.0), lineWidth: 1)
                     }
                 }
                 .buttonStyle(.plain)
@@ -652,23 +655,33 @@ private struct ConnectionHomeView: View {
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, minHeight: 38)
-                    .background(Color(.systemGroupedBackground), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .stroke(Color(.separator).opacity(0.32), lineWidth: 1)
+                            .stroke(Color(red: 0.78, green: 0.86, blue: 1.0), lineWidth: 1)
                     }
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(16)
-        .background(Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 0.95, green: 0.97, blue: 1.0),
+                    Color(red: 0.90, green: 0.94, blue: 1.0),
+                    Color(red: 0.86, green: 0.91, blue: 1.0)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+        )
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(Color(.separator).opacity(0.28), lineWidth: 1)
+                .stroke(Color(red: 0.78, green: 0.86, blue: 1.0), lineWidth: 1)
         }
-        .shadow(color: .black.opacity(0.055), radius: 14, y: 5)
+        .shadow(color: connectionAccent.opacity(0.10), radius: 16, y: 6)
     }
 
     private var recentGroupPicker: some View {
