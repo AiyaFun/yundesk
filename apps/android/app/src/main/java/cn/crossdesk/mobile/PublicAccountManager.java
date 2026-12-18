@@ -143,6 +143,33 @@ final class PublicAccountManager {
         });
     }
 
+    void createCrossServerPass(String peerId, String signalHost, int signalPort, Consumer<String> onCode) {
+        executor.execute(() -> {
+            String codeOut = "";
+            try {
+                String digits = peerId == null ? "" : peerId.replaceAll("[^0-9]", "");
+                String h = (signalHost == null || signalHost.trim().isEmpty()) ? OFFICIAL_HOST : signalHost.trim();
+                int p = (signalPort > 0 && signalPort <= 65535) ? signalPort
+                        : (OFFICIAL_HOST.equalsIgnoreCase(h) ? OFFICIAL_PORT : 9099);
+                if (digits.length() == 9) {
+                    JSONObject req = new JSONObject()
+                            .put("peer_id", digits)
+                            .put("signal_host", h)
+                            .put("signal_port", p)
+                            .put("ttl_sec", 600);
+                    HttpResult res = requestJson("POST", PUBLIC_NODE_URL + "/api/auth/pass/create",
+                            req, null, langHeader(), null, 10000);
+                    if (res.status == 200 && res.json != null && res.json.optBoolean("ok", false)) {
+                        codeOut = res.json.optString("code", "").trim();
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            final String finalCode = codeOut;
+            if (onCode != null) mainHandler.post(() -> onCode.accept(finalCode));
+        });
+    }
+
     static ParsedTarget parseConnectTarget(String raw) {
         if (raw == null) return new ParsedTarget("", "", 0, false, false);
         String s = raw.trim();

@@ -1,5 +1,6 @@
 {
   "zh-CN": [
+    "移动端默认清空输入框、新增可视化「跨服连接」入口并清理全端设置页冗余服务器项（v3.6.2）：移动端首页远程控制输入框默认保持清空，不再预填上次连接过的 ID；首页快捷栏新增「跨服连接」可视化弹窗（支持一键粘贴一次性跨服码或指定对端所在服务器直连），手机被控弹窗同步新增「生成跨服码」；移除移动端与桌面端「设置」中的旧版冗余服务器配置项，统一收纳至「账号与服务器」，并补充「本机配对指纹」免密互信说明。",
     "桌面端与移动端直观展示「官方公共服务 / 自有服务器部署」标识（v3.6.1）：桌面端主页顶部标题栏、左侧导航副标题、底部状态栏及「我的设备」可视卡片均新增直观的服务节点标识（官方公共服务 / 自有服务器部署及地址），点击顶栏胶囊可一键切换；移动端首页顶部连接状态胶囊、「远程桌面」主卡模式胶囊以及「我的设备」每张卡片同步展示「官方公共 / 自有部署」角标与服务器地址，跨服与自建节点归属一目了然。",
     "大幅提升全端建连速度与桌面端控制手机首帧秒出（v3.5.23）：消除桌面端每次发起连接时最高 1 秒的信令重入轮询等待与「我的设备」点击连接前的冗余在线探测阻塞；修复 Android 被控端屏幕静止时 VirtualDisplay 不产帧导致桌面端长时间卡在等待画面甚至触发 35 秒超时重连的问题，改为原生缓存最新 NV12 帧并在建连与关键帧请求瞬间直推 IDR 首帧 + 250ms 静态保活，桌面端连入手机秒出画面。",
     "修复离线设备仍显示「在线」状态（v3.5.22）：全端「我的设备」接入当前信令服务器 WebSocket 实时在线状态订阅（离线后 1 秒内即时变更为「离线」）；客户端退出、断网或切服时主动上报离线状态，服务端在线超时窗口从 7 分钟收敛至 90 秒（配合 35 秒活跃心跳），彻底消除离线设备长时间挂假在线的问题。",
@@ -44,6 +45,7 @@
     "修复 Windows 中文目录无法安装/升级与静默 OTA 直接升级失败：NSIS 切换原生 Unicode 并补充防火墙直连放行、静默弹窗保护与占用进程/DLL 无缝覆盖；移除桌面端冗余消息页面。"
   ],
   "en-US": [
+    "Mobile Clean Empty Input, Visual Cross-Server Connect & Settings Server Cleanup (v3.6.2): Mobile Home remote input now stays empty by default instead of prefilling the last connected ID; added a dedicated 'Cross-Server Connect' quick dialog on Mobile Home (supporting 1-tap paste of one-time cross-server codes or choosing target public/self-hosted server + 9-digit ID) plus 'Generate Cross-Server Code' in Android Host mode; removed legacy redundant server sections from Mobile and Desktop Settings (unified under 'Account & Server') and clarified Local Pairing Fingerprint usage.",
     "Remember Last Self-Hosted Server, Auto-Save Connected Devices & Android Pairing Button Fix (v3.5.10): Fixed Android, iOS, and Desktop losing the previously configured self-hosted server address and port when switching to Official Public Service and back; non-temporary devices connected via 9-digit ID are now automatically synced to your unified account's 'My Devices' list across platforms, while temporary one-time cross-server pass connections remain excluded; fixed tapping 'Local Pairing' on Android Home not opening the pairing dialog.",
     "Unified Account + Self-Hosted Server Seamless Coexistence Across All Platforms (v3.5.9): Fixed Desktop, Android, and iOS overwriting an active self-hosted server back to the official public server upon signing into an Iyunci unified account; signing in now always preserves your self-hosted server while syncing your self-hosted devices to 'My Devices' for 1-tap cross-device connect.",
     "Mobile Ice-Blue Hero Redesign & Desktop Wall Header Overlap Fix (v3.5.8): Upgraded Android and iOS Home connection cards to match the Desktop Luminous Ice-Blue design language with gradient hero cards, pure-white elevated inputs, blue gradient icon badges, and crisp white action pills; fixed the Desktop 'Being Controlled' pill overlapping the 'Enlarge Window' / 'Refresh' button on Desktop Wall and My Devices tabs.",

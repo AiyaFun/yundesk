@@ -411,36 +411,48 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         connection.addView(cardHead,ui.size(-1,-2));
         ui.gap(connection,14);
         LinearLayout entry=row();connection.addView(entry,ui.size(-1,52));
-        remote=field(L10n.tr("9 位 ID 或跨服码"), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        remote.setTextSize(19);remote.setLetterSpacing(0.03f);remote.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        remote=field(L10n.tr("输入 9 位 ID 或跨服码"), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        remote.setTextSize(16);remote.setLetterSpacing(0f);remote.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         GradientDrawable idleField=ui.background(Color.WHITE,14);
         idleField.setStroke(Math.max(1,dp(1)),0xFFCFE0FC);
         remote.setBackground(idleField);
         remote.setOnFocusChangeListener((view,focused)->{GradientDrawable shape=ui.background(Color.WHITE,14);shape.setStroke(dp(focused?2:1),focused?BLUE:0xFFCFE0FC);remote.setBackground(shape);});
-        remote.setText(formatId(preferences.getString("lastRemote:"+serverKey(),"")));
+        remote.setText("");
         entry.addView(remote,new LinearLayout.LayoutParams(0,-1,1));
         TextView connect=ui.primary(L10n.tr("连接"),()->promptConnection(remote.getText().toString().trim()));connect.setContentDescription(L10n.tr("连接"));LinearLayout.LayoutParams buttonParams=ui.size(86,52);buttonParams.leftMargin=dp(8);entry.addView(connect,buttonParams);
         ui.gap(connection,12);
         View cardDivider=new View(this);cardDivider.setBackgroundColor(0xFFC7DCFE);connection.addView(cardDivider,new LinearLayout.LayoutParams(-1,Math.max(1,dp(1))));
         ui.gap(connection,10);
         LinearLayout quickRow=row();quickRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout termBar=row();termBar.setGravity(Gravity.CENTER);termBar.setPadding(dp(10),dp(8),dp(10),dp(8));
+        LinearLayout crossBar=row();crossBar.setGravity(Gravity.CENTER);crossBar.setPadding(dp(8),dp(8),dp(8),dp(8));
+        GradientDrawable crossBg=ui.background(Color.WHITE,11);crossBg.setStroke(Math.max(1,dp(1)),0xFFC7DCFE);
+        crossBar.setBackground(crossBg);crossBar.setClickable(true);crossBar.setFocusable(true);
+        ui.attachSpringTouch(crossBar);
+        crossBar.addView(ui.icon("desktop",BLUE),ui.size(14,14));
+        TextView crossBtnTxt=text(" "+L10n.tr("跨服连接"),12,true);
+        crossBtnTxt.setTextColor(BLUE);crossBtnTxt.setSingleLine(true);
+        crossBar.addView(crossBtnTxt);
+        crossBar.setOnClickListener(v->showCrossServerConnectDialog());
+        LinearLayout.LayoutParams cpQuick=new LinearLayout.LayoutParams(0,dp(38),1);cpQuick.rightMargin=dp(6);
+        quickRow.addView(crossBar,cpQuick);
+
+        LinearLayout termBar=row();termBar.setGravity(Gravity.CENTER);termBar.setPadding(dp(8),dp(8),dp(8),dp(8));
         GradientDrawable termBg=ui.background(Color.WHITE,11);termBg.setStroke(Math.max(1,dp(1)),0xFFC7DCFE);
         termBar.setBackground(termBg);termBar.setClickable(true);termBar.setFocusable(true);
         ui.attachSpringTouch(termBar);
-        termBar.addView(ui.icon("terminal",BLUE),ui.size(15,15));
-        TextView termBtnTxt=text(" "+L10n.tr("远程终端"),13,true);
+        termBar.addView(ui.icon("terminal",BLUE),ui.size(14,14));
+        TextView termBtnTxt=text(" "+L10n.tr("远程终端"),12,true);
         termBtnTxt.setTextColor(BLUE);termBtnTxt.setSingleLine(true);
         termBar.addView(termBtnTxt);
         termBar.setOnClickListener(v->promptTerminalConnection(remote.getText().toString().trim()));
-        LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(0,dp(38),1);tp.rightMargin=dp(8);
+        LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(0,dp(38),1);tp.rightMargin=dp(6);
         quickRow.addView(termBar,tp);
-        LinearLayout pairBar=row();pairBar.setGravity(Gravity.CENTER);pairBar.setPadding(dp(10),dp(8),dp(10),dp(8));
+        LinearLayout pairBar=row();pairBar.setGravity(Gravity.CENTER);pairBar.setPadding(dp(8),dp(8),dp(8),dp(8));
         GradientDrawable pairBg=ui.background(Color.WHITE,11);pairBg.setStroke(Math.max(1,dp(1)),0xFFC7DCFE);
         pairBar.setBackground(pairBg);pairBar.setClickable(true);pairBar.setFocusable(true);
         ui.attachSpringTouch(pairBar);
-        pairBar.addView(ui.icon("key",SECONDARY),ui.size(14,14));
-        TextView pairTitle=text(" "+L10n.tr("本机配对"),13,true);
+        pairBar.addView(ui.icon("key",SECONDARY),ui.size(13,13));
+        TextView pairTitle=text(" "+L10n.tr("本机配对"),12,true);
         pairTitle.setTextColor(INK);pairTitle.setSingleLine(true);
         pairBar.addView(pairTitle);
         pairBar.setOnClickListener(v->showPairingInfo());
@@ -486,7 +498,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         connection.addView(hostBar,ui.size(-1,-2));
         refreshHomeHostBar();
         Runnable update=()->{boolean ok=!remote.getText().toString().trim().isEmpty();connect.setEnabled(ok);connect.setAlpha(ok?1f:.45f);termBar.setEnabled(ok);termBar.setAlpha(ok?1f:.5f);};update.run();
-        remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String raw=value.toString();if(raw.length()>12){java.util.regex.Matcher pm=java.util.regex.Pattern.compile("(?i)YD-[A-Z0-9]{4}-[A-Z0-9]{4}").matcher(raw);if(pm.find()){String code=pm.group().toUpperCase(java.util.Locale.US);editing=true;remote.setTextSize(19);remote.setLetterSpacing(0.03f);remote.setText(code);remote.setSelection(code.length());editing=false;return;}}boolean isShare=raw.contains("@")||raw.contains(":")||raw.contains("/")||raw.contains("?")||raw.contains("-")||raw.matches(".*[A-Za-z].*");remote.setTextSize(raw.length()>12||isShare?14:19);remote.setLetterSpacing(raw.length()>12||isShare?0f:0.03f);if(isShare)return;String formatted=formatId(raw);if(!formatted.equals(raw)){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
+        remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String raw=value.toString();if(raw.isEmpty()){remote.setTextSize(16);remote.setLetterSpacing(0f);return;}if(raw.length()>12){java.util.regex.Matcher pm=java.util.regex.Pattern.compile("(?i)YD-[A-Z0-9]{4}-[A-Z0-9]{4}").matcher(raw);if(pm.find()){String code=pm.group().toUpperCase(java.util.Locale.US);editing=true;remote.setTextSize(19);remote.setLetterSpacing(0.03f);remote.setText(code);remote.setSelection(code.length());editing=false;return;}}boolean isShare=raw.contains("@")||raw.contains(":")||raw.contains("/")||raw.contains("?")||raw.contains("-")||raw.matches(".*[A-Za-z].*");remote.setTextSize(raw.length()>12||isShare?14:19);remote.setLetterSpacing(raw.length()>12||isShare?0f:0.03f);if(isShare)return;String formatted=formatId(raw);if(!formatted.equals(raw)){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
         }
         LinearLayout recent=column();recent.setPadding(dp(2),dp(6),dp(2),0);
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(18);
@@ -1141,6 +1153,198 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             grid.addView(gridRow, rp);
         }
         cloudDevicesBox.addView(grid, ui.size(-1, -2));
+    }
+
+    private void showCrossServerConnectDialog() {
+        LinearLayout card = ui.dialogCard();
+        final AlertDialog[] ref = new AlertDialog[1];
+        card.addView(ui.dialogHeader(
+                ui.iconBadge("desktop", 38, 12, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, BLUE),
+                38, L10n.tr("跨服远程连接"),
+                L10n.tr("连接不同服务器上的设备（官方 ↔ 自有 / 自有 A ↔ 自有 B）"),
+                () -> { if (ref[0] != null) ref[0].dismiss(); }));
+        ui.gap(card, 10);
+
+        LinearLayout tipBox = column();
+        tipBox.setPadding(dp(12), dp(9), dp(12), dp(9));
+        GradientDrawable tipBg = ui.background(0xFFF0F7FF, 11);
+        tipBg.setStroke(Math.max(1, dp(0.75f)), 0xFFBFDBFE);
+        tipBox.setBackground(tipBg);
+        TextView tipTxt = text(L10n.tr("提示：同一云磁账号下的设备无需手动填跨服信息，直接点击首页下方「我的设备」卡片即可自动跨服连接。"), 11, false);
+        tipTxt.setTextColor(0xFF1E40AF);
+        tipBox.addView(tipTxt);
+        card.addView(tipBox, ui.size(-1, -2));
+        ui.gap(card, 12);
+
+        // Mode switcher: 0 = One-time Cross-Server Code, 1 = Specify Remote Server + 9-digit ID
+        final int[] tab = {0};
+        LinearLayout seg = row();
+        seg.setPadding(dp(3), dp(3), dp(3), dp(3));
+        seg.setBackground(ui.background(0xFFEEF2F7, 11));
+        TextView tabPass = text(L10n.tr("一次性跨服码"), 12, true);
+        tabPass.setGravity(Gravity.CENTER);
+        tabPass.setMinHeight(dp(34));
+        TextView tabCustom = text(L10n.tr("指定对端服务器"), 12, true);
+        tabCustom.setGravity(Gravity.CENTER);
+        tabCustom.setMinHeight(dp(34));
+        seg.addView(tabPass, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        seg.addView(tabCustom, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        card.addView(seg, ui.size(-1, 40));
+        ui.gap(card, 12);
+
+        LinearLayout bodySlot = column();
+        card.addView(bodySlot, ui.size(-1, -2));
+
+        Runnable renderBody = new Runnable() {
+            @Override public void run() {
+                tabPass.setBackground(tab[0] == 0 ? ui.background(Color.WHITE, 9) : null);
+                tabPass.setTextColor(tab[0] == 0 ? BLUE : SECONDARY);
+                tabCustom.setBackground(tab[0] == 1 ? ui.background(Color.WHITE, 9) : null);
+                tabCustom.setTextColor(tab[0] == 1 ? BLUE : SECONDARY);
+                bodySlot.removeAllViews();
+
+                if (tab[0] == 0) {
+                    TextView desc = text(L10n.tr("请对方在 YunDesk 点击「一次性跨服码」生成并发送给您（格式如 YD-XXXX-XXXX）："), 12, false);
+                    desc.setTextColor(SECONDARY);
+                    bodySlot.addView(desc);
+                    ui.gap(bodySlot, 8);
+                    LinearLayout passRow = row();
+                    EditText passInput = field("YD-XXXX-XXXX", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+                    GradientDrawable pfBg = ui.background(MobileUi.SURFACE_SUBTLE, 12);
+                    pfBg.setStroke(dp(1), LINE);
+                    passInput.setBackground(pfBg);
+                    passRow.addView(passInput, new LinearLayout.LayoutParams(0, dp(46), 1f));
+                    TextView pasteBtn = ui.secondaryButton(L10n.tr("粘贴"), BLUE, () -> {
+                        android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null && cm.getPrimaryClip().getItemCount() > 0) {
+                            CharSequence cs = cm.getPrimaryClip().getItemAt(0).getText();
+                            if (cs != null) {
+                                String clip = cs.toString().trim();
+                                java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)YD-[A-Z0-9]{4}-[A-Z0-9]{4}").matcher(clip);
+                                passInput.setText(m.find() ? m.group().toUpperCase(java.util.Locale.US) : clip);
+                            }
+                        }
+                    });
+                    LinearLayout.LayoutParams pLp = ui.size(-2, 46);
+                    pLp.leftMargin = dp(8);
+                    pasteBtn.setPadding(dp(14), 0, dp(14), 0);
+                    passRow.addView(pasteBtn, pLp);
+                    bodySlot.addView(passRow, ui.size(-1, 46));
+                    ui.gap(bodySlot, 14);
+                    TextView goPass = ui.primary(L10n.tr("立即跨服连接"), () -> {
+                        String val = passInput.getText().toString().trim();
+                        if (val.isEmpty()) {
+                            passInput.setError(L10n.tr("请输入一次性跨服码"));
+                            return;
+                        }
+                        if (ref[0] != null) ref[0].dismiss();
+                        promptConnection(val);
+                    });
+                    goPass.setMinHeight(dp(46));
+                    bodySlot.addView(goPass, ui.size(-1, 46));
+                } else {
+                    final boolean[] targetIsOfficial = {!isUsingOfficialPublicService()};
+                    LinearLayout srvModeRow = row();
+                    TextView optOfficial = text(L10n.tr("对端在官方公共服务"), 12, true);
+                    optOfficial.setGravity(Gravity.CENTER);
+                    optOfficial.setPadding(dp(8), dp(8), dp(8), dp(8));
+                    TextView optSelf = text(L10n.tr("对端在其他自有服务器"), 12, true);
+                    optSelf.setGravity(Gravity.CENTER);
+                    optSelf.setPadding(dp(8), dp(8), dp(8), dp(8));
+                    srvModeRow.addView(optOfficial, new LinearLayout.LayoutParams(0, dp(36), 1f));
+                    srvModeRow.addView(new View(MainActivity.this), new LinearLayout.LayoutParams(dp(8), 1));
+                    srvModeRow.addView(optSelf, new LinearLayout.LayoutParams(0, dp(36), 1f));
+                    bodySlot.addView(srvModeRow, ui.size(-1, 36));
+                    ui.gap(bodySlot, 10);
+
+                    LinearLayout selfHostBox = column();
+                    EditText hostInput = field(L10n.tr("对端服务器 IP 或域名"), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+                    String lastSh = preferences.getString("lastSelfHostedHost", "");
+                    if (!lastSh.isEmpty() && !PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(lastSh)) {
+                        hostInput.setText(lastSh);
+                    }
+                    GradientDrawable hfBg = ui.background(MobileUi.SURFACE_SUBTLE, 12);
+                    hfBg.setStroke(dp(1), LINE);
+                    hostInput.setBackground(hfBg);
+                    EditText portInput = field("9099", InputType.TYPE_CLASS_NUMBER);
+                    int lastSp = preferences.getInt("lastSelfHostedPort", 9099);
+                    portInput.setText(String.valueOf(lastSp > 0 ? lastSp : 9099));
+                    GradientDrawable prBg = ui.background(MobileUi.SURFACE_SUBTLE, 12);
+                    prBg.setStroke(dp(1), LINE);
+                    portInput.setBackground(prBg);
+                    LinearLayout hpRow = row();
+                    hpRow.addView(hostInput, new LinearLayout.LayoutParams(0, dp(44), 1f));
+                    LinearLayout.LayoutParams portLp = ui.size(86, 44);
+                    portLp.leftMargin = dp(8);
+                    hpRow.addView(portInput, portLp);
+                    selfHostBox.addView(hpRow, ui.size(-1, 44));
+                    selfHostBox.addView(new View(MainActivity.this), ui.size(-1, 10));
+                    bodySlot.addView(selfHostBox, ui.size(-1, -2));
+
+                    EditText peerInput = field(L10n.tr("对端 9 位设备 ID"), InputType.TYPE_CLASS_NUMBER);
+                    GradientDrawable idfBg = ui.background(MobileUi.SURFACE_SUBTLE, 12);
+                    idfBg.setStroke(dp(1), LINE);
+                    peerInput.setBackground(idfBg);
+                    bodySlot.addView(peerInput, ui.size(-1, 46));
+
+                    Runnable syncTargetType = () -> {
+                        GradientDrawable b1 = ui.background(targetIsOfficial[0] ? MobileUi.BLUE_SOFT : MobileUi.SURFACE_SUBTLE, 10);
+                        b1.setStroke(Math.max(1, dp(1)), targetIsOfficial[0] ? BLUE : LINE);
+                        optOfficial.setBackground(b1);
+                        optOfficial.setTextColor(targetIsOfficial[0] ? BLUE : SECONDARY);
+
+                        GradientDrawable b2 = ui.background(!targetIsOfficial[0] ? MobileUi.BLUE_SOFT : MobileUi.SURFACE_SUBTLE, 10);
+                        b2.setStroke(Math.max(1, dp(1)), !targetIsOfficial[0] ? BLUE : LINE);
+                        optSelf.setBackground(b2);
+                        optSelf.setTextColor(!targetIsOfficial[0] ? BLUE : SECONDARY);
+                        selfHostBox.setVisibility(targetIsOfficial[0] ? View.GONE : View.VISIBLE);
+                    };
+                    optOfficial.setOnClickListener(v -> { targetIsOfficial[0] = true; syncTargetType.run(); });
+                    optSelf.setOnClickListener(v -> { targetIsOfficial[0] = false; syncTargetType.run(); });
+                    syncTargetType.run();
+
+                    ui.gap(bodySlot, 14);
+                    TextView goCustom = ui.primary(L10n.tr("立即跨服连接"), () -> {
+                        String digits = peerInput.getText().toString().replaceAll("[^0-9]", "");
+                        if (digits.length() != 9) {
+                            peerInput.setError(L10n.tr("请输入 9 位设备 ID"));
+                            return;
+                        }
+                        String tHost;
+                        int tPort;
+                        if (targetIsOfficial[0]) {
+                            tHost = PublicAccountManager.OFFICIAL_HOST;
+                            tPort = PublicAccountManager.OFFICIAL_PORT;
+                        } else {
+                            tHost = hostInput.getText().toString().trim();
+                            if (tHost.isEmpty()) {
+                                hostInput.setError(L10n.tr("请填写对端服务器地址"));
+                                return;
+                            }
+                            try {
+                                tPort = Integer.parseInt(portInput.getText().toString().trim());
+                            } catch (Exception e) {
+                                tPort = 9099;
+                            }
+                            if (tPort < 1 || tPort > 65535) {
+                                portInput.setError(L10n.tr("端口无效"));
+                                return;
+                            }
+                        }
+                        if (ref[0] != null) ref[0].dismiss();
+                        sessionEphemeralPass = false;
+                        promptConnection(digits, tHost, tPort);
+                    });
+                    goCustom.setMinHeight(dp(46));
+                    bodySlot.addView(goCustom, ui.size(-1, 46));
+                }
+            }
+        };
+        tabPass.setOnClickListener(v -> { tab[0] = 0; renderBody.run(); });
+        tabCustom.setOnClickListener(v -> { tab[0] = 1; renderBody.run(); });
+        renderBody.run();
+
+        ref[0] = ui.showCardDialog(this, card, true);
     }
 
     private void promptConnection(String rawInput){
@@ -1857,7 +2061,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         idCard.addView(pwdLine);
         if (localIdentity != null && !localIdentity.isEmpty()) {
             ui.gap(idCard, 8);
-            TextView copyBtn = ui.secondaryButton(L10n.tr("复制本机 ID 与密码"), BLUE, () -> {
+            LinearLayout copyRow = row();
+            TextView copyBtn = ui.secondaryButton(L10n.tr("复制 ID 与密码"), BLUE, () -> {
                 android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                 if (cm != null) {
                     cm.setPrimaryClip(android.content.ClipData.newPlainText("YunDesk",
@@ -1865,7 +2070,27 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                     toast(L10n.tr("已复制本机 ID 与密码"));
                 }
             });
-            idCard.addView(copyBtn, ui.size(-1, 38));
+            copyRow.addView(copyBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
+            copyRow.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+            TextView passBtn = ui.secondaryButton(L10n.tr("生成跨服码"), 0xFF047857, () -> {
+                String effHost = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_HOST : host;
+                int effPort = isUsingOfficialPublicService() ? PublicAccountManager.OFFICIAL_PORT : port;
+                toast(L10n.tr("正在生成一次性跨服码…"));
+                publicAccount.createCrossServerPass(localIdentity, effHost, effPort, code -> {
+                    if (code == null || code.isEmpty()) {
+                        toast(L10n.tr("跨服码生成失败，请检查网络"));
+                        return;
+                    }
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("YunDesk",
+                                "YunDesk 一次性跨服码: " + code + (myPwd.equals("—") ? "" : ("\n连接密码: " + myPwd))));
+                    }
+                    toast(L10n.tr("已生成并复制跨服码：") + code);
+                });
+            });
+            copyRow.addView(passBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
+            idCard.addView(copyRow, ui.size(-1, 38));
         }
         card.addView(idCard, ui.size(-1, -2));
         ui.gap(card, 12);
@@ -2026,8 +2251,6 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 ? (publicAccount.isSignedIn() ? publicAccount.signedInEmail() : L10n.tr("官方公共 · 未登录"))
                 : (publicAccount.isSignedIn() ? L10n.tr("自有部署 · ") + publicAccount.signedInEmail() : L10n.tr("自有部署（免登录）"));
         link(acctCard, L10n.tr("账号与服务模式"), acctDetail, () -> showAccountAndModeDialog(this::settings));
-        ui.gap(content, 12);
-        serverSettings(content);
         ui.gap(content, 12);
         LinearLayout trust=section(content,"",MobileUi.SETTINGS_CARD_RADIUS);
         link(trust,L10n.tr("本机配对指纹"),"",this::showPairingInfo);
@@ -2215,8 +2438,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if(isFinishing()||isDestroyed()||(!"settings".equals(page)&&!"home".equals(page)))return;
             if(info==null){toast(L10n.tr("安全存储不可用，请解锁设备后重试"));return;}
             String fpText = info.optString("fingerprint").replaceAll("(.{4})(?!$)", "$1 ");
-            ui.showConfirmCard(this, "key", false, L10n.tr("本机配对信息"),
-                L10n.tr("将配对信息添加到被控端的可信设备列表，并核对指纹。") + "\n\n" + fpText,
+            ui.showConfirmCard(this, "key", false, L10n.tr("本机配对指纹（免密互信）"),
+                L10n.tr("用于免账号的设备级加密免密授权（已登录同一账号则无需配置）。将下方配对信息添加到被控电脑的「设置 → 受信任设备」并核对指纹后，本手机即可免输 6 位密码直接远控该电脑。") + "\n\n" + fpText,
                 null, null, L10n.tr("取消"), null, L10n.tr("复制配对信息"), () -> {
                     try{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("YunDesk",info.getString("pairing")));toast(L10n.tr("配对信息已复制。"));}
                     catch(Exception error){toast(L10n.tr("无法复制配对信息，请重试。"));}
