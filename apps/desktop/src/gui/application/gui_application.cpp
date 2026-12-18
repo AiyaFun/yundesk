@@ -3414,6 +3414,11 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       cur_port = sp;
     }
     const bool same_server = !h.empty() && h == cur_host && (port <= 0 || port == cur_port);
+    if (same_server && gallery::Workspace::ValidId(id)) {
+      // Avoid a redundant blocking single-device presence probe round-trip
+      // when initiating a connection directly from a My Devices card.
+      device_presence_cache_.SetOnline(id, true);
+    }
     if (!h.empty() && port > 0 && !same_server) {
       ConnectFromUi(id + "@" + h + ":" + std::to_string(port));
     } else {

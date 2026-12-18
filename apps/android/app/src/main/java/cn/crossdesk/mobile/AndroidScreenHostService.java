@@ -52,7 +52,30 @@ public final class AndroidScreenHostService extends Service {
     private HandlerThread captureThread;
     private Handler captureHandler;
     private long lastFrameNs = 0L;
+    private ByteBuffer cachedTightRgba = null;
+    private int cachedW = 0;
+    private int cachedH = 0;
     private static final long MIN_FRAME_INTERVAL_NS = 33_000_000L; // ~30 fps
+    private static final long STATIC_KEEPALIVE_INTERVAL_MS = 250L; // 4 fps keepalive when screen is static
+
+    private final Runnable staticKeepaliveTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!running || captureHandler == null) return;
+            long now = System.nanoTime();
+            if (cachedTightRgba != null && cachedW > 0 && cachedH > 0
+                    && (now - lastFrameNs) >= 220_000_000L) {
+                FrameSink current = activeSink;
+                if (current != null) {
+                    cachedTightRgba.rewind();
+                    current.onFrame(cachedTightRgba, cachedW, cachedH, cachedW * 4);
+                }
+            }
+            if (running && captureHandler != null) {
+                captureHandler.postDelayed(this, STATIC_KEEPALIVE_INTERVAL_MS);
+            }
+        }
+    };
 
     public static boolean isRunning() { return running; }
     public static int captureWidth() { return activeWidth; }
@@ -107,8 +130,8 @@ public final class AndroidScreenHostService extends Service {
                     stopSelf();
                 }
             }, captureHandler);
-            setupVirtualDisplay();
             running = true;
+            setupVirtualDisplay();
         } catch (Exception e) {
             stopSelf();
         }
@@ -176,9 +199,34 @@ public final class AndroidScreenHostService extends Service {
                 if (planes == null || planes.length == 0) return;
                 ByteBuffer buf = planes[0].getBuffer();
                 int rowStride = planes[0].getRowStride();
-                FrameSink current = activeSink;
-                if (current != null && buf != null) {
-                    current.onFrame(buf, w, h, rowStride);
+                if (buf != null) {
+                    int tightBytes = w * h * 4;
+                    if (cachedTightRgba == null || cachedTightRgba.capacity() != tightBytes) {
+                        cachedTightRgba = ByteBuffer.allocateDirect(tightBytes);
+                    }
+                    cachedTightRgba.clear();
+                    ByteBuffer dup = buf.duplicate();
+                    if (rowStride == w * 4) {
+                        dup.position(0);
+                        dup.limit(Math.min(dup.capacity(), tightBytes));
+                        cachedTightRgba.put(dup);
+                    } else {
+                        byte[] rowBuf = new byte[w * 4];
+                        for (int y = 0; y < h; y++) {
+                            int pos = y * rowStride;
+                            if (pos + w * 4 > dup.capacity()) break;
+                            dup.position(pos);
+                            dup.get(rowBuf, 0, w * 4);
+                            cachedTightRgba.put(rowBuf);
+                        }
+                    }
+                    cachedTightRgba.rewind();
+                    cachedW = w;
+                    cachedH = h;
+                    FrameSink current = activeSink;
+                    if (current != null) {
+                        current.onFrame(cachedTightRgba, w, h, w * 4);
+                    }
                 }
             } catch (Exception ignored) {
             } finally {
@@ -190,6 +238,10 @@ public final class AndroidScreenHostService extends Service {
                 "YunDeskHost", w, h, dpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 imageReader.getSurface(), null, captureHandler);
+        if (captureHandler != null) {
+            captureHandler.removeCallbacks(staticKeepaliveTick);
+            captureHandler.postDelayed(staticKeepaliveTick, STATIC_KEEPALIVE_INTERVAL_MS);
+        }
     }
 
     private void stopCaptureInternal() {
@@ -206,6 +258,12 @@ public final class AndroidScreenHostService extends Service {
             try { projection.stop(); } catch (Exception ignored) {}
             projection = null;
         }
+        if (captureHandler != null) {
+            captureHandler.removeCallbacks(staticKeepaliveTick);
+        }
+        cachedTightRgba = null;
+        cachedW = 0;
+        cachedH = 0;
         if (captureThread != null) {
             captureThread.quitSafely();
             captureThread = null;

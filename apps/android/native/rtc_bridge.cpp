@@ -110,8 +110,28 @@ struct Session {
   std::string host_device_name = kAndroidDeviceName;
   int host_width = 720;
   int host_height = 1280;
+  int host_nv12_w = 0;
+  int host_nv12_h = 0;
   std::vector<uint8_t> host_nv12;
   web_clipboard::Assembler clipboard_assembler;
+
+  void SendCachedHostFrameLocked(bool force_keyframe) {
+    if (!identity || stopping || host_peer_id.empty() || host_nv12.empty() ||
+        host_nv12_w <= 0 || host_nv12_h <= 0) {
+      return;
+    }
+    const std::string stream_id = MakeDisplayStreamId(0);
+    if (force_keyframe) {
+      MiniRtcRequestVideoKeyFrame(identity, stream_id.c_str());
+    }
+    MiniRtcVideoFrame frame{};
+    frame.data = reinterpret_cast<const char*>(host_nv12.data());
+    frame.size = host_nv12.size();
+    frame.width = static_cast<uint32_t>(host_nv12_w);
+    frame.height = static_cast<uint32_t>(host_nv12_h);
+    frame.captured_timestamp = MiniRtcGetSystemTimeMicros(identity);
+    MiniRtcSendVideoFrame(identity, &frame, stream_id.c_str());
+  }
 
   void SendHostInfo(const std::string& target_peer) {
     if (!identity || stopping || target_peer.empty()) return;
@@ -354,11 +374,12 @@ void Connection(MiniRtcConnectionStatus status, const char* remote_id, size_t re
   if (!ctx->owner->host_enabled) return;
   const std::string peer = (remote_id && remote_id_size) ? std::string(remote_id, remote_id_size) : std::string{};
   if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+    ctx->owner->SendHostInfo(peer);
     {
       std::lock_guard lock(ctx->owner->host_mutex);
       ctx->owner->host_peer_id = peer;
+      ctx->owner->SendCachedHostFrameLocked(true);
     }
-    ctx->owner->SendHostInfo(peer);
     ctx->owner->Event(20, {{"connected", true}, {"peer_id", peer}});
   } else if (status != MiniRtcConnectionStatus::MiniRtcConnectionConnecting &&
              status != MiniRtcConnectionStatus::MiniRtcConnectionGathering) {
@@ -390,6 +411,10 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
     } else if (name == kKeyboardStream) {
       ctx->owner->Event(22, data, size);
     } else if (name == kControlStream) {
+      {
+        std::lock_guard lock(ctx->owner->host_mutex);
+        ctx->owner->SendCachedHostFrameLocked(true);
+      }
       ctx->owner->Event(23, data, size);
     } else if (name == kClipboardStream) {
       ctx->owner->Event(24, data, size);
@@ -1178,20 +1203,16 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nSendHostVideoRgba)(
   if (!src || w <= 0 || h <= 0 || row_stride < w * 4 || capacity < static_cast<jlong>(row_stride) * h) return;
 
   std::lock_guard lock(s->host_mutex);
-  if (s->host_peer_id.empty()) return;
   const size_t nv12_size = static_cast<size_t>(w) * static_cast<size_t>(h) * 3 / 2;
   if (s->host_nv12.size() != nv12_size) s->host_nv12.resize(nv12_size);
   uint8_t* y_plane = s->host_nv12.data();
   uint8_t* uv_plane = y_plane + static_cast<size_t>(w) * static_cast<size_t>(h);
   if (libyuv::ABGRToNV12(src, row_stride, y_plane, w, uv_plane, w, w, h) != 0) return;
+  s->host_nv12_w = w;
+  s->host_nv12_h = h;
+  if (s->host_peer_id.empty()) return;
 
-  MiniRtcVideoFrame frame{};
-  frame.data = reinterpret_cast<const char*>(s->host_nv12.data());
-  frame.size = nv12_size;
-  frame.width = static_cast<uint32_t>(w);
-  frame.height = static_cast<uint32_t>(h);
-  frame.captured_timestamp = MiniRtcGetSystemTimeMicros(s->identity);
-  MiniRtcSendVideoFrame(s->identity, &frame, MakeDisplayStreamId(0).c_str());
+  s->SendCachedHostFrameLocked(false);
 }
 
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nDestroy)(JNIEnv*, jclass, jlong handle) { delete From(handle); }

@@ -329,6 +329,7 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
       LOG_INFO("Connected to signal server (controller session)");
       SendClientInfo(props->peer_, client_id);
       if (props->rejoin_ && !props->closing_) {
+        runtime->last_rejoin_check_time_ = {};
         runtime->need_to_rejoin_ = true;
       }
     } else if (MiniRtcSignalStatus::MiniRtcSignalFailed == status) {
