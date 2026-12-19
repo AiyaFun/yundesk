@@ -16561,6 +16561,104 @@
       "pt-BR": "Tentar conexão direta",
       "tr": "Doğrudan bağlantıyı yeniden dene",
       "he": "ניסיון חוזר לחיבור ישיר"
+    },
+    "复制 AI 诊断": {
+      "zh-Hans": "复制 AI 诊断",
+      "en": "Copy for AI",
+      "ru": "Копировать для ИИ",
+      "zh-Hant": "複製 AI 診斷",
+      "ja": "AI 診断をコピー",
+      "ko": "AI 진단 복사",
+      "de": "Für KI kopieren",
+      "fr": "Copier pour l’IA",
+      "es": "Copiar para IA",
+      "pt-BR": "Copiar para IA",
+      "tr": "YZ için kopyala",
+      "he": "העתק אבחון ל-AI"
+    },
+    "已复制脱敏 AI 诊断": {
+      "zh-Hans": "已复制脱敏 AI 诊断",
+      "en": "Copied redacted AI diagnostics",
+      "ru": "Обезличенная диагностика скопирована",
+      "zh-Hant": "已複製去識別化 AI 診斷",
+      "ja": "匿名化済み AI 診断をコピーしました",
+      "ko": "비식별 AI 진단 복사됨",
+      "de": "Anonymisierte KI-Diagnose kopiert",
+      "fr": "Diagnostic IA anonymisé copié",
+      "es": "Diagnóstico IA anonimizado copiado",
+      "pt-BR": "Diagnóstico de IA anonimizado copiado",
+      "tr": "Anonimleştirilmiş YZ tanılaması kopyalandı",
+      "he": "אבחון AI מצונזר הועתק"
+    },
+    "远程唤醒": {
+      "zh-Hans": "远程唤醒",
+      "en": "Wake on LAN",
+      "ru": "Удалённое пробуждение (WoL)",
+      "zh-Hant": "遠端喚醒",
+      "ja": "リモート起動 (WoL)",
+      "ko": "원격 깨우기 (WoL)",
+      "de": "Aufwecken (WoL)",
+      "fr": "Réveil à distance (WoL)",
+      "es": "Encendido remoto (WoL)",
+      "pt-BR": "Despertar remoto (WoL)",
+      "tr": "Uzaktan uyandır (WoL)",
+      "he": "הערה מרחוק (WoL)"
+    },
+    "已发送远程唤醒指令": {
+      "zh-Hans": "已发送远程唤醒指令",
+      "en": "Wake-on-LAN packet sent",
+      "ru": "Команда пробуждения отправлена",
+      "zh-Hant": "已傳送遠端喚醒指令",
+      "ja": "Wake-on-LAN パケットを送信しました",
+      "ko": "원격 깨우기 패킷을 전송했습니다",
+      "de": "Wake-on-LAN-Paket gesendet",
+      "fr": "Paquet Wake-on-LAN envoyé",
+      "es": "Paquete Wake-on-LAN enviado",
+      "pt-BR": "Pacote Wake-on-LAN enviado",
+      "tr": "Wake-on-LAN paketi gönderildi",
+      "he": "חבילת Wake-on-LAN נשלחה"
+    },
+    "已通过在线设备代发远程唤醒": {
+      "zh-Hans": "已通过在线设备代发远程唤醒",
+      "en": "Wake-on-LAN relayed via online peer",
+      "ru": "Пробуждение передано через онлайн-устройство",
+      "zh-Hant": "已透過在線設備代發遠端喚醒",
+      "ja": "オンライン端末経由でリモート起動を中継しました",
+      "ko": "온라인 기기를 통해 원격 깨우기를 전달했습니다",
+      "de": "Wake-on-LAN über Online-Gerät weitergeleitet",
+      "fr": "Wake-on-LAN relayé via un appareil en ligne",
+      "es": "Wake-on-LAN reenviado mediante dispositivo en línea",
+      "pt-BR": "Wake-on-LAN retransmitido via dispositivo online",
+      "tr": "Wake-on-LAN çevrimiçi cihaz üzerinden iletildi",
+      "he": "Wake-on-LAN הועבר דרך מכשיר מקוון"
+    },
+    "尚未记录该设备网卡信息，请先在线连接一次": {
+      "zh-Hans": "尚未记录该设备网卡信息，请先在线连接一次",
+      "en": "Device MAC not recorded yet; connect once while online first",
+      "ru": "MAC-адрес ещё не сохранён; сначала подключитесь к устройству онлайн",
+      "zh-Hant": "尚未記錄該設備網卡資訊，請先在線連線一次",
+      "ja": "MAC アドレスが未記録です。オンライン時に一度接続してください",
+      "ko": "기기 MAC 주소가 아직 기록되지 않았습니다. 온라인 상태에서 한 번 연결하세요",
+      "de": "MAC-Adresse noch nicht gespeichert; bitte zuerst einmal online verbinden",
+      "fr": "Adresse MAC non enregistrée ; connectez-vous d’abord une fois en ligne",
+      "es": "MAC aún no registrada; conéctese primero una vez en línea",
+      "pt-BR": "MAC ainda não registrado; conecte-se uma vez online primeiro",
+      "tr": "Cihaz MAC adresi henüz kaydedilmedi; önce çevrimiçiyken bir kez bağlanın",
+      "he": "כתובת ה-MAC טרם נשמרה; התחבר תחילה פעם אחת כשהמכשיר מקוון"
+    },
+    "浏览器免装直连": {
+      "zh-Hans": "浏览器免装直连",
+      "en": "Browser Direct Viewer",
+      "ru": "Прямой вход через браузер",
+      "zh-Hant": "瀏覽器免裝直連",
+      "ja": "ブラウザ直接ビューア",
+      "ko": "브라우저 무설치 직결",
+      "de": "Browser-Direktansicht",
+      "fr": "Accès direct navigateur",
+      "es": "Visor directo en navegador",
+      "pt-BR": "Visualizador direto no navegador",
+      "tr": "Tarayıcıdan doğrudan bağlantı",
+      "he": "צפייה ישירה בדפדפן"
     }
   },
   "desktop": {
@@ -16923,7 +17021,14 @@
     "wayland_share_ended": "屏幕共享已结束。请重新连接，并在被控端确认共享。",
     "signaling_proxy": "HTTP 代理",
     "signaling_proxy_hint": "proxy:8080（留空直连）",
-    "signaling_proxy_invalid": "代理地址无效。请输入网络管理员提供的 HTTP 代理，例如 proxy.example:8080。"
+    "signaling_proxy_invalid": "代理地址无效。请输入网络管理员提供的 HTTP 代理，例如 proxy.example:8080。",
+    "copy_ai_diagnostics": "复制 AI 诊断",
+    "copied_ai_diagnostics": "已复制脱敏 AI 诊断",
+    "wake_on_lan": "远程唤醒",
+    "wake_on_lan_sent": "已发送远程唤醒指令",
+    "wake_on_lan_relayed": "已通过在线设备代发远程唤醒",
+    "wake_on_lan_missing_mac": "尚未记录该设备网卡信息，请先在线连接一次",
+    "web_viewer_direct": "浏览器免装直连"
   },
   "slint": [
     "此端口已被占用，",
@@ -17182,7 +17287,9 @@
     "保存在本机，供下次连接此设备时使用。",
     "保存在本机，供解锁此设备上的账号时使用。",
     "macOS 被控端暂不支持自动解锁。",
-    "此设备暂不支持自动解锁。"
+    "此设备暂不支持自动解锁。",
+    "远程唤醒",
+    "浏览器免装直连"
   ],
   "platforms": {
     "desktop": [
@@ -17901,7 +18008,14 @@
       "关闭服务器中继",
       "对新连接生效。允许中继时，找到可用的直连线路便会自动切换。",
       "局域网连接",
-      "重试直连"
+      "重试直连",
+      "复制 AI 诊断",
+      "已复制脱敏 AI 诊断",
+      "远程唤醒",
+      "已发送远程唤醒指令",
+      "已通过在线设备代发远程唤醒",
+      "尚未记录该设备网卡信息，请先在线连接一次",
+      "浏览器免装直连"
     ],
     "android": [
       "实体按键替代",

@@ -52,6 +52,9 @@ class Thumbnail {
     int64_t connected_at = 0;
     std::string signal_host;
     int signal_port = 0;
+    std::string mac_address;
+    std::string lan_ip;
+    std::string subnet_broadcast;
   };
 
  public:
@@ -106,6 +109,9 @@ class Thumbnail {
 
   enum class PasswordEditResult { Saved, MissingFingerprint, Failed };
   PasswordEditResult EditConnectionPassword(const std::string& id, const std::string& password);
+  bool UpdateWakeInfo(const std::string& id, const std::string& mac_address,
+                      const std::string& lan_ip,
+                      const std::string& subnet_broadcast);
   std::string UnlockHistoryKey(const std::string& id) const;
 
   int DeleteThumbnail(const std::string& filename_keyword);

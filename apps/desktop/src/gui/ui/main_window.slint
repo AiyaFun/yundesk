@@ -1212,6 +1212,7 @@ export component MainWindow inherits Window {
     callback refresh-cloud-devices();
     callback connect-cloud-device(string, string, int);
     callback remove-cloud-device(string);
+    callback wake-remote-device(string);
     in-out property <bool> share-code-pending: false;
     in-out property <string> latest-share-code: "";
     callback copy-share-code() -> bool;
@@ -2709,6 +2710,11 @@ export component MainWindow inherits Window {
                                 text: dev.server-label;
                                 font-size: 10px; color: #64748b; vertical-alignment: center; overflow: elide;
                             }
+                            if !dev.online && dev.platform != "Android" && dev.platform != "iOS": WorkbenchButton {
+                                x: parent.width - 114px; y: 84px; width: 48px; height: 24px;
+                                soft: true; text: GalleryStrings.texts[257]; text-size: 10px;
+                                clicked => { root.wake-remote-device(dev.peer-id); }
+                            }
                             WorkbenchButton {
                                 x: parent.width - 62px; y: 84px; width: 52px; height: 24px;
                                 primary: true; text: "连接"; text-size: 11px;
@@ -2968,13 +2974,16 @@ export component MainWindow inherits Window {
                                     {label: GalleryStrings.texts[252],
                                      enabled: connection.platform == "windows" || connection.platform == "linux" || connection.platform == "unknown",
                                      disabled-reason: connection.platform == "macos" ? GalleryStrings.texts[255] : GalleryStrings.texts[256]},
+                                    {label: GalleryStrings.texts[257],
+                                     enabled: connection.platform != "android" && connection.platform != "ios"},
                                     {label: GalleryStrings.texts[95], enabled: true},
                                 ];
                                 items: connection.incoming ? self.incoming-actions : self.outgoing-actions;
                                 item-icons: [FontAwesomeIcons.pen,
                                     connection.incoming ? FontAwesomeIcons.trash-can : FontAwesomeIcons.tags,
-                                    FontAwesomeIcons.key, FontAwesomeIcons.lock, FontAwesomeIcons.trash-can];
-                                destructive-index: connection.incoming ? 1 : 4;
+                                    FontAwesomeIcons.key, FontAwesomeIcons.lock, FontAwesomeIcons.signal,
+                                    FontAwesomeIcons.trash-can];
+                                destructive-index: connection.incoming ? 1 : 5;
                                 opened => { root.recent-tooltip-visible = false; root.copy-feedback = CopyFeedback.idle; }
                                 selected(action) => {
                                     root.copy-feedback = CopyFeedback.idle;
@@ -2990,6 +2999,8 @@ export component MainWindow inherits Window {
                                         root.edit-lock-password = action == 3;
                                         root.password-device-name = connection.display-name;
                                         root.password-device-id = connection.remote-id;
+                                    } else if action == 4 && !connection.incoming {
+                                        root.wake-remote-device(connection.remote-id);
                                     } else if action == 1 && !connection.incoming {
                                         root.open-device-groups(connection.remote-id, connection.display-name, connection.endpoint);
                                     }
@@ -3233,6 +3244,11 @@ export component MainWindow inherits Window {
                             text: dev.formatted-id + " · " + dev.server-label;
                             font-size: 12px; color: WorkbenchStyle.muted;
                             vertical-alignment: center; overflow: elide;
+                        }
+                        if !dev.online && dev.platform != "Android" && dev.platform != "iOS": WorkbenchButton {
+                            x: parent.width - 234px; y: 18px; width: 74px; height: 32px;
+                            soft: true; text: GalleryStrings.texts[257]; text-size: 12px;
+                            clicked => { root.wake-remote-device(dev.peer-id); }
                         }
                         WorkbenchButton {
                             x: parent.width - 154px; y: 18px; width: 64px; height: 32px;

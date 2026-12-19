@@ -1,0 +1,583 @@
+/*
+ * Clean-room Embedded HTTPS Zero-Install Browser WebRTC Viewer Server for YunDesk
+ * Licensed under GPL-3.0-only.
+ */
+
+#include "lan_web_viewer_server.h"
+
+#ifndef CPPHTTPLIB_OPENSSL_SUPPORT
+#define CPPHTTPLIB_OPENSSL_SUPPORT
+#endif
+#include <httplib.h>
+#include <openssl/crypto.h>
+
+#include <algorithm>
+#include <cstdlib>
+
+#include "lan_web_viewer_assets.h"
+#include "rd_log.h"
+
+namespace crossdesk::lan {
+namespace {
+
+constexpr size_t kMaxActiveBrowserSessions = 4;
+
+unsigned ResolveConfiguredWebViewerPort(unsigned lan_port) {
+  if (const char* env = std::getenv("YUNDESK_WEB_VIEWER_PORT")) {
+    if (env[0] != '\0') {
+      char* end = nullptr;
+      const long parsed = std::strtol(env, &end, 10);
+      if (end && *end == '\0' && parsed >= 0 && parsed <= 65535) {
+        return static_cast<unsigned>(parsed);
+      }
+    }
+  }
+  return DefaultWebViewerPortForLanPort(lan_port);
+}
+
+bool ConstantTimeTokenEquals(std::string_view a, std::string_view b) {
+  if (a.empty() || a.size() != b.size()) return false;
+  return CRYPTO_memcmp(a.data(), b.data(), a.size()) == 0;
+}
+
+std::string ExtractBearerToken(const httplib::Request& req) {
+  const auto it = req.headers.find("Authorization");
+  if (it == req.headers.end()) return {};
+  const std::string& val = it->second;
+  constexpr std::string_view kPrefix = "Bearer ";
+  if (val.size() <= kPrefix.size() ||
+      val.compare(0, kPrefix.size(), kPrefix) != 0) {
+    return {};
+  }
+  return val.substr(kPrefix.size());
+}
+
+std::string NormalizeSocketIp(std::string ip) {
+  if (ip.rfind("::ffff:", 0) == 0) {
+    ip.erase(0, 7);
+  }
+  return ip;
+}
+
+void ApplySecurityHeaders(httplib::Response& res) {
+  res.set_header("Cache-Control", "no-store");
+  res.set_header("X-Frame-Options", "DENY");
+  res.set_header("X-Content-Type-Options", "nosniff");
+  res.set_header("Referrer-Policy", "no-referrer");
+  res.set_header(
+      "Content-Security-Policy",
+      "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+      "connect-src 'self'; media-src 'self' blob:; img-src 'self' data:; "
+      "frame-ancestors 'none'");
+}
+
+}  // namespace
+
+struct WebViewerServer::HttpServerHolder {
+  std::unique_ptr<httplib::SSLServer> server;
+  std::mutex mutex;
+};
+
+WebViewerServer::WebViewerServer(const Identity& identity,
+                                 unsigned lan_port,
+                                 SessionManager::Hooks hooks)
+    : host_id_(identity.id()),
+      hooks_(std::move(hooks)),
+      verifier_(identity.verifier()),
+      http_holder_(std::make_unique<HttpServerHolder>()) {
+  const unsigned desired_port = ResolveConfiguredWebViewerPort(lan_port);
+  if (desired_port == 0) {
+    LOG_INFO("LAN Browser WebRTC Viewer disabled via YUNDESK_WEB_VIEWER_PORT=0");
+    return;
+  }
+  StartHttpThread(identity.certificate(), identity.private_key(), desired_port);
+}
+
+WebViewerServer::~WebViewerServer() {
+  Stop();
+  for (auto& job : cleanup_jobs_) {
+    if (job.valid()) job.wait();
+  }
+}
+
+void WebViewerServer::UpdateVerifier(const nlohmann::json& verifier) {
+  std::lock_guard lock(verifier_mutex_);
+  verifier_ = verifier;
+}
+
+void WebViewerServer::StartHttpThread(std::filesystem::path cert_path,
+                                      std::filesystem::path key_path,
+                                      unsigned desired_port) {
+  const std::string cert_str = cert_path.string();
+  const std::string key_str = key_path.string();
+  auto server = std::make_unique<httplib::SSLServer>(cert_str.c_str(),
+                                                     key_str.c_str());
+  if (!server->is_valid()) {
+    LOG_WARN("LAN Browser WebRTC Viewer TLS init skipped (invalid cert/key)");
+    return;
+  }
+
+  server->set_payload_max_length(256 * 1024);
+  server->set_read_timeout(5, 0);
+  server->set_write_timeout(5, 0);
+
+  server->set_pre_routing_handler(
+      [this](const httplib::Request& req, httplib::Response& res) {
+        ApplySecurityHeaders(res);
+        if (stopping_.load(std::memory_order_acquire) ||
+            !IsAllowedWebViewerPeerIp(req.remote_addr)) {
+          res.status = 403;
+          res.set_content("{\"error\":\"forbidden_network\"}",
+                          "application/json");
+          return httplib::Server::HandlerResponse::Handled;
+        }
+        return httplib::Server::HandlerResponse::Unhandled;
+      });
+
+  server->Get("/", [](const httplib::Request&, httplib::Response& res) {
+    res.set_content(std::string(kYunDeskWebViewerHtml),
+                    "text/html; charset=utf-8");
+  });
+
+  server->Post(
+      "/api/web/offer",
+      [this](const httplib::Request& req, httplib::Response& res) {
+        const std::string remote_ip = NormalizeSocketIp(req.remote_addr);
+        const std::string local_ip =
+            NormalizeSocketIp(req.local_addr.empty() ? remote_ip : req.local_addr);
+
+        if (const int retry = work_limiter_.Admit(remote_ip); retry > 0) {
+          res.status = 429;
+          res.set_content(
+              nlohmann::json{{"error", "rate_limited"}, {"retry_after", retry}}
+                  .dump(),
+              "application/json");
+          return;
+        }
+
+        const auto body = nlohmann::json::parse(req.body, nullptr, false);
+        if (!body.is_object() || !body.contains("password") ||
+            !body["password"].is_string()) {
+          res.status = 400;
+          res.set_content("{\"error\":\"invalid_request\"}", "application/json");
+          return;
+        }
+        const std::string password = body["password"].get<std::string>();
+
+        nlohmann::json verifier_snapshot;
+        {
+          std::lock_guard lock(verifier_mutex_);
+          verifier_snapshot = verifier_;
+        }
+
+        const auto auth = auth_limiter_.Verify(
+            remote_ip, host_id_, [&]() {
+              return ValidPassword(password) &&
+                     Identity::VerifyPassword(verifier_snapshot, password);
+            });
+        if (!auth.authenticated) {
+          res.status = auth.retry_after > 0 ? 429 : 401;
+          res.set_content(
+              nlohmann::json{
+                  {"error",
+                   auth.retry_after > 0 ? "too_many_attempts" : "invalid_password"},
+                  {"retry_after", auth.retry_after},
+              }
+                  .dump(),
+              "application/json");
+          return;
+        }
+
+        {
+          std::lock_guard slock(sessions_mutex_);
+          if (sessions_.size() >= kMaxActiveBrowserSessions) {
+            res.status = 503;
+            res.set_content("{\"error\":\"too_many_active_sessions\"}",
+                            "application/json");
+            return;
+          }
+        }
+
+        auto exchange = std::make_shared<OfferExchange>();
+        {
+          std::lock_guard qlock(queue_mutex_);
+          if (stopping_.load(std::memory_order_acquire) ||
+              offer_queue_.size() >= kMaxActiveBrowserSessions) {
+            res.status = 503;
+            res.set_content("{\"error\":\"server_busy\"}", "application/json");
+            return;
+          }
+          offer_queue_.push_back(PendingOfferRequest{local_ip, remote_ip, exchange});
+        }
+
+        std::unique_lock elock(exchange->mutex);
+        exchange->cv.wait_for(elock, std::chrono::seconds(4), [&] {
+          return exchange->completed || stopping_.load(std::memory_order_acquire);
+        });
+        if (!exchange->completed || !exchange->ok) {
+          res.status = 500;
+          res.set_content(
+              nlohmann::json{
+                  {"error", exchange->error.empty() ? "offer_timeout"
+                                                    : exchange->error}}
+                  .dump(),
+              "application/json");
+          return;
+        }
+
+        nlohmann::json cands = nlohmann::json::array();
+        for (const auto& c : exchange->candidates) {
+          cands.push_back({{"candidate", c.candidate}, {"mid", c.mid}});
+        }
+        res.status = 200;
+        res.set_content(
+            nlohmann::json{
+                {"session_id", exchange->session_id},
+                {"token", exchange->token},
+                {"sdp", exchange->offer_sdp},
+                {"candidates", std::move(cands)},
+            }
+                .dump(),
+            "application/json");
+      });
+
+  server->Post(
+      "/api/web/signal",
+      [this](const httplib::Request& req, httplib::Response& res) {
+        const std::string bearer = ExtractBearerToken(req);
+        const auto body = nlohmann::json::parse(req.body, nullptr, false);
+        if (bearer.empty() || !body.is_object() ||
+            !body.contains("session_id") || !body["session_id"].is_string() ||
+            !body.contains("type") || !body["type"].is_string()) {
+          res.status = 400;
+          res.set_content("{\"error\":\"invalid_signal\"}", "application/json");
+          return;
+        }
+        const std::string sid = body["session_id"].get<std::string>();
+        const std::string type = body["type"].get<std::string>();
+
+        std::shared_ptr<WebSessionEntry> entry;
+        MiniRtcPeerPtr* peer = nullptr;
+        nlohmann::json out_cands = nlohmann::json::array();
+        {
+          std::lock_guard slock(sessions_mutex_);
+          const auto it = sessions_.find(sid);
+          if (it == sessions_.end() ||
+              !ConstantTimeTokenEquals(it->second->token, bearer)) {
+            res.status = 401;
+            res.set_content("{\"error\":\"unauthorized\"}", "application/json");
+            return;
+          }
+          entry = it->second;
+          if (!entry->session || entry->session->closing ||
+              entry->close_requested.load()) {
+            res.status = 410;
+            res.set_content("{\"error\":\"session_closed\"}",
+                            "application/json");
+            return;
+          }
+          peer = entry->session->peer;
+          DrainSessionSignalsLocked(*entry);
+          for (const auto& c : entry->trickle_candidates) {
+            out_cands.push_back({{"candidate", c.candidate}, {"mid", c.mid}});
+          }
+          entry->trickle_candidates.clear();
+        }
+
+        if (type != "poll" && peer) {
+          const std::string payload = body.dump();
+          if (MiniRtcReceiveDirectBrowserSignal(peer, payload.data(),
+                                                payload.size()) != 0) {
+            res.status = 400;
+            res.set_content("{\"error\":\"signal_rejected\"}",
+                            "application/json");
+            return;
+          }
+        }
+
+        res.status = 200;
+        res.set_content(
+            nlohmann::json{{"ok", true}, {"candidates", std::move(out_cands)}}
+                .dump(),
+            "application/json");
+      });
+
+  server->Post(
+      "/api/web/close",
+      [this](const httplib::Request& req, httplib::Response& res) {
+        const std::string bearer = ExtractBearerToken(req);
+        const auto body = nlohmann::json::parse(req.body, nullptr, false);
+        if (!bearer.empty() && body.is_object() &&
+            body.contains("session_id") && body["session_id"].is_string()) {
+          const std::string sid = body["session_id"].get<std::string>();
+          std::lock_guard slock(sessions_mutex_);
+          const auto it = sessions_.find(sid);
+          if (it != sessions_.end() &&
+              ConstantTimeTokenEquals(it->second->token, bearer)) {
+            it->second->close_requested.store(true);
+          }
+        }
+        res.status = 200;
+        res.set_content("{\"ok\":true}", "application/json");
+      });
+
+  httplib::SSLServer* raw_server = server.get();
+  {
+    std::lock_guard hlock(http_holder_->mutex);
+    http_holder_->server = std::move(server);
+  }
+
+  server_thread_ = std::thread([this, raw_server, desired_port]() {
+    if (!raw_server->bind_to_port("0.0.0.0", static_cast<int>(desired_port))) {
+      LOG_WARN("LAN Browser WebRTC Viewer could not bind https://0.0.0.0:{}",
+               desired_port);
+      return;
+    }
+    bound_port_.store(desired_port, std::memory_order_release);
+    listening_.store(true, std::memory_order_release);
+    LOG_INFO("LAN Browser WebRTC Viewer listening on https://0.0.0.0:{}",
+             desired_port);
+    raw_server->listen_after_bind();
+    listening_.store(false, std::memory_order_release);
+  });
+}
+
+void WebViewerServer::DrainSessionSignalsLocked(WebSessionEntry& entry) {
+  if (!entry.session) return;
+  std::deque<std::string> batch;
+  {
+    std::lock_guard sig_lock(entry.session->signal_mutex);
+    batch.swap(entry.session->signals);
+  }
+  for (const auto& raw : batch) {
+    const auto msg = nlohmann::json::parse(raw, nullptr, false);
+    if (!msg.is_object()) continue;
+    const std::string type = msg.value("type", std::string{});
+    if (type == "offer" && msg.contains("sdp") && msg["sdp"].is_string()) {
+      entry.offer_sdp = msg["sdp"].get<std::string>();
+    } else if (type == "new_candidate_mid" && msg.contains("candidate") &&
+               msg["candidate"].is_string()) {
+      const std::string cand = msg["candidate"].get<std::string>();
+      if (!cand.empty()) {
+        entry.trickle_candidates.push_back(
+            CandidateItem{cand, msg.value("mid", std::string{"0"})});
+      }
+    }
+  }
+}
+
+void WebViewerServer::DisposeEntryOnUiThread(
+    std::shared_ptr<WebSessionEntry> entry) {
+  if (!entry || !entry->session) return;
+  auto s = entry->session;
+  s->closing = true;
+  s->phase = Session::Closed;
+  if (hooks_.closed) hooks_.closed(s);
+  MiniRtcPeerPtr* peer = std::exchange(s->peer, nullptr);
+  auto drain = std::move(s->drain_callbacks);
+  auto owner = std::move(s->callback_owner);
+  cleanup_jobs_.push_back(std::async(
+      std::launch::async,
+      [peer, drain = std::move(drain), owner = std::move(owner), s]() mutable {
+        if (drain) drain();
+        if (peer) {
+          MiniRtcCloseDirectSession(peer);
+          MiniRtcDestroyPeer(&peer);
+        }
+        owner.reset();
+        s.reset();
+      }));
+}
+
+void WebViewerServer::Tick() {
+  cleanup_jobs_.erase(
+      std::remove_if(cleanup_jobs_.begin(), cleanup_jobs_.end(),
+                     [](std::future<void>& f) {
+                       return !f.valid() ||
+                              f.wait_for(std::chrono::seconds(0)) ==
+                                  std::future_status::ready;
+                     }),
+      cleanup_jobs_.end());
+
+  std::deque<PendingOfferRequest> pending;
+  {
+    std::lock_guard qlock(queue_mutex_);
+    pending.swap(offer_queue_);
+  }
+
+  const auto now = std::chrono::steady_clock::now();
+  for (auto& req : pending) {
+    if (stopping_.load(std::memory_order_acquire)) {
+      std::lock_guard elock(req.exchange->mutex);
+      req.exchange->completed = true;
+      req.exchange->ok = false;
+      req.exchange->error = "shutting_down";
+      req.exchange->cv.notify_all();
+      continue;
+    }
+
+    auto s = std::make_shared<Session>();
+    s->incoming = true;
+    s->authorized = true;
+    s->phase = Session::Negotiating;
+    s->key = "lan/web-" + RandomHex(16);
+    s->session_id = RandomHex(16);
+    s->local_id = host_id_;
+    s->remote_id = "web_" + RandomHex(12);
+
+    try {
+      auto make_prepared = hooks_.prepare(s);
+      auto prepared = make_prepared();
+      if (!prepared.peer) {
+        throw std::runtime_error("peer_create_failed");
+      }
+      s->peer = prepared.peer;
+      s->callback_owner = std::move(prepared.callback_owner);
+      s->drain_callbacks = std::move(prepared.drain_callbacks);
+
+      MiniRtcDirectOptions opts{};
+      opts.struct_size = sizeof(opts);
+      opts.version = 1;
+      opts.local_id = s->local_id.c_str();
+      opts.remote_id = s->remote_id.c_str();
+      opts.session_id = s->session_id.c_str();
+      opts.local_address = req.local_ip.c_str();
+      opts.remote_address = req.remote_ip.c_str();
+      opts.offerer = true;
+      opts.send_signal = Session::SendSignal;
+      opts.on_error = Session::Error;
+      opts.context = s.get();
+
+      if (MiniRtcInitDirectBrowserPeer(s->peer, &opts) != 0 ||
+          MiniRtcStartDirectBrowserSession(s->peer) != 0) {
+        throw std::runtime_error("browser_rtc_init_failed");
+      }
+
+      if (hooks_.attached) hooks_.attached(s);
+
+      auto entry = std::make_shared<WebSessionEntry>();
+      entry->session = s;
+      entry->token = RandomHex(24);
+      entry->pending_offer = req.exchange;
+      entry->created_at = now;
+      entry->offer_deadline = now + std::chrono::seconds(3);
+
+      std::lock_guard slock(sessions_mutex_);
+      sessions_[s->session_id] = std::move(entry);
+    } catch (const std::exception& ex) {
+      if (s->peer) {
+        MiniRtcPeerPtr* p = std::exchange(s->peer, nullptr);
+        if (s->drain_callbacks) s->drain_callbacks();
+        MiniRtcCloseDirectSession(p);
+        MiniRtcDestroyPeer(&p);
+      }
+      std::lock_guard elock(req.exchange->mutex);
+      req.exchange->completed = true;
+      req.exchange->ok = false;
+      req.exchange->error = ex.what();
+      req.exchange->cv.notify_all();
+    }
+  }
+
+  std::vector<std::shared_ptr<WebSessionEntry>> to_connect;
+  std::vector<std::shared_ptr<WebSessionEntry>> to_dispose;
+  {
+    std::lock_guard slock(sessions_mutex_);
+    for (auto it = sessions_.begin(); it != sessions_.end();) {
+      auto& entry = it->second;
+      DrainSessionSignalsLocked(*entry);
+
+      if (entry->pending_offer) {
+        // Complete offer once SDP offer has been emitted (and at least 1 candidate or 80 ms elapsed).
+        const bool has_cand_or_waited =
+            !entry->trickle_candidates.empty() ||
+            (now - entry->created_at >= std::chrono::milliseconds(80));
+        if (!entry->offer_sdp.empty() && has_cand_or_waited) {
+          auto ex = std::exchange(entry->pending_offer, nullptr);
+          std::lock_guard elock(ex->mutex);
+          ex->session_id = entry->session->session_id;
+          ex->token = entry->token;
+          ex->offer_sdp = entry->offer_sdp;
+          ex->candidates = std::move(entry->trickle_candidates);
+          entry->trickle_candidates.clear();
+          ex->ok = true;
+          ex->completed = true;
+          ex->cv.notify_all();
+        } else if (now >= entry->offer_deadline) {
+          auto ex = std::exchange(entry->pending_offer, nullptr);
+          std::lock_guard elock(ex->mutex);
+          ex->error = "offer_generation_timeout";
+          ex->ok = false;
+          ex->completed = true;
+          ex->cv.notify_all();
+          entry->close_requested.store(true);
+        }
+      }
+
+      const bool negotiation_expired =
+          !entry->connected_notified &&
+          (now - entry->created_at >= std::chrono::seconds(30));
+      if (stopping_.load(std::memory_order_acquire) ||
+          entry->close_requested.load() || entry->session->failed.load() ||
+          negotiation_expired) {
+        to_dispose.push_back(entry);
+        it = sessions_.erase(it);
+        continue;
+      }
+
+      if (!entry->connected_notified && entry->session->ready.load()) {
+        entry->connected_notified = true;
+        entry->session->phase = Session::Connected;
+        to_connect.push_back(entry);
+      }
+      ++it;
+    }
+  }
+
+  for (auto& entry : to_connect) {
+    if (hooks_.connected) hooks_.connected(entry->session);
+  }
+  for (auto& entry : to_dispose) {
+    DisposeEntryOnUiThread(std::move(entry));
+  }
+}
+
+void WebViewerServer::Stop() {
+  if (!stopping_.exchange(true)) {
+    {
+      std::lock_guard qlock(queue_mutex_);
+      for (auto& req : offer_queue_) {
+        std::lock_guard elock(req.exchange->mutex);
+        req.exchange->completed = true;
+        req.exchange->ok = false;
+        req.exchange->error = "shutting_down";
+        req.exchange->cv.notify_all();
+      }
+      offer_queue_.clear();
+    }
+    if (http_holder_) {
+      std::lock_guard hlock(http_holder_->mutex);
+      if (http_holder_->server) {
+        http_holder_->server->stop();
+      }
+    }
+  }
+  if (server_thread_.joinable()) {
+    server_thread_.join();
+  }
+}
+
+bool WebViewerServer::Quiescent() const {
+  if (!stopping_.load(std::memory_order_acquire)) return false;
+  if (server_thread_.joinable()) return false;
+  std::lock_guard slock(sessions_mutex_);
+  return sessions_.empty() && cleanup_jobs_.empty();
+}
+
+std::string WebViewerServer::PendingWork() const {
+  std::lock_guard slock(sessions_mutex_);
+  return "web_sessions=" + std::to_string(sessions_.size()) +
+         ",web_cleanups=" + std::to_string(cleanup_jobs_.size());
+}
+
+}  // namespace crossdesk::lan

@@ -1,0 +1,1540 @@
+diff --git a/src/api/minirtc.h b/src/api/minirtc.h
+index 07c0c47..9bb725e 100644
+--- a/src/api/minirtc.h
++++ b/src/api/minirtc.h
+@@ -1102,6 +1102,17 @@ MINIRTC_API int MiniRtcReceiveDirectSignal(
+ /// Close the peer's direct session.
+ MINIRTC_API int MiniRtcCloseDirectSession(MiniRtcPeerPtr* peer);
+ 
++/// Initialize an authenticated direct host peer for standard browser WebRTC interop.
++MINIRTC_API int MiniRtcInitDirectBrowserPeer(
++    MiniRtcPeerPtr* peer, const MiniRtcDirectOptions* options);
++
++/// Start host-offer browser WebRTC negotiation for a configured direct browser peer.
++MINIRTC_API int MiniRtcStartDirectBrowserSession(MiniRtcPeerPtr* peer);
++
++/// Deliver a browser SDP answer or trickle ICE candidate JSON payload.
++MINIRTC_API int MiniRtcReceiveDirectBrowserSignal(
++    MiniRtcPeerPtr* peer, const char* message, size_t message_size);
++
+ // -----------------------------------------------------------------------------
+ // Address, rejection and timing helpers
+ // -----------------------------------------------------------------------------
+diff --git a/src/media/video/encode/video_encoder_factory.cpp b/src/media/video/encode/video_encoder_factory.cpp
+index 7908e78..9dcfa05 100644
+--- a/src/media/video/encode/video_encoder_factory.cpp
++++ b/src/media/video/encode/video_encoder_factory.cpp
+@@ -8,6 +8,10 @@
+ #endif
+ 
+ #if defined(_WIN32) || defined(_WIN64)
++#include <dxgi.h>
++#include <wrl/client.h>
++#include <vector>
++#include "windows_gpu_adapter_policy.h"
+ #include "wmf/wmf_video_encoder.h"
+ #elif defined(__APPLE__)
+ #include "video_toolbox/video_toolbox_encoder.h"
+@@ -33,6 +37,30 @@
+ #endif
+ 
+ namespace minirtc {
++#if defined(_WIN32) || defined(_WIN64)
++namespace {
++bool HasWindowsHardwareVideoEncoderAdapter() {
++  Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
++  if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || !factory) {
++    return false;
++  }
++  std::vector<WinDisplayAdapterDesc> adapters;
++  Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
++  for (UINT i = 0;
++       factory->EnumAdapters1(i, adapter.ReleaseAndGetAddressOf()) !=
++       DXGI_ERROR_NOT_FOUND;
++       ++i) {
++    if (!adapter) break;
++    DXGI_ADAPTER_DESC1 desc{};
++    if (FAILED(adapter->GetDesc1(&desc))) continue;
++    adapters.push_back(WinDisplayAdapterDesc{
++        desc.VendorId, desc.DeviceId,
++        (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0});
++  }
++  return HasUsableWindowsHardwareEncoderAdapter(adapters.data(), adapters.size());
++}
++}  // namespace
++#endif
+ 
+ VideoEncoderFactory::VideoEncoderFactory() {}
+ 
+@@ -136,7 +164,8 @@ std::unique_ptr<MediaCodec> VideoEncoderFactory::CreateInitializedVideoEncoder(
+ #if defined(_WIN32) || defined(_WIN64)
+   if (codec_type == VideoCodecType::H264 ||
+       codec_type == VideoCodecType::H265 || codec_type == VideoCodecType::AV1) {
+-    if (hardware_acceleration)
++    const bool use_hw = hardware_acceleration && HasWindowsHardwareVideoEncoderAdapter();
++    if (use_hw)
+       return CreateWindowsCaptureEncoder(clock, config, codec_type);
+     if (codec_type == VideoCodecType::H265) return nullptr;
+     return TryInitEncoder(CreateVideoEncoder(clock, false, codec_type), config);
+@@ -212,6 +241,7 @@ bool VideoEncoderFactory::CheckIsHardwareAccelerationSupported(
+ #ifdef _WIN32
+   if (codec_type != VideoCodecType::H264 && codec_type != VideoCodecType::H265 &&
+       codec_type != VideoCodecType::AV1) return false;
++  if (!HasWindowsHardwareVideoEncoderAdapter()) return false;
+ #if MINIRTC_HAS_CUDA_ENCODER
+   if (CheckIsCudaEncodeSupported(codec_type)) return true;
+ #endif
+diff --git a/src/pc/datachannel_connection.cpp b/src/pc/datachannel_connection.cpp
+index f4902e4..ba45cb1 100644
+--- a/src/pc/datachannel_connection.cpp
++++ b/src/pc/datachannel_connection.cpp
+@@ -61,14 +61,17 @@ DataChannelConnection::DataChannelConnection(
+ DataChannelConnection::~DataChannelConnection() { ResetDataChannelTransport(); }
+ 
+ int DataChannelConnection::Init() {
+-  if (!ConnectionIceConfigFresh(info_)) return -1;
++  const bool direct_host_only = info_.direct_policy.enabled();
++  if (!direct_host_only && !ConnectionIceConfigFresh(info_)) return -1;
+   peer_connection_config_.iceServers.clear();
+-  for (const auto& server : info_.ice_config->servers) {
+-    if (!server.turn) {
+-      peer_connection_config_.iceServers.emplace_back(server.host, server.port);
++  if (!direct_host_only && info_.ice_config) {
++    for (const auto& server : info_.ice_config->servers) {
++      if (!server.turn) {
++        peer_connection_config_.iceServers.emplace_back(server.host, server.port);
++      }
+     }
+   }
+-  if (MiniRtcIsRelayOnly(info_.turn_mode)) {
++  if (!direct_host_only && MiniRtcIsRelayOnly(info_.turn_mode)) {
+     peer_connection_config_.iceTransportPolicy = ::rtc::TransportPolicy::Relay;
+   }
+   // use trickle ice by default
+@@ -384,20 +387,23 @@ DataChannelConnection::CreateDataChannelConnection(
+   offer_peer_ = offer_peer;
+   active_transmission_id_ = transmission_id;
+   auto resolved_config = config;
+-  const auto relays =
+-      ResolveTurnServerEndpoints(*info_.ice_config, info_.turn_mode);
+-  const bool forced = MiniRtcIsRelayOnly(info_.turn_mode);
+-  if (!ConnectionIceConfigFresh(info_) || (forced && relays.empty())) {
+-    callbacks_.on_connection_status(
+-        MiniRtcConnectionStatus::MiniRtcConnectionFailed, remote_user_id.data(), remote_user_id.size(),
+-        callbacks_.user_data);
+-    return nullptr;
+-  }
+-  for (const auto& server : relays) {
+-    resolved_config.iceServers.emplace_back(
+-        server.host, server.port, server.username, server.password,
+-        server.tcp ? ::rtc::IceServer::RelayType::TurnTcp
+-                   : ::rtc::IceServer::RelayType::TurnUdp);
++  const bool direct_host_only = info_.direct_policy.enabled();
++  if (!direct_host_only) {
++    const auto relays =
++        ResolveTurnServerEndpoints(*info_.ice_config, info_.turn_mode);
++    const bool forced = MiniRtcIsRelayOnly(info_.turn_mode);
++    if (!ConnectionIceConfigFresh(info_) || (forced && relays.empty())) {
++      callbacks_.on_connection_status(
++          MiniRtcConnectionStatus::MiniRtcConnectionFailed, remote_user_id.data(),
++          remote_user_id.size(), callbacks_.user_data);
++      return nullptr;
++    }
++    for (const auto& server : relays) {
++      resolved_config.iceServers.emplace_back(
++          server.host, server.port, server.username, server.password,
++          server.tcp ? ::rtc::IceServer::RelayType::TurnTcp
++                     : ::rtc::IceServer::RelayType::TurnUdp);
++    }
+   }
+   auto peer_connection =
+       std::make_shared<::rtc::PeerConnection>(resolved_config);
+diff --git a/src/pc/direct_peer.cpp b/src/pc/direct_peer.cpp
+index 39bb1c9..3b559c8 100644
+--- a/src/pc/direct_peer.cpp
++++ b/src/pc/direct_peer.cpp
+@@ -18,6 +18,18 @@ bool ValidIdentity(const char* value) {
+   }
+   return true;
+ }
++
++bool IsBrowserDirectAddressPairAllowed(std::string_view local,
++                                       std::string_view remote) {
++  if (IsDirectAddressPair(local, remote)) return true;
++  // Also permit same-host loopback when previewing or port-forwarding the
++  // embedded browser viewer on 127.0.0.1 / ::1.
++  auto is_loopback = [](std::string_view addr) {
++    return addr == "127.0.0.1" || addr == "::1" ||
++           addr == "::ffff:127.0.0.1";
++  };
++  return is_loopback(local) && is_loopback(remote);
++}
+ }  // namespace
+ 
+ int PeerConnection::InitDirect(PeerConnectionParams params,
+@@ -204,4 +216,166 @@ int PeerConnection::CloseDirect() {
+   }
+   return Destroy();
+ }
++
++int PeerConnection::InitDirectBrowser(PeerConnectionParams params,
++                                      const MiniRtcDirectOptions& options) {
++  std::lock_guard lock(direct_mutex_);
++  if (inited_ || options.struct_size < sizeof(MiniRtcDirectOptions) ||
++      options.version != 1 || !options.offerer || !options.send_signal ||
++      !options.on_error || !params.on_connection_status ||
++      !ValidIdentity(options.local_id) || !ValidIdentity(options.remote_id) ||
++      !ValidIdentity(options.session_id) ||
++      std::strcmp(options.local_id, options.remote_id) == 0 ||
++      !options.local_address || !options.remote_address ||
++      !IsBrowserDirectAddressPairAllowed(options.local_address,
++                                         options.remote_address)) {
++    return -1;
++  }
++  direct_ = true;
++  direct_browser_webrtc_ = true;
++  direct_offerer_ = true;
++  direct_error_ = options.on_error;
++  direct_context_ = options.context;
++  user_id_ = options.local_id;
++  remote_user_id_ = options.remote_id;
++  local_transmission_id_ = options.session_id;
++  user_data_ = params.user_data;
++  on_connection_status_ = params.on_connection_status;
++  on_net_status_report_ = params.on_net_status_report;
++  connection_callbacks_.on_receive_video_frame = params.on_receive_video_frame;
++  connection_callbacks_.on_receive_encoded_video =
++      params.on_receive_encoded_video;
++  connection_callbacks_.on_receive_audio_buffer =
++      params.on_receive_audio_buffer;
++  connection_callbacks_.on_receive_data_buffer = params.on_receive_data_buffer;
++  connection_callbacks_.on_net_status_report = params.on_net_status_report;
++  connection_callbacks_.user_data = params.user_data;
++  connection_info_ = {};
++  connection_info_.starting_bitrates = StartingBitrates::Normalize(
++      params.direct_start_bitrate_bps, params.relay_start_bitrate_bps);
++  connection_info_.disable_receiver_padding_probing =
++      params.disable_receiver_padding_probing;
++  connection_info_.direct_policy = {IcePolicy::HostOnly, options.local_address,
++                                    options.remote_address};
++  connection_info_.direct_error = [this](MiniRtcDirectError error) {
++    ReportDirectError(error);
++  };
++  connection_info_.user_id = user_id_;
++  connection_info_.remote_user_id = remote_user_id_;
++  connection_info_.transmission_id = local_transmission_id_;
++  connection_info_.hardware_acceleration = params.hardware_acceleration;
++  connection_info_.native_video_output = params.native_video_output;
++  connection_info_.trickle_ice = true;
++  connection_info_.reliable_ice = false;
++  connection_info_.turn_mode = MiniRtcTurnMode::MiniRtcTurnDisabled;
++  connection_info_.enable_srtp = true;
++  connection_info_.video_content_type = params.video_content_type;
++  connection_info_.desktop_realtime_rate_control =
++      params.desktop_encoding_mode == MiniRtcDesktopEncodingMode::LowLoad;
++  connection_info_.video_codec = params.video_codec;
++  connection_info_.video_quality = params.video_quality;
++  connection_info_.video_frame_rate =
++      NormalizeVideoFrameRate(params.video_frame_rate);
++  connection_info_.video_degradation_preference =
++      params.video_degradation_preference;
++  clock_ = std::make_shared<SystemClock>();
++  signal_sender_ = std::make_shared<CallbackSignalSender>(
++      [this, send = options.send_signal,
++       context = options.context](const std::string& message) {
++        if (direct_closing_) return -1;
++        const int result = send(message.data(), message.size(), context);
++        if (result != 0) ReportDirectError(MiniRtcDirectSignalSendFailed);
++        return result;
++      });
++  StartIceWorker();
++  inited_ = true;
++  return 0;
++}
++
++int PeerConnection::StartDirectBrowser() {
++  std::lock_guard lock(direct_mutex_);
++  if (!direct_ || !direct_browser_webrtc_ || !inited_ || direct_started_ ||
++      direct_closing_ || !direct_offerer_) {
++    return -1;
++  }
++  ConnectionInfo info;
++  {
++    std::lock_guard info_lock(connection_info_mutex_);
++    info = connection_info_;
++  }
++  if (!ReplaceOrCreatePeerConnection(remote_user_id_, ConnectionOrigin::Direct,
++                                     info)) {
++    return -1;
++  }
++  direct_started_ = true;
++  IceWorkMsg msg{};
++  msg.type = IceWorkMsg::UserJoinTransmission;
++  msg.transmission_id = local_transmission_id_;
++  msg.remote_user_id = remote_user_id_;
++  PushIceWorkMsg(msg);
++  return 0;
++}
++
++int PeerConnection::ReceiveDirectBrowser(const char* message, size_t size) {
++  std::unique_lock lock(direct_mutex_);
++  if (!direct_ || !direct_browser_webrtc_ || !direct_started_ ||
++      direct_closing_) {
++    return -1;
++  }
++  const auto fail = [&] {
++    lock.unlock();
++    ReportDirectError(MiniRtcDirectInvalidSignal);
++    return -1;
++  };
++  if (!message || !size || size > 256 * 1024 ||
++      ++direct_received_messages_ > 256 ||
++      (direct_received_bytes_ += size) > 1024 * 1024) {
++    return fail();
++  }
++  const auto j = nlohmann::json::parse(message, message + size, nullptr, false);
++  if (!j.is_object() || !j.contains("type") || !j["type"].is_string()) {
++    return fail();
++  }
++  if (j.contains("session_id") && j["session_id"] != local_transmission_id_) {
++    return fail();
++  }
++  const auto type = j["type"].get<std::string>();
++  IceWorkMsg msg{};
++  msg.transmission_id = local_transmission_id_;
++  msg.remote_user_id = remote_user_id_;
++  if (type == "answer") {
++    if (direct_remote_sdp_ || !j.contains("sdp") || !j["sdp"].is_string()) {
++      return fail();
++    }
++    msg.remote_sdp = j["sdp"].get<std::string>();
++    if (msg.remote_sdp.empty() || msg.remote_sdp.size() > 128 * 1024) {
++      return fail();
++    }
++    direct_remote_sdp_ = true;
++    msg.type = IceWorkMsg::Answer;
++  } else if (type == "candidate" || type == "new_candidate_mid") {
++    if (j.value("end_of_candidates", false)) {
++      direct_remote_end_ = true;
++      return 0;
++    }
++    if (!j.contains("candidate") || !j["candidate"].is_string()) {
++      return fail();
++    }
++    const std::string cand = j["candidate"].get<std::string>();
++    if (cand.empty()) {
++      return 0;
++    }
++    if (cand.size() > 1024) {
++      return fail();
++    }
++    msg.candidate = cand;
++    msg.mid = j.value("mid", std::string{"0"});
++    msg.candidate_ufrag = j.value("ufrag", std::string{});
++    msg.type = IceWorkMsg::NewCandidateMid;
++  } else {
++    return fail();
++  }
++  PushIceWorkMsg(msg);
++  return 0;
++}
+ }  // namespace minirtc
+diff --git a/src/pc/peer_connection.cpp b/src/pc/peer_connection.cpp
+index 58c2e74..0890371 100644
+--- a/src/pc/peer_connection.cpp
++++ b/src/pc/peer_connection.cpp
+@@ -756,7 +756,8 @@ PeerConnection::CreateManagedPeerConnection(const std::string& remote_user_id,
+   };
+ 
+   std::shared_ptr<ConnectionInterface> connection;
+-  if (direct_ || remote_user_id.find("web") == std::string::npos) {
++  if ((direct_ && !direct_browser_webrtc_) ||
++      (!direct_ && remote_user_id.find("web") == std::string::npos)) {
+     connection = std::make_shared<MiniRtcConnection>(
+         clock_, signal_sender_, info, media_stream_ids_, callbacks);
+   } else {
+diff --git a/src/pc/peer_connection.h b/src/pc/peer_connection.h
+index a18683d..82ef704 100644
+--- a/src/pc/peer_connection.h
++++ b/src/pc/peer_connection.h
+@@ -98,8 +98,12 @@ class PeerConnection {
+   int Init(PeerConnectionParams params);
+   int InitDirect(PeerConnectionParams params,
+                  const MiniRtcDirectOptions& options);
++  int InitDirectBrowser(PeerConnectionParams params,
++                        const MiniRtcDirectOptions& options);
+   int StartDirect(bool offerer);
++  int StartDirectBrowser();
+   int ReceiveDirect(const char* message, size_t size);
++  int ReceiveDirectBrowser(const char* message, size_t size);
+   int CloseDirect();
+   void ReportDirectError(MiniRtcDirectError error);
+   int UpdateConnectionSettings(bool hardware_acceleration, MiniRtcVideoCodec codec,
+@@ -291,6 +295,7 @@ class PeerConnection {
+ 
+   bool inited_ = false;
+   bool direct_ = false;
++  bool direct_browser_webrtc_ = false;
+   bool direct_offerer_ = false;
+   bool direct_started_ = false;
+   bool direct_remote_sdp_ = false;
+diff --git a/src/qos/pacing_controller.cc b/src/qos/pacing_controller.cc
+index 3b7f5fa..b9fdfe3 100644
+--- a/src/qos/pacing_controller.cc
++++ b/src/qos/pacing_controller.cc
+@@ -81,7 +81,8 @@ PacingController::PacingController(Clock* clock, PacketSender* packet_sender,
+       queue_time_limit_(configuration.queue_time_limit),
+       account_for_audio_(false),
+       include_overhead_(false),
+-      circuit_breaker_threshold_(1 << 16) {
++      circuit_breaker_threshold_(1 << 16),
++      max_packets_per_burst_(configuration.max_packets_per_burst) {
+   if (!drain_large_queues_) {
+     LOG_WARN(
+         "Pacer queues will not be drained, pushback experiment must be "
+@@ -539,6 +540,13 @@ void PacingController::ProcessPackets() {
+       // Send done, update send time.
+       OnPacketSent(packet_type, packet_size, now);
+ 
++      if (!is_probing && max_packets_per_burst_ > 0 &&
++          packets_sent >= max_packets_per_burst_) {
++        // Yield after a bounded micro-burst so high-priority audio and
++        // interactive input/control packets never wait behind 50+ video packets.
++        break;
++      }
++
+       if (is_probing) {
+         pacing_info.probe_cluster_bytes_sent += packet_size.bytes();
+         // If we are currently probing, we need to stop the send loop when we
+@@ -716,6 +724,13 @@ void PacingController::UpdateBudgetWithSentData(DataSize size) {
+   UpdatePaddingBudgetWithSentData(size);
+ }
+ 
++void PacingController::AccountExternalHighPriorityBytes(DataSize size) {
++  if (size <= DataSize::Zero() || paused_ || adjusted_media_rate_.IsZero()) {
++    return;
++  }
++  UpdateBudgetWithSentData(size);
++}
++
+ void PacingController::UpdatePaddingBudgetWithSentData(DataSize size) {
+   padding_debt_ += size;
+   padding_debt_ = std::min(padding_debt_, padding_rate_ * kMaxDebtInTime);
+diff --git a/src/qos/pacing_controller.h b/src/qos/pacing_controller.h
+index 428412d..5d77ff6 100644
+--- a/src/qos/pacing_controller.h
++++ b/src/qos/pacing_controller.h
+@@ -120,6 +120,10 @@ class PacingController {
+     // a packet "debt" that correspond to approximately the send rate during the
+     // burst interval.
+     TimeDelta send_burst_interval = kDefaultBurstInterval;
++    // Optional cap on back-to-back packets emitted in a single ProcessPackets()
++    // slice (0 = unlimited up to max_burst_size_) so large video keyframe bursts
++    // yield periodically to unpaced audio and interactive control packets.
++    int max_packets_per_burst = 0;
+   };
+ 
+   static Configuration DefaultConfiguration() { return Configuration{}; }
+@@ -152,6 +156,9 @@ class PacingController {
+   // at high priority.
+   void SetAccountForAudioPackets(bool account_for_audio);
+   void SetIncludeOverhead();
++  // Debits the shared media pacing budget for unpaced high-priority traffic
++  // (audio / control / KCP segments) that bypassed the video queue.
++  void AccountExternalHighPriorityBytes(DataSize size);
+ 
+   void SetTransportOverhead(DataSize overhead_per_packet);
+   // The pacer is allowed to send enqued packets in bursts and can build up a
+@@ -290,6 +297,7 @@ class PacingController {
+   bool include_overhead_;
+ 
+   int circuit_breaker_threshold_;
++  int max_packets_per_burst_;
+ };
+ }  // namespace webrtc
+ }  // namespace minirtc
+diff --git a/src/qos/web/web_media_handler.cpp b/src/qos/web/web_media_handler.cpp
+index f8affff..c693712 100644
+--- a/src/qos/web/web_media_handler.cpp
++++ b/src/qos/web/web_media_handler.cpp
+@@ -19,6 +19,9 @@ void AddSendTimeExtension(::rtc::Message& packet) {
+   auto* p = reinterpret_cast<uint8_t*>(packet.data());
+   const size_t offset = 12 + (p[0] & 15) * 4;
+   if ((p[0] & 16) || offset > packet.size()) return;
++  if (packet.capacity() < packet.size() + 8) {
++    packet.reserve(packet.size() + 8);
++  }
+   packet.insert(packet.begin() + offset, 8, std::byte{0});
+   p = reinterpret_cast<uint8_t*>(packet.data());
+   p[0] |= 16;
+@@ -274,13 +277,9 @@ void WebMediaHandler::DiscardStreamPacketsLocked(uint32_t ssrc) {
+ 
+ void WebMediaHandler::outgoing(::rtc::message_vector& messages,
+                                const ::rtc::message_callback& send) {
+-  std::lock_guard lock(mutex_);
+-  if (stopped_) {
+-    messages.clear();
+-    return;
+-  }
+-  const auto now = NowMs();
+-  // A packetizer invocation contains one complete encoded access unit.
++  // Pre-stamp RTP abs-send-time extension headers and inspect NAL types
++  // BEFORE acquiring mutex_, so a 50+ packet keyframe burst never stalls
++  // concurrent AdmitAudio() or the 5 ms pacer worker across vector memmoves.
+   size_t bytes = 0;
+   uint32_t ssrc = 0;
+   bool keyframe = false;
+@@ -293,6 +292,13 @@ void WebMediaHandler::outgoing(::rtc::message_vector& messages,
+     bytes += message->size() + kPacketOverhead;
+     keyframe |= IsKeyFrame(*message);
+   }
++
++  std::lock_guard lock(mutex_);
++  if (stopped_) {
++    messages.clear();
++    return;
++  }
++  const auto now = NowMs();
+   auto it = streams_.find(ssrc);
+   const int deadline_ms = keyframe ? 2000 : frame_deadline_ms_;
+   bool accept = it != streams_.end() && bytes > 0 &&
+diff --git a/src/ringbuffer/ringbuffer.h b/src/ringbuffer/ringbuffer.h
+index ac3b63e..bb477ca 100644
+--- a/src/ringbuffer/ringbuffer.h
++++ b/src/ringbuffer/ringbuffer.h
+@@ -5,6 +5,7 @@
+ #include <cstdint>
+ #include <cstring>
+ #include <optional>
++#include <utility>
+ 
+ namespace minirtc {
+ 
+@@ -15,29 +16,55 @@ class Data {
+   Data() = default;
+ 
+   Data(const char* data, uint32_t size) {
+-    data_ = new char[size];
+-    memcpy(data_, data, size);
+-    size_ = size;
++    if (data && size > 0) {
++      data_ = new char[size];
++      std::memcpy(data_, data, size);
++      size_ = size;
++    }
+   }
+ 
+   Data(const Data& obj) {
+-    data_ = new char[obj.size_];
+-    memcpy(data_, obj.data_, obj.size_);
+-    size_ = obj.size_;
++    if (obj.data_ && obj.size_ > 0) {
++      data_ = new char[obj.size_];
++      std::memcpy(data_, obj.data_, obj.size_);
++      size_ = obj.size_;
++    }
++  }
++
++  Data(Data&& obj) noexcept : data_(obj.data_), size_(obj.size_) {
++    obj.data_ = nullptr;
++    obj.size_ = 0;
+   }
+ 
+   Data& operator=(const Data& obj) {
+-    data_ = new char[obj.size_];
+-    memcpy(data_, obj.data_, obj.size_);
+-    size_ = obj.size_;
++    if (this == &obj) {
++      return *this;
++    }
++    char* next = nullptr;
++    if (obj.data_ && obj.size_ > 0) {
++      next = new char[obj.size_];
++      std::memcpy(next, obj.data_, obj.size_);
++    }
++    delete[] data_;
++    data_ = next;
++    size_ = next ? obj.size_ : 0;
+     return *this;
+   }
+ 
+-  ~Data() {
+-    if (data_) {
+-      delete data_;
+-      data_ = nullptr;
++  Data& operator=(Data&& obj) noexcept {
++    if (this != &obj) {
++      delete[] data_;
++      data_ = obj.data_;
++      size_ = obj.size_;
++      obj.data_ = nullptr;
++      obj.size_ = 0;
+     }
++    return *this;
++  }
++
++  ~Data() {
++    delete[] data_;
++    data_ = nullptr;
+     size_ = 0;
+   }
+ 
+@@ -52,8 +79,9 @@ class Data {
+ template <typename T>
+ class RingBuffer {
+  public:
+-  RingBuffer(unsigned size = 1280) : m_size(size), m_front(0), m_rear(0) {
+-    m_data = new T[size];
++  explicit RingBuffer(unsigned size = 1280)
++      : m_size(size < 2 ? 2 : size), m_front(0), m_rear(0) {
++    m_data = new T[m_size];
+   }
+ 
+   ~RingBuffer() {
+@@ -61,15 +89,15 @@ class RingBuffer {
+     m_data = nullptr;
+   }
+ 
++  RingBuffer(const RingBuffer&) = delete;
++  RingBuffer& operator=(const RingBuffer&) = delete;
++
+   bool isEmpty() const { return m_front == m_rear; }
+ 
+   bool isFull() const { return m_front == (m_rear + 1) % m_size; }
+ 
+   bool push(T value) {
+-    if (isFull()) {
+-      return false;
+-    }
+-    if (!m_data) {
++    if (isFull() || !m_data) {
+       return false;
+     }
+     m_data[m_rear] = std::move(value);
+@@ -78,10 +106,11 @@ class RingBuffer {
+   }
+ 
+   std::optional<T> pop() {
+-    if (isEmpty()) {
++    if (isEmpty() || !m_data) {
+       return std::nullopt;
+     }
+     std::optional<T> value = std::move(m_data[m_front]);
++    m_data[m_front] = T{};
+     m_front = (m_front + 1) % m_size;
+     return value;
+   }
+@@ -93,6 +122,12 @@ class RingBuffer {
+   unsigned int size() const { return m_size; }
+ 
+   bool clear() {
++    if (m_data) {
++      while (m_front != m_rear) {
++        m_data[m_front] = T{};
++        m_front = (m_front + 1) % m_size;
++      }
++    }
+     m_front = 0;
+     m_rear = 0;
+     return true;
+@@ -104,6 +139,7 @@ class RingBuffer {
+   unsigned int m_rear;
+   T* m_data;
+ };
++
+ }  // namespace minirtc
+ 
+-#endif
+\ No newline at end of file
++#endif
+diff --git a/src/ringbuffer/spsc_slab_ring.h b/src/ringbuffer/spsc_slab_ring.h
+new file mode 100644
+index 0000000..836cb62
+--- /dev/null
++++ b/src/ringbuffer/spsc_slab_ring.h
+@@ -0,0 +1,107 @@
++/*
++ * Clean-room Lock-Free Pre-Allocated SPSC Packet Slab Ring for MiniRTC
++ * Eliminates per-packet heap allocations on high-FPS send paths.
++ * Licensed under GPL-3.0-only.
++ */
++
++#ifndef _MINIRTC_SPSC_SLAB_RING_H_
++#define _MINIRTC_SPSC_SLAB_RING_H_
++
++#include <array>
++#include <atomic>
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++
++namespace minirtc {
++
++template <std::size_t MaxPacketBytes = 1500, std::size_t CapacityPowerOfTwo = 1024>
++class SpscSlabRing {
++  static_assert(CapacityPowerOfTwo >= 2 &&
++                    (CapacityPowerOfTwo & (CapacityPowerOfTwo - 1)) == 0,
++                "CapacityPowerOfTwo must be a power of two >= 2");
++  static_assert(MaxPacketBytes >= 64, "MaxPacketBytes must be >= 64");
++
++ public:
++  struct alignas(64) Slot {
++    uint16_t length = 0;
++    uint8_t priority = 0;
++    uint8_t flags = 0;
++    uint32_t ssrc = 0;
++    int64_t enqueue_time_us = 0;
++    alignas(4) std::array<uint8_t, MaxPacketBytes> bytes{};
++  };
++
++  SpscSlabRing() = default;
++  SpscSlabRing(const SpscSlabRing&) = delete;
++  SpscSlabRing& operator=(const SpscSlabRing&) = delete;
++
++  static constexpr std::size_t capacity() { return CapacityPowerOfTwo - 1; }
++  static constexpr std::size_t max_packet_bytes() { return MaxPacketBytes; }
++
++  bool Empty() const {
++    return head_.load(std::memory_order_acquire) ==
++           tail_.load(std::memory_order_acquire);
++  }
++
++  std::size_t SizeApprox() const {
++    const std::size_t h = head_.load(std::memory_order_acquire);
++    const std::size_t t = tail_.load(std::memory_order_acquire);
++    return (t - h) & kMask;
++  }
++
++  bool TryPush(const uint8_t* payload, std::size_t len, uint32_t ssrc = 0,
++               int64_t enqueue_time_us = 0, uint8_t priority = 0,
++               uint8_t flags = 0) {
++    if (!payload || len == 0 || len > MaxPacketBytes) return false;
++    const std::size_t tail = tail_.load(std::memory_order_relaxed);
++    const std::size_t next = (tail + 1) & kMask;
++    if (next == head_.load(std::memory_order_acquire)) {
++      return false;  // Full
++    }
++    Slot& slot = slots_[tail];
++    slot.length = static_cast<uint16_t>(len);
++    slot.priority = priority;
++    slot.flags = flags;
++    slot.ssrc = ssrc;
++    slot.enqueue_time_us = enqueue_time_us;
++    std::memcpy(slot.bytes.data(), payload, len);
++    tail_.store(next, std::memory_order_release);
++    return true;
++  }
++
++  // Zero-copy consumer peek + release on the single consumer thread.
++  const Slot* Peek() const {
++    const std::size_t head = head_.load(std::memory_order_relaxed);
++    if (head == tail_.load(std::memory_order_acquire)) {
++      return nullptr;
++    }
++    return &slots_[head];
++  }
++
++  void ConsumePeeked() {
++    const std::size_t head = head_.load(std::memory_order_relaxed);
++    head_.store((head + 1) & kMask, std::memory_order_release);
++  }
++
++  bool TryPop(uint8_t* out_buf, std::size_t out_cap, std::size_t& out_len,
++              int64_t* out_enqueue_time_us = nullptr) {
++    const Slot* slot = Peek();
++    if (!slot || slot->length > out_cap) return false;
++    out_len = slot->length;
++    std::memcpy(out_buf, slot->bytes.data(), slot->length);
++    if (out_enqueue_time_us) *out_enqueue_time_us = slot->enqueue_time_us;
++    ConsumePeeked();
++    return true;
++  }
++
++ private:
++  static constexpr std::size_t kMask = CapacityPowerOfTwo - 1;
++  alignas(64) std::atomic<std::size_t> head_{0};
++  alignas(64) std::atomic<std::size_t> tail_{0};
++  std::array<Slot, CapacityPowerOfTwo> slots_{};
++};
++
++}  // namespace minirtc
++
++#endif
+diff --git a/src/rtc/minirtc_inner.cpp b/src/rtc/minirtc_inner.cpp
+index abdfbf7..cfbcfb9 100644
+--- a/src/rtc/minirtc_inner.cpp
++++ b/src/rtc/minirtc_inner.cpp
+@@ -162,6 +162,37 @@ int MiniRtcCloseDirectSession(MiniRtcPeerPtr* peer) {
+                                        : -1;
+ }
+ 
++int MiniRtcInitDirectBrowserPeer(MiniRtcPeerPtr* peer,
++                                 const MiniRtcDirectOptions* options) {
++  if (!peer || !peer->peer_connection || !options) return -1;
++  try {
++    return peer->peer_connection->InitDirectBrowser(peer->pc_params, *options);
++  } catch (...) {
++    return -1;
++  }
++}
++
++int MiniRtcStartDirectBrowserSession(MiniRtcPeerPtr* peer) {
++  if (!peer || !peer->peer_connection) return -1;
++  try {
++    return peer->peer_connection->StartDirectBrowser();
++  } catch (...) {
++    return -1;
++  }
++}
++
++int MiniRtcReceiveDirectBrowserSignal(MiniRtcPeerPtr* peer,
++                                      const char* message,
++                                      size_t message_size) {
++  if (!peer || !peer->peer_connection) return -1;
++  try {
++    return peer->peer_connection->ReceiveDirectBrowser(message, message_size);
++  } catch (...) {
++    peer->peer_connection->ReportDirectError(MiniRtcDirectInvalidSignal);
++    return -1;
++  }
++}
++
+ int MiniRtcJoinConnection(MiniRtcPeerPtr* peer_ptr,
+                           const char* transmission_id) {
+   int ret = -1;
+diff --git a/src/shared/windows_gpu_adapter_policy.h b/src/shared/windows_gpu_adapter_policy.h
+new file mode 100644
+index 0000000..fb4927e
+--- /dev/null
++++ b/src/shared/windows_gpu_adapter_policy.h
+@@ -0,0 +1,47 @@
++/*
++ * Clean-room Windows GPU / Basic Render Driver Hardware Encoder Policy
++ * Licensed under GPL-3.0-only.
++ */
++
++#ifndef _MINIRTC_WINDOWS_GPU_ADAPTER_POLICY_H_
++#define _MINIRTC_WINDOWS_GPU_ADAPTER_POLICY_H_
++
++#include <cstddef>
++#include <cstdint>
++
++namespace minirtc {
++
++inline constexpr uint32_t kWinMicrosoftVendorId = 0x1414u;
++inline constexpr uint32_t kWinBasicRenderDeviceId = 0x008Cu;
++
++struct WinDisplayAdapterDesc {
++  uint32_t vendor_id = 0;
++  uint32_t device_id = 0;
++  bool is_software = false;
++};
++
++inline constexpr bool IsWindowsSoftwareDisplayAdapter(uint32_t vendor_id,
++                                                      uint32_t device_id,
++                                                      bool is_software = false) {
++  return is_software ||
++         (vendor_id == kWinMicrosoftVendorId &&
++          device_id == kWinBasicRenderDeviceId);
++}
++
++inline constexpr bool HasUsableWindowsHardwareEncoderAdapter(
++    const WinDisplayAdapterDesc* adapters, std::size_t count) {
++  if (!adapters || count == 0) return false;
++  for (std::size_t i = 0; i < count; ++i) {
++    if (adapters[i].vendor_id != 0 &&
++        !IsWindowsSoftwareDisplayAdapter(adapters[i].vendor_id,
++                                         adapters[i].device_id,
++                                         adapters[i].is_software)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++}  // namespace minirtc
++
++#endif
+diff --git a/src/transport/ice_transport_controller.cpp b/src/transport/ice_transport_controller.cpp
+index 98dddd5..1238965 100644
+--- a/src/transport/ice_transport_controller.cpp
++++ b/src/transport/ice_transport_controller.cpp
+@@ -2713,13 +2713,18 @@ IceTransportController::CreateUnpacedSendFunction(StreamType type) {
+     if (self->PrepareUnpacedPacket(data, size, protected_packet) < 0) return -1;
+ 
+     const int result = self->ice_agent_->Send(data, size);
+-    if (result >= 0 && self->ice_io_statistics_) {
+-      if (type == StreamType::kAudio) {
+-        self->ice_io_statistics_->UpdateAudioOutboundBytes(
+-            static_cast<uint32_t>(size));
+-      } else {
+-        self->ice_io_statistics_->UpdateDataOutboundBytes(
+-            static_cast<uint32_t>(size));
++    if (result >= 0) {
++      if (self->paced_sender_) {
++        self->paced_sender_->AccountUnpacedBytes(size);
++      }
++      if (self->ice_io_statistics_) {
++        if (type == StreamType::kAudio) {
++          self->ice_io_statistics_->UpdateAudioOutboundBytes(
++              static_cast<uint32_t>(size));
++        } else {
++          self->ice_io_statistics_->UpdateDataOutboundBytes(
++              static_cast<uint32_t>(size));
++        }
+       }
+     }
+     return result;
+diff --git a/src/transport/paced_sender/paced_sender.cpp b/src/transport/paced_sender/paced_sender.cpp
+index 523b3ba..4ead8b7 100644
+--- a/src/transport/paced_sender/paced_sender.cpp
++++ b/src/transport/paced_sender/paced_sender.cpp
+@@ -20,6 +20,9 @@ webrtc::PacingController::Configuration LowLatencyPacingConfiguration(
+   // Desktop senders pause frame admission while the queue drains at the GCC
+   // pacing rate. The short admission deadline must not accelerate large frames.
+   configuration.drain_large_queues = !bounded_video_queue;
++  // Bound synchronous micro-bursts to 16 packets (~18 KB) per slice so large
++  // keyframes yield send_mutex_ and TaskQueue turns to audio & control packets.
++  configuration.max_packets_per_burst = 16;
+   return configuration;
+ }
+ 
+@@ -702,6 +705,12 @@ void PacedSender::MaybeProcessPackets(
+       this, [](PacedSender* sender) { sender->processing_packets_ = false; });
+ 
+   FlushDeferredRtx();
++  if (const uint64_t unpaced =
++          pending_unpaced_bytes_.exchange(0, std::memory_order_relaxed);
++      unpaced > 0) {
++    pacing_controller_.AccountExternalHighPriorityBytes(
++        webrtc::DataSize::Bytes(static_cast<int64_t>(unpaced)));
++  }
+   webrtc::Timestamp next_send_time = pacing_controller_.NextSendTime();
+   const webrtc::Timestamp now = clock_->CurrentTime();
+   webrtc::TimeDelta early_execute_margin =
+@@ -709,10 +718,20 @@ void PacedSender::MaybeProcessPackets(
+           ? webrtc::PacingController::kMaxEarlyProbeProcessing
+           : webrtc::TimeDelta::Zero();
+ 
+-  // Process packets and update stats.
++  // Process up to 2 micro-burst slices per TaskQueue turn so queued high-priority
++  // tasks and socket writers never wait behind an entire 60+ packet keyframe.
++  constexpr int kMaxSlicesPerTaskTurn = 2;
++  int slices_executed = 0;
++  bool yielded_with_ready_budget = false;
+   while (!is_shutdown_.load() &&
+          next_send_time <= now + early_execute_margin) {
++    if (slices_executed >= kMaxSlicesPerTaskTurn &&
++        !pacing_controller_.IsProbing()) {
++      yielded_with_ready_budget = true;
++      break;
++    }
+     pacing_controller_.ProcessPackets();
++    ++slices_executed;
+     next_send_time = pacing_controller_.NextSendTime();
+ 
+     // Probing state could change. Get margin after process packets.
+@@ -732,9 +751,9 @@ void PacedSender::MaybeProcessPackets(
+     next_send_time =
+         std::min(next_send_time, now + webrtc::TimeDelta::Millis(10));
+ 
+-  // Do not hold back in probing.
++  // Do not hold back in probing or when yielding mid-keyframe with ready budget.
+   webrtc::TimeDelta hold_back_window = webrtc::TimeDelta::Zero();
+-  if (!pacing_controller_.IsProbing()) {
++  if (!pacing_controller_.IsProbing() && !yielded_with_ready_budget) {
+     hold_back_window = max_hold_back_window_;
+     webrtc::DataRate pacing_rate = pacing_controller_.pacing_rate();
+     if (max_hold_back_window_in_packets_ != kNoPacketHoldback &&
+diff --git a/src/transport/paced_sender/paced_sender.h b/src/transport/paced_sender/paced_sender.h
+index 4fffe9a..6918525 100644
+--- a/src/transport/paced_sender/paced_sender.h
++++ b/src/transport/paced_sender/paced_sender.h
+@@ -104,6 +104,13 @@ class PacedSender : public webrtc::RtpPacketPacer,
+   RtxDropStats GetRtxDropStats() const;
+   // Cumulative admissions deferred while waiting for RTX credit.
+   uint64_t RtxDeferredPackets() const { return rtx_deferred_.load(); }
++  // Thread-safe accounting for unpaced audio / control / KCP bytes so video
++  // keyframe bursts respect the shared link budget.
++  void AccountUnpacedBytes(size_t bytes) {
++    if (bytes > 0) {
++      pending_unpaced_bytes_.fetch_add(bytes, std::memory_order_relaxed);
++    }
++  }
+ 
+  public:
+   void SendPacket(std::unique_ptr<webrtc::RtpPacketToSend> packet,
+@@ -399,6 +406,7 @@ class PacedSender : public webrtc::RtpPacketPacer,
+   std::array<std::atomic<uint64_t>, static_cast<size_t>(RtxDropReason::kCount)>
+       rtx_drop_reasons_{};
+   std::atomic<uint64_t> rtx_deferred_{0};
++  std::atomic<uint64_t> pending_unpaced_bytes_{0};
+ 
+   webrtc::Timestamp last_send_time_;
+   webrtc::Timestamp last_call_time_;
+diff --git a/tests/network_impairment_benchmark_test.cpp b/tests/network_impairment_benchmark_test.cpp
+new file mode 100644
+index 0000000..091ab52
+--- /dev/null
++++ b/tests/network_impairment_benchmark_test.cpp
+@@ -0,0 +1,542 @@
++// Deterministic Seeded Network Impairment & High-Priority Preemption Benchmark
++// for MiniRTC (YunDesk). Licensed under GPL-3.0-only.
++// Build & run via Xmake:
++//   xmake build network_impairment_benchmark_test && xmake run network_impairment_benchmark_test
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <iomanip>
++#include <iostream>
++#include <map>
++#include <memory>
++#include <random>
++#include <string>
++#include <vector>
++
++#include "lan_low_latency_policy.h"
++#include "pacing_controller.h"
++#include "ringbuffer.h"
++#include "spsc_slab_ring.h"
++
++namespace {
++
++using minirtc::LanLowLatencyPolicy;
++using minirtc::RingBuffer;
++using minirtc::SpscSlabRing;
++using minirtc::webrtc::Clock;
++using minirtc::webrtc::DataRate;
++using minirtc::webrtc::DataSize;
++using minirtc::webrtc::PacedPacketInfo;
++using minirtc::webrtc::PacingController;
++using minirtc::webrtc::RtpPacketMediaType;
++using minirtc::webrtc::RtpPacketToSend;
++using minirtc::webrtc::TimeDelta;
++using minirtc::webrtc::Timestamp;
++
++bool Expect(bool condition, const char* message) {
++  if (condition) return true;
++  std::cerr << "FAIL: " << message << "\n";
++  return false;
++}
++
++class SimulatedClock : public Clock {
++ public:
++  explicit SimulatedClock(int64_t start_us) : now_us_(start_us) {}
++  Timestamp CurrentTime() override { return Timestamp::Micros(now_us_); }
++  minirtc::webrtc::NtpTime ConvertTimestampToNtpTime(
++      Timestamp timestamp) override {
++    const uint32_t secs =
++        static_cast<uint32_t>(timestamp.us() / 1'000'000) +
++        minirtc::webrtc::kNtpJan1970;
++    return minirtc::webrtc::NtpTime(secs, 0);
++  }
++  void AdvanceUs(int64_t delta_us) { now_us_ += delta_us; }
++  void SetTimeUs(int64_t t_us) { now_us_ = t_us; }
++
++ private:
++  int64_t now_us_;
++};
++
++double Percentile(std::vector<double> samples, double p) {
++  if (samples.empty()) return 0.0;
++  std::sort(samples.begin(), samples.end());
++  const double idx = std::clamp(p, 0.0, 1.0) * static_cast<double>(samples.size() - 1);
++  const std::size_t lo = static_cast<std::size_t>(std::floor(idx));
++  const std::size_t hi = static_cast<std::size_t>(std::ceil(idx));
++  const double frac = idx - static_cast<double>(lo);
++  return samples[lo] * (1.0 - frac) + samples[hi] * frac;
++}
++
++// Deterministic seeded UDP network impairment link simulator (bottleneck serialization
++// queue + propagation delay + uniform jitter + random drop + blackout windows).
++class SeededImpairmentLink {
++ public:
++  struct Config {
++    uint32_t seed = 0x59554E44u;
++    double bandwidth_mbps = 100.0;
++    double one_way_delay_ms = 1.5;
++    double jitter_ms = 0.2;
++    double loss_rate = 0.0;
++    int64_t blackout_start_us = -1;
++    int64_t blackout_end_us = -1;
++  };
++
++  explicit SeededImpairmentLink(Config cfg) : cfg_(cfg), rng_(cfg.seed) {}
++
++  void SetBandwidthMbps(double mbps) { cfg_.bandwidth_mbps = std::max(0.1, mbps); }
++
++  struct TransmitOutcome {
++    bool dropped = false;
++    int64_t arrival_time_us = 0;
++    double link_queue_wait_ms = 0.0;
++  };
++
++  TransmitOutcome Transmit(int64_t send_time_us, std::size_t wire_bytes) {
++    TransmitOutcome out;
++    if (cfg_.blackout_start_us >= 0 && send_time_us >= cfg_.blackout_start_us &&
++        send_time_us < cfg_.blackout_end_us) {
++      out.dropped = true;
++      return out;
++    }
++    if (cfg_.loss_rate > 0.0 && loss_dist_(rng_) < cfg_.loss_rate) {
++      out.dropped = true;
++    }
++    const double bps = cfg_.bandwidth_mbps * 1e6;
++    const int64_t serialize_us =
++        static_cast<int64_t>(std::llround((static_cast<double>(wire_bytes) * 8.0 / bps) * 1e6));
++    const int64_t start_tx_us = std::max(send_time_us, bottleneck_free_us_);
++    out.link_queue_wait_ms = static_cast<double>(start_tx_us - send_time_us) / 1000.0;
++    bottleneck_free_us_ = start_tx_us + serialize_us;
++
++    double jitter = 0.0;
++    if (cfg_.jitter_ms > 0.0) {
++      jitter = (jitter_dist_(rng_) * 2.0 - 1.0) * cfg_.jitter_ms;
++    }
++    const int64_t prop_us =
++        std::max<int64_t>(0, static_cast<int64_t>(std::llround((cfg_.one_way_delay_ms + jitter) * 1000.0)));
++    out.arrival_time_us = bottleneck_free_us_ + prop_us;
++    return out;
++  }
++
++ private:
++  Config cfg_;
++  std::mt19937 rng_;
++  std::uniform_real_distribution<double> loss_dist_{0.0, 1.0};
++  std::uniform_real_distribution<double> jitter_dist_{0.0, 1.0};
++  int64_t bottleneck_free_us_ = 0;
++};
++
++class BenchmarkPacketSender : public PacingController::PacketSender {
++ public:
++  explicit BenchmarkPacketSender(SimulatedClock* clock, SeededImpairmentLink* link)
++      : clock_(clock), link_(link) {}
++
++  struct FrameTracker {
++    int64_t capture_time_us = 0;
++    int total_packets = 0;
++    int sent_packets = 0;
++    int arrived_packets = 0;
++    int64_t last_arrival_us = 0;
++    int64_t last_pacer_exit_us = 0;
++  };
++
++  void RegisterFrame(uint32_t frame_id, int64_t capture_us, int total_packets) {
++    frames_[frame_id] = FrameTracker{capture_us, total_packets, 0, 0, 0, 0};
++  }
++
++  void SendPacket(std::unique_ptr<RtpPacketToSend> packet,
++                  const PacedPacketInfo& /*cluster_info*/) override {
++    const int64_t now_us = clock_->TimeInMicroseconds();
++    ++packets_in_current_slice_;
++    max_packets_in_single_slice_ =
++        std::max(max_packets_in_single_slice_, packets_in_current_slice_);
++
++    const std::size_t wire_bytes = packet->size() + 28;
++    const auto tx = link_->Transmit(now_us, wire_bytes);
++    const uint32_t frame_id = packet->Timestamp();
++    auto it = frames_.find(frame_id);
++    if (it != frames_.end()) {
++      it->second.sent_packets++;
++      it->second.last_pacer_exit_us = std::max(it->second.last_pacer_exit_us, now_us);
++      if (!tx.dropped) {
++        it->second.arrived_packets++;
++        it->second.last_arrival_us = std::max(it->second.last_arrival_us, tx.arrival_time_us);
++      } else {
++        ++network_drops_;
++      }
++    }
++    ++total_sent_packets_;
++  }
++
++  std::vector<std::unique_ptr<RtpPacketToSend>> FetchFec() override { return {}; }
++  std::vector<std::unique_ptr<RtpPacketToSend>> GeneratePadding(DataSize /*size*/) override {
++    return {};
++  }
++
++  void ResetSliceCounter() { packets_in_current_slice_ = 0; }
++  int max_packets_in_single_slice() const { return max_packets_in_single_slice_; }
++  int total_sent_packets() const { return total_sent_packets_; }
++  int network_drops() const { return network_drops_; }
++  const std::map<uint32_t, FrameTracker>& frames() const { return frames_; }
++
++ private:
++  SimulatedClock* clock_;
++  SeededImpairmentLink* link_;
++  std::map<uint32_t, FrameTracker> frames_;
++  int packets_in_current_slice_ = 0;
++  int max_packets_in_single_slice_ = 0;
++  int total_sent_packets_ = 0;
++  int network_drops_ = 0;
++};
++
++std::unique_ptr<RtpPacketToSend> MakeVideoRtpPacket(uint32_t ssrc, uint16_t seq,
++                                                    uint32_t frame_id,
++                                                    Timestamp capture_time,
++                                                    std::size_t payload_bytes,
++                                                    bool is_keyframe,
++                                                    bool first_packet_of_frame) {
++  std::vector<uint8_t> raw(12 + payload_bytes, 0x42);
++  raw[0] = 0x80;  // RTP v2
++  raw[1] = 96;    // PT 96
++  raw[2] = static_cast<uint8_t>((seq >> 8) & 0xFF);
++  raw[3] = static_cast<uint8_t>(seq & 0xFF);
++  raw[4] = static_cast<uint8_t>((frame_id >> 24) & 0xFF);
++  raw[5] = static_cast<uint8_t>((frame_id >> 16) & 0xFF);
++  raw[6] = static_cast<uint8_t>((frame_id >> 8) & 0xFF);
++  raw[7] = static_cast<uint8_t>(frame_id & 0xFF);
++  raw[8] = static_cast<uint8_t>((ssrc >> 24) & 0xFF);
++  raw[9] = static_cast<uint8_t>((ssrc >> 16) & 0xFF);
++  raw[10] = static_cast<uint8_t>((ssrc >> 8) & 0xFF);
++  raw[11] = static_cast<uint8_t>(ssrc & 0xFF);
++
++  auto pkt = std::make_unique<RtpPacketToSend>(raw.size());
++  pkt->Build(raw.data(), static_cast<uint32_t>(raw.size()));
++  pkt->set_packet_type(RtpPacketMediaType::kVideo);
++  pkt->set_capture_time(capture_time);
++  pkt->set_is_key_frame(is_keyframe);
++  pkt->set_first_packet_of_frame(first_packet_of_frame);
++  return pkt;
++}
++
++struct ScenarioMetrics {
++  std::string name;
++  int total_frames = 0;
++  int completed_frames = 0;
++  int flushed_stale_frames = 0;
++  double pacer_p50_ms = 0.0;
++  double pacer_p95_ms = 0.0;
++  double pacer_p99_ms = 0.0;
++  double e2e_p50_ms = 0.0;
++  double e2e_p95_ms = 0.0;
++  double e2e_p99_ms = 0.0;
++  double high_prio_control_max_wait_ms = 0.0;
++  int max_slice_packets = 0;
++};
++
++bool TestRingBufferAndSpscSlab() {
++  bool ok = true;
++
++  // 1. Verify RingBuffer::clear() immediately releases owned std::shared_ptr payloads.
++  auto sentinel = std::make_shared<int>(42);
++  {
++    RingBuffer<std::shared_ptr<int>> rb(16);
++    for (int i = 0; i < 8; ++i) {
++      ok &= Expect(rb.push(sentinel), "RingBuffer push should succeed");
++    }
++    ok &= Expect(sentinel.use_count() == 9, "RingBuffer should hold 8 references");
++    rb.clear();
++    ok &= Expect(sentinel.use_count() == 1,
++                 "RingBuffer::clear() must immediately release all queued element references");
++  }
++
++  // 2. Verify Data copy/move/self-assignment safety.
++  {
++    minirtc::Data d1("yundesk", 7);
++    d1 = d1;  // self-assignment
++    ok &= Expect(d1.size() == 7 && std::memcmp(d1.data(), "yundesk", 7) == 0,
++                 "Data self-assignment must preserve buffer");
++    minirtc::Data d2 = std::move(d1);
++    ok &= Expect(d2.size() == 7 && d1.data() == nullptr && d1.size() == 0,
++                 "Data move constructor must transfer ownership cleanly");
++  }
++
++  // 3. Verify zero-allocation SpscSlabRing ordering & wrap-around across 10,000 packets.
++  {
++    auto slab = std::make_unique<SpscSlabRing<1500, 256>>();
++    uint8_t tx[256]{};
++    uint8_t rx[256]{};
++    for (uint32_t i = 0; i < 10000; ++i) {
++      std::memset(tx, static_cast<int>(i & 0xFF), sizeof(tx));
++      ok &= Expect(slab->TryPush(tx, sizeof(tx), 0x1234, static_cast<int64_t>(i) * 100),
++                   "SpscSlabRing TryPush should succeed");
++      std::size_t rx_len = 0;
++      int64_t ts = -1;
++      ok &= Expect(slab->TryPop(rx, sizeof(rx), rx_len, &ts),
++                   "SpscSlabRing TryPop should succeed");
++      if (rx_len != sizeof(tx) || ts != static_cast<int64_t>(i) * 100 ||
++          rx[0] != static_cast<uint8_t>(i & 0xFF)) {
++        ok &= Expect(false, "SpscSlabRing payload or timestamp mismatch");
++        break;
++      }
++    }
++  }
++  return ok;
++}
++
++ScenarioMetrics RunWorkload(const std::string& name,
++                            int fps,
++                            int duration_ms,
++                            double target_video_mbps,
++                            SeededImpairmentLink::Config link_cfg,
++                            bool lan_low_latency,
++                            bool bandwidth_step_workload,
++                            int keyframe_interval_frames) {
++  SimulatedClock clock(1'000'000);  // Start at t = 1.0 s
++  SeededImpairmentLink link(link_cfg);
++  BenchmarkPacketSender sender(&clock, &link);
++
++  PacingController::Configuration cfg = PacingController::DefaultConfiguration();
++  cfg.keyframe_flushing = true;
++  cfg.drain_large_queues = false;
++  cfg.send_burst_interval = TimeDelta::Millis(lan_low_latency ? 5 : 15);
++  cfg.max_packets_per_burst = 16;
++
++  PacingController pacer(&clock, &sender, cfg);
++  LanLowLatencyPolicy lan_policy;
++  if (lan_low_latency) {
++    LanLowLatencyPolicy::Input in;
++    in.at_time = clock.CurrentTime();
++    in.host_direct_path = true;
++    in.relay_path = false;
++    in.first_feedback_received = true;
++    in.round_trip_time = TimeDelta::Millis(static_cast<int64_t>(link_cfg.one_way_delay_ms * 2));
++    lan_policy.Evaluate(in);
++    pacer.SetPacingRates(
++        LanLowLatencyPolicy::ComputePacingRate(
++            DataRate::KilobitsPerSec(static_cast<int64_t>(target_video_mbps * 1000.0)),
++            2.5f, lan_policy.active()),
++        DataRate::Zero());
++  } else {
++    // Match MiniRTC production pacing multiplier (2.5x target bitrate).
++    pacer.SetPacingRates(
++        DataRate::KilobitsPerSec(static_cast<int64_t>(target_video_mbps * 2500.0)),
++        DataRate::Zero());
++  }
++
++  const int64_t frame_interval_us = 1'000'000 / fps;
++  int64_t next_frame_us = clock.TimeInMicroseconds();
++  int64_t next_control_us = clock.TimeInMicroseconds() + 4000;  // 250 Hz mouse/IME/audio
++  const int64_t end_us = clock.TimeInMicroseconds() + static_cast<int64_t>(duration_ms) * 1000;
++
++  uint16_t seq = 1;
++  uint32_t frame_id = 1;
++  double max_control_wait_ms = 0.0;
++
++  while (clock.TimeInMicroseconds() < end_us) {
++    const int64_t now_us = clock.TimeInMicroseconds();
++    const int64_t elapsed_ms = (now_us - 1'000'000) / 1000;
++
++    if (bandwidth_step_workload) {
++      if (elapsed_ms < 700) {
++        link.SetBandwidthMbps(20.0);
++        pacer.SetPacingRates(DataRate::KilobitsPerSec(20000), DataRate::Zero());
++      } else if (elapsed_ms < 1400) {
++        link.SetBandwidthMbps(4.0);
++        pacer.SetPacingRates(DataRate::KilobitsPerSec(4000), DataRate::Zero());
++      } else {
++        link.SetBandwidthMbps(15.0);
++        pacer.SetPacingRates(DataRate::KilobitsPerSec(15000), DataRate::Zero());
++      }
++    }
++
++    if (now_us >= next_frame_us) {
++      const bool is_key =
++          (frame_id == 1) ||
++          (keyframe_interval_frames > 0 && (frame_id % keyframe_interval_frames == 0));
++      // Match MiniRTC desktop bounded_video_queue pushback: pause delta admission
++      // when pacer queue delay exceeds 40 ms, while always admitting recovery keyframes.
++      if (!is_key && pacer.ExpectedQueueTime() > TimeDelta::Millis(40)) {
++        next_frame_us += frame_interval_us;
++        clock.AdvanceUs(250);
++        continue;
++      }
++      double effective_mbps = target_video_mbps;
++      if (bandwidth_step_workload && elapsed_ms >= 750 && elapsed_ms < 1400) {
++        effective_mbps = 3.2;  // Encoder adapts after BWE step-down
++      }
++      const std::size_t delta_bytes =
++          static_cast<std::size_t>((effective_mbps * 1e6 / 8.0) / fps);
++      const std::size_t total_bytes = is_key ? std::max<std::size_t>(64 * 1024, delta_bytes * 4)
++                                             : std::max<std::size_t>(1100, delta_bytes);
++      const int pkt_count = static_cast<int>((total_bytes + 1149) / 1150);
++      sender.RegisterFrame(frame_id, now_us, pkt_count);
++      for (int p = 0; p < pkt_count; ++p) {
++        const std::size_t chunk =
++            (p + 1 == pkt_count) ? (total_bytes - static_cast<std::size_t>(p) * 1150) : 1150;
++        pacer.EnqueuePacket(MakeVideoRtpPacket(0x11223344u, seq++, frame_id,
++                                               clock.CurrentTime(), chunk, is_key, p == 0));
++      }
++      ++frame_id;
++      next_frame_us += frame_interval_us;
++    }
++
++    // High-priority unpaced audio + interactive mouse/IME control packet every 4 ms.
++    if (now_us >= next_control_us) {
++      constexpr std::size_t kHighPrioBytes = 180;
++      const auto tx = link.Transmit(now_us, kHighPrioBytes);
++      max_control_wait_ms = std::max(max_control_wait_ms, tx.link_queue_wait_ms);
++      pacer.AccountExternalHighPriorityBytes(DataSize::Bytes(kHighPrioBytes));
++      next_control_us += 4000;
++    }
++
++    // Drive pacer with micro-burst slice yielding (max 2 slices per 250 us tick).
++    for (int slice = 0; slice < 2; ++slice) {
++      if (pacer.NextSendTime() <= clock.CurrentTime()) {
++        sender.ResetSliceCounter();
++        pacer.ProcessPackets();
++      } else {
++        break;
++      }
++    }
++
++    clock.AdvanceUs(250);
++  }
++
++  // Drain trailing in-flight frames for 100 ms.
++  for (int i = 0; i < 400; ++i) {
++    if (pacer.NextSendTime() <= clock.CurrentTime()) {
++      sender.ResetSliceCounter();
++      pacer.ProcessPackets();
++    }
++    clock.AdvanceUs(250);
++  }
++
++  ScenarioMetrics m;
++  m.name = name;
++  m.total_frames = static_cast<int>(sender.frames().size());
++  m.high_prio_control_max_wait_ms = max_control_wait_ms;
++  m.max_slice_packets = sender.max_packets_in_single_slice();
++
++  std::vector<double> pacer_delays_ms;
++  std::vector<double> e2e_delays_ms;
++  for (const auto& [fid, f] : sender.frames()) {
++    if (f.sent_packets < f.total_packets) {
++      ++m.flushed_stale_frames;
++      continue;
++    }
++    pacer_delays_ms.push_back(static_cast<double>(f.last_pacer_exit_us - f.capture_time_us) /
++                              1000.0);
++    if (f.arrived_packets == f.total_packets) {
++      ++m.completed_frames;
++      e2e_delays_ms.push_back(static_cast<double>(f.last_arrival_us - f.capture_time_us) /
++                              1000.0);
++    }
++  }
++
++  m.pacer_p50_ms = Percentile(pacer_delays_ms, 0.50);
++  m.pacer_p95_ms = Percentile(pacer_delays_ms, 0.95);
++  m.pacer_p99_ms = Percentile(pacer_delays_ms, 0.99);
++  m.e2e_p50_ms = Percentile(e2e_delays_ms, 0.50);
++  m.e2e_p95_ms = Percentile(e2e_delays_ms, 0.95);
++  m.e2e_p99_ms = Percentile(e2e_delays_ms, 0.99);
++  return m;
++}
++
++}  // namespace
++
++int main() {
++  bool ok = TestRingBufferAndSpscSlab();
++
++  std::vector<ScenarioMetrics> results;
++
++  // 1. 1440p120 HEVC Clean LAN (100 Mbps link, 1.5 ms one-way = 3 ms RTT)
++  {
++    SeededImpairmentLink::Config link;
++    link.bandwidth_mbps = 100.0;
++    link.one_way_delay_ms = 1.5;
++    link.jitter_ms = 0.15;
++    link.loss_rate = 0.0;
++    auto m = RunWorkload("1440p120 HEVC Clean LAN", /*fps=*/120, /*duration_ms=*/2000,
++                         /*target_video_mbps=*/18.0, link, /*lan_low_latency=*/true,
++                         /*bandwidth_step=*/false, /*keyframe_interval=*/120);
++    results.push_back(m);
++    ok &= Expect(m.completed_frames == m.total_frames,
++                 "1440p120 Clean LAN must deliver 100% of frames with 0 drops");
++    ok &= Expect(m.pacer_p99_ms < 5.0,
++                 "1440p120 Clean LAN steady pacer p99 must be < 5.0 ms");
++    ok &= Expect(m.e2e_p99_ms < 15.0,
++                 "1440p120 Clean LAN end-to-end p99 must be < 15.0 ms");
++    ok &= Expect(m.max_slice_packets <= 16,
++                 "Keyframe burst must respect max_packets_per_burst = 16 micro-slice bound");
++  }
++
++  // 2. 1440p60 3% Loss + 80 ms RTT + 64 KB Keyframe Bursts
++  {
++    SeededImpairmentLink::Config link;
++    link.bandwidth_mbps = 25.0;
++    link.one_way_delay_ms = 40.0;  // 80 ms RTT
++    link.jitter_ms = 2.0;
++    link.loss_rate = 0.03;
++    auto m = RunWorkload("1440p60 (3% Loss + 80ms RTT + Keyframe Burst)", /*fps=*/60,
++                         /*duration_ms=*/2000, /*target_video_mbps=*/10.0, link,
++                         /*lan_low_latency=*/false, /*bandwidth_step=*/false,
++                         /*keyframe_interval=*/30);
++    results.push_back(m);
++    ok &= Expect(m.max_slice_packets <= 16,
++                 "Impaired keyframe bursts must stay bounded to <= 16 packets/slice");
++    ok &= Expect(m.pacer_p95_ms < 35.0,
++                 "Impaired 1440p60 pacer p95 queue delay must stay < 35 ms");
++  }
++
++  // 3. 1440p60 Congestion Step 20 -> 4 -> 15 Mbps (20 ms RTT)
++  {
++    SeededImpairmentLink::Config link;
++    link.bandwidth_mbps = 20.0;
++    link.one_way_delay_ms = 10.0;
++    link.jitter_ms = 0.5;
++    link.loss_rate = 0.0;
++    auto m = RunWorkload("1440p60 Step 20->4->15 Mbps", /*fps=*/60,
++                         /*duration_ms=*/2100, /*target_video_mbps=*/10.0, link,
++                         /*lan_low_latency=*/false, /*bandwidth_step=*/true,
++                         /*keyframe_interval=*/45);
++    results.push_back(m);
++    ok &= Expect(m.e2e_p95_ms < 160.0,
++                 "20->4->15 Mbps step recovery e2e p95 must stay < 160 ms");
++  }
++
++  // 4. High-Speed Rail 350 km/h Base-Station Handover (120 ms blackout + recovery keyframe)
++  {
++    SeededImpairmentLink::Config link;
++    link.bandwidth_mbps = 22.0;
++    link.one_way_delay_ms = 22.0;  // 44 ms domestic WireGuard/DERP RTT
++    link.jitter_ms = 3.0;
++    link.loss_rate = 0.005;
++    link.blackout_start_us = 1'800'000;  // 120 ms cell handover at t = +800..920 ms
++    link.blackout_end_us = 1'920'000;
++    auto m = RunWorkload("High-Speed Rail Handover (120ms Blackout)", /*fps=*/60,
++                         /*duration_ms=*/2000, /*target_video_mbps=*/8.0, link,
++                         /*lan_low_latency=*/false, /*bandwidth_step=*/false,
++                         /*keyframe_interval=*/60);
++    results.push_back(m);
++    ok &= Expect(m.pacer_p99_ms < 30.0,
++                 "High-speed rail handover pacer p99 must stay bounded (< 30 ms)");
++  }
++
++  std::cout << "\n| Scenario | Frames (Done/Total) | Pacer p50/p95/p99 (ms) | E2E p50/p95/p99 (ms) | Max Slice Pkts | Ctrl/Audio Max Link Wait |\n";
++  std::cout << "| --- | ---: | ---: | ---: | ---: | ---: |\n";
++  std::cout << std::fixed << std::setprecision(2);
++  for (const auto& r : results) {
++    std::cout << "| " << r.name << " | " << r.completed_frames << "/" << r.total_frames
++              << " | " << r.pacer_p50_ms << " / " << r.pacer_p95_ms << " / " << r.pacer_p99_ms
++              << " | " << r.e2e_p50_ms << " / " << r.e2e_p95_ms << " / " << r.e2e_p99_ms
++              << " | " << r.max_slice_packets << " | " << r.high_prio_control_max_wait_ms
++              << " ms |\n";
++  }
++  std::cout << "\n";
++
++  if (!ok) return 1;
++  std::cout << "network_impairment_benchmark_test passed\n";
++  return 0;
++}
+diff --git a/xmake.lua b/xmake.lua
+index b7ccd3d..e80d547 100644
+--- a/xmake.lua
++++ b/xmake.lua
+@@ -460,3 +460,13 @@ target("turn_relay_probe")
+     add_files("tests/ice/turn_relay_probe.cpp")
+     add_includedirs("src/api")
+     add_packages("libnice")
++
++target("network_impairment_benchmark_test")
++    set_kind("binary")
++    set_default(false)
++    add_deps("minirtc")
++    add_files("tests/network_impairment_benchmark_test.cpp")
++    add_includedirs("src/common", "src/common/api/clock", "src/qos",
++                    "src/rtp/rtp_packet", "src/ringbuffer", "src/rtcp",
++                    "src/log")
++    add_packages("spdlog")

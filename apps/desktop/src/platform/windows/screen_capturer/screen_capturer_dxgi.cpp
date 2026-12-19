@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "capture_backend_policy.h"
 #include "capture_frame_pacer.h"
 #include "captured_nv12_frame.h"
 #include "captured_cursor_state.h"
@@ -221,11 +222,18 @@ bool ScreenCapturerDxgi::EnumerateDisplays() {
     std::string identity;
   };
   std::vector<Output> current;
-  Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+  Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
   for (UINT a = 0;
-       factory->EnumAdapters(a, adapter.ReleaseAndGetAddressOf()) !=
+       factory->EnumAdapters1(a, adapter.ReleaseAndGetAddressOf()) !=
        DXGI_ERROR_NOT_FOUND; ++a) {
     if (!adapter) break;
+    DXGI_ADAPTER_DESC1 adapter_desc{};
+    if (SUCCEEDED(adapter->GetDesc1(&adapter_desc)) &&
+        IsSoftwareOrBasicRenderAdapter(
+            adapter_desc.VendorId, adapter_desc.DeviceId,
+            (adapter_desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0)) {
+      continue;
+    }
     Microsoft::WRL::ComPtr<IDXGIOutput> output;
     for (UINT o = 0; adapter->EnumOutputs(o, output.ReleaseAndGetAddressOf()) !=
                        DXGI_ERROR_NOT_FOUND; ++o) {
@@ -340,9 +348,8 @@ bool ScreenCapturerDxgi::CreateDuplicationForMonitor(int monitor_index) {
     LOG_ERROR("DXGI: DuplicateOutput failed, hr=0x{:08X}", static_cast<uint32_t>(hr));
     if (hdr_white_scale_ > 0) {
       requested_fallback_ = ScreenCaptureMethod::Wgc;
-    } else if (hr == DXGI_ERROR_UNSUPPORTED &&
-               HasIntelAndNvidiaAdapters(output_adapter.Get())) {
-      LOG_WARN("DXGI: unsupported SDR output on Intel/NVIDIA system; requesting GDI capture");
+    } else if (hr == DXGI_ERROR_UNSUPPORTED) {
+      LOG_WARN("DXGI: unsupported SDR output (Intel/NVIDIA or Basic Render VM); requesting GDI capture");
       requested_fallback_ = ScreenCaptureMethod::Gdi;
     }
     return false;

@@ -1,5 +1,6 @@
 #include "headless_session.h"
 #include "desktop_session_selection.h"
+#include "wayland_headless_policy.h"
 #include "rd_log.h"
 
 #include <X11/Xatom.h>
@@ -138,6 +139,8 @@ bool ParseOptions(int argc, char* argv[], Options& options) {
 struct ExistingDesktop {
   std::string display;
   std::optional<std::string> authority;
+  DesktopSessionProtocol protocol = DesktopSessionProtocol::X11;
+  std::string runtime_dir;
 };
 
 std::vector<DesktopLoginSession> GetDesktopLoginSessions() {
@@ -196,16 +199,25 @@ std::vector<DesktopLoginSession> GetDesktopLoginSessions() {
   for (int i = 0; i < count; ++i) {
     const std::string kind = read(session_class, ids[i]);
     const std::string status = read(state, ids[i]);
-    if (read(type, ids[i]) == "x11" &&
+    const std::string session_type = read(type, ids[i]);
+    if ((session_type == "x11" || session_type == "wayland") &&
         (kind == "user" || kind == "user-early") &&
         (status == "online" || status == "active")) {
-      const auto address = NormalizeDesktopDisplay(read(display, ids[i]));
-      // Only local displays, never greeters, SSH forwarding or other users.
-      if (address.size() > 1 && address[0] == ':' &&
-          address.find_first_not_of("0123456789.", 1) == std::string::npos) {
-        sessions.push_back({address, current_id == ids[i], primary_id == ids[i],
+      if (session_type == "wayland") {
+        sessions.push_back({"wayland", current_id == ids[i], primary_id == ids[i],
                             active && active(ids[i]) > 0,
-                            remote && remote(ids[i]) > 0});
+                            remote && remote(ids[i]) > 0,
+                            DesktopSessionProtocol::Wayland});
+      } else {
+        const auto address = NormalizeDesktopDisplay(read(display, ids[i]));
+        // Only local displays, never greeters, SSH forwarding or other users.
+        if (address.size() > 1 && address[0] == ':' &&
+            address.find_first_not_of("0123456789.", 1) == std::string::npos) {
+          sessions.push_back({address, current_id == ids[i], primary_id == ids[i],
+                              active && active(ids[i]) > 0,
+                              remote && remote(ids[i]) > 0,
+                              DesktopSessionProtocol::X11});
+        }
       }
     }
     free(ids[i]);
@@ -315,7 +327,105 @@ std::vector<ExistingDesktop> FindExistingDesktops(
     }
   }
   SetAuthority(original);
+
+  // Also discover pure or hybrid Wayland sessions in $XDG_RUNTIME_DIR (/run/user/<uid>)
+  // so --headless on a Wayland desktop preserves WAYLAND_DISPLAY instead of clobbering it.
+  if (requested.empty() || IsValidWaylandSocketName(requested)) {
+    std::string rt_dir = HasEnv("XDG_RUNTIME_DIR")
+                             ? std::string(std::getenv("XDG_RUNTIME_DIR"))
+                             : ("/run/user/" + std::to_string(getuid()));
+    std::error_code ec;
+    if (std::filesystem::is_directory(rt_dir, ec)) {
+      std::vector<std::string> wl_sockets;
+      if (!requested.empty() && IsValidWaylandSocketName(requested)) {
+        wl_sockets.push_back(requested);
+      } else if (HasEnv("WAYLAND_DISPLAY") &&
+                 IsValidWaylandSocketName(std::getenv("WAYLAND_DISPLAY"))) {
+        wl_sockets.emplace_back(std::getenv("WAYLAND_DISPLAY"));
+      } else {
+        for (std::filesystem::directory_iterator it(rt_dir, ec), end;
+             !ec && it != end; it.increment(ec)) {
+          const std::string fname = it->path().filename().string();
+          struct stat info{};
+          if (IsValidWaylandSocketName(fname) &&
+              lstat(it->path().c_str(), &info) == 0 &&
+              S_ISSOCK(info.st_mode) && info.st_uid == getuid()) {
+            wl_sockets.push_back(fname);
+          }
+        }
+        std::sort(wl_sockets.begin(), wl_sockets.end());
+      }
+      bool has_active_wayland_login = false;
+      for (const auto& s : sessions) {
+        if (s.protocol == DesktopSessionProtocol::Wayland && s.active) {
+          has_active_wayland_login = true;
+          break;
+        }
+      }
+      for (const auto& sock : wl_sockets) {
+        const auto full = std::filesystem::path(rt_dir) / sock;
+        struct stat info{};
+        if (lstat(full.c_str(), &info) == 0 && S_ISSOCK(info.st_mode) &&
+            info.st_uid == getuid()) {
+          ExistingDesktop wl_desk{sock, std::nullopt,
+                                  DesktopSessionProtocol::Wayland, rt_dir};
+          if (has_active_wayland_login || matches.empty()) {
+            matches.insert(matches.begin(), std::move(wl_desk));
+          } else {
+            matches.push_back(std::move(wl_desk));
+          }
+          break;
+        }
+      }
+    }
+  }
   return matches;
+}
+
+void ConfigureHeadlessWayland(const std::string& wayland_display,
+                              const std::string& runtime_dir,
+                              const std::string& size_spec) {
+  if (!runtime_dir.empty()) {
+    setenv("XDG_RUNTIME_DIR", runtime_dir.c_str(), 1);
+    const std::string bus_path = runtime_dir + "/bus";
+    if (!HasEnv("DBUS_SESSION_BUS_ADDRESS") && access(bus_path.c_str(), R_OK) == 0) {
+      const std::string addr = "unix:path=" + bus_path;
+      setenv("DBUS_SESSION_BUS_ADDRESS", addr.c_str(), 1);
+    }
+  }
+  setenv("WAYLAND_DISPLAY", wayland_display.c_str(), 1);
+  setenv("XDG_SESSION_TYPE", "wayland", 1);
+  setenv("SDL_VIDEODRIVER", "wayland", 1);
+  setenv("SLINT_BACKEND", "winit-software", 1);
+
+  // Provision a virtual output automatically when attached to a headless
+  // Hyprland or Sway session that currently has zero monitors attached.
+  const char* hypr = std::getenv("HYPRLAND_INSTANCE_SIGNATURE");
+  const char* sway = std::getenv("SWAYSOCK");
+  const char* xdg = std::getenv("XDG_CURRENT_DESKTOP");
+  const auto compositor = DetectWaylandCompositorFromEnv(
+      hypr ? hypr : "", sway ? sway : "", xdg ? xdg : "");
+  int w = 1920, h = 1080;
+  ParseHeadlessGeometrySpec(size_spec, w, h);
+  const auto plan = BuildWaylandVirtualOutputPlan(compositor, w, h);
+  if (plan.supported) {
+    if (compositor == WaylandCompositorKind::Hyprland) {
+      // Only create a virtual headless monitor when hyprctl reports 0 active monitors.
+      if (std::system("hyprctl monitors 2>/dev/null | grep -q '^Monitor '") != 0) {
+        const std::string c1 = plan.create_program + " " + plan.create_args + " >/dev/null 2>&1";
+        const std::string c2 = plan.mode_program + " " + plan.mode_args + " >/dev/null 2>&1";
+        (void)std::system(c1.c_str());
+        (void)std::system(c2.c_str());
+      }
+    } else if (compositor == WaylandCompositorKind::Sway) {
+      if (std::system("swaymsg -t get_outputs 2>/dev/null | grep -q '\"name\"'") != 0) {
+        const std::string c1 = plan.create_program + " " + plan.create_args + " >/dev/null 2>&1";
+        const std::string c2 = plan.mode_program + " " + plan.mode_args + " >/dev/null 2>&1";
+        (void)std::system(c1.c_str());
+        (void)std::system(c2.c_str());
+      }
+    }
+  }
 }
 
 void ConfigureHeadlessX11(const std::string& display) {
@@ -638,10 +748,17 @@ int RunWithLinuxDisplay(int argc, char* argv[],
     for (const auto& desktop : desktops) available.push_back(desktop.display);
     if (auto selected = SelectDesktopSession(available, sessions)) {
       const auto& desktop = desktops[*selected];
-      SetAuthority(desktop.authority);
-      ConfigureHeadlessX11(desktop.display);
-      Diagnostic(spdlog::level::info) << "CrossDesk reusing existing desktop " << desktop.display
-                << "; Dock, panels and running applications are preserved\n";
+      if (desktop.protocol == DesktopSessionProtocol::Wayland) {
+        ConfigureHeadlessWayland(desktop.display, desktop.runtime_dir, options.size);
+        Diagnostic(spdlog::level::info)
+            << "CrossDesk reusing existing Wayland desktop " << desktop.display
+            << " (XDG_RUNTIME_DIR=" << desktop.runtime_dir << ")\n";
+      } else {
+        SetAuthority(desktop.authority);
+        ConfigureHeadlessX11(desktop.display);
+        Diagnostic(spdlog::level::info) << "CrossDesk reusing existing desktop " << desktop.display
+                  << "; Dock, panels and running applications are preserved\n";
+      }
       if (desktops.size() > 1) {
         Diagnostic(spdlog::level::info) << "Automatically selected from " << desktops.size()
                   << " available desktops using login-session priority\n";

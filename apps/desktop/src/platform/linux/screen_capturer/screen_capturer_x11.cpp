@@ -94,6 +94,23 @@ int ScreenCapturerX11::Init(const int fps, cb_desktop_data cb) {
     return -1;
   }
 
+  const char* forced_backend = std::getenv("CROSSDESK_SCREEN_BACKEND");
+  const bool explicit_x11 = forced_backend && std::strcmp(forced_backend, "x11") == 0;
+  const char* wl_disp = std::getenv("WAYLAND_DISPLAY");
+  const char* xdg_type = std::getenv("XDG_SESSION_TYPE");
+  const bool in_wayland_session =
+      (wl_disp && wl_disp[0] != '\0') ||
+      (xdg_type && std::strcmp(xdg_type, "wayland") == 0);
+  if (in_wayland_session && !explicit_x11) {
+    int xwl_opcode = 0, xwl_event = 0, xwl_error = 0;
+    if (XQueryExtension(display_, "XWAYLAND", &xwl_opcode, &xwl_event, &xwl_error)) {
+      LOG_INFO("Rejecting XWayland root-window capture in Wayland session; deferring to native Wayland/PipeWire");
+      XCloseDisplay(display_);
+      display_ = nullptr;
+      return -4;
+    }
+  }
+
   root_ = DefaultRootWindow(display_);
   shm_available_ = XShmQueryExtension(display_);
   XWindowAttributes attr{};

@@ -105,6 +105,8 @@ export global StreamStrings {
     in-out property <string> stats-encryption: "Encryption";
     in-out property <string> stats-encryption-enabled: "Enabled";
     in-out property <string> stats-encryption-disabled: "Disabled";
+    in-out property <string> stats-copy-ai: "Copy for AI";
+    in-out property <string> stats-copy-ai-copied: "Copied redacted AI diagnostics";
 }
 
 struct ControlBarTooltip {
@@ -885,6 +887,7 @@ export component StreamWindow inherits Window {
     callback open-terminal;
     callback close-file-transfer;
     callback toggle-stats;
+    callback copy-ai-diagnostics;
     callback toggle-fullscreen;
     in-out property <bool> remote-is-portrait: false;
     callback switch-remote-orientation(string);
@@ -951,7 +954,13 @@ export component StreamWindow inherits Window {
     private property <length> stats-row-height: 18px;
     private property <length> stats-header-height: 18px;
     private property <length> stats-content-height:
-        root.stats-header-height + root.stats-rows.length * root.stats-row-height + 114px;
+        root.stats-header-height + root.stats-rows.length * root.stats-row-height + 144px;
+    private property <bool> ai-diag-copied: false;
+    Timer {
+        interval: 2s;
+        running: root.ai-diag-copied;
+        triggered => { root.ai-diag-copied = false; }
+    }
     private property <length> stats-panel-height:
         min(root.stats-content-height + 16px, max(0px, video.height - root.control-toolbar-height - root.control-panel-gap));
     private property <length> stats-panel-y: root.control-panel-y(root.stats-panel-height);
@@ -2506,7 +2515,7 @@ export component StreamWindow inherits Window {
                     }
                     FlatSurface {
                         x: 0px;
-                        y: root.stats-content-height - self.height;
+                        y: root.stats-content-height - self.height - 30px;
                         width: parent.width; height: 44px;
                         background: #f7f9fc; border-radius: UiRadius.control;
                         outline-color: UiSurface.edge;
@@ -2637,6 +2646,45 @@ export component StreamWindow inherits Window {
                         changed has-hover => { root.fps-hovered = self.has-hover && !self.pressed; }
                         changed pressed => { root.fps-hovered = self.has-hover && !self.pressed; }
                         clicked => { root.close-control-menus(); }
+                    }
+                    copy-ai-btn := Rectangle {
+                        x: 0px;
+                        y: root.stats-content-height - self.height;
+                        width: parent.width;
+                        height: 24px;
+                        border-radius: UiRadius.control;
+                        border-width: 1px;
+                        border-color: root.ai-diag-copied ? #86efac
+                            : copy-ai-touch.has-hover ? #93c5fd : #cbd5e1;
+                        background: root.ai-diag-copied ? #ecfdf3
+                            : copy-ai-touch.pressed ? #dbeafe
+                            : copy-ai-touch.has-hover ? #eff6ff : #f8fafc;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            Text {
+                                text: root.ai-diag-copied ? FontAwesomeIcons.check : FontAwesomeIcons.copy;
+                                font-family: "Font Awesome 6 Free";
+                                font-weight: 900;
+                                font-size: 10px;
+                                color: root.ai-diag-copied ? #18794e : #1d4ed8;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: root.ai-diag-copied ? StreamStrings.stats-copy-ai-copied : StreamStrings.stats-copy-ai;
+                                font-size: ImGuiFontStyle.small;
+                                font-weight: 600;
+                                color: root.ai-diag-copied ? #18794e : #1e3a8a;
+                                vertical-alignment: center;
+                            }
+                        }
+                        copy-ai-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                root.ai-diag-copied = true;
+                                root.copy-ai-diagnostics();
+                            }
+                        }
                     }
                 }
                 if root.fps-tip-want: fps-tip := DetailPopup {

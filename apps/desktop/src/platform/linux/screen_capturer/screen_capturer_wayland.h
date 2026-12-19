@@ -103,6 +103,7 @@ class ScreenCapturerWayland : public ScreenCapturer {
 
   DBusConnection* dbus_connection_ = nullptr;
   std::string session_handle_;
+  bool screencast_only_portal_ = false;
   std::string display_name_ = "WAYLAND0";
   uint32_t pipewire_node_id_ = 0;
   int pipewire_fd_ = -1;

@@ -345,6 +345,33 @@ bool Thumbnail::ImportRecord(const RecentConnection& record, FileTime modified) 
   return WriteRecord(record, modified);
 }
 
+bool Thumbnail::UpdateWakeInfo(const std::string& id,
+                               const std::string& mac_address,
+                               const std::string& lan_ip,
+                               const std::string& subnet_broadcast) try {
+  if (mac_address.empty() || (!IsRemoteId(id) && !IsLanRecordId(id))) return false;
+  std::lock_guard lock(mutex_);
+  const auto path = std::filesystem::path(save_path_) / (id + ".json");
+  if (!std::filesystem::exists(path)) return false;
+  std::ifstream input(path, std::ios::binary);
+  auto record = nlohmann::json::parse(input, nullptr, false);
+  input.close();
+  if (!record.is_object()) return false;
+  const bool unchanged =
+      record.value("mac", "") == mac_address &&
+      (lan_ip.empty() || record.value("lan_ip", "") == lan_ip) &&
+      (subnet_broadcast.empty() ||
+       record.value("subnet_broadcast", "") == subnet_broadcast);
+  if (unchanged) return true;
+  const auto modified = std::filesystem::last_write_time(path);
+  record["mac"] = mac_address;
+  if (!lan_ip.empty()) record["lan_ip"] = lan_ip;
+  if (!subnet_broadcast.empty()) record["subnet_broadcast"] = subnet_broadcast;
+  return WriteMetadata(path, record, modified);
+} catch (const std::filesystem::filesystem_error&) {
+  return false;
+}
+
 bool Thumbnail::WriteRecord(const RecentConnection& connection, std::optional<FileTime> modified,
                             WriteMode mode) {
   const auto path = std::filesystem::path(save_path_) / (connection.remote_id + ".json");
@@ -365,6 +392,15 @@ bool Thumbnail::WriteRecord(const RecentConnection& connection, std::optional<Fi
     if (connection.signal_port > 0) {
       record["signal_port"] = connection.signal_port;
     }
+  }
+  if (!connection.mac_address.empty()) {
+    record["mac"] = connection.mac_address;
+  }
+  if (!connection.lan_ip.empty()) {
+    record["lan_ip"] = connection.lan_ip;
+  }
+  if (!connection.subnet_broadcast.empty()) {
+    record["subnet_broadcast"] = connection.subnet_broadcast;
   }
   if (connection.remember_password) {
     if (lan::IsDnsName(connection.lan.address)) {
@@ -423,6 +459,9 @@ bool Thumbnail::ReadRecord(const std::filesystem::path& path,
     connection->platform = ParseHostPlatform(record.value("platform", "unknown"));
     connection->signal_host = record.value("signal_host", "");
     connection->signal_port = record.value("signal_port", 0);
+    connection->mac_address = record.value("mac", "");
+    connection->lan_ip = record.value("lan_ip", "");
+    connection->subnet_broadcast = record.value("subnet_broadcast", "");
     if (kind == "incoming_lan" || kind == "incoming_cloud") {
       connection->incoming_lan = kind == "incoming_lan";
       connection->controller_id = record.at("controller_id").get<std::string>();
@@ -611,6 +650,11 @@ int Thumbnail::SaveToThumbnail(const char* nv12, int width, int height,
     if (!connection.signal_host.empty()) {
       record["signal_host"] = connection.signal_host;
       if (connection.signal_port > 0) record["signal_port"] = connection.signal_port;
+    }
+    if (!connection.mac_address.empty()) record["mac"] = connection.mac_address;
+    if (!connection.lan_ip.empty()) record["lan_ip"] = connection.lan_ip;
+    if (!connection.subnet_broadcast.empty()) {
+      record["subnet_broadcast"] = connection.subnet_broadcast;
     }
     if (!WriteMetadata(path, record, {})) return -1;
   }

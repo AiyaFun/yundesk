@@ -24,8 +24,11 @@ namespace crossdesk {
 std::string Clipboard::GetText() {
   Display* display = XOpenDisplay(nullptr);
   if (!display) {
-    LOG_ERROR("Clipboard::GetText: failed to open X display");
-    return {};
+    char* sdl_text = SDL_GetClipboardText();
+    if (!sdl_text) return {};
+    std::string out(sdl_text);
+    SDL_free(sdl_text);
+    return out;
   }
 
   Window owner = XGetSelectionOwner(display, XA_PRIMARY);
@@ -88,8 +91,7 @@ std::string Clipboard::GetText() {
 bool Clipboard::SetText(const std::string& text) {
   Display* display = XOpenDisplay(nullptr);
   if (!display) {
-    LOG_ERROR("Clipboard::SetText: failed to open X display");
-    return false;
+    return SDL_SetClipboardText(text.c_str());
   }
 
   const Window window = XCreateSimpleWindow(
@@ -147,7 +149,7 @@ bool Clipboard::SetText(const std::string& text) {
 
 bool Clipboard::HasText() {
   Display* display = XOpenDisplay(nullptr);
-  if (!display) return false;
+  if (!display) return SDL_HasClipboardText();
   const Atom clipboard = XInternAtom(display, "CLIPBOARD", False);
   Window owner = XGetSelectionOwner(display, clipboard);
   if (owner == None) owner = XGetSelectionOwner(display, XA_PRIMARY);
@@ -203,7 +205,20 @@ namespace platform {
 void RunClipboardMonitor(int check_interval_ms) {
   Display* display = XOpenDisplay(nullptr);
   if (!display) {
-    LOG_ERROR("Failed to open X display for clipboard monitoring");
+    LOG_INFO("Pure Wayland clipboard monitoring active (SDL3 fallback)");
+    std::string last_observed;
+    while (ClipboardMonitoring()) {
+      std::this_thread::sleep_for(
+          std::chrono::milliseconds(check_interval_ms > 0 ? check_interval_ms : 120));
+      if (!ClipboardMonitoring()) break;
+      char* cur = SDL_GetClipboardText();
+      std::string next = cur ? std::string(cur) : std::string{};
+      if (cur) SDL_free(cur);
+      if (next != last_observed) {
+        last_observed = std::move(next);
+        HandleClipboardChange();
+      }
+    }
     return;
   }
 

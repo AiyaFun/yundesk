@@ -474,6 +474,11 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           if (ret != 0) {
             LOG_WARN("Host information send failed, ret={}", ret);
           }
+          const std::string net_req =
+              nlohmann::json{{"type", "yundesk_net_info_req"}}.dump();
+          MiniRtcSendReliableDataFrame(props->peer_, net_req.data(),
+                                       net_req.size(),
+                                       runtime->control_data_label_.c_str());
         }
 
         props->connection_established_ = true;

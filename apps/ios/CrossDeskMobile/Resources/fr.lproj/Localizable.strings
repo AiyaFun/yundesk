@@ -258,9 +258,6 @@
 "连接延时（RTT）" = "Délai de connexion (RTT)";
 "连接建立后可调整，需被控端支持。" = "Disponible lors de la connexion à un appareil distant pris en charge.";
 "自动旋转屏幕" = "Rotation automatique de l’écran";
-"自动旋转" = "Rotation auto";
-"横屏" = "Paysage";
-"竖屏" = "Portrait";
 "连接提示" = "Invite de connexion";
 "连接方式" = "Méthode de connexion";
 "连接远程桌面" = "Connectez-vous au bureau à distance";
@@ -423,3 +420,6 @@
 "HTTP 代理" = "Proxy HTTP";
 "proxy:8080（留空直连）" = "proxy:8080 (laisser vide pour un accès direct)";
 "代理地址无效。请输入网络管理员提供的 HTTP 代理，例如 proxy.example:8080。" = "Adresse de proxy incorrecte. Saisissez un proxy HTTP, par exemple proxy.example:8080.";
+"自动旋转" = "Rotation auto";
+"横屏" = "Paysage";
+"竖屏" = "Portrait";

@@ -404,57 +404,70 @@ bool ScreenCapturerWayland::CreatePortalSession() {
 
   const std::string session_handle_token = MakeToken("crossdesk_session");
   std::string request_path;
-  const bool ok = SendPortalRequestAndHandleResponse(
-      dbus_connection_, kPortalRemoteDesktopInterface, "CreateSession",
-      "CreateSession",
-      [&](DBusMessage* message) {
-        DBusMessageIter iter;
-        DBusMessageIter options;
-        dbus_message_iter_init_append(message, &iter);
-        dbus_message_iter_open_container(&iter, DBUS_TYPE_ARRAY, "{sv}",
-                                         &options);
-        AppendDictEntryString(&options, "session_handle_token",
-                              session_handle_token);
-        AppendDictEntryString(&options, "handle_token",
-                              MakeToken("crossdesk_req"));
-        dbus_message_iter_close_container(&iter, &options);
-        return true;
-      },
-      running_,
-      [&](uint32_t response_code, DBusMessageIter* results) {
-        if (response_code != 0) {
-          LOG_ERROR("CreateSession was denied or malformed, response={}",
-                    response_code);
-          return false;
-        }
+  screencast_only_portal_ = false;
+  auto create_with_iface = [&](const char* iface) {
+    session_handle_.clear();
+    request_path.clear();
+    return SendPortalRequestAndHandleResponse(
+        dbus_connection_, iface, "CreateSession", "CreateSession",
+        [&](DBusMessage* message) {
+          DBusMessageIter iter;
+          DBusMessageIter options;
+          dbus_message_iter_init_append(message, &iter);
+          dbus_message_iter_open_container(&iter, DBUS_TYPE_ARRAY, "{sv}",
+                                           &options);
+          AppendDictEntryString(&options, "session_handle_token",
+                                session_handle_token);
+          AppendDictEntryString(&options, "handle_token",
+                                MakeToken("crossdesk_req"));
+          dbus_message_iter_close_container(&iter, &options);
+          return true;
+        },
+        running_,
+        [&](uint32_t response_code, DBusMessageIter* results) {
+          if (response_code != 0) {
+            LOG_WARN("CreateSession on {} denied or unsupported, response={}",
+                     iface, response_code);
+            return false;
+          }
 
-        DBusMessageIter dict;
-        dbus_message_iter_recurse(results, &dict);
-        while (dbus_message_iter_get_arg_type(&dict) != DBUS_TYPE_INVALID) {
-          if (dbus_message_iter_get_arg_type(&dict) == DBUS_TYPE_DICT_ENTRY) {
-            DBusMessageIter entry;
-            dbus_message_iter_recurse(&dict, &entry);
+          DBusMessageIter dict;
+          dbus_message_iter_recurse(results, &dict);
+          while (dbus_message_iter_get_arg_type(&dict) != DBUS_TYPE_INVALID) {
+            if (dbus_message_iter_get_arg_type(&dict) == DBUS_TYPE_DICT_ENTRY) {
+              DBusMessageIter entry;
+              dbus_message_iter_recurse(&dict, &entry);
 
-            const char* key = nullptr;
-            dbus_message_iter_get_basic(&entry, &key);
-            if (key && dbus_message_iter_next(&entry) &&
-                dbus_message_iter_get_arg_type(&entry) == DBUS_TYPE_VARIANT &&
-                strcmp(key, "session_handle") == 0) {
-              DBusMessageIter variant;
-              std::string parsed_handle;
-              dbus_message_iter_recurse(&entry, &variant);
-              if (ReadPathLikeVariant(&variant, &parsed_handle) &&
-                  !parsed_handle.empty()) {
-                session_handle_ = parsed_handle;
-                break;
+              const char* key = nullptr;
+              dbus_message_iter_get_basic(&entry, &key);
+              if (key && dbus_message_iter_next(&entry) &&
+                  dbus_message_iter_get_arg_type(&entry) == DBUS_TYPE_VARIANT &&
+                  strcmp(key, "session_handle") == 0) {
+                DBusMessageIter variant;
+                std::string parsed_handle;
+                dbus_message_iter_recurse(&entry, &variant);
+                if (ReadPathLikeVariant(&variant, &parsed_handle) &&
+                    !parsed_handle.empty()) {
+                  session_handle_ = parsed_handle;
+                  break;
+                }
               }
             }
+            dbus_message_iter_next(&dict);
           }
-          dbus_message_iter_next(&dict);
-        }
-        return true;
-      },
-      &request_path);
+          return true;
+        },
+        &request_path);
+  };
+
+  bool ok = create_with_iface(kPortalRemoteDesktopInterface);
+  if (!ok) {
+    LOG_INFO("RemoteDesktop portal unavailable (e.g. Hyprland/Sway/wlroots); falling back to ScreenCast portal");
+    ok = create_with_iface(kPortalScreenCastInterface);
+    if (ok) {
+      screencast_only_portal_ = true;
+    }
+  }
   if (!ok) {
     return false;
   }
@@ -547,6 +560,7 @@ bool ScreenCapturerWayland::SelectPortalSource() {
         AppendDictEntryUint32(&options, "types", kScreenCastSourceMonitor);
         AppendDictEntryBool(&options, "multiple", false);
         AppendDictEntryUint32(&options, "cursor_mode", cursor_mode);
+        AppendDictEntryUint32(&options, "persist_mode", 2u);
         AppendDictEntryString(&options, "handle_token",
                               MakeToken("crossdesk_req"));
         dbus_message_iter_close_container(&iter, &options);
@@ -608,6 +622,9 @@ bool ScreenCapturerWayland::GetAvailableCursorModes(uint32_t* modes) const {
 }
 
 bool ScreenCapturerWayland::SelectPortalDevices() {
+  if (screencast_only_portal_) {
+    return true;
+  }
   if (!dbus_connection_ || session_handle_.empty()) {
     return false;
   }
@@ -624,7 +641,11 @@ bool ScreenCapturerWayland::SelectPortalDevices() {
                                        &session_handle);
         dbus_message_iter_open_container(&iter, DBUS_TYPE_ARRAY, "{sv}",
                                          &options);
-        AppendDictEntryUint32(&options, "types", WaylandPointerDeviceTypes(dbus_connection_));
+        // Request keyboard (1) alongside pointer/touch so one shared portal
+        // prompt covers screen + pointer + keyboard without duplicate dialogs.
+        AppendDictEntryUint32(&options, "types",
+                              WaylandPointerDeviceTypes(dbus_connection_) | 1u);
+        AppendDictEntryUint32(&options, "persist_mode", 2u);
         AppendDictEntryString(&options, "handle_token",
                               MakeToken("crossdesk_req"));
         dbus_message_iter_close_container(&iter, &options);
@@ -650,8 +671,11 @@ bool ScreenCapturerWayland::StartPortalSession() {
   const char* parent_window = "";
   pointer_granted_ = false;
   WaylandPortalStream portal_stream;
+  const char* start_iface = screencast_only_portal_
+                                ? kPortalScreenCastInterface
+                                : kPortalRemoteDesktopInterface;
   const bool ok = SendPortalRequestAndHandleResponse(
-      dbus_connection_, kPortalRemoteDesktopInterface, "Start", "Start",
+      dbus_connection_, start_iface, "Start", "Start",
       [&](DBusMessage* message) {
         DBusMessageIter iter;
         DBusMessageIter options;
@@ -719,7 +743,7 @@ bool ScreenCapturerWayland::StartPortalSession() {
     LOG_ERROR("Start response did not include a PipeWire node id");
     return false;
   }
-  if (!pointer_granted_) {
+  if (!screencast_only_portal_ && !pointer_granted_) {
     LOG_ERROR("Start response did not grant pointer control");
     return false;
   }

@@ -1,5 +1,6 @@
 #include "terminal_io.h"
 #include "agent.h"
+#include <wake_on_lan.h>
 #include <algorithm>
 #include <cerrno>
 #include <clocale>
@@ -1033,6 +1034,7 @@ const char *help = R"(crossdesk-cli <9-digit-device-id> [--renderer auto|ansi|ki
                [--quality low|balanced|high|ultra] [--ansi-detail quadrant|half] [--zoom 1..32|native]
                [--cell-aspect auto|0.2..2]
 crossdesk-cli view <9-digit-device-id> [options] (compatibility alias)
+crossdesk-cli wol <MAC> [--broadcast <ipv4>] [--port 1..65535] [--json]
 crossdesk-cli doctor [--json]
 crossdesk-cli bridge --stdio [--password-fd 3] [--server host] [--port 9099]
 crossdesk-cli agent --stdio [--password-fd 3] [--video-ws] [--server host] [--port 9099]
@@ -1080,6 +1082,7 @@ int main(int argc, char **argv) {
                 {"terminal_program", SafeText(Env("TERM_PROGRAM"))},
                 {"input_shortcuts", "local_commands_v2"},
                 {"transport_diagnostics", true},
+                {"wake_on_lan", true},
                 {"utf8", v.utf8},
                 {"colors", v.colors},
                 {"cell_aspect", v.cell_aspect},
@@ -1100,6 +1103,55 @@ int main(int argc, char **argv) {
                 {"automation_video_decoders", {"auto", "software"}}};
       std::cout << d.dump(argc == 3 ? -1 : 2) << "\n";
       return 0;
+    }
+    if (command == "wol" || command == "wake") {
+      if (argc < 3) {
+        throw std::invalid_argument(
+            "wol requires a target MAC address (e.g. AA:BB:CC:DD:EE:FF)");
+      }
+      crossdesk::wol::WakeRequest req;
+      req.mac = argv[2];
+      bool as_json = false;
+      for (int argi = 3; argi < argc; ++argi) {
+        const std::string flag = argv[argi];
+        if (flag == "--json") {
+          as_json = true;
+        } else if (flag == "--broadcast") {
+          if (argi + 1 >= argc) {
+            throw std::invalid_argument("--broadcast requires an IPv4 address");
+          }
+          req.broadcast_ip = argv[++argi];
+        } else if (flag == "--port") {
+          if (argi + 1 >= argc) {
+            throw std::invalid_argument("--port requires an integer 1..65535");
+          }
+          const int p = std::stoi(argv[++argi]);
+          if (p <= 0 || p > 65535) {
+            throw std::invalid_argument("--port must be between 1 and 65535");
+          }
+          req.port = static_cast<uint16_t>(p);
+        } else {
+          throw std::invalid_argument("unknown wol option: " + flag);
+        }
+      }
+      const auto res = crossdesk::wol::SendWakeOnLan(req);
+      if (as_json) {
+        json out = {
+            {"ok", res.ok},
+            {"mac", res.normalized_mac},
+            {"packets_sent", res.packets_sent},
+            {"targets", res.targets},
+        };
+        if (!res.error.empty()) out["error"] = res.error;
+        std::cout << out.dump() << "\n";
+      } else if (res.ok) {
+        std::cout << "Status: sent\n"
+                  << "MAC: " << res.normalized_mac << "\n"
+                  << "Packets: " << res.packets_sent << "\n";
+      } else {
+        std::cerr << "Status: failed\nError: " << res.error << "\n";
+      }
+      return res.ok ? 0 : 1;
     }
     int i = 2;
     if (command != "view" && command != "bridge" && command != "agent") {

@@ -54,6 +54,9 @@ local wire_dir = path.join(source_dir, "libs/wire")
 target("crossdesk_wire")
     set_kind("static")
     add_packages("nlohmann_json", {public = true})
+    if is_plat("windows") then
+        add_syslinks("ws2_32", "iphlpapi", {public = true})
+    end
     add_files(path.join(wire_dir, "src/*.cpp"))
     add_headerfiles(path.join(wire_dir,
         "include/(*.h)"))
@@ -103,6 +106,13 @@ if os.isdir(path.join(wire_dir, "tests")) then
         add_deps("crossdesk_wire")
         add_files(path.join(wire_dir,
             "tests/keyboard_state_wire_test.cpp"))
+    target_end()
+
+    target("wake_on_lan_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("crossdesk_wire")
+        add_files(path.join(wire_dir, "tests/wake_on_lan_test.cpp"))
     target_end()
 end
 

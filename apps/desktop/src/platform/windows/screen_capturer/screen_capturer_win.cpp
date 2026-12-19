@@ -206,6 +206,49 @@ bool DetectHeadlessDesktop(bool capture_stalled = false,
   return presence == DisplayPresence::headless;
 }
 
+WindowsCapturePolicyInput ProbeWindowsCaptureAdapterPolicy(
+    bool prefer_closed_panel_gdi, bool headless_without_virtual_display) {
+  WindowsCapturePolicyInput policy{};
+  policy.prefer_closed_panel_gdi = prefer_closed_panel_gdi;
+  policy.headless_without_virtual_display = headless_without_virtual_display;
+  Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+  if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || !factory) {
+    policy.has_hardware_display_adapter = false;
+    policy.has_duplicable_hardware_output = false;
+    return policy;
+  }
+  std::vector<WindowsAdapterSummary> summaries;
+  Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+  for (UINT idx = 0;
+       factory->EnumAdapters1(idx, adapter.ReleaseAndGetAddressOf()) !=
+       DXGI_ERROR_NOT_FOUND;
+       ++idx) {
+    if (!adapter) break;
+    DXGI_ADAPTER_DESC1 desc{};
+    if (FAILED(adapter->GetDesc1(&desc))) continue;
+    uint32_t attached_outputs = 0;
+    Microsoft::WRL::ComPtr<IDXGIOutput> output;
+    for (UINT o = 0;
+         adapter->EnumOutputs(o, output.ReleaseAndGetAddressOf()) !=
+         DXGI_ERROR_NOT_FOUND;
+         ++o) {
+      if (!output) break;
+      DXGI_OUTPUT_DESC odesc{};
+      if (SUCCEEDED(output->GetDesc(&odesc)) && odesc.AttachedToDesktop) {
+        ++attached_outputs;
+      }
+    }
+    summaries.push_back(WindowsAdapterSummary{
+        desc.VendorId, desc.DeviceId,
+        (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0, attached_outputs});
+  }
+  policy.has_hardware_display_adapter =
+      HasHardwareDisplayAdapter(summaries.data(), summaries.size());
+  policy.has_duplicable_hardware_output =
+      HasDuplicableHardwareOutput(summaries.data(), summaries.size());
+  return policy;
+}
+
 std::string BuildSecureCaptureCommand(int left, int top, int width, int height,
                                       bool show_cursor,
                                       const std::string& stage,
@@ -646,8 +689,10 @@ int ScreenCapturerWin::Init(const int fps, cb_desktop_data cb) {
   const bool prepared_display = PrepareUnattendedDisplay();
   impl_.reset();
   const bool headless = DetectHeadlessDesktop();
+  const auto adapter_policy = ProbeWindowsCaptureAdapterPolicy(
+      false, headless && !prepared_display);
   int ret = -1;
-  for (const auto backend : WindowsCaptureBackendOrder()) {
+  for (const auto backend : WindowsCaptureBackendOrder(adapter_policy)) {
     auto candidate = CreateCaptureBackend(backend, capture_frame_rate_);
     ret = candidate ? candidate->Init(fps_, cb_) : -1;
     if (ret == 0) {
@@ -937,8 +982,10 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
 bool ScreenCapturerWin::StartPreferredBackend(int monitor_index, ScreenCaptureMethod after) {
   bool include = after == ScreenCaptureMethod::Auto;
   if (include) {
-    backend_order_ = WindowsCaptureBackendOrder(prefer_closed_panel_gdi_ &&
-                                                !virtual_display_.active());
+    const bool headless_now = DetectHeadlessDesktop() && !virtual_display_.active();
+    const auto adapter_policy = ProbeWindowsCaptureAdapterPolicy(
+        prefer_closed_panel_gdi_ && !virtual_display_.active(), headless_now);
+    backend_order_ = WindowsCaptureBackendOrder(adapter_policy);
   }
   for (const auto method : backend_order_) {
     if (!include) {
@@ -1509,6 +1556,12 @@ void ScreenCapturerWin::CheckDisplayPresence(ULONGLONG now) {
   if (!headless_recovery_.ShouldProvision(
           now, headless || (owns_display && !target_ready),
           provisioning, target_ready)) return;
+  const auto vm_policy = ProbeWindowsCaptureAdapterPolicy(false, headless);
+  if (!ShouldProvisionWindowsVirtualDisplay(
+          headless || (owns_display && !target_ready),
+          vm_policy.has_hardware_display_adapter, ForceHeadlessEnabled())) {
+    return;
+  }
   if (!running_.load(std::memory_order_relaxed)) return;
   headless_recovery_.Attempted(now);
   // The current backend has lost its usable target. Continue the same order

@@ -17,3 +17,10 @@ macOS 桌面构建还需应用下列补丁。每次连接默认信令服务器�
 git -C deps/submodules/minirtc apply --check ../minirtc-patches/52491b-macos-signaling-ca.patch
 git -C deps/submodules/minirtc apply ../minirtc-patches/52491b-macos-signaling-ca.patch
 ```
+
+被控端直连浏览器 WebRTC 接口（`MiniRtcInitDirectBrowserPeer`）、关键帧 16 包微簇切片高优抢占、Windows 无 GPU 云主机编码器策略与确定性弱网损伤 p99 基准套件需应用下列补丁：
+
+```sh
+git -C deps/submodules/minirtc apply --check --ignore-whitespace ../minirtc-patches/52491b-browser-direct-qos-bench.patch
+git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-browser-direct-qos-bench.patch
+```

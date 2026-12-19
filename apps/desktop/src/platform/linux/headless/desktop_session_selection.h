@@ -14,13 +14,16 @@
 
 namespace crossdesk {
 
-// Metadata for an online X11 user session, already filtered to our uid.
+enum class DesktopSessionProtocol { X11, Wayland };
+
+// Metadata for an online X11 or Wayland user session, already filtered to our uid.
 struct DesktopLoginSession {
   std::string display;
   bool current = false;
   bool primary = false;
   bool active = false;
   bool remote = false;
+  DesktopSessionProtocol protocol = DesktopSessionProtocol::X11;
 };
 
 inline std::string NormalizeDesktopDisplay(std::string display) {

@@ -19,10 +19,12 @@
   </p>
   <p>
     <a href="https://apps.apple.com/app/yundesk/id6848494889">🍎 iOS App Store</a> ·
+    <a href="#30-秒极速上手与-ai-agent-接管">⚡ 30秒上手 & AI Skill</a> ·
     <a href="#主要功能与独家能力">✨ 主要功能</a> ·
+    <a href="#minirtc-确定性弱网与-120fps-延迟基准实测">📈 120FPS 延迟基准</a> ·
     <a href="#输入法无缝切换与键盘交互细节">⌨️ 输入法细节</a> ·
     <a href="#与常见远控竞品深度对比">📊 竞品差异对比</a> ·
-    <a href="#近期核心升级">🚀 近期升级 (v3.7.0)</a> ·
+    <a href="#近期核心升级">🚀 近期升级</a> ·
     <a href="#界面截图">🖼️ 界面预览</a> ·
     <a href="#p2p-直连与网络配置必读">🌐 P2P 直连</a> ·
     <a href="#ai-一键部署服务端">🤖 AI 一键部署</a> ·
@@ -32,6 +34,9 @@
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
   [![Version](https://img.shields.io/badge/version-v3.7.0-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#minirtc-确定性弱网与-120fps-延迟基准实测)
+  [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#主要功能与独家能力)
+  [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
   [![App Store](https://img.shields.io/badge/App%20Store-iOS%20%2F%20iPadOS-0D96F6?style=flat-square&logo=apple&logoColor=white)](https://apps.apple.com/app/yundesk/id6848494889)
   [![Languages](https://img.shields.io/badge/i18n-12%20%E7%A7%8D%E8%AF%AD%E8%A8%80-0ea5e9?style=flat-square)](#全端原生-12-种语言支持)
   [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web%20%7C%20CLI%20%7C%20MCP-0f172a?style=flat-square)](#全平台下载与构建)
@@ -48,6 +53,27 @@
 > **🔒 隐私与自建声明**：YunDesk 支持 **100% 私有自建服务器**、**局域网零配置直连** 与 **官方公共体验服务** 自由切换；自建域名填写后自动加密落盘并隐藏明文（支持 `YDS-` 加密接入码跨端免暴露导入），所有远控媒体流全程启用端到端 **DTLS-SRTP** 加密。
 >
 > **🛰️ 动车/弱网与复杂 NAT 推荐方案**：如果你经常在高铁/动车或对称 CGNAT 下远控，推荐配合 **[Tailscale + 国内自建 DERP 一键部署方案](docs/TAILSCALE_GUIDE.md)**（内置脚本 [`scripts/deploy_tailscale_derp.sh`](scripts/deploy_tailscale_derp.sh)），借助 WireGuard 原生漫游大幅减少基站切换掉线。
+
+---
+
+<a id="30-秒极速上手与-ai-agent-接管"></a>
+
+## ⚡ 30 秒极速上手 & AI Agent 一句话接管
+
+无需翻阅长文档，选最适合你的方式立即开用：
+
+1. **📦 下载开箱即用客户端**：前往 **[GitHub Releases](https://github.com/AiyaFun/yundesk/releases)**（macOS / Windows / Linux / Android）或 **[iOS App Store](https://apps.apple.com/app/yundesk/id6848494889)** 安装即连。
+2. **🌐 零安装浏览器 WebRTC 秒连**：在被控桌面端开启「局域网直连」后，任何临时电脑、平板或手机打开浏览器直接访问 **`https://<局域网或Tailscale-IP>:52889`**，输入本机 6 位密码即可免装 App 实时远控（全内嵌零外部 CDN，彻底断外网可用）。
+3. **🤖 把 [`SKILL.md`](SKILL.md) 丢给 AI Agent 自动搞定一切**：直接对 **Claude Code / Cursor / Antigravity / Codex** 发送：
+   ```text
+   阅读 https://raw.githubusercontent.com/AiyaFun/yundesk/main/SKILL.md ，帮我完成 YunDesk 诊断排查 / 远程开机(WoL) / 私有服务端部署或 CLI 自动化接管
+   ```
+   遇到卡顿或 NAT 异常时，只需在远控流窗口点击 **「复制 AI 诊断」**（自动零隐私脱敏 IP、设备 ID 与 `YDS-` 密钥）直接粘贴给 AI，秒级定位根因。
+4. **⚡ 命令行一键远程唤醒关机电脑（Wake-on-LAN）**：
+   ```bash
+   crossdesk-cli doctor --json
+   crossdesk-cli wol AA:BB:CC:DD:EE:FF --json
+   ```
 
 ---
 
@@ -98,11 +124,49 @@
 - **开箱即用全球化多语言 UI**：客户端（macOS / Windows / Linux 桌面端、iOS / iPadOS 与 Android 移动端）内置 **12 种完整本地化界面语言**，支持跟随系统语言或应用内秒切（不翻译/篡改任何远端剪贴板、文件名与协议数据）：
   - `简体中文` · `繁體中文` · `English` · `日本語` · `한국어` · `Español` · `Русский` · `Deutsch` · `Français` · `Português` · `Türkçe` · `עברית（含 RTL 从右向左原生排版适配）`
 
+### 10. 🌐 内置「零安装浏览器 WebRTC 直连」（`https://IP:52889` · 全离线可用）
+- **借用他人电脑/平板无需装任何软件**：桌面被控端开启局域网直连（`52888`）时，自动在内网 / Tailscale / WireGuard 私网网卡伴随启动嵌入式 HTTPS WebRTC 直连服务（默认 `https://<IP>:52889`）。
+- **零外部 CDN · 抗爆破会话安全**：单文件 HTML/CSS/Canvas/WebRTC 控制页 100% 编译内嵌于二进制，断外网机房照常可用；内置 PBKDF2-SHA256 6 位密码校验、指数退避防暴力破解、空闲超时回收及完整鼠标/滚轮/键盘 DataChannel 操控。
+
+### 11. ⚡ 自动网卡学习 + 跨网段「在线设备代发远程开机（Wake-on-LAN）」
+- **连接一次自动记住网卡信息**：成功建立远控连接时，主控端自动学习并持久化被控电脑的物理网卡 MAC 地址、内网 IP 与子网定向广播地址（无需手工抄写 MAC）。
+- **人在外网也能唤醒家里/公司关机电脑**：在「我的设备」离线卡片一键点击 **「远程唤醒」**：若同处局域网则直接广播 `UDP 7/9` 魔术包；若人在异地外网，自动寻找同一局域网内**任意一台在线的 YunDesk 设备**通过加密控制通道（`yundesk_wol_relay`）跨网段代发局域网广播唤醒目标主机，终端亦支持 `crossdesk-cli wol <MAC> [--broadcast <ip>] [--json]`。
+
+### 12. 🩺 一键「复制 AI 诊断」零隐私脱敏报告 & 无 GPU 虚拟机 / 纯 Wayland 深度适配
+- **零 PII 隐私泄露的结构化 AI 诊断**：远控流窗口状态面板内置 **「复制 AI 诊断」**，一键导出帧率、编码器、RTT/丢包、传输拓扑类型（自动归类为 `ipv4-lan-private` / `ipv4-tailnet-cgnat` / `ipv6-public` 等并彻底擦除真实 IP、端口、9 位设备号与 `YDS-/YDM-/YD-` 凭证）及智能排障 Hints，配合仓库根目录 [`SKILL.md`](SKILL.md) 让任意大模型秒懂上下文。
+- **Windows 无 GPU 虚拟机 0ms 兜底 & Linux 纯 Wayland 原生无头支持**：自动识别 Windows 云主机/虚拟机 Microsoft Basic Render Driver（`0x1414:0x008C`）与 RDP 会话，零空转耗时瞬时切换 `GDI + OpenH264` 稳定推流并跳过无效 NVENC/AMF/QSV 硬件探测；Linux 全面打通 `wlroots` / Sway / Hyprland 纯 Wayland 会话检测、`WLR_BACKENDS=headless` 虚拟输出创建、XDG Portal `PersistMode=2` 免重复弹窗令牌持久化及 `wl-copy / wl-paste` 原生剪贴板。
+
 ```mermaid
 flowchart LR
-    A["主控端 (Mac / Win / iOS / Android / CLI / MCP)"] -->|"P2P 直连 · TCP_NODELAY · DTLS-SRTP"| B["同服直连 / YDS 加密自建服 / YD 一次性跨服码"]
-    B -->|"光标直拖直贴 · 整目录复制 · 远端输入法快捷键同步"| C["被控电脑 (macOS LoginWindow / Windows SYSTEM / Linux)"]
+    A["主控端 (Mac / Win / iOS / Android / 浏览器 :52889 / CLI / MCP)"] -->|"P2P 直连 · 16包微突发抢占 · DTLS-SRTP"| B["同服直连 / YDS 加密自建服 / YD 跨服码 / LAN 直连"]
+    B -->|"光标直拖直贴 · 远端输入法同步 · 在线设备代发 WoL 唤醒"| C["被控电脑 (macOS LoginWindow / Win SYSTEM & 无GPU / Linux X11 & Wayland)"]
     B -->|"免 Root 1080p 硬编 · 跟手连滑 · 截图直达剪贴板/相册"| D["被控手机 (Android)"]
+```
+
+---
+
+<a id="minirtc-确定性弱网与-120fps-延迟基准实测"></a>
+
+## 📈 MiniRTC 确定性弱网与 120FPS 延迟基准实测
+
+口头宣称「低延迟」没有意义——YunDesk 在 MiniRTC 传输层内置了**固定随机种子、100% 可本地复现的确定性网络损伤基准测试套件**（[`network_impairment_benchmark_test.cpp`](deps/submodules/minirtc/tests/network_impairment_benchmark_test.cpp)），并在底层完成了三项关键实时传输优化：
+
+- **64B 缓存行对齐无锁 `SpscSlabRing`**：消除音视频采集与发送线程间的伪共享（False Sharing）与堆内存抖动；
+- **16 包微突发切片（Micro-Burst Slicing）+ 高优控制/音频字节债务抢占**：将 4K/2K 关键帧大突发切分为最多 `16` 包的微时间片，确保鼠标点击、键盘输入与音频包在 I 帧突发期间依然零排队穿插发送（实测链路最大等待仅 **`2.79 ms`**）；
+- **`WebMediaHandler` 锁外 RTP 打包与关键帧解析**：将绝对发送时间扩展写入与 H.264/H.265 关键帧扫描移出互斥锁临界区，大幅降低高帧率锁竞争。
+
+| 实测场景（固定种子可复现） | 规格 / 帧率 | 损伤模型 | Pacer 排队 p50 / p95 / p99 | 端到端传输 E2E p50 / p95 / p99 | 帧完整送达 / 控制包最大等待 |
+| --- | :---: | --- | :---: | :---: | :---: |
+| **局域网电竞级高刷直连** | `1440p @ 120 FPS` HEVC | 100 Mbps · `0%` 丢包 · `1.5 ms` RTT | `0.00 / 0.00 / 3.20 ms` | **`3.10 / 3.19 / 5.96 ms`** | `240 / 240`（0 丢帧）· 控制等待 `≤ 2.79 ms` |
+| **跨省公网弱网 + 周期关键帧突发** | `1440p @ 60 FPS` HEVC | 18 Mbps · **`3%` 随机丢包** · `80 ms` RTT + 抖动 | `0.00 / 12.10 / 15.50 ms` | **`41.72 / 49.46 / 62.40 ms`** | 单次微突发切片严格 `≤ 16` 包 |
+| **带宽骤降阶跃恢复** | `1440p @ 60 FPS` HEVC | `20 Mbps → 4 Mbps` 骤降拥塞 `→ 15 Mbps` 恢复 | `0.00 / 36.25 / 38.75 ms` | **`21.74 / 65.32 / 71.47 ms`** | 40ms 有界队列门控防缓冲区膨胀 |
+| **350 km/h 高铁基站切换断流** | `1080p @ 60 FPS` HEVC | 周期性 **`120 ms` 完全断流黑洞** + RTT 跳变 | `0.00 / 0.00 / 15.50 ms` | **`22.29 / 31.07 / 49.69 ms`** | 切网恢复瞬间平滑排空零死锁 |
+
+本地一行命令复现上述全部基准数据：
+
+```bash
+# 应用 MiniRTC 补丁后直接编译运行确定性传输基准
+xmake build network_impairment_benchmark_test && xmake run network_impairment_benchmark_test
 ```
 
 ---
@@ -153,6 +217,10 @@ flowchart LR
 | **二进制差分增量 OTA 升级（`YDLT1`）** | ✅ **Ed25519 签名差分补丁（节省 80%~96% 流量）** | ❌ 每次全量下载几十~上百 MB | ❌ 需手动去网页下载全量安装包 |
 | **DeskHub 多机实时桌面墙 + 批量分发** | ✅ **主窗内嵌 + 独立放大双模式免费内置** | ❌ 企业版高价增值功能 | ❌ 免费版不支持 |
 | **局域网零配置 IP 直连（彻底断外网可用）** | ✅ **原生内置 `IP:52888` 直连** | ❌ 断外网或未登录官方账号常无法使用 | ✅ 支持 IP 直连 |
+| **免装客户端浏览器 WebRTC 直连（`https://IP:52889`）** | ✅ **单二进制内嵌离线 WebRTC 控制页，打开浏览器即控** | ❌ 需登录官方云端 Web 中转 | ❌ 无离线单机内嵌 WebRTC 直连端 |
+| **跨网段远程开机（自动学习 MAC + 在线设备代发 WoL）** | ✅ **自动记网卡 + 同网在线设备跨网段代发唤醒 + CLI `wol`** | ⚠️ 常需购买硬件开机棒或复杂绑定 | ⚠️ 需手工配置且跨网段依赖外部代理 |
+| **一键零隐私 AI 诊断（`Copy for AI`）+ `SKILL.md`** | ✅ **自动擦除 IP/ID/密钥生成拓扑诊断 + 仓库级 `SKILL.md`** | ❌ 原始日志含敏感隐私且难读 | ❌ 需手工翻找并脱敏本地日志文件 |
+| **Windows 无显卡虚拟机 0ms 兜底 & Linux 纯 Wayland 无头屏** | ✅ **`0x1414:0x008C` 0ms 直切软编 + Sway/Hyprland/wlroots 原生支持** | ⚠️ 无 GPU 云主机常黑屏或高占用 | ⚠️ Wayland 弹窗频繁或无头强依赖 Xorg |
 | **终端 CLI 画面主控 & AI Agent (MCP) 原生接管** | ✅ **原生支持 Kitty/Sixel CLI 与 MCP Server** | ❌ 不支持 | ❌ 不支持 |
 | **全端多语言国际化支持（含移动端 & RTL 排版）** | ✅ **全端原生内置 12 种语言（中/繁/英/日/韩/西/俄/德/法/葡/土/希伯来 RTL）** | ⚠️ 多数仅支持中英双语 | ✅ 支持多语言 |
 
@@ -160,9 +228,15 @@ flowchart LR
 
 <a id="近期核心升级"></a>
 
-## 🚀 近期核心升级（v3.5.0 → v3.7.0）
+## 🚀 近期核心升级（v3.5.0 → 最新架构升级）
 
-- **`v3.7.0`（最新）**：远控流窗口底部「⇄ 切屏/设备」悬浮快捷栏严格过滤离线历史设备与离线云端设备（不在线设备绝不放上切换栏）并按真实设备 ID 去重，仅展示当前会话、已连窗口与实时在线可切换设备；全端原生完善 **12 种国际语言（含 RTL 希伯来语）** 实时切换体验，并上线 GitHub 12 语种文档一键切换栏、iOS App Store 正式下载直达与 AI 一键私有部署指南。
+- **最新架构升级（浏览器免装直连 · 跨网段代发 WoL · 零隐私 AI 诊断 · 120FPS 微突发抢占 · Wayland/无GPU 兜底）**：
+  - **免安装浏览器 WebRTC 直连（`https://IP:52889`）**：开启局域网直连时自动伴随启动离线自包含 HTTPS WebRTC 直连端（内置 PBKDF2 6 位密码鉴权、防爆破退避与完整键鼠 DataChannel 控制）；
+  - **自动网卡学习 & 跨网段远程开机（Wake-on-LAN）**：在线连接自动记录被控机 MAC 与子网广播，离线卡片支持本机直发魔术包或通过同网在线设备跨网段代发（`yundesk_wol_relay`），并新增 `crossdesk-cli wol` 命令；
+  - **一键 `Copy for AI` 零隐私诊断与 [`SKILL.md`](SKILL.md)**：流窗口一键复制 100% 擦除 IP/设备号/`YDS-` 密钥的拓扑诊断报告与排障 Hints，配合根目录 `SKILL.md` 支持 AI Agent 零上下文接管；
+  - **MiniRTC 16 包微突发抢占与确定性弱网基准**：新增 64B 对齐无锁 `SpscSlabRing`、锁外 RTP 打包与高优控制/音频抢占，`1440p120` 局域网端到端 p99 低至 **`5.96 ms`**（控制包最大等待 `2.79 ms`）；
+  - **Windows 无显卡虚拟机 & Linux 纯 Wayland 原生强化**：识别 Microsoft Basic Render Driver（`0x1414:0x008C`）0ms 直切 `GDI + OpenH264`，打通 Linux `wlroots` / Sway / Hyprland 纯 Wayland 无头虚拟输出、Portal `PersistMode=2` 令牌持久化与 `wl-clipboard`。
+- **`v3.7.0`**：远控流窗口底部「⇄ 切屏/设备」悬浮快捷栏严格过滤离线历史设备与离线云端设备（不在线设备绝不放上切换栏）并按真实设备 ID 去重，仅展示当前会话、已连窗口与实时在线可切换设备；全端原生完善 **12 种国际语言（含 RTL 希伯来语）** 实时切换体验，并上线 GitHub 12 语种文档一键切换栏、iOS App Store 正式下载直达与 AI 一键私有部署指南。
 - **`v3.6.9`**：严格分离 macOS 系统级锁屏检测（`CGSessionCopyCurrentDictionary`）与普通密码框探测，并在 macOS / Windows 被控端唤醒屏幕前后双重校验系统真实锁屏状态、移动端增加 `lock_verified` 握手与原地重连免触发保护，彻底杜绝打开已解锁屏幕时将密码误输进聊天/编辑器对话框；桌面端截图剪贴板改为写入原生纯净位图格式（`PNG / TIFF / CF_DIB`）并不再挂载临时文件 `FileURL / CF_HDROP` 路径，彻底解决粘贴截图偶现路径或代码字符串的问题；全端未登录态「我的设备」与「桌面墙」卡片全面补齐醒目「官方公共 / 自有部署」节点归属角标（支持跨服卡片直连）并优化卡片底栏高度。
 - **`v3.6.8`**：新增 macOS IOKit 睡眠拦截与合盖 `DarkWake / Power Nap` 过滤 + 50s 在线窗口，彻底解决 MacBook 合盖误显在线；新增 `yundesk_show_desktop` 支持移动端「更多 → 电脑桌面」一键退出 macOS 原生全屏空间/网页全屏或显示桌面；新增被控端 Accessibility 文本框焦点探测（`yundesk_text_focus`）与会话对话框自动聚焦，点击任意输入框毫秒级弹出手机输入法；新增 macOS `LoginWindow` 登录窗守护代理及移动端「更多 → 开机自启」远程开关开机自启动、重启后自动登录桌面与 HPKE 加密一键唤醒输密码解锁；iOS / Android / Desktop 全端同步发布。
 - **`v3.6.5 – v3.6.7`**：上线无冲突「远端输入法秒切与键盘快捷键实时跟随」（`Ctrl+Space` / `中/英 CapsLock` / `Fn` / `Win+Space` 直接切远端并兼容豆包/搜狗/微信输入法）；Android 手机被控画面从 576p 全面升级至 **1080p 硬件高清编码**；全链路信令启用 `TCP_NODELAY`、省去冗余鉴权 RTT 并并行化移动端启动，密码提交 0ms 直连；上线同账号 `YDM-` 免输密码加密互控。
@@ -314,11 +388,11 @@ curl -fsSL https://raw.githubusercontent.com/AiyaFun/yundesk/main/server/deploy.
 | 平台 | 支持角色与核心能力 | 下载 / 构建方式 |
 | --- | --- | --- |
 | **macOS** (Apple Silicon / Intel) | **主控 + 被控**（含 `LoginWindow` 重启登录前连接、合盖精准离线、原生退出全屏） | 下载 `.pkg` 安装包，或参考 [macOS 构建指南](docs/BUILD.md#macos)（首次启动授予「屏幕录制」与「辅助功能」权限） |
-| **Windows** (x64 / ARM64) | **主控 + 被控**（含 `SYSTEM` 登录前远控、远程自启/自动登录、双向文件直拖） | 下载 `.exe` 安装包或便携 `.zip`；或参考 [Windows 构建指南](docs/BUILD.md#windows) |
+| **Windows** (x64 / ARM64) | **主控 + 被控**（含 `SYSTEM` 登录前远控、无 GPU 虚拟机 `0x1414:0x008C` 0ms 软编兜底、双向文件直拖） | 下载 `.exe` 安装包或便携 `.zip`；或参考 [Windows 构建指南](docs/BUILD.md#windows) |
 | **Android** (arm64-v8a) | **主控 + 被控**（免 Root 1080p 屏幕共享 + 无障碍跟手触控 + 双向剪贴板/相册） | 下载已签名 `.apk` 安装，或 `cd apps/android && ./gradlew assembleRelease` |
 | **iOS / iPadOS** | **主控端**（iPhone / iPad 分屏 / 折叠屏自适应、60 FPS Metal 硬解、快捷输入法切换、开机自启与一键解锁管理） | **[🍎 App Store 官方下载（YunDesk）](https://apps.apple.com/app/yundesk/id6848494889)**，或用 Xcode 打开 `apps/ios` 工程编译（详见 [apps/ios/README.md](apps/ios/README.md)） |
-| **Linux** (amd64 / arm64) | **主控 + 被控**（支持桌面版与无头 Xfce 虚拟桌面服务器版） | 下载 `.deb` 包，或参考 [Linux 构建指南](docs/BUILD.md#linux) 与 [无头部署](docs/HEADLESS.md) |
-| **Web / 终端 CLI / MCP** | **主控端 / AI Agent**（浏览器免安装、终端 Kitty/Sixel 操控、Agent MCP 工具集） | 详见 [CLI 文档](apps/cli/README.md) 与 [MCP 文档](apps/mcp/README.md) |
+| **Linux** (amd64 / arm64) | **主控 + 被控**（原生支持 X11 与纯 Wayland / Sway / Hyprland 无头虚拟屏及 Portal 令牌持久化） | 下载 `.deb` 包，或参考 [Linux 构建指南](docs/BUILD.md#linux) 与 [无头部署](docs/HEADLESS.md) |
+| **Web / 终端 CLI / MCP** | **主控端 / AI Agent**（`https://IP:52889` 零安装离线浏览器直连、CLI `wol`/Kitty/Sixel、`SKILL.md` + MCP） | 详见 [`SKILL.md`](SKILL.md)、[CLI 文档](apps/cli/README.md) 与 [MCP 文档](apps/mcp/README.md) |
 
 ### 从源码克隆
 

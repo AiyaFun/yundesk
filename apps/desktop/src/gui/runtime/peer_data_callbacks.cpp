@@ -6,6 +6,7 @@
 #include <app_version.h>
 #include <remote_action.h>
 #include <stream_names.h>
+#include <wake_on_lan.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -222,7 +223,9 @@ void PeerEventHandler::OnReceiveDataBuffer(
        json_str.find("\"yundesk_show_desktop") != std::string::npos ||
        json_str.find("\"yundesk_text_focus") != std::string::npos ||
        json_str.find("\"yundesk_boot_control") != std::string::npos ||
-       json_str.find("\"yundesk_boot_status") != std::string::npos)
+       json_str.find("\"yundesk_boot_status") != std::string::npos ||
+       json_str.find("\"yundesk_net_info") != std::string::npos ||
+       json_str.find("\"yundesk_wol_") != std::string::npos)
           ? nlohmann::json::parse(json_str, nullptr, false)
           : nlohmann::json{};
   if (preview_json.is_object()) {
@@ -750,6 +753,89 @@ void PeerEventHandler::OnReceiveDataBuffer(
       LOG_WARN("Could not save remote display orientation");
     }
     return;
+  }
+  if (preview_json.is_object()) {
+    const auto ptype = preview_json.value("type", std::string{});
+    if (ptype == "yundesk_net_info_req") {
+      if (!viewer &&
+          (source_id == runtime->control_data_label_ ||
+           source_id == kWebControlStream) &&
+          runtime->IsAuthorizedController(remote_id)) {
+        const auto net_info = wol::DiscoverPrimaryHostNetInfo();
+        if (!net_info.mac.empty()) {
+          const auto reply = nlohmann::json{
+              {"type", "yundesk_net_info"},
+              {"mac", net_info.mac},
+              {"lan_ip", net_info.ipv4},
+              {"broadcast", net_info.directed_broadcast},
+          }.dump();
+          PeerSendReliableDataFrameToPeer(
+              bound_peer, reply.data(), reply.size(),
+              runtime->control_data_label_.c_str(), wire_id.data(),
+              wire_id.size());
+        }
+      }
+      return;
+    }
+    if (ptype == "yundesk_net_info") {
+      if (viewer && source_id == viewer->control_data_label_) {
+        const std::string mac =
+            wol::NormalizeMacAddress(preview_json.value("mac", std::string{}));
+        const std::string lan_ip = preview_json.value("lan_ip", std::string{});
+        const std::string bcast = preview_json.value("broadcast", std::string{});
+        if (!mac.empty()) {
+          {
+            std::lock_guard lock(viewer->remote_version_mutex_);
+            viewer->remote_mac_address_ = mac;
+            viewer->remote_lan_ip_ = lan_ip;
+            viewer->remote_subnet_broadcast_ = bcast;
+          }
+          const auto store =
+              viewer->history_store_ ? viewer->history_store_ : runtime->thumbnail_;
+          if (store) {
+            if (store->UpdateWakeInfo(viewer->DeviceRecordId(), mac, lan_ip,
+                                      bcast)) {
+              runtime->need_to_send_recent_connections_ = true;
+            } else {
+              viewer->recent_connection_dirty_ = true;
+            }
+          }
+        }
+      }
+      return;
+    }
+    if (ptype == "yundesk_wol_relay") {
+      if (!viewer &&
+          (source_id == runtime->control_data_label_ ||
+           source_id == kWebControlStream) &&
+          runtime->IsAuthorizedController(remote_id)) {
+        wol::WakeRequest req;
+        req.mac = preview_json.value("mac", std::string{});
+        req.broadcast_ip = preview_json.value("broadcast", std::string{});
+        const int port_val = preview_json.value("port", 9);
+        req.port = (port_val > 0 && port_val <= 65535)
+                       ? static_cast<uint16_t>(port_val)
+                       : uint16_t{9};
+        const auto res = wol::SendWakeOnLan(req);
+        LOG_INFO("Peer-relayed WoL for {}: ok={} packets={}",
+                 res.normalized_mac.empty() ? "<invalid>" : res.normalized_mac,
+                 res.ok, res.packets_sent);
+        const auto reply = nlohmann::json{
+            {"type", "yundesk_wol_status"},
+            {"ok", res.ok},
+            {"mac", res.normalized_mac},
+            {"packets_sent", res.packets_sent},
+            {"error", res.error},
+        }.dump();
+        PeerSendReliableDataFrameToPeer(bound_peer, reply.data(), reply.size(),
+                                        runtime->control_data_label_.c_str(),
+                                        wire_id.data(), wire_id.size());
+      }
+      return;
+    }
+    if (ptype == "yundesk_wol_status") {
+      return;
+    }
   }
   RemoteAction remote_action{};
   if (!remote_action.from_json(json_str)) {

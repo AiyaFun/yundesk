@@ -516,6 +516,17 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
                   platform, direct ? &target : nullptr, props->history_generation_,
                   props->history_password_revision_, rec_host, rec_port) != 0) {
             LOG_ERROR("Failed to save recent connection");
+          } else {
+            std::string mac, lan_ip, bcast;
+            {
+              std::lock_guard vlock(props->remote_version_mutex_);
+              mac = props->remote_mac_address_;
+              lan_ip = props->remote_lan_ip_;
+              bcast = props->remote_subnet_broadcast_;
+            }
+            if (!mac.empty()) {
+              thumbnail->UpdateWakeInfo(record_id, mac, lan_ip, bcast);
+            }
           }
         }
         if (!props->remember_password_) {

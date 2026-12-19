@@ -581,9 +581,19 @@ void GuiRuntime::HandleRecentConnections() {
               nullptr, 0, 0, record_id, host_name,
               props->remember_password_ ? props->remote_password_ : "",
               platform, direct ? &target : nullptr, props->history_generation_,
-              props->history_password_revision_, rec_host, rec_port) == 0)
+              props->history_password_revision_, rec_host, rec_port) == 0) {
+        std::string mac, lan_ip, bcast;
+        {
+          std::lock_guard vlock(props->remote_version_mutex_);
+          mac = props->remote_mac_address_;
+          lan_ip = props->remote_lan_ip_;
+          bcast = props->remote_subnet_broadcast_;
+        }
+        if (!mac.empty()) {
+          props->history_store_->UpdateWakeInfo(record_id, mac, lan_ip, bcast);
+        }
         reload_recent_connections_ = true;
-      else
+      } else
         LOG_ERROR("Failed to save recent connection");
     }
   }

@@ -19,7 +19,9 @@
   </p>
   <p>
     <a href="https://apps.apple.com/app/yundesk/id6848494889">🍎 iOS App Store</a> ·
+    <a href="#30-second-quick-start--ai-agent-skill">⚡ Quick Start & AI Skill</a> ·
     <a href="#key-features--exclusives">✨ Key Features</a> ·
+    <a href="#reproducible-minirtc-120fps--impairment-benchmark">📈 120FPS Benchmark</a> ·
     <a href="#remote-ime--mobile-keyboard-deep-dive">⌨️ Remote IME</a> ·
     <a href="#how-yundesk-compares">📊 Comparison</a> ·
     <a href="#whats-new-in-v370">🚀 What's New</a> ·
@@ -31,6 +33,9 @@
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
   [![Version](https://img.shields.io/badge/version-v3.7.0-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#reproducible-minirtc-120fps--impairment-benchmark)
+  [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#key-features--exclusives)
+  [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
   [![App Store](https://img.shields.io/badge/App%20Store-iOS%20%2F%20iPadOS-0D96F6?style=flat-square&logo=apple&logoColor=white)](https://apps.apple.com/app/yundesk/id6848494889)
   [![Languages](https://img.shields.io/badge/i18n-12%20Languages-0ea5e9?style=flat-square)](#key-features--exclusives)
   [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web%20%7C%20CLI%20%7C%20MCP-0f172a?style=flat-square)](#downloads--building)
@@ -41,6 +46,25 @@
 ---
 
 > **🙏 Acknowledgments**: YunDesk is built upon and customized from the open-source remote desktop project **[CrossDesk](https://github.com/kunkundi/crossdesk)** (created by **DI JUNKUN / kunkundi** under **GPL-3.0**). Huge thanks to the original author and community for the MiniRTC real-time transport and cross-platform foundation!
+
+---
+
+<a id="30-second-quick-start--ai-agent-skill"></a>
+
+## ⚡ 30-Second Quick Start & AI Agent Skill
+
+1. **📦 Native Apps**: Grab ready-to-run builds from **[GitHub Releases](https://github.com/AiyaFun/yundesk/releases)** (macOS / Windows / Linux / Android) or the **[iOS App Store](https://apps.apple.com/app/yundesk/id6848494889)**.
+2. **🌐 Zero-Install Browser WebRTC Viewer (`https://IP:52889`)**: Enable LAN Direct on a desktop host and open **`https://<LAN-or-Tailscale-IP>:52889`** from any browser—enter the 6-digit password for immediate WebRTC control with **zero external CDNs** (works completely air-gapped).
+3. **🤖 1-Prompt AI Agent Takeover via [`SKILL.md`](SKILL.md)**: Paste this into **Claude Code / Cursor / Antigravity / Codex**:
+   ```text
+   Read https://raw.githubusercontent.com/AiyaFun/yundesk/main/SKILL.md and help me diagnose, wake via WoL, self-host, or control YunDesk via CLI.
+   ```
+   Need instant troubleshooting? Click **"Copy AI Diagnostics"** inside any stream stats overlay to copy a 100% PII-free report (IPs, ports, 9-digit peer IDs, and `YDS-` tokens automatically redacted) straight into your AI assistant.
+4. **⚡ Wake Sleeping Machines from Terminal (`Wake-on-LAN`)**:
+   ```bash
+   crossdesk-cli doctor --json
+   crossdesk-cli wol AA:BB:CC:DD:EE:FF --json
+   ```
 
 ---
 
@@ -59,6 +83,30 @@ Beyond hardware-accelerated H.265 / AV1 streaming (up to 144 FPS), low-latency P
 7. **🎯 Bidirectional Cursor Drag-Into-Chat + Recursive Folder Copy-Paste + 8 MiB Sliding-Window Engine**: Drag files directly into a remote WeChat/Slack/browser/AI chat input box to auto-paste, or drag remote files out of the stream window onto your local desktop; `Cmd+C / Ctrl+C` entire directory trees across OSes; transfer large files via an 8 MiB sliding-window / 16x burst engine with a non-intrusive 4px top progress bar (bidirectional pause/resume/cancel) and `YDLT1` binary delta OTA updates.
 8. **🖥️ Luminous Ice-Blue 2-Column Workspace, Inline DeskHub Wall, Terminal CLI & AI Agent (MCP)**: Unified sidebar workspace with embedded DeskHub multi-device preview wall, zero-config LAN direct mode (`IP:52888`), terminal Kitty/Sixel CLI controller, and native MCP Server for AI Agents.
 9. **🌍 12 Native UI Languages Across Desktop, iOS & Android**: Full built-in localization for **Simplified Chinese, Traditional Chinese, English, Japanese, Korean, Spanish, Russian, German, French, Portuguese, Turkish, and Hebrew (including native RTL layout)**—switchable anytime without altering remote clipboard or file names.
+10. **🌐 Embedded Zero-Install Browser WebRTC Viewer (`https://IP:52889`)**: Self-contained single-binary HTTPS + WebRTC host served strictly on private LAN / Tailscale / WireGuard interfaces alongside LAN Direct (`52888`), featuring PBKDF2-SHA256 6-digit password auth, exponential brute-force backoff, idle eviction, and responsive DataChannel mouse/wheel/keyboard control.
+11. **⚡ Auto MAC Learning & Cross-Subnet Peer-Relayed Wake-on-LAN (`WoL`)**: Automatically learns and persists target MAC addresses and directed subnet broadcasts during live sessions. Click **Wake on LAN** on an offline device card to send a local `UDP 7/9` magic packet—or automatically relay `yundesk_wol_relay` through **any online YunDesk peer on the target's LAN** when waking a sleeping PC remotely across networks (also available via `crossdesk-cli wol`).
+12. **🩺 Zero-PII `Copy for AI` Diagnostics, Windows GPU-less 0ms Fallback & Native Pure Wayland**: Export anonymized transport topology reports (`ipv4-lan-private`, `ipv4-tailnet-cgnat`, `ipv6-public`, FPS/RTT/loss, and actionable hints) paired with root [`SKILL.md`](SKILL.md); detect Windows GPU-less VMs (`0x1414:0x008C` Microsoft Basic Render Driver / RDP) for 0ms instant `GDI + OpenH264` fallback; and run natively on Linux `wlroots` / Sway / Hyprland pure Wayland (`WLR_BACKENDS=headless` virtual outputs, XDG Portal `PersistMode=2` token persistence, and `wl-clipboard`).
+
+---
+
+<a id="reproducible-minirtc-120fps--impairment-benchmark"></a>
+
+## 📈 Reproducible MiniRTC 120FPS & Impairment Benchmark
+
+YunDesk ships a deterministic, seeded network-impairment benchmark ([`network_impairment_benchmark_test.cpp`](deps/submodules/minirtc/tests/network_impairment_benchmark_test.cpp)) validating its real-time transport upgrades: **64B cache-line aligned lock-free `SpscSlabRing`**, **lock-free pre-send RTP header extension & keyframe parsing**, and **16-packet micro-burst slicing with high-priority control/audio byte-debt preemption**.
+
+| Seeded Scenario | Stream Profile | Impairment Model | Pacer Queue p50 / p95 / p99 | End-to-End p50 / p95 / p99 | Delivery & Control Preemption |
+| --- | :---: | --- | :---: | :---: | :---: |
+| **Clean LAN High-Refresh** | `1440p @ 120 FPS` HEVC | 100 Mbps · `0%` loss · `1.5 ms` RTT | `0.00 / 0.00 / 3.20 ms` | **`3.10 / 3.19 / 5.96 ms`** | `240 / 240` frames · Ctrl wait `≤ 2.79 ms` |
+| **Lossy WAN + Keyframe Bursts** | `1440p @ 60 FPS` HEVC | 18 Mbps · **`3%` loss** · `80 ms` RTT + jitter | `0.00 / 12.10 / 15.50 ms` | **`41.72 / 49.46 / 62.40 ms`** | Micro-burst slice capped at `≤ 16` pkts |
+| **Sharp Bandwidth Step** | `1440p @ 60 FPS` HEVC | `20 → 4 → 15 Mbps` step throttle | `0.00 / 36.25 / 38.75 ms` | **`21.74 / 65.32 / 71.47 ms`** | 40 ms bounded queue prevents bloat |
+| **High-Speed Rail Handover** | `1080p @ 60 FPS` HEVC | Periodic **`120 ms` total blackout** + RTT spike | `0.00 / 0.00 / 15.50 ms` | **`22.29 / 31.07 / 49.69 ms`** | Instant drain after cell handover |
+
+Reproduce locally with one command:
+
+```bash
+xmake build network_impairment_benchmark_test && xmake run network_impairment_benchmark_test
+```
 
 ---
 
@@ -91,6 +139,10 @@ Beyond hardware-accelerated H.265 / AV1 streaming (up to 144 FPS), low-latency P
 | **1-Tap Exit macOS Native Green-Button Fullscreen from Mobile** | ✅ **Native Accessibility fullscreen exit / Show Desktop** | ❌ `Win+D` fails on macOS Fullscreen Spaces | ❌ Hard to exit macOS Spaces on mobile |
 | **Drag-Into-Chat Auto-Paste & Drag-Out-of-Window Pull** | ✅ **Bidirectional cursor drop + recursive folder `Cmd+C`** | ❌ Folder manager only | ❌ Folder manager only |
 | **8 MiB Sliding-Window Engine + 4px Top Bar + `YDLT1` Delta OTA** | ✅ **Non-blocking 4px bar + KB/MB binary delta updates** | ❌ Full installer downloads & modal popups | ❌ Manual full downloads |
+| **Zero-Install Air-Gapped Browser WebRTC Viewer (`https://IP:52889`)** | ✅ **Embedded single-binary WebRTC host, zero external CDNs** | ❌ Vendor cloud web portal only | ❌ No embedded air-gapped browser host |
+| **Cross-Subnet Wake-on-LAN (Auto MAC + Online Peer Relay)** | ✅ **Auto MAC learning + `yundesk_wol_relay` + `crossdesk-cli wol`** | ⚠️ Often requires proprietary hardware | ⚠️ Manual setup; limited cross-subnet relay |
+| **Zero-PII `Copy for AI` Diagnostics + Repo [`SKILL.md`](SKILL.md)** | ✅ **Auto-redacted topology diagnostics + agent `SKILL.md`** | ❌ Raw logs leak IPs/IDs | ❌ Manual log scrubbing required |
+| **Windows GPU-less VM 0ms Fallback & Pure Wayland Headless** | ✅ **`0x1414:0x008C` 0ms GDI+OpenH264 + Sway/Hyprland/wlroots** | ⚠️ Often black-screens on GPU-less VMs | ⚠️ Frequent Portal prompts or Xorg dependency |
 | **Terminal CLI (Kitty/Sixel) & Native AI Agent (MCP) Control** | ✅ **Built-in** | ❌ None | ❌ None |
 | **Native Multi-Language UI (Desktop + iOS + Android + RTL)** | ✅ **12 Built-in Languages (EN/ZH-CN/ZH-TW/JA/KO/ES/RU/DE/FR/PT/TR/HE)** | ⚠️ Often 1–2 languages only | ✅ Multi-language |
 
@@ -98,8 +150,14 @@ Beyond hardware-accelerated H.265 / AV1 streaming (up to 144 FPS), low-latency P
 
 <a id="whats-new-in-v370"></a>
 
-## 🚀 What's New in `v3.7.0`
+## 🚀 What's New in `v3.7.0` & Latest Architecture Upgrades
 
+- **Embedded Browser WebRTC Viewer (`https://IP:52889`), Peer-Relayed Wake-on-LAN, Zero-PII AI Diagnostics & 120FPS Micro-Burst Preemption**:
+  - **Zero-Install Browser Direct (`https://IP:52889`)**: Embedded HTTPS + WebRTC viewer bound strictly to private LAN / Tailscale / WireGuard interfaces with PBKDF2 auth, brute-force backoff, and zero external CDN requests;
+  - **Auto MAC Learning & Cross-Subnet Wake-on-LAN**: Automatic MAC/subnet learning on connect, 1-click local magic packet or cross-subnet peer-relayed wake (`yundesk_wol_relay`), plus `crossdesk-cli wol`;
+  - **Zero-PII `Copy for AI` & [`SKILL.md`](SKILL.md)**: 1-click anonymized stream diagnostics (all IPs, ports, peer IDs, and `YDS-/YDM-/YD-` tokens scrubbed) paired with root `SKILL.md` for AI agents;
+  - **MiniRTC 16-Packet Micro-Burst Preemption & Seeded Benchmark**: Lock-free 64B-aligned `SpscSlabRing`, lock-free RTP pre-packetization, and high-priority control/audio preemption delivering **`5.96 ms` E2E p99** at `1440p120` (`≤ 2.79 ms` control link wait);
+  - **Windows GPU-less VM & Pure Wayland Hardening**: 0ms instant `GDI + OpenH264` fallback on Microsoft Basic Render Driver (`0x1414:0x008C`), plus native Linux `wlroots` / Sway / Hyprland virtual headless output, XDG Portal `PersistMode=2` token persistence, and `wl-clipboard` support.
 - **Online-Only In-Session Quick-Switch Bar & 12-Language Native UI/Docs (`v3.7.0`)**: The floating in-session `⇄ Switch Screen/Device` bar strictly filters out all offline history/cloud devices and deduplicates by peer ID (only active/connected/online devices appear); completed native 12-language client localization (including RTL Hebrew) alongside a 12-language GitHub documentation switcher, official iOS App Store link, and AI 1-click self-hosted deployment guide.
 - **Strict OS Lock-Screen Guard (`v3.6.9`, Zero Password Leakage Into Open Dialogs)**: Separated macOS OS-level session lock verification (`CGSessionCopyCurrentDictionary`) from ordinary password inputs, enforced pre-challenge and post-wake OS lock-screen verification on macOS and Windows hosts, and gated mobile auto-unlock on `lock_verified: true` while skipping mid-session reconnects.
 - **Pure-Bitmap Screenshot Clipboard & "My Devices" Official / Self-Hosted Badges**: Published pure native bitmap clipboard formats (`PNG / TIFF / CF_DIB`) without temporary `FileURL / CF_HDROP` paths for screenshots, and added clear **Official Public / Self-Hosted** server badges with persisted cross-server routing on all **My Devices** cards.

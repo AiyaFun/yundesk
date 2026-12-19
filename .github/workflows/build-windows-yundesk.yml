@@ -67,7 +67,8 @@ jobs:
           git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-fast-dtls-ready.patch 2>$null
           git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-secondary-stun-fallback.patch 2>$null
           git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-weak-net-bwe-kcp.patch 2>$null
-          if ($LASTEXITCODE -ne 0) { Write-Host "Optional minirtc patch skipped"; exit 0 }
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-browser-direct-qos-bench.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake

@@ -137,8 +137,12 @@ void GuiRuntime::InitializeLan() {
       CloseRemoteSession(props);
   };
   try {
+    auto web_hooks = hooks;
     lan_ = std::make_unique<lan::SessionManager>(
         path_manager_->GetConfigPath() / "lan", std::move(hooks));
+    const unsigned base_port = lan_->PortFor(lan::kAllInterfaces);
+    lan_web_viewer_ = std::make_unique<lan::WebViewerServer>(
+        lan_->identity(), base_port, std::move(web_hooks));
   } catch (const std::exception& error) {
     lan_error_ = error.what();
     LOG_ERROR("LAN initialization failed: {}", error.what());
@@ -153,6 +157,7 @@ void GuiRuntime::ApplyLanSettings() {
     if (lan_ && !lan_stopping_) {
       lan_stopping_ = true;
       lan_->Stop();
+      if (lan_web_viewer_) lan_web_viewer_->Stop();
     }
   }
 }
@@ -160,10 +165,18 @@ bool GuiRuntime::LanAvailable() const {
   return lan_ && !lan_stopping_ && !stopping_;
 }
 void GuiRuntime::TickLan() {
-  if (lan_) lan_->Tick();
-  if (lan_ && lan_stopping_ && lan_->Quiescent()) {
+  if (lan_) {
+    lan_->Tick();
+    if (lan_web_viewer_) {
+      lan_web_viewer_->UpdateVerifier(lan_->identity().verifier());
+      lan_web_viewer_->Tick();
+    }
+  }
+  if (lan_ && lan_stopping_ && lan_->Quiescent() &&
+      (!lan_web_viewer_ || lan_web_viewer_->Quiescent())) {
     // Drain async authentication, media preparation and callbacks before
     // releasing the manager. A quick off/on waits here before rebinding.
+    lan_web_viewer_.reset();
     lan_.reset();
     lan_stopping_ = false;
     InitializeLan();
@@ -264,6 +277,7 @@ void GuiRuntime::BeginShutdown() {
   shutdown_report_at_ =
       std::chrono::steady_clock::now() + std::chrono::seconds(5);
   if (lan_) lan_->Stop();
+  if (lan_web_viewer_) lan_web_viewer_->Stop();
   CloseAllRemoteSessions();
   RestoreHostDisplayResolutions(true);
 }
@@ -271,7 +285,9 @@ bool GuiRuntime::ShutdownDrained() {
   TickLan();
   HandleSessionCleanup();
   const bool drained =
-      (!lan_ || lan_->Quiescent()) && !connection_peer_cleanup_.valid() &&
+      (!lan_ || lan_->Quiescent()) &&
+      (!lan_web_viewer_ || lan_web_viewer_->Quiescent()) &&
+      !connection_peer_cleanup_.valid() &&
       session_cleanup_tasks_.empty() && controller_cleanup_tasks_.empty();
   if (drained) {
     FlushIncomingHistory();

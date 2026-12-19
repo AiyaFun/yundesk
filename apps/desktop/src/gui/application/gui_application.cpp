@@ -18,6 +18,7 @@ bool IsMacSleepingOrClamshellClosed();
 #include <libyuv.h>
 #include <openssl/rand.h>
 #include <remote_action.h>
+#include <wake_on_lan.h>
 #include <slint.h>
 #include <tinyfiledialogs.h>
 
@@ -65,6 +66,7 @@ bool IsMacSleepingOrClamshellClosed();
 #include "fa_solid_900.h"
 #include "features/about/about_catalog.h"
 #include "features/feedback/diagnostic_export.h"
+#include "runtime/ai_diagnostics_report.h"
 #include "features/file_transfer/transfer_notification_layout.h"
 #include "features/file_transfer/transfer_notification_state.h"
 #include "features/file_transfer/file_browser_window.h"
@@ -3546,6 +3548,91 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     if (!public_account_ || !public_account_->IsSignedIn()) return;
     public_account_->RemoveDeviceAsync(std::string(device_key));
   });
+  main->on_wake_remote_device([this, main](slint::SharedString raw_id) {
+    const std::string target_raw = Trim(std::string(raw_id));
+    const std::string compact_id = CompactPeerId(target_raw);
+    std::string mac;
+    std::string bcast;
+    for (const auto& [rec_key, rec] : recent_connections_) {
+      if (rec.remote_id == target_raw || rec.remote_id == compact_id ||
+          rec_key == target_raw) {
+        mac = wol::NormalizeMacAddress(rec.mac_address);
+        bcast = rec.subnet_broadcast;
+        if (!mac.empty()) break;
+      }
+    }
+    if (mac.empty() && thumbnail_) {
+      std::vector<std::pair<std::string, Thumbnail::RecentConnection>> loaded;
+      if (thumbnail_->LoadThumbnail(loaded) == 0) {
+        for (const auto& [_, rec] : loaded) {
+          if (rec.remote_id == target_raw || rec.remote_id == compact_id) {
+            mac = wol::NormalizeMacAddress(rec.mac_address);
+            bcast = rec.subnet_broadcast;
+            if (!mac.empty()) break;
+          }
+        }
+      }
+    }
+    if (mac.empty()) {
+      main->invoke_show_share_code_notice(
+          UiText(localization::wake_on_lan_missing_mac[localization_language_index_]),
+          true);
+      return;
+    }
+
+    wol::WakeRequest req;
+    req.mac = mac;
+    req.broadcast_ip = bcast;
+    const auto local_res = wol::SendWakeOnLan(req);
+
+    // Also relay via any currently connected online YunDesk peer (preferring same-subnet peers).
+    int relayed_peers = 0;
+    const std::string relay_payload = nlohmann::json{
+        {"type", "yundesk_wol_relay"},
+        {"mac", mac},
+        {"broadcast", bcast},
+        {"port", 9},
+    }.dump();
+    {
+      std::shared_lock lock(remote_sessions_mutex_);
+      for (const auto& [sid, props] : remote_sessions_) {
+        if (!props || !props->peer_ || props->closing_ ||
+            props->connection_status_.load() !=
+                MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+          continue;
+        }
+        bool same_subnet_or_eligible = true;
+        {
+          std::lock_guard vlock(props->remote_version_mutex_);
+          if (props->remote_platform_ == HostPlatform::Android ||
+              props->remote_platform_ == HostPlatform::IOS) {
+            same_subnet_or_eligible = false;
+          }
+        }
+        if (!same_subnet_or_eligible) continue;
+        if (MiniRtcSendReliableDataFrame(props->peer_, relay_payload.data(),
+                                         relay_payload.size(),
+                                         props->control_data_label_.c_str()) == 0) {
+          ++relayed_peers;
+        }
+      }
+    }
+
+    if (relayed_peers > 0) {
+      main->invoke_show_share_code_notice(
+          UiText(std::string(localization::wake_on_lan_relayed[localization_language_index_]) +
+                 " (" + mac + ")"),
+          false);
+    } else if (local_res.ok) {
+      main->invoke_show_share_code_notice(
+          UiText(std::string(localization::wake_on_lan_sent[localization_language_index_]) +
+                 " (" + mac + ")"),
+          false);
+    } else {
+      main->invoke_show_share_code_notice(
+          UiText("WoL failed: " + local_res.error), true);
+    }
+  });
   main->on_connection_cancel([this] {
     const auto props = FindRemoteSession(ui_->connection_dialog_remote_id);
     if (!props) {
@@ -4343,6 +4430,65 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   stream->on_toggle_stats([&view] {
     view.session->net_traffic_stats_button_pressed_ =
         !view.session->net_traffic_stats_button_pressed_;
+  });
+  stream->on_copy_ai_diagnostics([this, &view] {
+    const auto& props = view.session;
+    if (!props) return;
+    gui_detail::AiDiagnosticsSnapshot snap;
+#ifdef CROSSDESK_VERSION
+    snap.app_version = CROSSDESK_VERSION;
+#endif
+#if defined(__APPLE__)
+    snap.local_platform = "macOS";
+#elif defined(_WIN32)
+    snap.local_platform = "Windows";
+#elif defined(__linux__)
+    snap.local_platform = "Linux";
+#else
+    snap.local_platform = "Desktop";
+#endif
+    {
+      std::lock_guard lock(props->remote_version_mutex_);
+      const auto plat = props->remote_platform_ != HostPlatform::Unknown
+                            ? props->remote_platform_
+                            : props->recent_platform_;
+      snap.remote_platform = HostPlatformName(plat);
+    }
+    const auto status = props->connection_status_.load();
+    snap.connected = (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected);
+    snap.lan_session = (props->lan_session_ != nullptr);
+    const auto mode =
+        props->lan_session_ ? MiniRtcTraversalP2P : props->traversal_mode_.load();
+    snap.relay = snap.connected && (mode == MiniRtcTraversalRelay);
+    snap.force_relay = config_center_ && config_center_->IsForceRelay();
+    snap.net_stats = props->net_traffic_stats_.Load();
+    snap.srtp_active = snap.connected && snap.net_stats.srtp_active;
+    const auto codecs = props->net_traffic_stats_.LoadVideoCodecs();
+    snap.remote_encoder = codecs.remote_encoder;
+    snap.local_decoder = codecs.local_decoder;
+    snap.hevc_timeout_stream = codecs.hevc_timeout_stream;
+    {
+      std::lock_guard lock(props->video_frame_mutex_);
+      snap.video_width = props->video_width_ > 0
+                             ? static_cast<uint32_t>(props->video_width_)
+                             : 0;
+      snap.video_height = props->video_height_ > 0
+                              ? static_cast<uint32_t>(props->video_height_)
+                              : 0;
+    }
+    snap.display_fps = props->fps_;
+    const auto decoded = props->received_video_stats_.Get();
+    snap.decode_fps = decoded.fps;
+    snap.target_fps = view.confirmed_frame_rate;
+    const auto now = std::chrono::steady_clock::now();
+    snap.smoothed_rtt_ms = props->net_traffic_stats_.SmoothedRttMs(now);
+    snap.raw_rtt_ms = snap.net_stats.rtt_ms;
+    if (const auto lat = props->video_latency_->Get(now)) {
+      snap.video_latency_ms = lat->average_ms;
+    }
+    clipboard_.SetLocalTextWithoutSync(gui_detail::BuildAiDiagnosticsReport(snap));
+    view.window->invoke_show_ime_toast(
+        UiText(localization::copied_ai_diagnostics[localization_language_index_]));
   });
   stream->on_send_android_nav([this, &view](slint::SharedString action) {
     if (!view.session || !view.session->peer_) return;

@@ -114,29 +114,22 @@ int ScreenCapturerLinux::Init(const int fps, cb_desktop_data cb) {
 
   const bool wayland_session = IsWaylandSession();
   if (wayland_session) {
+    if (kWaylandBuildEnabled) {
+      LOG_INFO("Wayland session detected, prefer Wayland PipeWire -> DRM -> X11");
+      if (InitWayland() == 0) {
+        return 0;
+      }
+    }
     if (kDrmBuildEnabled) {
-      LOG_INFO("Wayland session detected, prefer DRM -> X11 -> Wayland");
+      LOG_INFO("Trying DRM capture fallback in Wayland session");
       if (InitDrm() == 0) {
         return 0;
       }
-    } else {
-      LOG_INFO("Wayland session detected, DRM disabled, prefer X11 -> Wayland");
     }
-
     if (InitX11() == 0) {
       return 0;
     }
-
-    if (kDrmBuildEnabled) {
-      LOG_WARN(
-          "DRM and X11 init failed in Wayland session, trying Wayland portal");
-    } else {
-      LOG_WARN("X11 init failed in Wayland session, trying Wayland portal");
-    }
-    if (kWaylandBuildEnabled) {
-      return InitWayland();
-    }
-    LOG_ERROR("Wayland session detected but Wayland backend is disabled");
+    LOG_ERROR("Wayland session capture initialization failed across Wayland/DRM/X11");
     return -1;
   }
 
