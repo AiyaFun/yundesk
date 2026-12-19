@@ -4,6 +4,7 @@
 
 Актуальное описание всех возможностей `v3.6.9`, сравнение с коммерческими и классическими open-source аналогами, а также инструкция по развёртыванию сервера одной командой доступны на главной странице:
 
+- 🍎 **iOS / iPadOS (App Store)**: [Скачать YunDesk в App Store](https://apps.apple.com/app/yundesk/id6848494889)
 - 🇺🇸 **English Homepage**: [README_EN.md](README_EN.md)
 - 🇨🇳 **简体中文主页**: [README.md](README.md)
 - 🛠️ **Build Guide**: [docs/BUILD_EN.md](docs/BUILD_EN.md)

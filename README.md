@@ -4,7 +4,9 @@
   <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP)</p>
   <p>
     <strong>简体中文</strong> · <a href="README_EN.md">English</a> ·
+    <a href="https://apps.apple.com/app/yundesk/id6848494889">🍎 iOS App Store</a> ·
     <a href="#主要功能与独家能力">✨ 主要功能</a> ·
+    <a href="#输入法无缝切换与键盘交互细节">⌨️ 输入法细节</a> ·
     <a href="#与常见远控竞品深度对比">📊 竞品差异对比</a> ·
     <a href="#近期核心升级">🚀 近期升级 (v3.6.9)</a> ·
     <a href="#界面截图">🖼️ 界面预览</a> ·
@@ -15,6 +17,7 @@
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
   [![Version](https://img.shields.io/badge/version-v3.6.9-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![App Store](https://img.shields.io/badge/App%20Store-iOS%20%2F%20iPadOS-0D96F6?style=flat-square&logo=apple&logoColor=white)](https://apps.apple.com/app/yundesk/id6848494889)
   [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web%20%7C%20CLI%20%7C%20MCP-0f172a?style=flat-square)](#全平台下载与构建)
   [![Self-Hosted](https://img.shields.io/badge/Self--Hosted-100%25%20%E8%87%AA%E5%BB%BA%20%C2%B7%20YDS%20%E5%9F%9F%E5%90%8D%E5%8A%A0%E5%AF%86-16a34a?style=flat-square)](#ai-一键部署服务端)
   [![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](LICENSE)
@@ -79,6 +82,30 @@ flowchart LR
     B -->|"光标直拖直贴 · 整目录复制 · 远端输入法快捷键同步"| C["被控电脑 (macOS LoginWindow / Windows SYSTEM / Linux)"]
     B -->|"免 Root 1080p 硬编 · 跟手连滑 · 截图直达剪贴板/相册"| D["被控手机 (Android)"]
 ```
+
+---
+
+<a id="输入法无缝切换与键盘交互细节"></a>
+
+## ⌨️ 远端输入法无缝切换与键盘交互细节（深度解析）
+
+传统远程桌面在跨电脑或手机远控打字时，最让人抓狂的是「一按切换快捷键就把主控电脑自己的输入法切了」「第三方输入法切不动」「手机点输入框不弹键盘」以及「打中文冲掉了剪贴板里的截图」。YunDesk 在底层事件链路对输入法做了全栈级精细打磨：
+
+1. **🔒 主控端本地输入源自动防抢占（进入锁 ASCII，离开自动还原）**
+   - 当鼠标与键盘焦点进入 YunDesk 远控画面时，主控端自动记住当前本地输入法（如拼音/五笔）并将本机临时切换为纯英文 ASCII 输入源，彻底杜绝主控电脑在本地弹出拼音候选框抢占按键；
+   - 一旦切出远控窗口、最小化或移开焦点，**毫秒级自动恢复主控端原本的输入法**，本地聊天与远端办公互不干扰。
+2. **⚡ 全平台快捷键 1:1 跟随直通远端（220ms 防连击去抖）**
+   - 在远控窗口内按下 **`Ctrl + Space`**、**`Ctrl + Option + Space`**、Mac **`中/英（CapsLock）`**、**`Fn / 地球键`** 或 Windows **`Win + Space`**，主控端底层键盘钩子会直接拦截并通过控制流发送 `yundesk_switch_ime` 指令，直接切换**被控端电脑**的输入法；
+   - 内置 `220ms` 快捷键防抖保护，避免物理按键长按或系统组合键重复触发导致输入法被连续切两次。
+3. **🧩 第三方输入法深度兼容 & 实时名称回显**
+   - 除 macOS / Windows 系统原生简体拼音、繁体注音、日文、韩文、ABC 外，深度适配 **豆包输入法、搜狗输入法、微信输入法、Rime（鼠须管 / 小狼毫）** 等第三方 CJK 输入法，并自动过滤系统输入法切换悬浮窗（HUD）引发的瞬时窗口焦点闪烁；
+   - 桌面端悬浮控制栏、iOS / Android 底部快捷控制栏以及手机软键盘上方扩展条均设有独立 **「输入法」** 按钮，每次通过按钮或快捷键切换后，被控端在 `<30ms` 内通过 `yundesk_ime_status` 回传当前激活输入法名称并弹出清晰提示（例如：`远端输入法：简体拼音` / `豆包输入法` / `ABC`）。
+4. **📱 移动端点击任意输入框毫秒级自动弹键盘**
+   - 手机或平板点击远端画面时，被控端立即通过系统无障碍接口（macOS `AXFocusedUIElement` / Windows UI Automation）探测落点控件是否为可编辑文本框（全面兼容微信、飞书、钉钉、Chrome / Safari 网页、Electron 应用、VS Code / Cursor / 终端等）；
+   - 一旦命中可编辑输入框，被控端即时下发 `yundesk_text_focus` 零延迟自动唤醒 iOS / Android 系统软键盘；点击「更多 → 对话框」也会自动聚焦输入框并立即弹出输入法。
+5. **🛡️ 剪贴板图片/文件无损快照保护 & 电脑控手机直输**
+   - 当通过移动端输入法、语音输入法（如豆包语音 / Wispr Flow / Typeless）向远端快速注入整段中文时，被控端会在注入前自动对远端系统剪贴板中的截图位图或文件做内存快照，完成文本注入后 `160ms` 自动无损还原，**打字绝不冲掉你刚复制的截图或文件**；
+   - 桌面端远程控制 Android 手机时，支持电脑实体键盘与中文输入法直接向手机 App 输入框打字，并自动识别与规避 Android 输入框灰色占位提示词（Hint）误拼接问题。
 
 ---
 
@@ -203,26 +230,54 @@ flowchart LR
 
 <a id="ai-一键部署服务端"></a>
 
-## 🤖 AI 一键部署私有自建服务端（1 分钟落地）
+## 🤖 AI 一键部署私有自建服务端（1 分钟满速落地）
 
-本仓库内置开箱即用的 Docker Compose 编排与自动化部署脚本（[server/compose.yaml](server/compose.yaml)、[server/.env.example](server/.env.example)、[server/deploy.sh](server/deploy.sh)）。
+本仓库内置开箱即用的 Docker Compose 编排与全自动部署脚本（[server/compose.yaml](server/compose.yaml)、[server/.env.example](server/.env.example)、[server/deploy.sh](server/deploy.sh)）。任意一台 **1 核 1G 以上** 的 Linux 云服务器（Ubuntu / Debian / CentOS / Rocky / AlmaLinux）均可跑满你服务器自身的全部带宽，零限速、零设备数限制。
 
-拥有任意一台 Linux 云服务器（Ubuntu / Debian / CentOS / Rocky Linux，1 核 1G 以上即可），在服务器终端执行一行命令即可完成部署：
+### 方式一：交给 AI Agent 全自动 SSH 部署与验收（推荐 · 零手工配置）
+
+直接把下面这段提示词复制发给 **Claude Code / Cursor / Antigravity / Codex / Windsurf**（附上你的服务器 SSH 登录方式），AI 会自动完成安装、防火墙配置、健康检查并输出客户端接入参数：
+
+```text
+请通过 SSH 登录我的 Linux 服务器，使用 YunDesk 官方开源编排完成私有自建服务端一键部署与健康验收：
+1. 在服务器上执行官方一键部署脚本：
+   curl -fsSL https://raw.githubusercontent.com/AiyaFun/yundesk/main/server/deploy.sh | sudo bash
+2. 检查 /opt/yundesk-server/.env 中的 EXTERNAL_IP 与 INTERNAL_IP 是否准确，确认 docker compose ps 中 yundesk_signal 与 coturn 容器均为 Up / healthy，并核验 TCP 9099 与 TCP/UDP 3478 端口监听正常；
+3. 检查服务器系统防火墙（ufw / firewalld），并提醒我在云厂商安全组放行：
+   - TCP 9099（TLS 信令与实时在线状态）
+   - TCP & UDP 3478（STUN P2P 打洞探测与 TURN 控制）
+   - UDP 50000-60000（对称 NAT 兜底媒体中继端口段）
+4. 最后直接输出我需要填入 YunDesk 客户端「账号与服务器 → 自有服务器部署」的【服务器地址】与【端口 9099】，并提示我保存后一键复制「YDS- 加密接入码」同步给手机和其他电脑。
+```
+
+### 方式二：服务器终端一行命令自动部署（60 秒完成）
+
+SSH 登录你的 Linux 服务器后直接执行：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AiyaFun/yundesk/main/server/deploy.sh | sudo bash
 ```
 
-部署完成后，在 YunDesk 客户端「**账号与服务器 → 自有服务器部署**」填入你的服务器域名/IP 与端口（默认 `9099`），系统会自动加密保存并支持一键复制 **`YDS-` 加密接入码** 导入到你的手机和其他电脑，全程零明文域名暴露！
+> **🔍 一键脚本在后台自动为你完成的 5 件事**：
+> 1. **自动补齐运行环境**：检测 Docker 与 Docker Compose v2，未安装时自动调用官方源完成安装并设置开机自启；
+> 2. **拉取标准编排配置**：自动创建 `/opt/yundesk-server/{data,logs}` 并拉取 `compose.yaml` 与 `.env.example`；
+> 3. **自动探测 IP 与生成高强度密钥**：自动识别云服务器公网 IP（`EXTERNAL_IP`）与网卡内网 IP（`INTERNAL_IP`），并使用 `openssl rand -hex 32` 生成两枚独立的 256-bit 随机 `COTURN` 鉴权密钥写入 `.env`；
+> 4. **系统防火墙自动放行**：自动识别活跃的 `ufw` 或 `firewalld` 并放行信令与中继端口；
+> 5. **初始化 TLS 证书与健康自检**：拉取并后台启动 `yundesk_signal` 与 `coturn` 容器，自动生成服务端 TLS 证书并轮询等待容器进入 `healthy` 状态。
 
-你也可以把下面这段提示词发给 **Claude Code / Cursor / Codex / Antigravity** 由 AI 全自动部署验收：
+### 云服务器安全组端口放行清单
 
-```text
-请帮我在这台 Linux 服务器上使用 YunDesk 官方仓库的编排文件完成私有自建服务端部署与验收：
-1. 下载 https://raw.githubusercontent.com/AiyaFun/yundesk/main/server/deploy.sh、compose.yaml 和 .env.example 到 /opt/yundesk-server 并执行 sudo bash /opt/yundesk-server/deploy.sh；
-2. 检查 docker compose ps 与 9099 / 3478 端口监听确认容器全部 healthy；
-3. 输出我需要填入 YunDesk「自有服务器部署」的地址与端口、云安全组需放行的端口（TCP 9099、TCP/UDP 3478、UDP 50000-60000）以及根证书导入命令。
-```
+| 协议 | 端口 / 端口段 | 用途说明 | 是否必须放行 |
+| :---: | :---: | --- | :---: |
+| **TCP** | `9099` | WebSocket TLS 加密信令握手、设备鉴权与 `<1s` 实时在线状态订阅 | ✅ 必须 |
+| **TCP + UDP** | `3478` | STUN 公网 NAT 映射探测（P2P 直连打洞核心）与 TURN 中继控制 | ✅ 必须 |
+| **UDP** | `50000 - 60000` | 极端对称 CGNAT 无法直连时的 TURN 低延迟媒体流中继端口段 | ✅ 推荐放行 |
+
+### 客户端接入与 `YDS-` 加密接入码零暴露同步
+
+1. 在任意一台电脑或手机打开 YunDesk → **「账号与服务器 → 自有服务器部署」**，填入你的服务器域名或公网 IP，端口填 `9099` 并保存（保存瞬间自动加密落盘，主界面与设备卡片全程隐藏明文域名/IP）；
+2. 点击 **「复制加密接入码」** 生成形如 `YDS-...` 的加密口令，发给你的 iPhone / iPad / Android 手机或团队同事，对方在「自有服务器部署」中一键粘贴即可导入，**全程无需暴露服务器真实 IP 或域名**；
+3. **进阶技巧**：开启自有服务器后，你依然可以同时登录云磁统一邮箱账户——所有连在同一自有服务器（甚至不同服务器）上的自己设备都会自动同步到可视化 **「我的设备」** 面板（带 **「自有部署 / 官方公共」** 清晰角标），免输 ID 一键双向互控！
 
 ---
 
@@ -237,7 +292,7 @@ curl -fsSL https://raw.githubusercontent.com/AiyaFun/yundesk/main/server/deploy.
 | **macOS** (Apple Silicon / Intel) | **主控 + 被控**（含 `LoginWindow` 重启登录前连接、合盖精准离线、原生退出全屏） | 下载 `.pkg` 安装包，或参考 [macOS 构建指南](docs/BUILD.md#macos)（首次启动授予「屏幕录制」与「辅助功能」权限） |
 | **Windows** (x64 / ARM64) | **主控 + 被控**（含 `SYSTEM` 登录前远控、远程自启/自动登录、双向文件直拖） | 下载 `.exe` 安装包或便携 `.zip`；或参考 [Windows 构建指南](docs/BUILD.md#windows) |
 | **Android** (arm64-v8a) | **主控 + 被控**（免 Root 1080p 屏幕共享 + 无障碍跟手触控 + 双向剪贴板/相册） | 下载已签名 `.apk` 安装，或 `cd apps/android && ./gradlew assembleRelease` |
-| **iOS / iPadOS** | **主控端**（iPhone / iPad 分屏 / 折叠屏自适应、60 FPS Metal 硬解、快捷输入法切换、开机自启与一键解锁管理） | App Store 搜索 **YunDesk**，或用 Xcode 打开 `apps/ios` 工程签名安装（详见 [apps/ios/README.md](apps/ios/README.md)） |
+| **iOS / iPadOS** | **主控端**（iPhone / iPad 分屏 / 折叠屏自适应、60 FPS Metal 硬解、快捷输入法切换、开机自启与一键解锁管理） | **[🍎 App Store 官方下载（YunDesk）](https://apps.apple.com/app/yundesk/id6848494889)**，或用 Xcode 打开 `apps/ios` 工程编译（详见 [apps/ios/README.md](apps/ios/README.md)） |
 | **Linux** (amd64 / arm64) | **主控 + 被控**（支持桌面版与无头 Xfce 虚拟桌面服务器版） | 下载 `.deb` 包，或参考 [Linux 构建指南](docs/BUILD.md#linux) 与 [无头部署](docs/HEADLESS.md) |
 | **Web / 终端 CLI / MCP** | **主控端 / AI Agent**（浏览器免安装、终端 Kitty/Sixel 操控、Agent MCP 工具集） | 详见 [CLI 文档](apps/cli/README.md) 与 [MCP 文档](apps/mcp/README.md) |
 

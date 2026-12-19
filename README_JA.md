@@ -4,6 +4,7 @@
 
 最新の全機能一覧、競合リモートデスクトップ製品との詳細比較、およびワンコマンド・セルフホスト手順は以下のメインドキュメントをご参照ください：
 
+- 🍎 **iOS / iPadOS (App Store 公式ダウンロード)**: [App Store で YunDesk を入手](https://apps.apple.com/app/yundesk/id6848494889)
 - 🇺🇸 **English Homepage**: [README_EN.md](README_EN.md)
 - 🇨🇳 **简体中文主页**: [README.md](README.md)
 - 🛠️ **Build Guide**: [docs/BUILD_EN.md](docs/BUILD_EN.md)

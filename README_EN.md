@@ -4,18 +4,21 @@
   <p>macOS · Windows · Linux · iOS / iPadOS · Android (Controller + Rootless 1080p Host) · Web · Terminal CLI · AI Agent (MCP)</p>
   <p>
     <a href="README.md">简体中文</a> · <strong>English</strong> ·
+    <a href="https://apps.apple.com/app/yundesk/id6848494889">🍎 iOS App Store</a> ·
     <a href="#key-features--exclusives">✨ Key Features</a> ·
+    <a href="#remote-ime--mobile-keyboard-deep-dive">⌨️ Remote IME</a> ·
     <a href="#how-yundesk-compares">📊 Comparison</a> ·
     <a href="#whats-new-in-v369">🚀 What's New</a> ·
     <a href="#screenshots">🖼️ Screenshots</a> ·
-    <a href="#one-command-self-hosted-server">🤖 1-Click Self-Host</a> ·
+    <a href="#ai-one-command-self-hosted-server">🤖 AI 1-Click Self-Host</a> ·
     <a href="#downloads--building">📦 Downloads & Build</a>
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
   [![Version](https://img.shields.io/badge/version-v3.6.9-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![App Store](https://img.shields.io/badge/App%20Store-iOS%20%2F%20iPadOS-0D96F6?style=flat-square&logo=apple&logoColor=white)](https://apps.apple.com/app/yundesk/id6848494889)
   [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web%20%7C%20CLI%20%7C%20MCP-0f172a?style=flat-square)](#downloads--building)
-  [![Self-Hosted](https://img.shields.io/badge/Self--Hosted-100%25%20Private%20%C2%B7%20YDS%20Domain%20Shield-16a34a?style=flat-square)](#one-command-self-hosted-server)
+  [![Self-Hosted](https://img.shields.io/badge/Self--Hosted-100%25%20Private%20%C2%B7%20YDS%20Domain%20Shield-16a34a?style=flat-square)](#ai-one-command-self-hosted-server)
   [![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](LICENSE)
 </div>
 
@@ -39,6 +42,17 @@ Beyond hardware-accelerated H.265 / AV1 streaming (up to 144 FPS), low-latency P
 6. **🔄 Post-Reboot Pre-Login Unlock (macOS `LoginWindow` & Windows `SYSTEM`) + Remote Startup/Auto-Login Control**: Connect immediately after a reboot while the remote Mac or PC sits at the OS login screen, wake the display, and enter the login password via HPKE-encrypted hardware HID scan codes—plus toggle remote **Launch at Startup** and **Auto-Login After Reboot** right from your phone.
 7. **🎯 Bidirectional Cursor Drag-Into-Chat + Recursive Folder Copy-Paste + 8 MiB Sliding-Window Engine**: Drag files directly into a remote WeChat/Slack/browser/AI chat input box to auto-paste, or drag remote files out of the stream window onto your local desktop; `Cmd+C / Ctrl+C` entire directory trees across OSes; transfer large files via an 8 MiB sliding-window / 16x burst engine with a non-intrusive 4px top progress bar (bidirectional pause/resume/cancel) and `YDLT1` binary delta OTA updates.
 8. **🖥️ Luminous Ice-Blue 2-Column Workspace, Inline DeskHub Wall, Terminal CLI & AI Agent (MCP)**: Unified sidebar workspace with embedded DeskHub multi-device preview wall, zero-config LAN direct mode (`IP:52888`), terminal Kitty/Sixel CLI controller, and native MCP Server for AI Agents.
+
+---
+
+<a id="remote-ime--mobile-keyboard-deep-dive"></a>
+
+## ⌨️ Remote IME & Mobile Keyboard Deep Dive
+
+1. **🔒 Automatic Local ASCII Guard on Controller**: When focus enters a remote stream window on macOS or Windows, YunDesk temporarily locks your local OS input source to ASCII (preventing local CJK candidate popups from hijacking keystrokes) and **automatically restores your previous local IME** the instant focus leaves the window.
+2. **⚡ 1:1 Keyboard Shortcut Pass-Through (220 ms Debounced)**: Pressing `Ctrl+Space`, `Ctrl+Option+Space`, macOS `CapsLock CJK`, `Fn/Globe`, or Windows `Win+Space` inside a session sends `yundesk_switch_ime` directly to toggle the **remote host's IME**—never your local machine's IME by mistake.
+3. **🧩 Third-Party IME Compatibility & `<30 ms` Live Status Toast**: Works seamlessly with native macOS/Windows CJK/ABC sources as well as third-party IMEs (**Doubao IME, Sogou, WeChat IME, Rime**), filtering transient OS HUD focus flickers and returning the active IME name (`yundesk_ime_status`) to both Desktop and iOS/Android toolbars.
+4. **📱 Zero-Lag Mobile Soft-Keyboard Popup & Clipboard Snapshot Protection**: Tapping any editable field on the remote desktop (WeChat, Slack, Chrome, Electron, VS Code/Cursor) triggers an Accessibility focus probe (`yundesk_text_focus`) that pops up the iOS/Android keyboard instantaneously. Injecting CJK text snapshots and restores any existing remote screenshot/file clipboard after 160 ms so typing never overwrites copied screenshots.
 
 ---
 
@@ -105,17 +119,28 @@ See [`apps/desktop/resources/release-notes.json`](apps/desktop/resources/release
 
 ---
 
-<a id="one-command-self-hosted-server"></a>
+<a id="ai-one-command-self-hosted-server"></a>
 
-## 🤖 One-Command Self-Hosted Server
+## 🤖 AI One-Command Self-Hosted Server (1-Minute Setup)
 
-Deploy your own private signaling & TURN relay server on any Linux VPS (1 vCPU / 1 GB RAM+) in 1 minute:
+Deploy your own unrestricted signaling & TURN relay server on any Linux VPS (1 vCPU / 1 GB RAM+) using [`server/deploy.sh`](server/deploy.sh), [`server/compose.yaml`](server/compose.yaml), and [`server/.env.example`](server/.env.example).
+
+### Option A: Paste Into Your AI Agent (Claude Code / Cursor / Antigravity / Codex)
+
+```text
+SSH into my Linux server and deploy the official YunDesk self-hosted server end-to-end:
+1. Run: curl -fsSL https://raw.githubusercontent.com/AiyaFun/yundesk/main/server/deploy.sh | sudo bash
+2. Verify EXTERNAL_IP / INTERNAL_IP in /opt/yundesk-server/.env, confirm yundesk_signal and coturn are healthy in `docker compose ps`, and verify TCP 9099 + TCP/UDP 3478 are listening.
+3. Remind me to allow TCP 9099, TCP/UDP 3478, and UDP 50000-60000 in my cloud security group, then print the exact Host and Port (9099) to enter in YunDesk -> Account & Server -> Self-Hosted Server (so I can export a YDS- encrypted access code for my iPhone, Android, and laptops).
+```
+
+### Option B: 1-Line Terminal Command on Your Linux Server
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AiyaFun/yundesk/main/server/deploy.sh | sudo bash
 ```
 
-Open **TCP 9099**, **TCP/UDP 3478**, and **UDP 50000–60000** in your firewall, enter your domain/IP in YunDesk **Account & Server → Self-Hosted Server**, and share the generated **`YDS-` encrypted access code** across your devices without exposing plaintext domains. See [Self-Hosting Guide](docs/SELF_HOSTING_EN.md).
+The script automatically installs Docker if needed, detects public/private IPs, generates 256-bit random `COTURN` secrets, configures `ufw` / `firewalld` (**TCP 9099**, **TCP/UDP 3478**, **UDP 50000–60000**), starts `yundesk_signal` + `coturn`, and waits until health checks pass. Enter your server in **Account & Server → Self-Hosted Server**, then copy the **`YDS-` encrypted access code** to onboard iOS, Android, and desktop devices with zero plaintext domain exposure. See [Self-Hosting Guide](docs/SELF_HOSTING_EN.md).
 
 ---
 
@@ -123,7 +148,10 @@ Open **TCP 9099**, **TCP/UDP 3478**, and **UDP 50000–60000** in your firewall,
 
 ## 📦 Downloads & Building
 
-Download releases from [GitHub Releases](https://github.com/AiyaFun/yundesk/releases) or build from source:
+- 🍎 **iOS / iPadOS (Official App Store)**: **[Download YunDesk on the App Store](https://apps.apple.com/app/yundesk/id6848494889)**
+- 💻 **macOS / Windows / Linux / Android**: Download installers & signed APKs from **[GitHub Releases](https://github.com/AiyaFun/yundesk/releases)**
+
+Or build from source:
 
 ```bash
 git clone --recurse-submodules https://github.com/AiyaFun/yundesk.git
