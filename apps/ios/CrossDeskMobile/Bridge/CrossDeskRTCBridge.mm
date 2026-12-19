@@ -29,6 +29,7 @@
 #include "../../../../libs/controller/include/mobile_device_trust.h"
 #include "../../../../libs/controller/include/mobile_direct_connection.h"
 #include "../../../../libs/controller/include/history_server_endpoint.h"
+#include "../../../desktop/src/common/server_endpoint_shield.h"
 
 namespace {
 
@@ -629,6 +630,29 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   } catch (const std::exception&) { return nil; }
 }
 
++ (nullable NSString *)encryptServerEndpointHost:(NSString *)host
+                                            port:(NSInteger)port {
+  const auto code = crossdesk::endpoint_shield::EncryptEndpoint(
+      host.UTF8String ?: "", static_cast<int>(port), false);
+  return code.empty() ? nil : [NSString stringWithUTF8String:code.c_str()];
+}
+
++ (nullable NSDictionary<NSString *, id> *)decryptServerEndpoint:(NSString *)input {
+  const auto parsed = crossdesk::endpoint_shield::DecryptEndpoint(input.UTF8String ?: "");
+  if (!parsed) return nil;
+  NSString *host = [NSString stringWithUTF8String:parsed->first.c_str()];
+  if (!host.length) return nil;
+  return @{@"host": host, @"port": @(parsed->second)};
+}
+
++ (nullable NSString *)unsealMutualPasswordForEmail:(NSString *)email
+                                             peerID:(NSString *)peerID
+                                              token:(NSString *)token {
+  const auto plain = crossdesk::endpoint_shield::UnsealMutualPass(
+      email.UTF8String ?: "", peerID.UTF8String ?: "", token.UTF8String ?: "");
+  return plain.empty() ? nil : [NSString stringWithUTF8String:plain.c_str()];
+}
+
 + (nullable NSString *)availableUpdateForAppVersion:(NSString *)appVersion
                                        releaseJSON:(NSData *)releaseJSON {
   const auto latest = crossdesk::ParseVersionInfoJSON(std::string_view(
@@ -1184,6 +1208,22 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
                             @"display_id": @(displayIndex), @"mode": @"toggle"};
   NSData *payload = [NSJSONSerialization dataWithJSONObject:message options:0 error:nullptr];
   if (payload.length == 0) return;
+  const std::string bytes(static_cast<const char *>(payload.bytes), payload.length);
+  [self sendMessage:bytes reliable:YES stream:kControlStream];
+}
+
+- (void)switchRemoteInputMethod {
+  NSDictionary *message = @{@"type": @"yundesk_switch_ime"};
+  NSData *payload = [NSJSONSerialization dataWithJSONObject:message options:0 error:nullptr];
+  if (payload.length == 0) return;
+  const std::string bytes(static_cast<const char *>(payload.bytes), payload.length);
+  [self sendMessage:bytes reliable:YES stream:kControlStream];
+}
+
+- (void)sendControlJSON:(NSDictionary<NSString *, id> *)object {
+  if (![object isKindOfClass:NSDictionary.class]) return;
+  NSData *payload = [NSJSONSerialization dataWithJSONObject:object options:0 error:nullptr];
+  if (payload.length == 0 || payload.length > 4096) return;
   const std::string bytes(static_cast<const char *>(payload.bytes), payload.length);
   [self sendMessage:bytes reliable:YES stream:kControlStream];
 }
@@ -2137,7 +2177,54 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     const std::string bytes(data, size);
     RemoteAction action{};
     if (!action.from_json(bytes)) {
-      if (size > 1024 || bytes.find("\"yundesk_display_orientation_status\"") == std::string::npos) return;
+      if (size > 4096) return;
+      if (bytes.find("\"yundesk_ime_status\"") != std::string::npos) {
+        NSData *payload = [NSData dataWithBytes:data length:size];
+        id decoded = [NSJSONSerialization JSONObjectWithData:payload options:0 error:nullptr];
+        if ([decoded isKindOfClass:NSDictionary.class]) {
+          NSDictionary *status = decoded;
+          if ([@"yundesk_ime_status" isEqual:status[@"type"]]) {
+            NSString *label = [status[@"name"] isKindOfClass:NSString.class]
+                ? status[@"name"]
+                : ([status[@"label"] isKindOfClass:NSString.class] ? status[@"label"] : @"");
+            BOOL accepted = [status[@"accepted"] isKindOfClass:NSNumber.class]
+                ? [status[@"accepted"] boolValue]
+                : (label.length > 0);
+            DispatchMain(^{
+              if (![self isControllerGenerationActive:generation]) return;
+              id<CrossDeskRTCBridgeDelegate> delegate = self.delegate;
+              if ([delegate respondsToSelector:@selector(rtcBridge:didReceiveRemoteInputMethodStatus:accepted:)]) {
+                [delegate rtcBridge:self didReceiveRemoteInputMethodStatus:label accepted:accepted];
+              }
+            });
+          }
+        }
+        return;
+      }
+      if (bytes.find("\"yundesk_text_focus\"") != std::string::npos ||
+          bytes.find("\"yundesk_boot_status\"") != std::string::npos ||
+          bytes.find("\"yundesk_auto_unlock_challenge\"") != std::string::npos) {
+        NSData *payload = [NSData dataWithBytes:data length:size];
+        id decoded = [NSJSONSerialization JSONObjectWithData:payload options:0 error:nullptr];
+        if ([decoded isKindOfClass:NSDictionary.class]) {
+          NSDictionary<NSString *, id> *controlObj = decoded;
+          NSString *ctype = [controlObj[@"type"] isKindOfClass:NSString.class] ? controlObj[@"type"] : @"";
+          if ([ctype isEqualToString:@"yundesk_text_focus"] ||
+              [ctype isEqualToString:@"yundesk_boot_status"] ||
+              [ctype isEqualToString:@"yundesk_auto_unlock_challenge"]) {
+            DispatchMain(^{
+              if (![self isControllerGenerationActive:generation]) return;
+              id<CrossDeskRTCBridgeDelegate> delegate = self.delegate;
+              if ([delegate respondsToSelector:@selector(rtcBridge:didReceiveControlJSON:)]) {
+                [delegate rtcBridge:self didReceiveControlJSON:controlObj];
+              }
+            });
+          }
+        }
+        return;
+      }
+      if (size > 1024) return;
+      if (bytes.find("\"yundesk_display_orientation_status\"") == std::string::npos) return;
       NSData *payload = [NSData dataWithBytes:data length:size];
       id decoded = [NSJSONSerialization JSONObjectWithData:payload options:0 error:nullptr];
       if (![decoded isKindOfClass:NSDictionary.class]) return;

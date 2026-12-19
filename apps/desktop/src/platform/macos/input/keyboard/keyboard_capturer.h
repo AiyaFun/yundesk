@@ -9,6 +9,8 @@
 
 #include <ApplicationServices/ApplicationServices.h>
 
+#include <functional>
+#include <string>
 #include <unordered_map>
 
 #include "captured_key_press.h"
@@ -72,5 +74,12 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
 };
 
 std::string SwitchMacHostInputMethod();
+bool ExitFullScreenOrShowMacDesktop();
+bool IsMacTextInputFocused();
+void StartMacPowerSleepObserver(std::function<void(bool sleeping)> on_power_change);
+bool IsMacSleepingOrClamshellClosed();
+void WakeMacDisplayForUnlock();
+bool QueryMacAutoLoginStatus(std::string* username_out);
+bool ConfigureMacAutoLogin(bool enable, const std::string& password, std::string* message_out);
 }  // namespace crossdesk
 #endif

@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import CoreVideo
+import CryptoKit
 import Foundation
 import Network
 import Security
@@ -380,25 +381,66 @@ struct SignalServerConfiguration: Equatable {
     private static let customServerKey = "crossdesk.mobile.custom-signal-server"
     private static let lastCustomServerKey = "crossdesk.mobile.last-custom-signal-server"
 
-    static func loadCustom() -> Self? {
-        guard let saved = UserDefaults.standard.dictionary(forKey: customServerKey),
-              let host = (saved["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+    var encryptedAccessCode: String? {
+        CrossDeskRTCBridge.encryptServerEndpoint(host: host, port: signalPort)
+    }
+
+    static func parse(hostInput: String, portInput: String) -> Self? {
+        let trimmedHost = hostInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedHost.isEmpty else { return nil }
+        if let dec = CrossDeskRTCBridge.decryptServerEndpoint(trimmedHost),
+           let dh = dec["host"] as? String,
+           let dp = (dec["port"] as? NSNumber)?.intValue,
+           !dh.isEmpty, (1...65535).contains(dp) {
+            return Self(host: dh, signalPort: dp)
+        }
+        if trimmedHost.uppercased().contains("YDS-") || trimmedHost.uppercased().contains("YDS:") {
+            return nil
+        }
+        var h = trimmedHost
+        var pStr = portInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !h.hasPrefix("["), let colon = h.lastIndex(of: ":"), h.firstIndex(of: ":") == colon {
+            let candidatePort = String(h[h.index(after: colon)...])
+            if let p = Int(candidatePort), (1...65535).contains(p) {
+                h = String(h[..<colon]).trimmingCharacters(in: .whitespacesAndNewlines)
+                pStr = String(p)
+            }
+        }
+        guard !h.isEmpty, let portNum = Int(pStr), (1...65535).contains(portNum) else { return nil }
+        return Self(host: h, signalPort: portNum)
+    }
+
+    private static func decodeSavedDictionary(_ saved: [String: Any]?) -> Self? {
+        guard let saved else { return nil }
+        if let sealed = saved["sealed"] as? String,
+           let dec = CrossDeskRTCBridge.decryptServerEndpoint(sealed),
+           let dh = dec["host"] as? String,
+           let dp = (dec["port"] as? NSNumber)?.intValue,
+           !dh.isEmpty, (1...65535).contains(dp) {
+            return Self(host: dh, signalPort: dp)
+        }
+        guard let host = (saved["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !host.isEmpty,
               let port = saved["port"] as? Int, (1...65535).contains(port) else { return nil }
         return Self(host: host, signalPort: port)
     }
 
+    static func loadCustom() -> Self? {
+        decodeSavedDictionary(UserDefaults.standard.dictionary(forKey: customServerKey))
+    }
+
     static func loadLastCustom() -> Self? {
-        guard let saved = UserDefaults.standard.dictionary(forKey: lastCustomServerKey),
-              let host = (saved["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !host.isEmpty,
-              let port = saved["port"] as? Int, (1...65535).contains(port) else { return nil }
-        return Self(host: host, signalPort: port)
+        decodeSavedDictionary(UserDefaults.standard.dictionary(forKey: lastCustomServerKey))
     }
 
     static func saveCustom(_ server: Self?) {
         if let server {
-            let dict: [String: Any] = ["host": server.host, "port": server.signalPort]
+            let dict: [String: Any]
+            if let sealed = server.encryptedAccessCode {
+                dict = ["sealed": sealed]
+            } else {
+                dict = ["host": server.host, "port": server.signalPort]
+            }
             UserDefaults.standard.set(dict, forKey: customServerKey)
             UserDefaults.standard.set(dict, forKey: lastCustomServerKey)
         } else {
@@ -530,6 +572,17 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published var chatAutoPasteRemote = false
     @Published private(set) var chatUnreadCount = 0
     @Published private(set) var keyboardInputStatus = ""
+    @Published private(set) var imeToastText = ""
+    private var imeToastTask: Task<Void, Never>?
+    @Published private(set) var remoteTextFocusTick: UInt64 = 0
+    private var lastRemoteClickUptime: TimeInterval = 0
+    private var lastKeyboardCloseUptime: TimeInterval = 0
+    @Published private(set) var remoteAutostartEnabled = true
+    @Published private(set) var remoteAutologinEnabled = false
+    @Published private(set) var remoteBootUsername = ""
+    @Published private(set) var remoteBootStatusMessage = ""
+    private var pendingUnlockSecret = ""
+    private var pendingUnlockFallbackTask: Task<Void, Never>?
     var nativeTouchEnabled: Bool { !viewOnly && supportsNativeTouch && preferences.nativeTouch }
     @Published private(set) var supportsNativePen = false
     @Published private(set) var supportsNativeTouch = false
@@ -1040,6 +1093,17 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         if hadOverride {
             _ = configureBridge()
         }
+        remoteID = ""
+        password = ""
+        imeToastTask?.cancel()
+        imeToastText = ""
+        pendingUnlockFallbackTask?.cancel()
+        pendingUnlockFallbackTask = nil
+        pendingUnlockSecret = ""
+        remoteBootStatusMessage = ""
+        remoteBootUsername = ""
+        remoteAutostartEnabled = true
+        remoteAutologinEnabled = false
         isConnecting = false
         isConnected = false
         sessionVisible = false
@@ -2032,6 +2096,201 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         bridge.sendWindowsKeyCode(keyCode, isDown: isDown)
     }
 
+    func switchRemoteInputMethod() {
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
+        bridge.switchRemoteInputMethod()
+        showImeToast(NSLocalizedString("正在切换远端输入法…", comment: ""))
+    }
+
+    func noteRemotePrimaryClick() {
+        lastRemoteClickUptime = ProcessInfo.processInfo.systemUptime
+    }
+
+    func noteKeyboardDismissed() {
+        lastKeyboardCloseUptime = ProcessInfo.processInfo.systemUptime
+    }
+
+    private func isRemoteHostAtLeast(_ major: Int, _ minor: Int, _ patch: Int) -> Bool {
+        let parts = remoteAppVersion
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            .split(separator: "-")
+            .first?
+            .split(separator: ".")
+            .compactMap { Int($0) } ?? []
+        guard parts.count >= 3 else { return false }
+        if parts[0] != major { return parts[0] > major }
+        if parts[1] != minor { return parts[1] > minor }
+        return parts[2] >= patch
+    }
+
+    func showRemoteDesktop() {
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
+        bridge.sendControlJSON(["type": "yundesk_show_desktop"])
+        if !isRemoteHostAtLeast(3, 6, 8) {
+            if remotePlatform == .macos {
+                bridge.sendKeyChord(0x46, modifiers: [0x11, 0x5B])
+            } else {
+                bridge.sendKeyChord(0x44, modifiers: [0x5B])
+            }
+        }
+        showImeToast(NSLocalizedString("已切换电脑桌面", comment: ""))
+    }
+
+    func queryRemoteBootStatus() {
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
+        remoteBootStatusMessage = ""
+        bridge.sendControlJSON(["type": "yundesk_boot_control", "op": "query"])
+    }
+
+    func setRemoteAutostart(_ enabled: Bool) {
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
+        remoteAutostartEnabled = enabled
+        bridge.sendControlJSON([
+            "type": "yundesk_boot_control",
+            "op": "set_autostart",
+            "enabled": enabled
+        ])
+    }
+
+    func setRemoteAutologin(enabled: Bool, password: String) {
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
+        bridge.sendControlJSON([
+            "type": "yundesk_boot_control",
+            "op": "set_autologin",
+            "enabled": enabled,
+            "password": password
+        ])
+    }
+
+    func sendRemoteAutoUnlock(password: String) {
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
+        guard !password.isEmpty, password.utf8.count <= 256 else { return }
+        pendingUnlockFallbackTask?.cancel()
+        pendingUnlockSecret = password
+        bridge.sendControlJSON(["type": "yundesk_auto_unlock_req"])
+        pendingUnlockFallbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled, let self, !self.pendingUnlockSecret.isEmpty else { return }
+            let secret = self.pendingUnlockSecret
+            self.pendingUnlockSecret = ""
+            self.bridge.sendControlJSON([
+                "type": "yundesk_auto_unlock",
+                "v": 1,
+                "password": secret
+            ])
+            self.showImeToast(NSLocalizedString("已发送解锁密码", comment: ""))
+        }
+    }
+
+    private static func dataFromHex(_ hex: String) -> Data? {
+        guard !hex.isEmpty, hex.count % 2 == 0 else { return nil }
+        var data = Data(capacity: hex.count / 2)
+        var idx = hex.startIndex
+        while idx < hex.endIndex {
+            let next = hex.index(idx, offsetBy: 2)
+            guard let byte = UInt8(hex[idx..<next], radix: 16) else { return nil }
+            data.append(byte)
+            idx = next
+        }
+        return data
+    }
+
+    private static func hexString(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined()
+    }
+
+    func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveControlJSON json: [String: Any]) {
+        guard hasNetworkConsent, isConnected else { return }
+        guard let type = json["type"] as? String else { return }
+        if type == "yundesk_text_focus" {
+            let focused = (json["focused"] as? Bool) ?? ((json["focused"] as? NSNumber)?.boolValue ?? false)
+            if focused && !viewOnly {
+                let now = ProcessInfo.processInfo.systemUptime
+                if now - lastRemoteClickUptime <= 1.4 && now - lastKeyboardCloseUptime > 0.22 {
+                    remoteTextFocusTick &+= 1
+                }
+            }
+            return
+        }
+        if type == "yundesk_boot_status" {
+            if let autostart = (json["autostart"] as? Bool) ?? (json["autostart"] as? NSNumber)?.boolValue {
+                remoteAutostartEnabled = autostart
+            }
+            if let autologin = (json["autologin"] as? Bool) ?? (json["autologin"] as? NSNumber)?.boolValue {
+                remoteAutologinEnabled = autologin
+            }
+            if let user = json["username"] as? String {
+                remoteBootUsername = user
+            }
+            if let msg = json["message"] as? String, !msg.isEmpty {
+                remoteBootStatusMessage = msg
+                showImeToast(msg)
+            }
+            return
+        }
+        if type == "yundesk_auto_unlock_challenge" {
+            pendingUnlockFallbackTask?.cancel()
+            pendingUnlockFallbackTask = nil
+            let secret = pendingUnlockSecret
+            pendingUnlockSecret = ""
+            guard !secret.isEmpty else { return }
+            let pubHex = (json["pub"] as? String) ?? ""
+            let nonceHex = (json["nonce"] as? String) ?? ""
+            if #available(iOS 17.0, *),
+               nonceHex.count == 32,
+               let pubData = Self.dataFromHex(pubHex),
+               pubData.count == 32,
+               let pk = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: pubData) {
+                let suite = HPKE.Ciphersuite(kem: .Curve25519_HKDF_SHA256, kdf: .HKDF_SHA256, aead: .AES_GCM_128)
+                let info = Data("yundesk.auto-unlock.v2:\(nonceHex)".utf8)
+                if var sender = try? HPKE.Sender(recipientKey: pk, ciphersuite: suite, info: info),
+                   let ct = try? sender.seal(Data(secret.utf8)) {
+                    bridge.sendControlJSON([
+                        "type": "yundesk_auto_unlock",
+                        "v": 2,
+                        "nonce": nonceHex,
+                        "enc": Self.hexString(sender.encapsulatedKey),
+                        "ciphertext": Self.hexString(ct)
+                    ])
+                    showImeToast(NSLocalizedString("已发送解锁密码", comment: ""))
+                    return
+                }
+            }
+            bridge.sendControlJSON([
+                "type": "yundesk_auto_unlock",
+                "v": 1,
+                "password": secret
+            ])
+            showImeToast(NSLocalizedString("已发送解锁密码", comment: ""))
+        }
+    }
+
+    private func showImeToast(_ message: String) {
+        imeToastTask?.cancel()
+        imeToastText = message
+        imeToastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.imeToastText = ""
+        }
+    }
+
+    func rtcBridge(_ bridge: CrossDeskRTCBridge,
+                   didReceiveRemoteInputMethodStatus label: String,
+                   accepted: Bool) {
+        guard hasNetworkConsent, isConnected else { return }
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if accepted {
+            let text = trimmed.isEmpty
+                ? NSLocalizedString("已切换远端输入法", comment: "")
+                : String(format: NSLocalizedString("远端输入法：%1$@", comment: ""), trimmed)
+            showImeToast(text)
+        } else {
+            showImeToast(NSLocalizedString("被控端暂不支持输入法切换", comment: ""))
+        }
+    }
+
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didChangeIdentityStorageError hasError: Bool) {
         identityStorageWarning = hasError
             ? NSLocalizedString("本机登录凭据暂时无法安全存取。请解锁设备后，在设置中点击“应用”重试。", comment: "")
@@ -2350,7 +2609,15 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
                    visualOffsetX: Float,
                    visualOffsetY: Float,
                    display displayIndex: Int) {
-        if remoteCursorShape != shape { remoteCursorShape = shape }
+        if remoteCursorShape != shape {
+            remoteCursorShape = shape
+            if shape == 7 && !viewOnly {
+                let now = ProcessInfo.processInfo.systemUptime
+                if now - lastRemoteClickUptime <= 1.0 && now - lastKeyboardCloseUptime > 0.22 {
+                    remoteTextFocusTick &+= 1
+                }
+            }
+        }
         if remoteCursorBitmap?.image !== bitmap || (bitmap != nil && remoteCursorBitmap?.hotspot != hotspot) {
             remoteCursorBitmap = bitmap.map { RemoteCursorBitmap(image: $0, hotspot: hotspot) }
         }

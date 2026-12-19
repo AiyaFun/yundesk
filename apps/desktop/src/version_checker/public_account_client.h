@@ -107,6 +107,7 @@ class PublicAccountClient {
   void FetchDevicesAsync();
   void RemoveDeviceAsync(const std::string& device_key);
   void ReportDeviceOfflineAsync(const std::string& device_key);
+  void ReportDeviceOfflineSync(const std::string& device_key);
   void CreateCrossServerPassAsync(const std::string& peer_id,
                                   const std::string& signal_host,
                                   int signal_port, int ttl_sec = 600);

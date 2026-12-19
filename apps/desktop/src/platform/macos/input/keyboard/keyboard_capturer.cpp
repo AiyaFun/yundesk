@@ -1,14 +1,26 @@
 #include "keyboard_capturer.h"
 
 #include <ApplicationServices/ApplicationServices.h>
+#include <IOKit/IOMessage.h>
+#include <IOKit/IOKitLib.h>
 #include <IOKit/hidsystem/IOHIDLib.h>
 #include <IOKit/hidsystem/IOHIDParameter.h>
+#include <IOKit/pwr_mgt/IOPMLib.h>
 
+#include <dlfcn.h>
+#include <pwd.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 #include <cstring>
+#include <functional>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -700,6 +712,486 @@ std::string SwitchMacHostInputMethod() {
   return chosen_name;
 }
 
+static void PostMacKeyTap(CGKeyCode key_code, CGEventFlags flags = 0) {
+  CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+  CGEventRef down = CGEventCreateKeyboardEvent(source, key_code, true);
+  CGEventRef up = CGEventCreateKeyboardEvent(source, key_code, false);
+  if (source) CFRelease(source);
+  if (down) {
+    CGEventSetFlags(down, flags);
+    CGEventSetIntegerValueField(down, kCGEventSourceUserData, kCrossDeskInjectedEvent);
+    CGEventPost(kCGHIDEventTap, down);
+    CFRelease(down);
+  }
+  if (up) {
+    CGEventSetFlags(up, flags);
+    CGEventSetIntegerValueField(up, kCGEventSourceUserData, kCrossDeskInjectedEvent);
+    CGEventPost(kCGHIDEventTap, up);
+    CFRelease(up);
+  }
+}
+
+static bool TryExitAxWindowFullScreen(AXUIElementRef win, bool* was_fullscreen) {
+  if (!win) return false;
+  CFTypeRef fs_val = nullptr;
+  if (AXUIElementCopyAttributeValue(win, CFSTR("AXFullScreen"), &fs_val) ==
+          kAXErrorSuccess &&
+      fs_val) {
+    const bool is_fs = (CFGetTypeID(fs_val) == CFBooleanGetTypeID() &&
+                        CFBooleanGetValue(static_cast<CFBooleanRef>(fs_val)));
+    CFRelease(fs_val);
+    if (is_fs) {
+      if (was_fullscreen) *was_fullscreen = true;
+      if (AXUIElementSetAttributeValue(win, CFSTR("AXFullScreen"),
+                                       kCFBooleanFalse) == kAXErrorSuccess) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool ExitFullScreenOrShowMacDesktop() {
+  pid_t front_pid = 0;
+  bool front_covers_display = false;
+  const CGRect main_bounds = CGDisplayBounds(CGMainDisplayID());
+
+  if (CFArrayRef win_list = CGWindowListCopyWindowInfo(
+          kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+          kCGNullWindowID)) {
+    const CFIndex count = CFArrayGetCount(win_list);
+    for (CFIndex i = 0; i < count; ++i) {
+      auto dict = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(win_list, i));
+      if (!dict) continue;
+      int layer = -1;
+      if (auto layer_num = static_cast<CFNumberRef>(
+              CFDictionaryGetValue(dict, kCGWindowLayer))) {
+        CFNumberGetValue(layer_num, kCFNumberIntType, &layer);
+      }
+      if (layer != 0) continue;
+      if (auto pid_num = static_cast<CFNumberRef>(
+              CFDictionaryGetValue(dict, kCGWindowOwnerPID))) {
+        CFNumberGetValue(pid_num, kCFNumberIntType, &front_pid);
+      }
+      if (auto bounds_dict = static_cast<CFDictionaryRef>(
+              CFDictionaryGetValue(dict, kCGWindowBounds))) {
+        CGRect rect = CGRectZero;
+        if (CGRectMakeWithDictionaryRepresentation(bounds_dict, &rect)) {
+          if (rect.size.width >= main_bounds.size.width - 4.0 &&
+              rect.size.height >= main_bounds.size.height - 42.0) {
+            front_covers_display = true;
+          }
+        }
+      }
+      break;
+    }
+    CFRelease(win_list);
+  }
+
+  bool was_ax_fullscreen = false;
+  bool exited_ax_fullscreen = false;
+  AXUIElementRef sys = AXUIElementCreateSystemWide();
+  AXUIElementRef app = nullptr;
+  if (sys) {
+    CFTypeRef app_ref = nullptr;
+    if (AXUIElementCopyAttributeValue(sys, kAXFocusedApplicationAttribute,
+                                      &app_ref) == kAXErrorSuccess &&
+        app_ref) {
+      app = static_cast<AXUIElementRef>(app_ref);
+    }
+    CFRelease(sys);
+  }
+  if (!app && front_pid > 0) {
+    app = AXUIElementCreateApplication(front_pid);
+  }
+  if (app) {
+    for (CFStringRef attr : {kAXFocusedWindowAttribute, kAXMainWindowAttribute}) {
+      CFTypeRef win_ref = nullptr;
+      if (!exited_ax_fullscreen &&
+          AXUIElementCopyAttributeValue(app, attr, &win_ref) == kAXErrorSuccess &&
+          win_ref) {
+        exited_ax_fullscreen = TryExitAxWindowFullScreen(
+            static_cast<AXUIElementRef>(win_ref), &was_ax_fullscreen);
+        CFRelease(win_ref);
+      }
+    }
+    if (!exited_ax_fullscreen) {
+      CFTypeRef wins_ref = nullptr;
+      if (AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &wins_ref) ==
+              kAXErrorSuccess &&
+          wins_ref) {
+        if (CFGetTypeID(wins_ref) == CFArrayGetTypeID()) {
+          auto arr = static_cast<CFArrayRef>(wins_ref);
+          const CFIndex n = CFArrayGetCount(arr);
+          for (CFIndex i = 0; i < n && !exited_ax_fullscreen; ++i) {
+            exited_ax_fullscreen = TryExitAxWindowFullScreen(
+                static_cast<AXUIElementRef>(CFArrayGetValueAtIndex(arr, i)),
+                &was_ax_fullscreen);
+          }
+        }
+        CFRelease(wins_ref);
+      }
+    }
+    CFRelease(app);
+  }
+
+  if (exited_ax_fullscreen) {
+    LOG_INFO("Exited macOS native FullScreen via AXFullScreen attribute");
+    return true;
+  }
+
+  if (was_ax_fullscreen || front_covers_display) {
+    // Exit HTML5/video/presentation fullscreen via Esc, and also send macOS
+    // standard Ctrl+Cmd+F if the window was in native fullscreen.
+    PostMacKeyTap(0x35 /* kVK_Escape */);
+    if (was_ax_fullscreen) {
+      PostMacKeyTap(0x03 /* kVK_ANSI_F */,
+                    kCGEventFlagMaskControl | kCGEventFlagMaskCommand);
+    }
+    LOG_INFO("Sent macOS fullscreen exit key sequence (ax_fs={} covers={})",
+             was_ax_fullscreen, front_covers_display);
+    return true;
+  }
+
+  using CoreDockSendNotificationFn = int (*)(CFStringRef, void*);
+  static auto send_dock_notif = reinterpret_cast<CoreDockSendNotificationFn>(
+      dlsym(RTLD_DEFAULT, "CoreDockSendNotification"));
+  if (send_dock_notif) {
+    send_dock_notif(CFSTR("com.apple.showdesktop.awake"), nullptr);
+    LOG_INFO("Triggered macOS Show Desktop via CoreDockSendNotification");
+  } else {
+    PostMacKeyTap(0x67 /* kVK_F11 */, kCGEventFlagMaskSecondaryFn);
+  }
+  return false;
+}
+
+bool IsMacTextInputFocused() {
+  AXUIElementRef sys = AXUIElementCreateSystemWide();
+  if (!sys) return false;
+  CFTypeRef focused_ref = nullptr;
+  if (AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute,
+                                    &focused_ref) != kAXErrorSuccess ||
+      !focused_ref) {
+    CFTypeRef app_ref = nullptr;
+    if (AXUIElementCopyAttributeValue(sys, kAXFocusedApplicationAttribute,
+                                      &app_ref) == kAXErrorSuccess &&
+        app_ref) {
+      AXUIElementCopyAttributeValue(static_cast<AXUIElementRef>(app_ref),
+                                    kAXFocusedUIElementAttribute, &focused_ref);
+      CFRelease(app_ref);
+    }
+  }
+  CFRelease(sys);
+  if (!focused_ref) return false;
+
+  auto focused = static_cast<AXUIElementRef>(focused_ref);
+  std::string role;
+  CFTypeRef role_ref = nullptr;
+  if (AXUIElementCopyAttributeValue(focused, kAXRoleAttribute, &role_ref) ==
+          kAXErrorSuccess &&
+      role_ref) {
+    if (CFGetTypeID(role_ref) == CFStringGetTypeID()) {
+      role = CfStringToStdString(static_cast<CFStringRef>(role_ref));
+    }
+    CFRelease(role_ref);
+  }
+
+  bool is_text = false;
+  if (role == "AXTextField" || role == "AXTextArea" ||
+      role == "AXSearchField" || role == "AXComboBox") {
+    is_text = true;
+  } else if (role != "AXButton" && role != "AXCheckBox" &&
+             role != "AXRadioButton" && role != "AXSlider" &&
+             role != "AXMenuItem" && role != "AXMenuBarItem" &&
+             role != "AXWindow" && role != "AXScrollBar" &&
+             role != "AXToolbar") {
+    CFTypeRef editable_ref = nullptr;
+    if (AXUIElementCopyAttributeValue(focused, CFSTR("AXEditable"),
+                                      &editable_ref) == kAXErrorSuccess &&
+        editable_ref) {
+      if (CFGetTypeID(editable_ref) == CFBooleanGetTypeID() &&
+          CFBooleanGetValue(static_cast<CFBooleanRef>(editable_ref))) {
+        is_text = true;
+      }
+      CFRelease(editable_ref);
+    }
+    if (!is_text) {
+      Boolean sel_settable = false;
+      if (AXUIElementIsAttributeSettable(
+              focused, kAXSelectedTextRangeAttribute, &sel_settable) ==
+              kAXErrorSuccess &&
+          sel_settable) {
+        is_text = true;
+      }
+    }
+  }
+  CFRelease(focused_ref);
+  return is_text;
+}
+
+namespace {
+std::atomic<bool> g_mac_kernel_sleeping{false};
+std::mutex g_mac_power_cb_mutex;
+std::function<void(bool)> g_mac_power_cb;
+io_connect_t g_mac_root_power_port = IO_OBJECT_NULL;
+std::atomic<bool> g_mac_power_observer_started{false};
+
+bool IsMacClamshellSleepState() {
+  io_service_t root = IOServiceGetMatchingService(
+      kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"));
+  if (root == IO_OBJECT_NULL) return false;
+  bool clamshell_closed = false;
+  bool causes_sleep = false;
+  if (CFTypeRef cs = IORegistryEntryCreateCFProperty(
+          root, CFSTR("AppleClamshellState"), kCFAllocatorDefault, 0)) {
+    if (CFGetTypeID(cs) == CFBooleanGetTypeID()) {
+      clamshell_closed = CFBooleanGetValue(static_cast<CFBooleanRef>(cs));
+    }
+    CFRelease(cs);
+  }
+  if (CFTypeRef cc = IORegistryEntryCreateCFProperty(
+          root, CFSTR("AppleClamshellCausesSleep"), kCFAllocatorDefault, 0)) {
+    if (CFGetTypeID(cc) == CFBooleanGetTypeID()) {
+      causes_sleep = CFBooleanGetValue(static_cast<CFBooleanRef>(cc));
+    }
+    CFRelease(cc);
+  }
+  IOObjectRelease(root);
+  return clamshell_closed && causes_sleep;
+}
+
+void MacSystemPowerCallback(void*, io_service_t, natural_t message_type,
+                            void* message_arg) {
+  switch (message_type) {
+    case kIOMessageCanSystemSleep:
+      IOAllowPowerChange(g_mac_root_power_port,
+                         reinterpret_cast<long>(message_arg));
+      break;
+    case kIOMessageSystemWillSleep: {
+      g_mac_kernel_sleeping.store(true, std::memory_order_release);
+      std::function<void(bool)> cb;
+      {
+        std::lock_guard<std::mutex> lock(g_mac_power_cb_mutex);
+        cb = g_mac_power_cb;
+      }
+      // Execute synchronous offline report BEFORE IOAllowPowerChange so Wi-Fi
+      // stays up long enough to mark the device offline on the cloud server.
+      if (cb) cb(true);
+      IOAllowPowerChange(g_mac_root_power_port,
+                         reinterpret_cast<long>(message_arg));
+      break;
+    }
+    case kIOMessageSystemHasPoweredOn: {
+      // Ignore DarkWake / Power Nap when MacBook lid is still closed or display is asleep!
+      if (IsMacClamshellSleepState() || CGDisplayIsAsleep(CGMainDisplayID())) {
+        break;
+      }
+      g_mac_kernel_sleeping.store(false, std::memory_order_release);
+      std::function<void(bool)> cb;
+      {
+        std::lock_guard<std::mutex> lock(g_mac_power_cb_mutex);
+        cb = g_mac_power_cb;
+      }
+      if (cb) cb(false);
+      break;
+    }
+    default:
+      break;
+  }
+}
+}  // namespace
+
+void StartMacPowerSleepObserver(std::function<void(bool sleeping)> on_power_change) {
+  {
+    std::lock_guard<std::mutex> lock(g_mac_power_cb_mutex);
+    g_mac_power_cb = std::move(on_power_change);
+  }
+  if (g_mac_power_observer_started.exchange(true)) return;
+  std::thread([]() {
+    IONotificationPortRef notify_port = nullptr;
+    io_object_t notifier = IO_OBJECT_NULL;
+    g_mac_root_power_port = IORegisterForSystemPower(
+        nullptr, &notify_port, MacSystemPowerCallback, &notifier);
+    if (g_mac_root_power_port == IO_OBJECT_NULL || !notify_port) {
+      return;
+    }
+    CFRunLoopAddSource(CFRunLoopGetCurrent(),
+                       IONotificationPortGetRunLoopSource(notify_port),
+                       kCFRunLoopDefaultMode);
+    CFRunLoopRun();
+  }).detach();
+}
+
+bool IsMacSleepingOrClamshellClosed() {
+  if (g_mac_kernel_sleeping.load(std::memory_order_acquire)) {
+    // Self-heal if user woke the screen manually and event arrived before observer
+    if (!IsMacClamshellSleepState() && !CGDisplayIsAsleep(CGMainDisplayID())) {
+      g_mac_kernel_sleeping.store(false, std::memory_order_release);
+      return false;
+    }
+    return true;
+  }
+  return IsMacClamshellSleepState();
+}
+
+void WakeMacDisplayForUnlock() {
+  IOPMAssertionID assertion_id = 0;
+  IOPMAssertionDeclareUserActivity(CFSTR("YunDesk Remote Unlock"),
+                                   kIOPMUserActiveLocal, &assertion_id);
+  if (CGDisplayIsAsleep(CGMainDisplayID())) {
+    // Nudge modifier state so macOS wakes the lock/login password field
+    PostMacKeyTap(0x38 /* kVK_Shift */, 0);
+  }
+}
+
+static std::string CurrentConsoleMacUsername() {
+  if (const char* env_u = std::getenv("USER");
+      env_u && env_u[0] && std::strcmp(env_u, "root") != 0) {
+    return env_u;
+  }
+  if (struct passwd* pw = getpwuid(getuid());
+      pw && pw->pw_name && std::strcmp(pw->pw_name, "root") != 0) {
+    return pw->pw_name;
+  }
+  return {};
+}
+
+bool QueryMacAutoLoginStatus(std::string* username_out) {
+  std::string current_user = CurrentConsoleMacUsername();
+  if (username_out) *username_out = current_user;
+  CFPropertyListRef val = CFPreferencesCopyValue(
+      CFSTR("autoLoginUser"), CFSTR("com.apple.loginwindow"),
+      kCFPreferencesAnyUser, kCFPreferencesCurrentHost);
+  if (!val) return false;
+  std::string auto_user;
+  if (CFGetTypeID(val) == CFStringGetTypeID()) {
+    auto_user = CfStringToStdString(static_cast<CFStringRef>(val));
+  }
+  CFRelease(val);
+  if (auto_user.empty()) return false;
+  if (username_out && username_out->empty()) *username_out = auto_user;
+  struct stat st {};
+  if (stat("/etc/kcpassword", &st) != 0) {
+    // /etc/kcpassword is 0600 root:wheel; stat() succeeds for non-root even when unreadable!
+    return false;
+  }
+  return current_user.empty() || auto_user == current_user;
+}
+
+static std::vector<uint8_t> EncodeMacKcpassword(const std::string& password) {
+  static constexpr uint8_t kMagic[11] = {
+      0x7D, 0x89, 0x52, 0x23, 0xD2, 0xBC, 0xDD, 0xEA, 0xA3, 0xB9, 0x1F};
+  const size_t raw_len = password.size();
+  const size_t padded_len = ((raw_len + 12) / 12) * 12;
+  std::vector<uint8_t> buf(padded_len, 0);
+  if (raw_len > 0) {
+    std::memcpy(buf.data(), password.data(), raw_len);
+  }
+  for (size_t i = 0; i < padded_len; ++i) {
+    buf[i] ^= kMagic[i % 11];
+  }
+  return buf;
+}
+
+bool ConfigureMacAutoLogin(bool enable, const std::string& password,
+                           std::string* message_out) {
+  const std::string user = CurrentConsoleMacUsername();
+  if (user.empty()) {
+    if (message_out) *message_out = "未检测到当前登录系统账户，请先登录桌面后再设置自动登录";
+    return false;
+  }
+  if (password.empty() || password.size() > 128) {
+    if (message_out) *message_out = "请输入当前 Mac 的开机登录密码以授权设置";
+    return false;
+  }
+
+  std::string tmp_path;
+  if (enable) {
+    char tmpl[] = "/tmp/yd_kcp_XXXXXX";
+    int fd = mkstemp(tmpl);
+    if (fd < 0) {
+      if (message_out) *message_out = "无法创建临时凭证文件";
+      return false;
+    }
+    fchmod(fd, 0600);
+    const auto enc = EncodeMacKcpassword(password);
+    const ssize_t wr = write(fd, enc.data(), enc.size());
+    close(fd);
+    if (wr != static_cast<ssize_t>(enc.size())) {
+      unlink(tmpl);
+      if (message_out) *message_out = "写入加密登录凭证失败";
+      return false;
+    }
+    tmp_path = tmpl;
+  }
+
+  int stdin_pipe[2]{-1, -1};
+  if (pipe(stdin_pipe) != 0) {
+    if (!tmp_path.empty()) unlink(tmp_path.c_str());
+    if (message_out) *message_out = "系统管道创建失败";
+    return false;
+  }
+
+  pid_t pid = fork();
+  if (pid == 0) {
+    close(stdin_pipe[1]);
+    dup2(stdin_pipe[0], STDIN_FILENO);
+    close(stdin_pipe[0]);
+    setenv("YD_AUTOLOGIN_USER", user.c_str(), 1);
+    if (!tmp_path.empty()) setenv("YD_KCP_TMP", tmp_path.c_str(), 1);
+    const char* script = enable
+        ? "mv -f \"$YD_KCP_TMP\" /etc/kcpassword && "
+          "chown root:wheel /etc/kcpassword && chmod 600 /etc/kcpassword && "
+          "/usr/bin/defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser -string \"$YD_AUTOLOGIN_USER\" && "
+          "mkdir -p /var/root/.cache/CrossDesk && chmod 700 /var/root/.cache/CrossDesk && "
+          "cp -Rf \"$HOME/.cache/CrossDesk/.\" /var/root/.cache/CrossDesk/ 2>/dev/null || true"
+        : "/usr/bin/defaults delete /Library/Preferences/com.apple.loginwindow autoLoginUser >/dev/null 2>&1 || true; "
+          "rm -f /etc/kcpassword";
+    execl("/usr/bin/sudo", "sudo", "-S", "-k", "-p", "", "/bin/sh", "-c",
+          script, static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  close(stdin_pipe[0]);
+  if (pid > 0) {
+    const std::string input = password + "\n";
+    (void)write(stdin_pipe[1], input.data(), input.size());
+  }
+  close(stdin_pipe[1]);
+
+  int status = 0;
+  if (pid > 0) {
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+  }
+  if (!tmp_path.empty()) unlink(tmp_path.c_str());
+
+  const bool ok = (pid > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  if (!ok) {
+    if (message_out) {
+      *message_out = "Mac 系统密码验证失败或当前账户非管理员，请核对开机密码";
+    }
+    return false;
+  }
+
+  if (enable) {
+    bool filevault_on = false;
+    if (FILE* fp = popen("/usr/bin/fdesetup isactive 2>/dev/null", "r")) {
+      char buf[64]{};
+      if (fgets(buf, sizeof(buf), fp) && std::strstr(buf, "true")) {
+        filevault_on = true;
+      }
+      pclose(fp);
+    }
+    if (message_out) {
+      *message_out = filevault_on
+          ? "已配置自动登录（注：当前 Mac 开启了文件保险箱 FileVault，如需断电重启免密直进桌面请在系统设置关闭文件保险箱）"
+          : ("已开启重启后自动登录桌面（账户：" + user + "）");
+    }
+  } else {
+    if (message_out) *message_out = "已关闭重启后自动登录桌面";
+  }
+  return true;
+}
+
 static void OnMacDistributedInputSourceChanged(CFNotificationCenterRef,
                                                void* observer,
                                                CFNotificationName,
@@ -1164,12 +1656,54 @@ static bool WriteMacClipboardUtf8(const std::string& utf8) {
 
 static bool IsMacScreenLocked() {
   CFDictionaryRef session = CGSessionCopyCurrentDictionary();
-  if (!session) return false;
+  if (!session) return true;
   CFBooleanRef locked = static_cast<CFBooleanRef>(
       CFDictionaryGetValue(session, CFSTR("CGSSessionScreenIsLocked")));
-  const bool result = (locked == kCFBooleanTrue);
+  CFBooleanRef login_done = static_cast<CFBooleanRef>(
+      CFDictionaryGetValue(session, CFSTR("kCGSessionLoginDoneKey")));
+  const bool result =
+      (locked == kCFBooleanTrue) || (login_done == kCFBooleanFalse);
   CFRelease(session);
-  return result;
+  if (result) return true;
+
+  // Also treat any focused AXSecureTextField (macOS password dialog / lock prompt)
+  // as requiring direct HID hardware keystrokes instead of Cmd+V pasteboard.
+  AXUIElementRef sys = AXUIElementCreateSystemWide();
+  if (sys) {
+    CFTypeRef focused = nullptr;
+    bool is_secure = false;
+    if (AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute,
+                                      &focused) == kAXErrorSuccess &&
+        focused) {
+      CFTypeRef role_ref = nullptr;
+      if (AXUIElementCopyAttributeValue(static_cast<AXUIElementRef>(focused),
+                                        kAXRoleAttribute, &role_ref) ==
+              kAXErrorSuccess &&
+          role_ref) {
+        if (CFGetTypeID(role_ref) == CFStringGetTypeID() &&
+            CFEqual(role_ref, CFSTR("AXSecureTextField"))) {
+          is_secure = true;
+        }
+        CFRelease(role_ref);
+      }
+      CFTypeRef subrole_ref = nullptr;
+      if (!is_secure &&
+          AXUIElementCopyAttributeValue(static_cast<AXUIElementRef>(focused),
+                                        kAXSubroleAttribute, &subrole_ref) ==
+              kAXErrorSuccess &&
+          subrole_ref) {
+        if (CFGetTypeID(subrole_ref) == CFStringGetTypeID() &&
+            CFEqual(subrole_ref, CFSTR("AXSecureTextField"))) {
+          is_secure = true;
+        }
+        CFRelease(subrole_ref);
+      }
+      CFRelease(focused);
+    }
+    CFRelease(sys);
+    if (is_secure) return true;
+  }
+  return false;
 }
 
 static bool MapAsciiToMacKey(char c, CGKeyCode& keycode, bool& shift) {

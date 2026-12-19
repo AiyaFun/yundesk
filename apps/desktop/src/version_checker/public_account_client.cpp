@@ -933,7 +933,7 @@ void PublicAccountClient::FetchDevicesAsync() {
                 const std::int64_t seen_sec =
                     d.last_seen_at > 1000000000000LL ? (d.last_seen_at / 1000)
                                                      : d.last_seen_at;
-                if (NowEpochSec() - seen_sec > 95) {
+                if (NowEpochSec() - seen_sec > 55) {
                   d.online = false;
                 }
               }
@@ -1029,6 +1029,27 @@ void PublicAccountClient::ReportDeviceOfflineAsync(const std::string& device_key
       }
     }
   }).detach();
+}
+
+void PublicAccountClient::ReportDeviceOfflineSync(const std::string& device_key) {
+  if (device_key.empty() || !IsSignedIn()) return;
+  std::string tok;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    tok = token_;
+  }
+  if (tok.empty()) {
+    if (!RefreshAccessToken(&tok) || tok.empty()) return;
+  }
+  try {
+    httplib::Client cli(kOfficialPublicHttpsOrigin);
+    PrepareHttpsClient(cli, 2);
+    httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
+    const nlohmann::json body{{"device_key", device_key}};
+    (void)cli.Post("/api/auth/devices/offline", headers, body.dump(),
+                   "application/json");
+  } catch (...) {
+  }
 }
 
 void PublicAccountClient::RemoveDeviceAsync(const std::string& device_key) {

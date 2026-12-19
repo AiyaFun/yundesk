@@ -89,6 +89,10 @@ struct RemoteSessionView: View {
     @State private var showingSessionChat = false
     @State private var chatDraftText = ""
     @State private var chatPickingFile = false
+    @FocusState private var chatInputFocused: Bool
+    @State private var showingBootControlSheet = false
+    @State private var bootPasswordDraft = ""
+    @FocusState private var bootPasswordFocused: Bool
     @State private var quickDockCollapsed = false
     @State private var quickDockPosition = CGPoint(x: 0.5, y: 1)
     @State private var quickDockSize = CGSize.zero
@@ -189,20 +193,22 @@ struct RemoteSessionView: View {
                             session.bridge.sendPointer(x: x, y: y, action: .move)
                         },
                         leftDown: { x, y in
+                            session.noteRemotePrimaryClick()
                             mouseInput.position(x: x, y: y)
                             mouseInput.setGestureLeft(true)
                         },
                         leftUp: { x, y in
+                            session.noteRemotePrimaryClick()
                             mouseInput.position(x: x, y: y)
                             mouseInput.setGestureLeft(false)
-                            if !session.viewOnly && !gameActive && !keyboardInputVisible && !statusMenuVisible {
+                            if !session.viewOnly && !gameActive && !keyboardInputVisible && !statusMenuVisible && !showingSessionChat && !showingBootControlSheet {
                                 if session.remoteCursorShape == 7 {
                                     keyboardMode = .system
                                     keyboardInputVisible = true
                                 } else {
-                                    for delay in [0.18, 0.38] {
+                                    for delay in [0.09, 0.22, 0.42] {
                                         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                                            if !session.viewOnly && !gameActive && !keyboardInputVisible && !statusMenuVisible && session.remoteCursorShape == 7 {
+                                            if !session.viewOnly && !gameActive && !keyboardInputVisible && !statusMenuVisible && !showingSessionChat && !showingBootControlSheet && session.remoteCursorShape == 7 {
                                                 keyboardMode = .system
                                                 keyboardInputVisible = true
                                             }
@@ -289,6 +295,24 @@ struct RemoteSessionView: View {
                     .zIndex(25)
             }
 
+            if session.isConnected && !session.imeToastText.isEmpty {
+                VStack {
+                    Text(session.imeToastText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(Color.black.opacity(0.76), in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.8))
+                        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+                        .padding(.top, 16)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+                .zIndex(45)
+            }
+
             if session.isConnected && session.privacyScreen.unlockNotice {
                 privacyUnlockOverlay.zIndex(60)
             }
@@ -320,7 +344,8 @@ struct RemoteSessionView: View {
             gameActive = !session.viewOnly && session.preferences.gameMode && !session.privacyScreen.unlockNotice
             mouseInput.send = { x, y, flag, wheel in
                 cursorPosition = CGPoint(x: CGFloat(x), y: CGFloat(y))
-                if flag == 1 || flag == 3 || flag == 5 { systemKeyboardContext.remoteFocusWillChange() }
+                if flag == 1 || flag == 2 { session.noteRemotePrimaryClick() }
+                if flag == 1 || flag == 2 || flag == 3 || flag == 5 { systemKeyboardContext.remoteFocusWillChange() }
                 switch flag {
                 case 0: session.bridge.sendPointer(x: x, y: y, action: .move)
                 case 1: session.bridge.sendPointer(x: x, y: y, action: .leftDown)
@@ -381,9 +406,17 @@ struct RemoteSessionView: View {
             keyboardGestureLift = nil
             keyboardAnchor = visible ? mouseInput.lastPrimaryInput : nil
             if !visible {
+                session.noteKeyboardDismissed()
                 animateSystemKeyboardPresentation = true
                 waitingForSystemKeyboard = false
             }
+        }
+        .onValueChange(of: session.remoteTextFocusTick) { _ in
+            guard !session.viewOnly && !gameActive && !keyboardInputVisible && !statusMenuVisible && !showingSessionChat && !showingBootControlSheet else {
+                return
+            }
+            keyboardMode = .system
+            keyboardInputVisible = true
         }
         .onValueChange(of: session.isConnected) { connected in
             if !connected {
@@ -418,6 +451,9 @@ struct RemoteSessionView: View {
         }
         .sheet(isPresented: $showingSessionChat) {
             sessionChatSheet
+        }
+        .sheet(isPresented: $showingBootControlSheet) {
+            remoteBootControlSheet
         }
         .fullScreenCover(isPresented: $shortcutManagerVisible, onDismiss: {
             if session.isConnected && scenePhase == .active && !session.privacyScreen.unlockNotice {
@@ -504,9 +540,17 @@ struct RemoteSessionView: View {
                         Spacer()
                     }
                     HStack(spacing: 8) {
-                        TextField("输入文字发送…", text: $chatDraftText)
+                        TextField(NSLocalizedString("输入文字发送…", comment: ""), text: $chatDraftText)
                             .textFieldStyle(.roundedBorder)
-                        Button("发送") {
+                            .focused($chatInputFocused)
+                            .submitLabel(.send)
+                            .onSubmit {
+                                let text = chatDraftText
+                                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                                chatDraftText = ""
+                                session.sendChatText(text)
+                            }
+                        Button(NSLocalizedString("发送", comment: "")) {
                             let text = chatDraftText
                             chatDraftText = ""
                             session.sendChatText(text)
@@ -517,14 +561,111 @@ struct RemoteSessionView: View {
                 }
                 .padding(12)
             }
-            .navigationTitle("会话传输助手")
+            .navigationTitle(NSLocalizedString("会话传输助手", comment: ""))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { showingSessionChat = false }
+                    Button(NSLocalizedString("关闭", comment: "")) {
+                        chatInputFocused = false
+                        showingSessionChat = false
+                    }
+                }
+            }
+            .onAppear {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    chatInputFocused = true
                 }
             }
         }
+    }
+
+    private var remoteBootControlSheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField(NSLocalizedString("输入电脑开机/锁屏密码", comment: ""), text: $bootPasswordDraft)
+                        .focused($bootPasswordFocused)
+                        .textContentType(.password)
+                        .submitLabel(.go)
+                        .onSubmit {
+                            let pwd = bootPasswordDraft
+                            guard !pwd.isEmpty else { return }
+                            session.sendRemoteAutoUnlock(password: pwd)
+                            showingBootControlSheet = false
+                        }
+                    Button {
+                        let pwd = bootPasswordDraft
+                        guard !pwd.isEmpty else { return }
+                        session.sendRemoteAutoUnlock(password: pwd)
+                        showingBootControlSheet = false
+                    } label: {
+                        Label(NSLocalizedString("立即输入密码进入桌面", comment: ""), systemImage: "lock.open.fill")
+                            .fontWeight(.semibold)
+                    }
+                    .disabled(bootPasswordDraft.isEmpty)
+                } header: {
+                    Text(NSLocalizedString("重启 / 锁屏一键解锁", comment: ""))
+                } footer: {
+                    Text(NSLocalizedString("适用于 Mac / Windows 重启后登录界面或锁屏界面，自动唤醒屏幕并硬件级输入密码进入主页面。", comment: ""))
+                }
+
+                Section {
+                    Toggle(NSLocalizedString("开机自启动 YunDesk", comment: ""), isOn: Binding(
+                        get: { session.remoteAutostartEnabled },
+                        set: { session.setRemoteAutostart($0) }
+                    ))
+                    HStack {
+                        Text(NSLocalizedString("重启后自动登录状态", comment: ""))
+                        Spacer()
+                        Text(session.remoteAutologinEnabled
+                             ? NSLocalizedString("已开启", comment: "")
+                             : NSLocalizedString("未开启", comment: ""))
+                            .foregroundStyle(session.remoteAutologinEnabled ? .green : .secondary)
+                    }
+                    Button {
+                        session.setRemoteAutologin(enabled: true, password: bootPasswordDraft)
+                    } label: {
+                        Label(NSLocalizedString("开启重启后自动登录桌面", comment: ""), systemImage: "power.circle.fill")
+                    }
+                    .disabled(bootPasswordDraft.isEmpty)
+
+                    if session.remoteAutologinEnabled {
+                        Button(role: .destructive) {
+                            session.setRemoteAutologin(enabled: false, password: "")
+                        } label: {
+                            Label(NSLocalizedString("关闭自动登录", comment: ""), systemImage: "xmark.circle")
+                        }
+                    }
+
+                    if !session.remoteBootStatusMessage.isEmpty {
+                        Text(session.remoteBootStatusMessage)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text(NSLocalizedString("开机自启与自动登录", comment: ""))
+                } footer: {
+                    Text(NSLocalizedString("开启自动登录需上方填写该电脑当前系统账户密码；开启后设备重启会自动进入主桌面并保持在线。", comment: ""))
+                }
+            }
+            .navigationTitle(NSLocalizedString("开机自启与解锁", comment: ""))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(NSLocalizedString("关闭", comment: "")) {
+                        bootPasswordFocused = false
+                        showingBootControlSheet = false
+                    }
+                }
+            }
+            .onAppear {
+                session.queryRemoteBootStatus()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    bootPasswordFocused = true
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 
     private var privacyUnlockOverlay: some View {
@@ -716,6 +857,17 @@ struct RemoteSessionView: View {
                                 keyboardInputVisible = false
                                 session.markChatRead()
                                 showingSessionChat = true
+                            },
+                            showDesktop: {
+                                statusMenuVisible = false
+                                keyboardInputVisible = false
+                                session.showRemoteDesktop()
+                            },
+                            openBootControl: {
+                                statusMenuVisible = false
+                                keyboardInputVisible = false
+                                bootPasswordDraft = ""
+                                showingBootControlSheet = true
                             },
                             close: {
                                 withAnimation(.easeOut(duration: 0.14)) {
@@ -953,6 +1105,11 @@ struct RemoteSessionView: View {
             quickDockButton(NSLocalizedString("键盘", comment: ""), active: keyboardInputVisible) {
                 keyboardMode = .system
                 keyboardInputVisible.toggle()
+            }
+            if !session.viewOnly {
+                quickDockButton(NSLocalizedString("输入法", comment: ""), active: false) {
+                    session.switchRemoteInputMethod()
+                }
             }
             quickDockButton(NSLocalizedString("鼠标", comment: ""), active: session.preferences.virtualMouseVisible) {
                 mouseInput.releaseAll()
@@ -1796,6 +1953,8 @@ private struct FloatingSessionMenu: View {
     let showKeyboard: () -> Void
     let chooseFile: () -> Void
     let openChat: () -> Void
+    let showDesktop: () -> Void
+    let openBootControl: () -> Void
     let close: () -> Void
     let disconnect: () -> Void
 
@@ -1816,6 +1975,8 @@ private struct FloatingSessionMenu: View {
          showKeyboard: @escaping () -> Void,
          chooseFile: @escaping () -> Void,
          openChat: @escaping () -> Void,
+         showDesktop: @escaping () -> Void,
+         openBootControl: @escaping () -> Void,
          close: @escaping () -> Void,
          disconnect: @escaping () -> Void) {
         self.session = session
@@ -1830,6 +1991,8 @@ private struct FloatingSessionMenu: View {
         self.showKeyboard = showKeyboard
         self.chooseFile = chooseFile
         self.openChat = openChat
+        self.showDesktop = showDesktop
+        self.openBootControl = openBootControl
         self.close = close
         self.disconnect = disconnect
         // Render the first frame with real values instead of replacing empty
@@ -2019,12 +2182,19 @@ private struct FloatingSessionMenu: View {
                                               action: session.sendSecureAttention)
                     }
                     if !session.viewOnly {
+                        FloatingControlButton(title: NSLocalizedString("电脑桌面", comment: ""),
+                                              symbol: "menubar.dock.rectangle",
+                                              action: showDesktop)
                         FloatingControlButton(title: NSLocalizedString("剪贴板", comment: ""), symbol: "doc.on.clipboard",
                                               action: session.sendClipboard)
                         FloatingControlButton(title: NSLocalizedString("对话框", comment: ""),
                                               symbol: "bubble.left.and.bubble.right",
                                               selected: session.chatUnreadCount > 0,
                                               action: openChat)
+                        FloatingControlButton(title: NSLocalizedString("开机自启", comment: ""),
+                                              symbol: "power.circle",
+                                              selected: session.remoteAutologinEnabled,
+                                              action: openBootControl)
                     }
                     if !session.viewOnly && session.privacyScreen.desktopAvailable {
                         FloatingControlButton(

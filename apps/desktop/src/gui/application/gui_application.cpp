@@ -8,6 +8,8 @@
 namespace crossdesk {
 void SetMacVoiceShortcutIndex(int index);
 void SetMacVoiceShortcutSpec(const std::string& spec);
+void StartMacPowerSleepObserver(std::function<void(bool sleeping)> on_power_change);
+bool IsMacSleepingOrClamshellClosed();
 }
 #endif
 
@@ -1679,6 +1681,12 @@ GuiApplication::GuiApplication(std::unique_ptr<ConfigCenter> config) {
   config_center_ = std::move(config);
 }
 GuiApplication::~GuiApplication() {
+  if (public_account_ && public_account_->IsSignedIn()) {
+    const std::string key = public_account_->LocalDeviceKey();
+    if (!key.empty()) {
+      public_account_->ReportDeviceOfflineSync(key);
+    }
+  }
 #if defined(__linux__) && !defined(__OHOS__)
   crossdesk_set_wayland_keyboard_observer(nullptr, nullptr);
 #endif
@@ -1830,6 +1838,27 @@ int GuiApplication::Run(bool login_launch) {
   update_checker_ = std::make_unique<UpdateChecker>(CROSSDESK_VERSION);
   public_account_ = std::make_unique<PublicAccountClient>(
       std::filesystem::path(path_manager_->GetCachePath()) / "public_account.json");
+#ifdef __APPLE__
+  StartMacPowerSleepObserver([this](bool sleeping) {
+    if (!public_account_ || !public_account_->IsSignedIn()) return;
+    if (sleeping) {
+      last_reported_device_sig_.clear();
+      const std::string key = public_account_->LocalDeviceKey();
+      if (!key.empty()) {
+        // Synchronous 2s call inside kIOMessageSystemWillSleep BEFORE IOAllowPowerChange
+        // guarantees MacBook Air marks itself offline before Wi-Fi suspends.
+        public_account_->ReportDeviceOfflineSync(key);
+      }
+    } else {
+      next_device_report_at_ = std::chrono::steady_clock::time_point{};
+      if (const uint32_t ev = clipboard_.event_type()) {
+        SDL_Event wake{};
+        wake.type = ev;
+        SDL_PushEvent(&wake);
+      }
+    }
+  });
+#endif
   SyncPublicAccountGate();
   if (IsUsingOfficialPublicService() && public_account_->IsSignedIn()) {
     if (config_center_->GetDefaultServerHost().empty() && !config_center_->IsSelfHosted()) {
@@ -5213,6 +5242,16 @@ void GuiApplication::SyncCloudDevicesModel() {
 void GuiApplication::ReportLocalDeviceToCloud(bool force) {
   if (!public_account_ || !public_account_->IsSignedIn() || !config_center_) return;
   if (!account_allow_mutual_control_) return;
+#ifdef __APPLE__
+  if (IsMacSleepingOrClamshellClosed()) {
+    if (!last_reported_device_sig_.empty()) {
+      last_reported_device_sig_.clear();
+      const std::string key = public_account_->LocalDeviceKey();
+      if (!key.empty()) public_account_->ReportDeviceOfflineAsync(key);
+    }
+    return;
+  }
+#endif
   if (!signal_connected_) return;
   const std::string local_id = CompactPeerId(client_id_);
   if (!gallery::Workspace::ValidId(local_id)) return;
@@ -5228,7 +5267,7 @@ void GuiApplication::ReportLocalDeviceToCloud(bool force) {
     return;
   }
   last_reported_device_sig_ = sig;
-  next_device_report_at_ = now + std::chrono::seconds(35);
+  next_device_report_at_ = now + std::chrono::seconds(20);
   std::string dev_name;
   char host_buf[128] = {};
   if (gethostname(host_buf, sizeof(host_buf) - 1) == 0 && host_buf[0] != '\0') {

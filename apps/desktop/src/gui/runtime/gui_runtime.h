@@ -239,6 +239,8 @@ class GuiRuntime : protected gui_detail::GuiState {
                                      int display_id,
                                      const std::string& mode);
   void QueueHostImeSwitch(const std::string& id, PeerEventHandler* source);
+  void QueueHostShowDesktop(const std::string& id, PeerEventHandler* source);
+  void ProbeHostTextFocusAfterClick(const std::string& id);
   bool ApplyHostDisplayOrientation(int display_id, const std::string& mode,
                                    int& resulting_orientation);
   void HandleDisplayResolutionChanges();
@@ -387,6 +389,10 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::deque<PendingDisplayResolution> display_resolution_commands_;
   std::deque<PendingDisplayOrientation> display_orientation_commands_;
   std::deque<PendingImeSwitch> ime_switch_commands_;
+  std::deque<PendingImeSwitch> show_desktop_commands_;
+  std::atomic<uint64_t> text_focus_probe_seq_{0};
+  std::shared_ptr<std::atomic<bool>> runtime_alive_ =
+      std::make_shared<std::atomic<bool>>(true);
   struct InitialDisplayResolutions {
     std::weak_ptr<PeerEventHandler> source;
     DisplayResolutionStartup state;

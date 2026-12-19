@@ -11,6 +11,8 @@
 #include "platform/macos/screen_capturer/display_resolution_mac.h"
 namespace crossdesk {
 std::string SwitchMacHostInputMethod();
+bool ExitFullScreenOrShowMacDesktop();
+bool IsMacTextInputFocused();
 }
 #elif defined(__linux__) && !defined(__OHOS__)
 #include "platform/linux/screen_capturer/display_resolution_linux.h"
@@ -95,6 +97,64 @@ void GuiRuntime::QueueHostImeSwitch(const std::string &id,
   if (ime_switch_commands_.size() >= 16)
     return;
   ime_switch_commands_.push_back({id, events, epoch});
+}
+
+void GuiRuntime::QueueHostShowDesktop(const std::string &id,
+                                      PeerEventHandler *source) {
+  const auto epoch = display_resolution_epoch_.load();
+  const auto events = ControllerEvents(id);
+  if (events.get() != source || !IsAuthorizedController(id))
+    return;
+  std::lock_guard lock(display_resolution_commands_mutex_);
+  if (show_desktop_commands_.size() >= 16)
+    return;
+  show_desktop_commands_.push_back({id, events, epoch});
+}
+
+void GuiRuntime::ProbeHostTextFocusAfterClick(const std::string &id) {
+#if defined(__APPLE__) || defined(_WIN32)
+  const uint64_t seq = text_focus_probe_seq_.fetch_add(1) + 1;
+  auto alive = runtime_alive_;
+  std::thread([this, alive, id, seq]() {
+    for (int delay_ms : {35, 95}) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+      if (!alive->load(std::memory_order_acquire) || stopping_ ||
+          text_focus_probe_seq_.load() != seq || !IsAuthorizedController(id)) {
+        return;
+      }
+      bool focused = false;
+#ifdef __APPLE__
+      focused = IsMacTextInputFocused();
+#elif defined(_WIN32)
+      GUITHREADINFO gti{};
+      gti.cbSize = sizeof(gti);
+      if (GetGUIThreadInfo(0, &gti)) {
+        if ((gti.flags & GUI_CARETBLINKING) != 0 || gti.hwndCaret != nullptr) {
+          focused = true;
+        }
+      }
+      if (!focused) {
+        CURSORINFO ci{};
+        ci.cbSize = sizeof(ci);
+        if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) != 0 &&
+            ci.hCursor == LoadCursor(nullptr, IDC_IBEAM)) {
+          focused = true;
+        }
+      }
+#endif
+      if (focused) {
+        const auto msg =
+            nlohmann::json{{"type", "yundesk_text_focus"}, {"focused", true}}
+                .dump();
+        SendControllerData(id, msg.data(), msg.size(),
+                           control_data_label_.c_str());
+        return;
+      }
+    }
+  }).detach();
+#else
+  (void)id;
+#endif
 }
 
 bool GuiRuntime::ApplyHostDisplayOrientation(int display_id,
@@ -328,11 +388,53 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
   std::deque<PendingDisplayResolution> commands;
   std::deque<PendingDisplayOrientation> orientation_commands;
   std::deque<PendingImeSwitch> ime_commands;
+  std::deque<PendingImeSwitch> show_desktop_commands;
   {
     std::lock_guard lock(display_resolution_commands_mutex_);
     commands.swap(display_resolution_commands_);
     orientation_commands.swap(display_orientation_commands_);
     ime_commands.swap(ime_switch_commands_);
+    show_desktop_commands.swap(show_desktop_commands_);
+  }
+  for (const auto &command : show_desktop_commands) {
+    const auto source = command.source.lock();
+    if (stopping_ || command.epoch != display_resolution_epoch_.load() ||
+        !source || !source->IsActive() ||
+        source != ControllerEvents(command.remote_id) ||
+        !IsAuthorizedController(command.remote_id))
+      continue;
+#ifdef __APPLE__
+    ExitFullScreenOrShowMacDesktop();
+#elif defined(_WIN32)
+    bool exited_fs = false;
+    if (HWND fg = GetForegroundWindow()) {
+      RECT wr{};
+      MONITORINFO mi{};
+      mi.cbSize = sizeof(mi);
+      HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
+      if (GetWindowRect(fg, &wr) && GetMonitorInfoW(mon, &mi)) {
+        if ((wr.right - wr.left) >= (mi.rcMonitor.right - mi.rcMonitor.left - 2) &&
+            (wr.bottom - wr.top) >= (mi.rcMonitor.bottom - mi.rcMonitor.top - 2)) {
+          keyboard_.ApplyRemoteKey(command.remote_id, VK_ESCAPE, true, 0x01, false);
+          keyboard_.ApplyRemoteKey(command.remote_id, VK_ESCAPE, false, 0x01, false);
+          exited_fs = true;
+        }
+      }
+    }
+    if (!exited_fs) {
+      keyboard_.ApplyRemoteKey(command.remote_id, VK_LWIN, true, 0x5B, true);
+      keyboard_.ApplyRemoteKey(command.remote_id, 'D', true, 0x20, false);
+      keyboard_.ApplyRemoteKey(command.remote_id, 'D', false, 0x20, false);
+      keyboard_.ApplyRemoteKey(command.remote_id, VK_LWIN, false, 0x5B, true);
+    }
+#else
+    keyboard_.ApplyRemoteKey(command.remote_id, 0x1B, true, 0x01, false);
+    keyboard_.ApplyRemoteKey(command.remote_id, 0x1B, false, 0x01, false);
+    keyboard_.ApplyRemoteKey(command.remote_id, 0x5B, true, 0x5B, true);
+    keyboard_.ApplyRemoteKey(command.remote_id, 'D', true, 0x20, false);
+    keyboard_.ApplyRemoteKey(command.remote_id, 'D', false, 0x20, false);
+    keyboard_.ApplyRemoteKey(command.remote_id, 0x5B, false, 0x5B, true);
+#endif
   }
   for (const auto &command : ime_commands) {
     const auto source = command.source.lock();

@@ -76,6 +76,7 @@ GuiRuntime::GuiRuntime()
 }
 
 GuiRuntime::~GuiRuntime() {
+  runtime_alive_->store(false, std::memory_order_release);
   {
     std::lock_guard lock(automation_mutex_);
     automation_closing_ = true;

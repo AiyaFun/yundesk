@@ -391,10 +391,6 @@ final class PublicAccountManager: ObservableObject {
         onAuthStateChanged?()
     }
 
-    func setSessionForTesting(email: String, token: String) {
-        persistSession(uid: nil, label: email, accessToken: token, refreshToken: nil, expiresAt: 0)
-    }
-
     private func startCooldown(_ seconds: Int) {
         cooldownTimer?.invalidate()
         cooldownSeconds = max(0, seconds)
@@ -818,6 +814,7 @@ final class PublicAccountManager: ObservableObject {
         let deviceName: String
         let platform: String
         let online: Bool
+        var mutualToken: String = ""
         var id: String { deviceKey }
     }
 
@@ -911,6 +908,12 @@ final class PublicAccountManager: ObservableObject {
         let digits = String(idPart.filter(\.isNumber))
         guard digits.count == 9 else { return nil }
         if let h = hostPart, !h.isEmpty {
+            if let dec = CrossDeskRTCBridge.decryptServerEndpoint(h),
+               let dh = dec["host"] as? String,
+               let dp = (dec["port"] as? NSNumber)?.intValue,
+               !dh.isEmpty, (1...65535).contains(dp) {
+                return ParsedConnectTarget(peerId: digits, host: dh, port: dp)
+            }
             let p = portPart ?? (h.lowercased() == Self.officialHost ? Self.officialPort : 9099)
             return ParsedConnectTarget(peerId: digits, host: h, port: p)
         }
@@ -958,7 +961,8 @@ final class PublicAccountManager: ObservableObject {
                 signalPort: port,
                 deviceName: (item["device_name"] as? String) ?? "",
                 platform: (item["platform"] as? String) ?? "",
-                online: !isSaved && ((item["online"] as? Bool) ?? false)
+                online: !isSaved && ((item["online"] as? Bool) ?? false),
+                mutualToken: (item["mutual_token"] as? String) ?? ""
             )
             let epKey = "\(pid)@\(host.lowercased()):\(port)"
             if let prev = dedupMap[epKey] {
@@ -989,7 +993,7 @@ final class PublicAccountManager: ObservableObject {
         let digits = peerID.filter(\.isNumber)
         let host = signalHost.trimmingCharacters(in: .whitespacesAndNewlines)
         let port = (1...65535).contains(signalPort) ? signalPort
-            : (host.lowercased() == Self.officialSignalHost ? Self.officialSignalPort : 9099)
+            : (host.lowercased() == Self.officialHost ? Self.officialPort : 9099)
         guard digits.count == 9, !host.isEmpty else { return }
         let devKey = "saved-\(digits)@\(host):\(port)"
         if cloudDevices.contains(where: { $0.peerId == digits && $0.signalHost.caseInsensitiveCompare(host) == .orderedSame && $0.signalPort == port }) {

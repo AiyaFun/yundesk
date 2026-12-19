@@ -207,6 +207,12 @@ final class RemoteKeyboard extends LinearLayout {
     private void changeIme(boolean show,boolean immediate,boolean measureOnly){
         cancelTransition();if(!opened)return;
         measuring=measureOnly;
+        if(show&&!measureOnly){
+            // Show the soft keyboard immediately via InputMethodManager so OEM ROMs
+            // never stall or cancel programmatic IME popup on remote input taps.
+            normalIme(true);
+            return;
+        }
         if(Build.VERSION.SDK_INT>=30&&immediate&&getWindowInsetsController()!=null){
             // Request control directly: showSoftInput first starts a competing
             // system animation before we can replace the computer keyboard.
@@ -242,13 +248,13 @@ final class RemoteKeyboard extends LinearLayout {
             if(target==editor){if(computer)editor.requestFocus();else editor.start();}
             else{editor.pause();}
             target.requestFocus();
-            manager.showSoftInput(target,0);
+            manager.showSoftInput(target,InputMethodManager.SHOW_IMPLICIT);
             target.postDelayed(()->{
                 if(opened&&!computer&&!imeVisible){
                     target.requestFocus();
                     manager.showSoftInput(target,0);
                 }
-            },120);
+            },80);
         }
         else manager.hideSoftInputFromWindow(editor.getWindowToken(),0);
     }

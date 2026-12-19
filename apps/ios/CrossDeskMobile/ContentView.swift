@@ -330,7 +330,7 @@ private struct ConnectionHomeView: View {
 
                         if publicAccount.isSignedIn {
                             cloudDevicesPanel
-                                .frame(maxHeight: .infinity)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         } else {
                             VStack(alignment: .leading, spacing: 18) {
                                 recentConnectionsPanel(windowWidth: proxy.size.width)
@@ -464,7 +464,10 @@ private struct ConnectionHomeView: View {
                 session.dismissDeviceOfflineAlert()
             }
         }
-        .onDisappear { remoteIDFocused = false }
+        .onDisappear {
+            remoteIDFocused = false
+            passwordPromptVisible = false
+        }
     }
 
     @ToolbarContentBuilder
@@ -529,7 +532,7 @@ private struct ConnectionHomeView: View {
         .foregroundStyle(signalTint)
         .padding(.horizontal, 11)
         // Leave room for both toolbar actions even when the status is an error.
-        .frame(maxWidth: 160, minHeight: 34, maxHeight: 34, alignment: .leading)
+        .frame(maxWidth: 196, minHeight: 34, maxHeight: 34, alignment: .leading)
         .background(signalTint.opacity(0.11), in: Capsule())
         .overlay {
             Capsule()
@@ -561,8 +564,8 @@ private struct ConnectionHomeView: View {
                         Image(systemName: publicAccount.isSignedIn ? "person.crop.circle.fill.badge.checkmark" : "person.crop.circle")
                             .font(.caption.weight(.semibold))
                         Text(publicAccount.signedInEmail ?? (session.customServer != nil
-                             ? NSLocalizedString("自有部署", comment: "")
-                             : NSLocalizedString("公共服务", comment: "")))
+                             ? NSLocalizedString("自有部署 · 已加密", comment: "")
+                             : NSLocalizedString("官方公共服务", comment: "")))
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                     }
@@ -637,15 +640,18 @@ private struct ConnectionHomeView: View {
                     serverQuickConfigVisible = true
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "server.rack")
+                        Image(systemName: session.customServer != nil ? "lock.shield.fill" : "globe")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(connectionAccent)
+                            .foregroundStyle(session.customServer != nil ? Color(red: 0.05, green: 0.56, blue: 0.36) : connectionAccent)
                         Text(session.customServer != nil
-                             ? NSLocalizedString("自有服务器", comment: "")
-                             : NSLocalizedString("切换服务器", comment: ""))
+                             ? NSLocalizedString("自有服务器部署", comment: "")
+                             : NSLocalizedString("官方公共服务", comment: ""))
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(connectionAccent)
+                            .foregroundStyle(session.customServer != nil ? Color(red: 0.05, green: 0.56, blue: 0.36) : connectionAccent)
                             .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle((session.customServer != nil ? Color(red: 0.05, green: 0.56, blue: 0.36) : connectionAccent).opacity(0.75))
                     }
                     .frame(maxWidth: .infinity, minHeight: 38)
                     .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -775,13 +781,16 @@ private struct ConnectionHomeView: View {
                             ? [Color(red: 0.11, green: 0.31, blue: 0.85), Color(red: 0.23, green: 0.51, blue: 0.96)]
                             : (plat.contains("mac") || plat.contains("darwin"))
                             ? [Color(red: 0.06, green: 0.09, blue: 0.16), Color(red: 0.20, green: 0.25, blue: 0.33)]
+                            : plat.contains("android")
+                            ? [Color(red: 0.06, green: 0.44, blue: 0.35), Color(red: 0.13, green: 0.62, blue: 0.49)]
                             : [Color(red: 0.12, green: 0.23, blue: 0.54), Color(red: 0.15, green: 0.39, blue: 0.92)]
                         let platTitle = plat.contains("win") ? "Windows"
                             : (plat.contains("mac") || plat.contains("darwin")) ? "macOS"
+                            : plat.contains("android") ? "Android"
                             : plat.contains("linux") ? "Linux" : NSLocalizedString("远程电脑", comment: "")
                         Button {
                             let overrideSrv = SignalServerConfiguration(host: dev.signalHost, signalPort: dev.signalPort)
-                            connectOrPromptForPassword(for: dev.peerId, overrideServer: overrideSrv)
+                            connectOrPromptForPassword(for: dev.peerId, overrideServer: overrideSrv, mutualToken: dev.mutualToken)
                         } label: {
                             VStack(alignment: .leading, spacing: 0) {
                                 ZStack(alignment: .topLeading) {
@@ -798,6 +807,11 @@ private struct ConnectionHomeView: View {
                                         Text(dev.online ? NSLocalizedString("在线", comment: "") : NSLocalizedString("离线", comment: ""))
                                             .font(.caption2.weight(.bold))
                                             .foregroundStyle(dev.online ? Color(red: 0.43, green: 0.91, blue: 0.72) : Color.white.opacity(0.85))
+                                        if !dev.mutualToken.isEmpty {
+                                            Text("· " + NSLocalizedString("免密互通", comment: ""))
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(.white.opacity(0.9))
+                                        }
                                     }
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
@@ -964,7 +978,8 @@ private struct ConnectionHomeView: View {
 
     private func connectOrPromptForPassword(for identifier: String,
                                             overrideServer: SignalServerConfiguration? = nil,
-                                            replacement: String? = nil) {
+                                            replacement: String? = nil,
+                                            mutualToken: String = "") {
         guard !passwordPromptVisible, session.canStartConnection else { return }
         guard session.hasNetworkConsent else {
             remoteIDFocused = false
@@ -1001,9 +1016,18 @@ private struct ConnectionHomeView: View {
             session.sessionServerOverride = nil
         }
         session.remoteID = target
-        if replacement == nil, let saved = session.savedCredential(for: target) {
-            session.connect(password: saved, rememberPassword: true, saved: true)
-            return
+        if replacement == nil {
+            if !mutualToken.isEmpty,
+               let email = publicAccount.signedInEmail,
+               let mutualPwd = CrossDeskRTCBridge.unsealMutualPassword(email: email, peerID: target, token: mutualToken),
+               !mutualPwd.isEmpty {
+                session.connect(password: mutualPwd, rememberPassword: true, saved: false)
+                return
+            }
+            if let saved = session.savedCredential(for: target) {
+                session.connect(password: saved, rememberPassword: true, saved: true)
+                return
+            }
         }
         replacementKey = replacement
         promptRemoteID = target
@@ -1402,13 +1426,14 @@ private struct CustomServerQuickSheet: View {
     @State private var authMessage: String?
     @State private var authIsError = false
     @State private var confirmDelete = false
+    @State private var copiedEncryptedCode = false
 
     init(session: RemoteSessionModel) {
         self.session = session
         let current = session.customServer
         let remembered = current ?? SignalServerConfiguration.loadLastCustom()
         _usesCustom = State(initialValue: current != nil)
-        _host = State(initialValue: remembered?.host ?? "")
+        _host = State(initialValue: remembered?.encryptedAccessCode ?? remembered?.host ?? "")
         _port = State(initialValue: remembered.map { String($0.signalPort) } ?? "9099")
     }
 
@@ -1423,17 +1448,35 @@ private struct CustomServerQuickSheet: View {
                     .pickerStyle(.segmented)
 
                     if usesCustom {
-                        LabeledContent(NSLocalizedString("地址", comment: "")) {
-                            TextField(NSLocalizedString("填写服务器地址", comment: ""), text: $host)
+                        LabeledContent(NSLocalizedString("地址 / 接入码", comment: "")) {
+                            TextField(NSLocalizedString("填写服务器地址或 YDS 加密码", comment: ""), text: $host)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .keyboardType(.URL)
                                 .multilineTextAlignment(.trailing)
                         }
-                        LabeledContent(NSLocalizedString("端口", comment: "")) {
-                            TextField(NSLocalizedString("填写端口", comment: ""), text: $port)
-                                .keyboardType(.numberPad)
-                                .multilineTextAlignment(.trailing)
+                        if !host.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().hasPrefix("YDS-") {
+                            LabeledContent(NSLocalizedString("端口", comment: "")) {
+                                TextField(NSLocalizedString("填写端口", comment: ""), text: $port)
+                                    .keyboardType(.numberPad)
+                                    .multilineTextAlignment(.trailing)
+                            }
+                        }
+                        if let parsed = SignalServerConfiguration.parse(hostInput: host, portInput: port),
+                           let code = parsed.encryptedAccessCode {
+                            Button {
+                                UIPasteboard.general.string = code
+                                host = code
+                                copiedEncryptedCode = true
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: copiedEncryptedCode ? "checkmark.shield.fill" : "lock.shield")
+                                    Text(copiedEncryptedCode
+                                         ? NSLocalizedString("已加密隐藏域名并复制接入码", comment: "")
+                                         : NSLocalizedString("一键加密域名并复制 YDS 接入码", comment: ""))
+                                        .font(.caption.weight(.semibold))
+                                }
+                            }
                         }
                     } else if !publicAccount.isSignedIn {
                         if let ssoLabel = publicAccount.ssoCandidateLabel {
@@ -1605,19 +1648,13 @@ private struct CustomServerQuickSheet: View {
             dismiss()
             return
         }
-        let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        let p = port.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !h.isEmpty else {
-            errorText = NSLocalizedString("请输入服务器地址，或关闭“使用自定义服务器”。", comment: "")
-            return
-        }
-        guard let portNum = Int(p), (1...65535).contains(portNum) else {
-            errorText = NSLocalizedString("请输入 1–65535 范围内的端口，或关闭“使用自定义服务器”。", comment: "")
+        guard let parsed = SignalServerConfiguration.parse(hostInput: host, portInput: port) else {
+            errorText = NSLocalizedString("请输入有效的服务器地址与端口，或粘贴 YDS- 加密接入码。", comment: "")
             return
         }
         errorText = nil
         session.setNetworkSettings(
-            server: SignalServerConfiguration(host: h, signalPort: portNum),
+            server: parsed,
             proxy: session.signalingProxy
         )
         dismiss()
@@ -1778,7 +1815,7 @@ private struct DeploymentAuthCard: View {
                     .foregroundStyle(.secondary)
 
                 VStack(spacing: 10) {
-                    TextField(NSLocalizedString("填写服务器地址", comment: ""), text: $customHost)
+                    TextField(NSLocalizedString("填写服务器地址或 YDS 加密码", comment: ""), text: $customHost)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -1786,26 +1823,22 @@ private struct DeploymentAuthCard: View {
                         .frame(height: 44)
                         .background(Color(.systemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-                    TextField(NSLocalizedString("填写端口", comment: ""), text: $customPort)
-                        .keyboardType(.numberPad)
-                        .padding(.horizontal, 12)
-                        .frame(height: 44)
-                        .background(Color(.systemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    if !customHost.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().hasPrefix("YDS-") {
+                        TextField(NSLocalizedString("填写端口", comment: ""), text: $customPort)
+                            .keyboardType(.numberPad)
+                            .padding(.horizontal, 12)
+                            .frame(height: 44)
+                            .background(Color(.systemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
 
                     Button {
-                        let h = customHost.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let p = customPort.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !h.isEmpty else {
-                            customError = NSLocalizedString("请输入服务器地址，或关闭“使用自定义服务器”。", comment: "")
-                            return
-                        }
-                        guard let portNum = Int(p), (1...65535).contains(portNum) else {
-                            customError = NSLocalizedString("请输入 1–65535 范围内的端口，或关闭“使用自定义服务器”。", comment: "")
+                        guard let parsed = SignalServerConfiguration.parse(hostInput: customHost, portInput: customPort) else {
+                            customError = NSLocalizedString("请输入有效的服务器地址与端口，或粘贴 YDS- 加密接入码。", comment: "")
                             return
                         }
                         customError = nil
                         session.setNetworkSettings(
-                            server: SignalServerConfiguration(host: h, signalPort: portNum),
+                            server: parsed,
                             proxy: session.signalingProxy
                         )
                     } label: {
@@ -1843,13 +1876,10 @@ private struct ServerSettingsView: View {
     @State private var deleteAccountFailed = false
     @State private var accountLoginSheetVisible = false
     @State private var profileDeviceID = ""
-    @State private var serverConfigurationExpanded = false
-    @State private var usesCustomServer: Bool
-    @State private var customServerHost: String
+    @State private var proxyExpanded = false
     @State private var proxyAddress: String
-    @State private var customServerPort: String
     @State private var serverConfigurationError: String?
-    @FocusState private var focusedServerField: ServerField?
+    @FocusState private var proxyFieldFocused: Bool
 
     @State private var toggleHelp: String?
     private let qualityTitles = [NSLocalizedString("低", comment: ""), NSLocalizedString("中", comment: ""),
@@ -1871,18 +1901,9 @@ private struct ServerSettingsView: View {
         .accessibilityRepresentation { Toggle(title, isOn: isOn).accessibilityHint(Text(help)) }
     }
 
-    private enum ServerField: Hashable {
-        case host, port, proxy
-    }
-
     init(session: RemoteSessionModel) {
         self.session = session
         _proxyAddress = State(initialValue: session.signalingProxy)
-        let server = session.customServer
-        let remembered = server ?? SignalServerConfiguration.loadLastCustom()
-        _usesCustomServer = State(initialValue: server != nil)
-        _customServerHost = State(initialValue: remembered?.host ?? "")
-        _customServerPort = State(initialValue: remembered.map { String($0.signalPort) } ?? "9099")
     }
 
     private var profileKey: String? { session.profileKey(for: profileDeviceID) }
@@ -1935,81 +1956,25 @@ private struct ServerSettingsView: View {
             }
         }
         Section {
-            Picker(NSLocalizedString("选择服务模式", comment: ""), selection: $usesCustomServer) {
-                Text(NSLocalizedString("官方公共服务", comment: "")).tag(false)
-                Text(NSLocalizedString("自有服务器部署", comment: "")).tag(true)
-            }
-            if usesCustomServer {
-                LabeledContent(NSLocalizedString("地址", comment: "")) {
-                    TextField(NSLocalizedString("填写服务器地址", comment: ""), text: $customServerHost)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .multilineTextAlignment(.trailing)
-                        .focused($focusedServerField, equals: .host)
-                        .submitLabel(.next)
-                        .onSubmit { focusedServerField = .port }
-                        .accessibilityLabel(NSLocalizedString("服务器地址", comment: ""))
-                }
-                LabeledContent(NSLocalizedString("端口", comment: "")) {
-                    TextField(NSLocalizedString("填写端口", comment: ""), text: $customServerPort)
-                        .keyboardType(.numberPad)
-                        .multilineTextAlignment(.trailing)
-                        .focused($focusedServerField, equals: .port)
-                        .accessibilityLabel(NSLocalizedString("服务器端口", comment: ""))
-                }
-                Button {
-                    focusedServerField = nil
-                    validateAndApplyServerConfiguration()
-                } label: {
-                    Text(NSLocalizedString("保存并直连", comment: ""))
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            DisclosureGroup(isExpanded: $serverConfigurationExpanded) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(NSLocalizedString("HTTP 代理", comment: ""))
-                    TextField(NSLocalizedString("proxy:8080（留空直连）", comment: ""), text: $proxyAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .focused($focusedServerField, equals: .proxy)
-                        .submitLabel(.done)
-                        .onSubmit { focusedServerField = nil }
-                        .accessibilityLabel(NSLocalizedString("HTTP 代理", comment: ""))
-                }
+            Button {
+                accountLoginSheetVisible = true
             } label: {
-                Text(NSLocalizedString("HTTP 代理", comment: ""))
-            }
-        } header: {
-            Text(NSLocalizedString("服务器", comment: ""))
-        } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                if usesCustomServer {
-                    Text(NSLocalizedString("使用您自行部署的信令与中转服务器，无需登录、不限速、低延迟高速直连。", comment: ""))
-                } else {
-                    Text(NSLocalizedString("提示：官方公共服务采用小规格限流服务器，连接、画面与文件传输较慢，仅供基础连通体验。如需高速流畅远控，请切换至「自有服务器部署」。", comment: ""))
-                }
-                if let serverConfigurationError {
-                    Text(serverConfigurationError)
-                        .foregroundStyle(.red)
-                }
-                if let warning = session.identityStorageWarning {
-                    Text(warning)
-                        .foregroundStyle(.orange)
+                HStack {
+                    Text(NSLocalizedString("当前服务模式", comment: ""))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(session.customServer != nil
+                         ? NSLocalizedString("自有服务器部署 · 已加密", comment: "")
+                         : NSLocalizedString("官方公共服务", comment: ""))
+                        .font(.subheadline)
+                        .foregroundStyle(session.customServer != nil ? Color(red: 0.05, green: 0.56, blue: 0.36) : .secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 }
             }
-        }
-        Section {
             if publicAccount.isSignedIn, let signedInEmail = publicAccount.signedInEmail {
                 LabeledContent(NSLocalizedString("云磁统一账户", comment: ""), value: signedInEmail)
-                if session.customServer != nil {
-                    Button(NSLocalizedString("官方公共服务", comment: "")) {
-                        usesCustomServer = false
-                        session.setNetworkSettings(server: nil, proxy: session.signalingProxy)
-                    }
-                }
                 Link(NSLocalizedString("管理统一账户", comment: ""), destination: publicAccount.manageAccountURL)
                 Button(NSLocalizedString("退出登录", comment: "")) {
                     Task { await publicAccount.signOut() }
@@ -2031,10 +1996,35 @@ private struct ServerSettingsView: View {
                     }
                 }
             }
+            DisclosureGroup(isExpanded: $proxyExpanded) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(NSLocalizedString("HTTP 代理", comment: ""))
+                    TextField(NSLocalizedString("proxy:8080（留空直连）", comment: ""), text: $proxyAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .focused($proxyFieldFocused)
+                        .submitLabel(.done)
+                        .onSubmit { proxyFieldFocused = false }
+                        .accessibilityLabel(NSLocalizedString("HTTP 代理", comment: ""))
+                }
+            } label: {
+                Text(NSLocalizedString("HTTP 代理", comment: ""))
+            }
         } header: {
-            Text(NSLocalizedString("云磁统一账户", comment: ""))
+            Text(NSLocalizedString("账号与服务模式", comment: ""))
         } footer: {
-            Text(NSLocalizedString("支持同设备共享钥匙串免验证码一键登录。", comment: ""))
+            VStack(alignment: .leading, spacing: 6) {
+                Text(NSLocalizedString("支持同设备共享钥匙串免验证码一键登录，也支持自有服务器域名加密保护。", comment: ""))
+                if let serverConfigurationError {
+                    Text(serverConfigurationError)
+                        .foregroundStyle(.red)
+                }
+                if let warning = session.identityStorageWarning {
+                    Text(warning)
+                        .foregroundStyle(.orange)
+                }
+            }
         }
         .sheet(isPresented: $accountLoginSheetVisible) {
             CustomServerQuickSheet(session: session)
@@ -2088,8 +2078,10 @@ private struct ServerSettingsView: View {
                     Picker(NSLocalizedString("会话设置", comment: ""), selection: $profileDeviceID) {
                         Text(NSLocalizedString("全局默认设置", comment: "")).tag("")
                         ForEach(session.recentConnections) { device in
-                            Text(device.displayName == device.id ? device.id : "\(device.displayName) · \(device.id)")
-                                .tag(device.id)
+                            let label: String = (device.displayName == device.id)
+                                ? device.id
+                                : (device.displayName + " · " + device.id)
+                            Text(label).tag(device.id)
                         }
                     }
                     if let key = profileKey {
@@ -2130,68 +2122,39 @@ private struct ServerSettingsView: View {
         .scrollDismissesKeyboard(.interactively)
         .background {
             KeyboardDismissTapView {
-                focusedServerField = nil
+                proxyFieldFocused = false
             }
             .allowsHitTesting(false)
         }
-        .onValueChange(of: serverConfigurationExpanded) { expanded in
+        .onValueChange(of: proxyExpanded) { expanded in
             if !expanded {
-                focusedServerField = nil
-                validateAndApplyServerConfiguration()
+                proxyFieldFocused = false
+                validateAndApplyProxyConfiguration()
             }
         }
-        .onValueChange(of: usesCustomServer) { isCustom in
-            if !isCustom { useDefaultServer() }
-        }
-        .onValueChange(of: focusedServerField) { field in
-            if field == nil { validateAndApplyServerConfiguration() }
+        .onValueChange(of: proxyFieldFocused) { focused in
+            if !focused { validateAndApplyProxyConfiguration() }
         }
         .onDisappear {
-            // Native back navigation can remove the view before focus updates.
-            focusedServerField = nil
-            validateAndApplyServerConfiguration()
+            proxyFieldFocused = false
+            validateAndApplyProxyConfiguration()
         }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
                 Button(NSLocalizedString("完成", comment: "")) {
-                    focusedServerField = nil
+                    proxyFieldFocused = false
                 }
             }
         }
     }
 
-    private func useDefaultServer() {
-        serverConfigurationError = nil
-        focusedServerField = nil
-        customServerHost = ""
-        customServerPort = ""
-        validateAndApplyServerConfiguration()
-    }
-
-    private func validateAndApplyServerConfiguration() {
+    private func validateAndApplyProxyConfiguration() {
         guard let proxy = CrossDeskRTCBridge.normalizedProxy(proxyAddress) else {
             serverConfigurationError = NSLocalizedString("代理地址无效。请输入网络管理员提供的 HTTP 代理，例如 proxy.example:8080。", comment: "")
             return
         }
-        guard usesCustomServer else {
-            serverConfigurationError = nil
-            session.setNetworkSettings(server: nil, proxy: proxy)
-            return
-        }
-        let host = customServerHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        let port = customServerPort.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !host.isEmpty else {
-            serverConfigurationError = NSLocalizedString("请输入服务器地址，或关闭“使用自定义服务器”。", comment: "")
-            return
-        }
-        guard let portNumber = Int(port), (1...65535).contains(portNumber) else {
-            serverConfigurationError = NSLocalizedString("请输入 1–65535 范围内的端口，或关闭“使用自定义服务器”。", comment: "")
-            return
-        }
         serverConfigurationError = nil
-        customServerHost = host
-        customServerPort = String(portNumber)
-        session.setNetworkSettings(server: SignalServerConfiguration(host: host, signalPort: portNumber), proxy: proxy)
+        session.setNetworkSettings(server: session.customServer, proxy: proxy)
     }
 }

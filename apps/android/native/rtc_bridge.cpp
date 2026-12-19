@@ -558,7 +558,9 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
       return;
     }
     if (fb.is_object() && (fb.value("type", json{}) == "yundesk_display_orientation_status" ||
-                           fb.value("type", json{}) == "yundesk_ime_status")) {
+                           fb.value("type", json{}) == "yundesk_ime_status" ||
+                           fb.value("type", json{}) == "yundesk_text_focus" ||
+                           fb.value("type", json{}) == "yundesk_boot_status")) {
       ctx->owner->Event(4, data, size);
       return;
     }

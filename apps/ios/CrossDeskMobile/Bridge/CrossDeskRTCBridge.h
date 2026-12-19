@@ -161,6 +161,11 @@ typedef struct {
     didUpdateRemoteVideoEncoder:(NSString *)encoder;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     didReceiveSessionChatJSON:(NSData *)data;
+- (void)rtcBridge:(CrossDeskRTCBridge *)bridge
+    didReceiveRemoteInputMethodStatus:(NSString *)label
+                             accepted:(BOOL)accepted;
+- (void)rtcBridge:(CrossDeskRTCBridge *)bridge
+    didReceiveControlJSON:(NSDictionary<NSString *, id> *)json;
 @end
 
 /// Objective-C++ boundary around the native MiniRTC C API.
@@ -175,6 +180,15 @@ typedef struct {
 + (nullable NSString *)normalizedProxy:(NSString *)input NS_SWIFT_NAME(normalizedProxy(_:));
 + (nullable NSString *)directEndpoint:(NSString *)input NS_SWIFT_NAME(directEndpoint(_:));
 + (nullable NSDictionary<NSString *, NSString *> *)deviceTrustInfoForDeviceID:(NSString *)deviceID;
++ (nullable NSString *)encryptServerEndpointHost:(NSString *)host
+                                            port:(NSInteger)port
+    NS_SWIFT_NAME(encryptServerEndpoint(host:port:));
++ (nullable NSDictionary<NSString *, id> *)decryptServerEndpoint:(NSString *)input
+    NS_SWIFT_NAME(decryptServerEndpoint(_:));
++ (nullable NSString *)unsealMutualPasswordForEmail:(NSString *)email
+                                             peerID:(NSString *)peerID
+                                              token:(NSString *)token
+    NS_SWIFT_NAME(unsealMutualPassword(email:peerID:token:));
 
 @property(nonatomic, weak, nullable) id<CrossDeskRTCBridgeDelegate> delegate;
 
@@ -234,6 +248,9 @@ typedef struct {
 - (void)sendCommittedText:(NSString *)text;
 - (void)switchToDisplay:(NSInteger)displayIndex;
 - (void)toggleRemoteDisplayOrientation:(NSInteger)displayIndex;
+- (void)switchRemoteInputMethod;
+- (void)sendControlJSON:(NSDictionary<NSString *, id> *)object
+    NS_SWIFT_NAME(sendControlJSON(_:));
 - (void)setAudioEnabled:(BOOL)enabled;
 - (void)sendClipboardText:(NSString *)text;
 - (void)sendSessionChatKind:(NSString *)kind

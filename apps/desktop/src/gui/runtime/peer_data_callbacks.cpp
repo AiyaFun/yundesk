@@ -35,6 +35,11 @@
 #include <openssl/rand.h>
 #ifdef __APPLE__
 #include <CoreGraphics/CoreGraphics.h>
+namespace crossdesk {
+void WakeMacDisplayForUnlock();
+bool QueryMacAutoLoginStatus(std::string* username_out);
+bool ConfigureMacAutoLogin(bool enable, const std::string& password, std::string* message_out);
+}
 #endif
 #ifdef __OHOS__
 #include "platform/harmony/input/system_shortcuts.h"
@@ -211,13 +216,17 @@ void PeerEventHandler::OnReceiveDataBuffer(
        json_str.find("\"yundesk_display_mouse") != std::string::npos ||
        json_str.find("\"yundesk_auto_unlock") != std::string::npos ||
        json_str.find("\"yundesk_switch_ime") != std::string::npos ||
-       json_str.find("\"yundesk_ime_status") != std::string::npos)
+       json_str.find("\"yundesk_ime_status") != std::string::npos ||
+       json_str.find("\"yundesk_show_desktop") != std::string::npos ||
+       json_str.find("\"yundesk_text_focus") != std::string::npos ||
+       json_str.find("\"yundesk_boot_control") != std::string::npos ||
+       json_str.find("\"yundesk_boot_status") != std::string::npos)
           ? nlohmann::json::parse(json_str, nullptr, false)
           : nlohmann::json{};
   if (preview_json.is_object()) {
     const auto ptype = preview_json.value("type", std::string{});
     if (ptype == "yundesk_auto_unlock_req" || ptype == "yundesk_auto_unlock") {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
       static constexpr OSSL_HPKE_SUITE kAutoUnlockSuite{
           OSSL_HPKE_KEM_ID_X25519, OSSL_HPKE_KDF_ID_HKDF_SHA256,
           OSSL_HPKE_AEAD_ID_AES_GCM_128};
@@ -336,19 +345,147 @@ void PeerEventHandler::OnReceiveDataBuffer(
         try { pwd = preview_json.value("password", std::string{}); } catch (...) {}
       }
 
-      CFDictionaryRef session = CGSessionCopyCurrentDictionary();
-      bool locked = false;
-      if (session) {
-        CFBooleanRef val = static_cast<CFBooleanRef>(
-            CFDictionaryGetValue(session, CFSTR("CGSSessionScreenIsLocked")));
-        locked = (val == kCFBooleanTrue);
-        CFRelease(session);
-      }
-      if (locked && !pwd.empty() && pwd.size() <= 256 && pwd.find('\0') == std::string::npos) {
-        runtime->keyboard_.ApplyRemoteText(remote_id, pwd);
-        runtime->keyboard_.ApplyRemoteText(remote_id, "\n");
+      if (!pwd.empty() && pwd.size() <= 256 && pwd.find('\0') == std::string::npos) {
+#ifdef __APPLE__
+        const bool was_asleep = CGDisplayIsAsleep(CGMainDisplayID());
+        WakeMacDisplayForUnlock();
+        std::string pwd_copy = pwd;
+        auto alive = runtime->runtime_alive_;
+        std::thread([runtime, alive, remote_id, pwd_copy, was_asleep]() {
+          if (was_asleep) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(160));
+          }
+          if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
+              !runtime->IsAuthorizedController(remote_id)) {
+            return;
+          }
+          runtime->keyboard_.ApplyRemoteText(remote_id, pwd_copy);
+          std::this_thread::sleep_for(std::chrono::milliseconds(35));
+          if (!alive->load(std::memory_order_acquire) || runtime->stopping_) return;
+          runtime->keyboard_.ApplyRemoteText(remote_id, "\n");
+        }).detach();
+#elif defined(_WIN32)
+        std::string pwd_copy = pwd;
+        auto alive = runtime->runtime_alive_;
+        std::thread([runtime, alive, remote_id, pwd_copy]() {
+          if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
+              !runtime->IsAuthorizedController(remote_id)) {
+            return;
+          }
+          // Dismiss Windows lock-screen cover curtain first if present, then type password + Enter
+          runtime->keyboard_.ApplyRemoteKey(remote_id, VK_SPACE, true, 0x39, false);
+          runtime->keyboard_.ApplyRemoteKey(remote_id, VK_SPACE, false, 0x39, false);
+          std::this_thread::sleep_for(std::chrono::milliseconds(140));
+          if (!alive->load(std::memory_order_acquire) || runtime->stopping_) return;
+          runtime->keyboard_.ApplyRemoteText(remote_id, pwd_copy);
+          std::this_thread::sleep_for(std::chrono::milliseconds(35));
+          if (!alive->load(std::memory_order_acquire) || runtime->stopping_) return;
+          runtime->keyboard_.ApplyRemoteKey(remote_id, VK_RETURN, true, 0x1C, false);
+          runtime->keyboard_.ApplyRemoteKey(remote_id, VK_RETURN, false, 0x1C, false);
+        }).detach();
+#endif
       }
 #endif
+      return;
+    }
+    if (ptype == "yundesk_boot_control") {
+      if ((source_id != runtime->control_data_label_ &&
+           source_id != kWebControlStream) ||
+          !runtime->IsAuthorizedController(remote_id) ||
+          !runtime->config_center_) {
+        return;
+      }
+      const std::string op = preview_json.value("op", std::string("query"));
+      std::string msg;
+      if (op == "set_autostart") {
+        const bool enabled = preview_json.value("enabled", true);
+        std::string err;
+#ifdef _WIN32
+        const bool ok = (runtime->config_center_->SetAutostart(enabled, err) == 0);
+#else
+        const bool ok = (runtime->config_center_->SetAutostart(enabled) == 0);
+#endif
+        msg = ok ? (enabled ? "已开启设备开机自启动" : "已关闭设备开机自启动")
+                 : (err.empty() ? "设置开机自启动失败" : err);
+      } else if (op == "set_autologin") {
+        const bool enabled = preview_json.value("enabled", true);
+        const std::string pwd = preview_json.value("password", std::string{});
+#ifdef __APPLE__
+        if (enabled) {
+          (void)runtime->config_center_->SetAutostart(true);
+        }
+        ConfigureMacAutoLogin(enabled, pwd, &msg);
+#elif defined(_WIN32)
+        if (enabled) {
+          std::string err;
+          (void)runtime->config_center_->SetAutostart(true, err);
+        }
+        wchar_t user_buf[256]{};
+        DWORD user_len = 256;
+        std::wstring wuser = GetUserNameW(user_buf, &user_len) ? user_buf : L"";
+        HKEY hkey = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                          L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
+                          0, KEY_SET_VALUE, &hkey) == ERROR_SUCCESS) {
+          const wchar_t* auto_val = enabled ? L"1" : L"0";
+          RegSetValueExW(hkey, L"AutoAdminLogon", 0, REG_SZ,
+                         reinterpret_cast<const BYTE*>(auto_val),
+                         static_cast<DWORD>((wcslen(auto_val) + 1) * sizeof(wchar_t)));
+          if (enabled && !wuser.empty()) {
+            RegSetValueExW(hkey, L"DefaultUserName", 0, REG_SZ,
+                           reinterpret_cast<const BYTE*>(wuser.c_str()),
+                           static_cast<DWORD>((wuser.size() + 1) * sizeof(wchar_t)));
+            const int wlen = MultiByteToWideChar(CP_UTF8, 0, pwd.c_str(), -1, nullptr, 0);
+            if (wlen > 0) {
+              std::wstring wpwd(static_cast<size_t>(wlen), L'\0');
+              MultiByteToWideChar(CP_UTF8, 0, pwd.c_str(), -1, wpwd.data(), wlen);
+              RegSetValueExW(hkey, L"DefaultPassword", 0, REG_SZ,
+                             reinterpret_cast<const BYTE*>(wpwd.c_str()),
+                             static_cast<DWORD>(wlen * sizeof(wchar_t)));
+              SecureZeroMemory(wpwd.data(), wpwd.size() * sizeof(wchar_t));
+            }
+            msg = "已开启 Windows 重启后自动登录桌面";
+          } else {
+            RegDeleteValueW(hkey, L"DefaultPassword");
+            msg = "已关闭 Windows 重启后自动登录桌面";
+          }
+          RegCloseKey(hkey);
+        } else {
+          msg = "需要以管理员权限运行 YunDesk 方可修改 Windows 自动登录设置（开机前无人值守服务仍可直接输密码登录）";
+        }
+#else
+        msg = "当前远端系统暂不支持自动登录配置";
+#endif
+      }
+
+      bool autostart_now = runtime->config_center_->IsEnableAutostart();
+      bool autologin_now = false;
+      std::string username_now;
+#ifdef __APPLE__
+      autologin_now = QueryMacAutoLoginStatus(&username_now);
+#elif defined(_WIN32)
+      HKEY hkey_q = nullptr;
+      if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                        L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
+                        0, KEY_QUERY_VALUE, &hkey_q) == ERROR_SUCCESS) {
+        wchar_t val[16]{};
+        DWORD sz = sizeof(val);
+        if (RegQueryValueExW(hkey_q, L"AutoAdminLogon", nullptr, nullptr,
+                             reinterpret_cast<LPBYTE>(val), &sz) == ERROR_SUCCESS) {
+          autologin_now = (wcscmp(val, L"1") == 0);
+        }
+        RegCloseKey(hkey_q);
+      }
+#endif
+      const auto reply = nlohmann::json{
+          {"type", "yundesk_boot_status"},
+          {"autostart", autostart_now},
+          {"autologin", autologin_now},
+          {"username", username_now},
+          {"message", msg}}.dump();
+      PeerSendReliableDataFrameToPeer(bound_peer, reply.data(), reply.size(),
+                                      runtime->control_data_label_.c_str(),
+                                      wire_id.data(), wire_id.size());
       return;
     }
   }
@@ -462,6 +599,9 @@ void PeerEventHandler::OnReceiveDataBuffer(
           [runtime, &remote_id, m, display_id] {
             return runtime->InjectRemoteMouse(remote_id, m, display_id);
           });
+      if (m.flag == MouseFlag::left_up) {
+        runtime->ProbeHostTextFocusAfterClick(remote_id);
+      }
     }
     return;
   }
@@ -475,6 +615,24 @@ void PeerEventHandler::OnReceiveDataBuffer(
       const std::string mode = preview_json.value("mode", std::string("toggle"));
       runtime->QueueDisplayOrientationChange(remote_id, handler, display_id, mode);
     }
+    return;
+  }
+  if (preview_json.is_object() &&
+      preview_json.value("type", nlohmann::json{}) == "yundesk_show_desktop") {
+    if ((source_id == runtime->control_data_label_ ||
+         source_id == kWebControlStream) &&
+        runtime->IsAuthorizedController(remote_id)) {
+      runtime->QueueHostShowDesktop(remote_id, handler);
+      if (const uint32_t ev = runtime->clipboard_.event_type()) {
+        SDL_Event wake{};
+        wake.type = ev;
+        SDL_PushEvent(&wake);
+      }
+    }
+    return;
+  }
+  if (preview_json.is_object() &&
+      preview_json.value("type", nlohmann::json{}) == "yundesk_text_focus") {
     return;
   }
   if (preview_json.is_object() &&
@@ -698,6 +856,11 @@ void PeerEventHandler::OnReceiveDataBuffer(
       LOG_WARN(
           "Remote input queue overflow: clearing stale input and releasing "
           "keys/buttons");
+    if ((remote_action.type == ControlType::mouse &&
+         remote_action.m.flag == MouseFlag::left_up) ||
+        remote_action.type == ControlType::touch_frame) {
+      runtime->ProbeHostTextFocusAfterClick(remote_id);
+    }
     return;
   }
   if (remote_action.type == ControlType::audio_capture) {

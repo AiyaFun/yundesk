@@ -181,6 +181,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
                     }
                     phase = 0;
                 } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+                    if (contacts.size() == 1 && remoteFocusChanged != null) remoteFocusChanged.run();
                     phase = 2;
                 } else continue;
             }
@@ -476,7 +477,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
         if (flag != 0) lastTapTime = -1;
         this.x = x; this.y = y;
         if (flag == 1) viewport.recordPrimaryInput(y);
-        if((flag==1||flag==3||flag==5)&&remoteFocusChanged!=null)remoteFocusChanged.run();
+        if((flag==1||flag==2||flag==3||flag==5)&&remoteFocusChanged!=null)remoteFocusChanged.run();
         session.pointer(x, y, flag, wheel);
         cursor.invalidate();
     }

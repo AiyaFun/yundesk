@@ -726,6 +726,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         btns.addView(saveBtn, new LinearLayout.LayoutParams(0, dp(44), 1.15f));
         card.addView(btns);
         ref[0] = ui.showCardDialog(this, card, true);
+        if (ref[0].getWindow() != null) {
+            ref[0].getWindow().setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                            | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        input.postDelayed(() -> {
+            input.requestFocus();
+            InputMethodManager imm = getSystemService(InputMethodManager.class);
+            if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+        }, 50);
     }
     private static boolean isClipboardImagePlaceholder(String text) {
         if (text == null) return true;
@@ -1706,6 +1716,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             public void showRemoteDesktop(){MainActivity.this.showRemoteDesktop();}
             public void reshareLastFile(){MainActivity.this.reshareLastReceivedFile();}
             public void switchRemoteIme(){MainActivity.this.switchRemoteIme();}
+            public void bootSettings(){MainActivity.this.openRemoteBootSettings();}
             public void pickFiles(){pickLocalFilesToUpload();}
             public void sendFile(){chooseFile();}public void saveFile(){saveReceivedFile();}public void secureAttention(){MainActivity.this.secureAttention();}
             public void releasePhysicalKeys(){ releaseKeys(); }
@@ -1751,7 +1762,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if(controls!=null)controls.resetKeyboardContext();
             lastRemoteTapMs=android.os.SystemClock.elapsedRealtime();
             maybeAutoOpenKeyboard();
+            mainHandler.postDelayed(this::maybeAutoOpenKeyboard, 90);
             mainHandler.postDelayed(this::maybeAutoOpenKeyboard, 220);
+            mainHandler.postDelayed(this::maybeAutoOpenKeyboard, 420);
         };
         controls.requestApplyInsets();
         video.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
@@ -1814,11 +1827,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private void sendUnlockText(String pwd) {
         if (!ready || session == null || pwd == null || pwd.isEmpty()) return;
-        sendText(pwd);
-        mainHandler.postDelayed(() -> {
-            if (ready && session != null) sendKeyChord(13);
-        }, 120);
-        toast("已一键输入开机密码");
+        session.autoUnlock(pwd);
+        toast("已发送开机 / 锁屏解锁密码");
     }
     private void sendOrEditUnlockPassword(boolean forceEdit) {
         if (!ready || session == null || connectedRemote.isEmpty()) return;
@@ -3361,19 +3371,181 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private final java.util.ArrayList<ReceivedFileEntry> receivedFiles = new java.util.ArrayList<>();
 
+    private boolean remoteHostAutostart = true;
+    private boolean remoteHostAutologin = false;
+    private String remoteHostAutoUser = "";
+    private Runnable remoteBootDialogRefresh;
+
+    private static boolean isVersionAtLeast368(String ver) {
+        if (ver == null || ver.isEmpty()) return false;
+        String clean = ver.startsWith("v") || ver.startsWith("V") ? ver.substring(1) : ver;
+        String[] parts = clean.split("[^0-9]+");
+        if (parts.length < 3) return false;
+        try {
+            int maj = Integer.parseInt(parts[0]);
+            int min = Integer.parseInt(parts[1]);
+            int pat = Integer.parseInt(parts[2]);
+            if (maj != 3) return maj > 3;
+            if (min != 6) return min > 6;
+            return pat >= 8;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private void showRemoteDesktop() {
         if (!ready || session == null || session.isViewOnly()) return;
-        // First exit any fullscreen video/player via Esc, then trigger OS Show Desktop.
-        sendKeyChord(27);
-        mainHandler.postDelayed(() -> {
-            if (!ready || session == null || session.isViewOnly()) return;
-            if ("macos".equals(hostPlatform)) {
-                sendKeyChord(122); // F11 Show Desktop on macOS
-            } else {
-                sendKeyChord(68, 0x5B); // Win+D Show Desktop on Windows/Linux
-            }
-        }, 90);
+        session.terminalSend("{\"type\":\"yundesk_show_desktop\"}");
+        if (!isVersionAtLeast368(remoteHostAppVersion)) {
+            sendKeyChord(27);
+            mainHandler.postDelayed(() -> {
+                if (!ready || session == null || session.isViewOnly()) return;
+                if ("macos".equals(hostPlatform)) {
+                    // Ctrl+Cmd+F exits native macOS fullscreen on older hosts
+                    sendKeyChord(70, 0x11, 0x5B);
+                } else {
+                    sendKeyChord(68, 0x5B); // Win+D Show Desktop on Windows/Linux
+                }
+            }, 90);
+        }
         toast(L10n.tr("已发送退出全屏 / 显示电脑桌面"));
+    }
+
+    private void openRemoteBootSettings() {
+        if (!ready || session == null || session.isViewOnly()) return;
+        session.terminalSend("{\"type\":\"yundesk_boot_control\",\"op\":\"query\"}");
+
+        LinearLayout card = ui.dialogCard();
+        final AlertDialog[] ref = new AlertDialog[1];
+        card.addView(ui.dialogHeader(
+                ui.iconBadge("key", 40, 13, MobileUi.BLUE_SOFT, MobileUi.BLUE_BORDER, BLUE),
+                40, L10n.tr("开机自启与自动登录"),
+                L10n.tr("远程控制电脑开机自启动、重启自动进桌面与一键锁屏解锁"),
+                () -> {
+                    remoteBootDialogRefresh = null;
+                    if (ref[0] != null) ref[0].dismiss();
+                }));
+        ui.gap(card, 12);
+
+        TextView statusLine = ui.text(L10n.tr("正在同步远端设备自启动状态…"), 12, false);
+        statusLine.setTextColor(SECONDARY);
+        card.addView(statusLine);
+        ui.gap(card, 10);
+
+        final android.widget.Switch autostartSwitch = new android.widget.Switch(this);
+        autostartSwitch.setText(L10n.tr("开机自启动 YunDesk"));
+        autostartSwitch.setTextColor(INK);
+        autostartSwitch.setTextSize(14f);
+        autostartSwitch.setChecked(remoteHostAutostart);
+        autostartSwitch.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable swBg = ui.background(MobileUi.SURFACE_SUBTLE, 14);
+        swBg.setStroke(Math.max(1, dp(0.75f)), LINE);
+        autostartSwitch.setBackground(swBg);
+        final boolean[] programmatic = {false};
+        autostartSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            if (programmatic[0] || session == null) return;
+            remoteHostAutostart = checked;
+            try {
+                JSONObject req = new JSONObject();
+                req.put("type", "yundesk_boot_control");
+                req.put("op", "set_autostart");
+                req.put("enabled", checked);
+                session.terminalSend(req.toString());
+            } catch (Exception ignored) {}
+        });
+        card.addView(autostartSwitch, new LinearLayout.LayoutParams(-1, -2));
+        ui.gap(card, 12);
+
+        TextView loginTitle = ui.text(L10n.tr("电脑开机 / 锁屏登录密码"), 12, true);
+        loginTitle.setTextColor(INK);
+        card.addView(loginTitle);
+        ui.gap(card, 6);
+
+        String savedPwd = "";
+        try { savedPwd = new SecretStore(this).get(unlockKey()); } catch (Exception ignored) {}
+        EditText pwdInput = new EditText(this);
+        pwdInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pwdInput.setHint(L10n.tr("输入远端 Mac / Win 系统登录密码"));
+        pwdInput.setTextColor(INK);
+        pwdInput.setHintTextColor(0xFF94A3B8);
+        pwdInput.setTextSize(14f);
+        pwdInput.setPadding(dp(13), dp(10), dp(13), dp(10));
+        GradientDrawable inBg = ui.background(MobileUi.SURFACE_SUBTLE, 14);
+        inBg.setStroke(Math.max(1, dp(0.75f)), LINE);
+        pwdInput.setBackground(inBg);
+        if (savedPwd != null && !savedPwd.isEmpty()) {
+            pwdInput.setText(savedPwd);
+            pwdInput.setSelection(pwdInput.getText().length());
+        }
+        card.addView(pwdInput, new LinearLayout.LayoutParams(-1, dp(44)));
+        ui.gap(card, 10);
+
+        LinearLayout actionRow = row();
+        TextView enableAutoLoginBtn = ui.primary(L10n.tr("开启重启自动登录"), () -> {
+            String pwd = pwdInput.getText().toString();
+            if (pwd.isEmpty()) {
+                toast(L10n.tr("请先输入电脑的系统登录密码"));
+                return;
+            }
+            try { new SecretStore(this).put(unlockKey(), pwd); } catch (Exception ignored) {}
+            try {
+                JSONObject req = new JSONObject();
+                req.put("type", "yundesk_boot_control");
+                req.put("op", "set_autologin");
+                req.put("enabled", true);
+                req.put("password", pwd);
+                session.terminalSend(req.toString());
+                toast(L10n.tr("正在配置远端重启自动登录…"));
+            } catch (Exception ignored) {}
+        });
+        enableAutoLoginBtn.setMinHeight(dp(42));
+        actionRow.addView(enableAutoLoginBtn, new LinearLayout.LayoutParams(0, dp(42), 1.2f));
+        actionRow.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+
+        TextView unlockNowBtn = ui.secondaryButton(L10n.tr("立即解锁"), BLUE, () -> {
+            String pwd = pwdInput.getText().toString();
+            if (pwd.isEmpty()) {
+                toast(L10n.tr("请先输入密码"));
+                return;
+            }
+            try { new SecretStore(this).put(unlockKey(), pwd); } catch (Exception ignored) {}
+            if (ref[0] != null) ref[0].dismiss();
+            sendUnlockText(pwd);
+        });
+        unlockNowBtn.setMinHeight(dp(42));
+        actionRow.addView(unlockNowBtn, new LinearLayout.LayoutParams(0, dp(42), 0.9f));
+        card.addView(actionRow);
+
+        ui.gap(card, 8);
+        TextView disableAutoLoginBtn = ui.secondaryButton(L10n.tr("关闭重启自动登录"), SECONDARY, () -> {
+            String pwd = pwdInput.getText().toString();
+            try {
+                JSONObject req = new JSONObject();
+                req.put("type", "yundesk_boot_control");
+                req.put("op", "set_autologin");
+                req.put("enabled", false);
+                req.put("password", pwd);
+                session.terminalSend(req.toString());
+            } catch (Exception ignored) {}
+        });
+        disableAutoLoginBtn.setMinHeight(dp(38));
+        card.addView(disableAutoLoginBtn, new LinearLayout.LayoutParams(-1, dp(38)));
+
+        remoteBootDialogRefresh = () -> {
+            programmatic[0] = true;
+            autostartSwitch.setChecked(remoteHostAutostart);
+            programmatic[0] = false;
+            String userSuffix = (remoteHostAutoUser == null || remoteHostAutoUser.isEmpty())
+                    ? "" : (" (" + remoteHostAutoUser + ")");
+            statusLine.setText((remoteHostAutostart ? "● 自启动：已开启" : "○ 自启动：未开启")
+                    + "   ·   "
+                    + (remoteHostAutologin ? ("● 自动登录：已开启" + userSuffix) : "○ 自动登录：需输密码"));
+        };
+        remoteBootDialogRefresh.run();
+
+        AlertDialog dlg = ui.showCardDialog(this, card, true);
+        ref[0] = dlg;
+        dlg.setOnDismissListener(d -> remoteBootDialogRefresh = null);
     }
 
     private void switchRemoteIme() {
@@ -3832,6 +4004,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         card.addView(composer, new LinearLayout.LayoutParams(-1, -2));
 
         ref[0] = ui.showCardDialog(this, card, true);
+        if (ref[0].getWindow() != null) {
+            ref[0].getWindow().setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                            | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        input.postDelayed(() -> {
+            input.requestFocus();
+            InputMethodManager imm = getSystemService(InputMethodManager.class);
+            if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+        }, 50);
     }
     private void clipboard() {
         NativeSession target = session;
@@ -4003,6 +4185,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         card.addView(actionRow, new LinearLayout.LayoutParams(-1, -2));
 
         ref[0] = ui.showCardDialog(this, card, true);
+        if (ref[0].getWindow() != null) {
+            ref[0].getWindow().setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                            | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        input.postDelayed(() -> {
+            input.requestFocus();
+            InputMethodManager imm = getSystemService(InputMethodManager.class);
+            if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+        }, 50);
     }
     void licenseDocument(String title,String value,Runnable back){
         installRoot("document:"+title,false);navigation(title,back);
@@ -4853,9 +5045,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         cancelVideoSettingsTimeout();if(controls!=null)controls.videoSettings(videoSettings);session.videoSettings(value,request);
         videoSettingsTimeout=()->{videoSettings.expire(request);if(controls!=null)controls.videoSettings(videoSettings);};mainHandler.postDelayed(videoSettingsTimeout,5000);
     }
+    private String remoteHostAppVersion = "";
     @Override public void cursorChanged(int shape, RemoteCursorBitmap bitmap) {
         if (video != null) video.setCursor(shape, bitmap);
-        if (shape == 7 && android.os.SystemClock.elapsedRealtime() - lastRemoteTapMs <= 450) {
+        if (shape == 7 && android.os.SystemClock.elapsedRealtime() - lastRemoteTapMs <= 900) {
             maybeAutoOpenKeyboard();
         }
     }
@@ -4870,6 +5063,23 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if (!imeName.isEmpty()) {
                 toast(L10n.tr("远端输入法：") + imeName);
             }
+            return;
+        }
+        if ("yundesk_text_focus".equals(message.opt("type"))) {
+            if (message.optBoolean("focused", false)
+                    && controls != null && ready && !session.isViewOnly()
+                    && android.os.SystemClock.elapsedRealtime() - lastRemoteTapMs <= 1500) {
+                controls.openSystemKeyboard();
+            }
+            return;
+        }
+        if ("yundesk_boot_status".equals(message.opt("type"))) {
+            remoteHostAutostart = message.optBoolean("autostart", remoteHostAutostart);
+            remoteHostAutologin = message.optBoolean("autologin", remoteHostAutologin);
+            remoteHostAutoUser = message.optString("username", remoteHostAutoUser);
+            String msg = message.optString("message", "");
+            if (!msg.isEmpty()) toast(msg);
+            if (remoteBootDialogRefresh != null) remoteBootDialogRefresh.run();
             return;
         }
         if(message.optInt("type",-1)==3||message.optInt("type",-1)==16){
@@ -4936,6 +5146,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if(!videoSettings.supported)cancelVideoSettingsTimeout();
             if(controls!=null)controls.videoSettings(videoSettings);
             if(videoSettings.supported&&!wasSupported)updateVideoSettings(videoSettings.selection, 0);
+            remoteHostAppVersion = info.optString("app_version", "");
             if(foreground&&preferences.getBoolean("networkConsent",false))remoteVersionCheck.hostInfo(info);
         }
     }
@@ -5469,6 +5680,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }), new LinearLayout.LayoutParams(0, dp(44), 1));
         card.addView(btns);
         ref[0] = ui.showCardDialog(this, card, true);
+        if (ref[0].getWindow() != null) {
+            ref[0].getWindow().setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                            | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        pwd.postDelayed(() -> {
+            pwd.requestFocus();
+            InputMethodManager imm = getSystemService(InputMethodManager.class);
+            if (imm != null) imm.showSoftInput(pwd, InputMethodManager.SHOW_IMPLICIT);
+        }, 50);
     }
 
     private void launchHeadlessTerminal(String targetId, String secret, boolean remember) {

@@ -412,6 +412,9 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
       std::erase_if(runtime->ime_switch_commands_, [&](const auto& request) {
         return request.remote_id == remote_id;
       });
+      std::erase_if(runtime->show_desktop_commands_, [&](const auto& request) {
+        return request.remote_id == remote_id;
+      });
       runtime->initial_display_resolutions_.erase(remote_id);
     }
 #ifdef _WIN32
