@@ -1,15 +1,28 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.6.9)</strong></p>
-  <p>macOS · Windows · Linux · iOS / iPadOS · Android (Controller + Rootless 1080p Host) · Web · Terminal CLI · AI Agent (MCP)</p>
+  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.7.0)</strong></p>
+  <p>macOS · Windows · Linux · iOS / iPadOS · Android (Controller + Rootless 1080p Host) · Web · Terminal CLI · AI Agent (MCP) · <strong>12 Native UI Languages</strong></p>
   <p>
-    <a href="README.md">简体中文</a> · <strong>English</strong> ·
+    🌐 <a href="README.md">简体中文</a> ·
+    <a href="README_ZH_TW.md">繁體中文</a> ·
+    <strong>English</strong> ·
+    <a href="README_JA.md">日本語</a> ·
+    <a href="README_KO.md">한국어</a> ·
+    <a href="README_ES.md">Español</a> ·
+    <a href="README_RU.md">Русский</a> ·
+    <a href="README_DE.md">Deutsch</a> ·
+    <a href="README_FR.md">Français</a> ·
+    <a href="README_PT.md">Português</a> ·
+    <a href="README_TR.md">Türkçe</a> ·
+    <a href="README_HE.md">עברית</a>
+  </p>
+  <p>
     <a href="https://apps.apple.com/app/yundesk/id6848494889">🍎 iOS App Store</a> ·
     <a href="#key-features--exclusives">✨ Key Features</a> ·
     <a href="#remote-ime--mobile-keyboard-deep-dive">⌨️ Remote IME</a> ·
     <a href="#how-yundesk-compares">📊 Comparison</a> ·
-    <a href="#whats-new-in-v369">🚀 What's New</a> ·
+    <a href="#whats-new-in-v370">🚀 What's New</a> ·
     <a href="#screenshots">🖼️ Screenshots</a> ·
     <a href="#ai-one-command-self-hosted-server">🤖 AI 1-Click Self-Host</a> ·
     <a href="#downloads--building">📦 Downloads & Build</a> ·
@@ -17,8 +30,9 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.6.9-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.7.0-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![App Store](https://img.shields.io/badge/App%20Store-iOS%20%2F%20iPadOS-0D96F6?style=flat-square&logo=apple&logoColor=white)](https://apps.apple.com/app/yundesk/id6848494889)
+  [![Languages](https://img.shields.io/badge/i18n-12%20Languages-0ea5e9?style=flat-square)](#key-features--exclusives)
   [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web%20%7C%20CLI%20%7C%20MCP-0f172a?style=flat-square)](#downloads--building)
   [![Self-Hosted](https://img.shields.io/badge/Self--Hosted-100%25%20Private%20%C2%B7%20YDS%20Domain%20Shield-16a34a?style=flat-square)](#ai-one-command-self-hosted-server)
   [![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](LICENSE)
@@ -44,6 +58,7 @@ Beyond hardware-accelerated H.265 / AV1 streaming (up to 144 FPS), low-latency P
 6. **🔄 Post-Reboot Pre-Login Unlock (macOS `LoginWindow` & Windows `SYSTEM`) + Remote Startup/Auto-Login Control**: Connect immediately after a reboot while the remote Mac or PC sits at the OS login screen, wake the display, and enter the login password via HPKE-encrypted hardware HID scan codes—plus toggle remote **Launch at Startup** and **Auto-Login After Reboot** right from your phone.
 7. **🎯 Bidirectional Cursor Drag-Into-Chat + Recursive Folder Copy-Paste + 8 MiB Sliding-Window Engine**: Drag files directly into a remote WeChat/Slack/browser/AI chat input box to auto-paste, or drag remote files out of the stream window onto your local desktop; `Cmd+C / Ctrl+C` entire directory trees across OSes; transfer large files via an 8 MiB sliding-window / 16x burst engine with a non-intrusive 4px top progress bar (bidirectional pause/resume/cancel) and `YDLT1` binary delta OTA updates.
 8. **🖥️ Luminous Ice-Blue 2-Column Workspace, Inline DeskHub Wall, Terminal CLI & AI Agent (MCP)**: Unified sidebar workspace with embedded DeskHub multi-device preview wall, zero-config LAN direct mode (`IP:52888`), terminal Kitty/Sixel CLI controller, and native MCP Server for AI Agents.
+9. **🌍 12 Native UI Languages Across Desktop, iOS & Android**: Full built-in localization for **Simplified Chinese, Traditional Chinese, English, Japanese, Korean, Spanish, Russian, German, French, Portuguese, Turkish, and Hebrew (including native RTL layout)**—switchable anytime without altering remote clipboard or file names.
 
 ---
 
@@ -62,7 +77,7 @@ Beyond hardware-accelerated H.265 / AV1 streaming (up to 144 FPS), low-latency P
 
 ## 📊 How YunDesk Compares
 
-| Capability | **<img src="docs/images/yundesk-logo.png" width="18" height="18" align="absmiddle" alt="" /> YunDesk (v3.6.9)** | **Commercial Tools (TeamViewer / ToDesk / Sunlogin)** | **Traditional OSS Tools (RustDesk, etc.)** |
+| Capability | **<img src="docs/images/yundesk-logo.png" width="18" height="18" align="absmiddle" alt="" /> YunDesk (v3.7.0)** | **Commercial Tools (TeamViewer / ToDesk / Sunlogin)** | **Traditional OSS Tools (RustDesk, etc.)** |
 | --- | :---: | :---: | :---: |
 | **100% Open-Source Self-Hosted / Zero Throttling / Zero Ads** | ✅ Full speed, zero paywalls | ❌ Closed-source, free-tier throttling & popups | ✅ Open-source self-hosted |
 | **Encrypted Self-Hosted Domain Shield (`YDS-` Token)** | ✅ **Encrypted at rest + masked UI + `YDS-` import** | ❌ No self-hosting | ❌ Plaintext IP/domain exposed in UI & config |
@@ -77,14 +92,16 @@ Beyond hardware-accelerated H.265 / AV1 streaming (up to 144 FPS), low-latency P
 | **Drag-Into-Chat Auto-Paste & Drag-Out-of-Window Pull** | ✅ **Bidirectional cursor drop + recursive folder `Cmd+C`** | ❌ Folder manager only | ❌ Folder manager only |
 | **8 MiB Sliding-Window Engine + 4px Top Bar + `YDLT1` Delta OTA** | ✅ **Non-blocking 4px bar + KB/MB binary delta updates** | ❌ Full installer downloads & modal popups | ❌ Manual full downloads |
 | **Terminal CLI (Kitty/Sixel) & Native AI Agent (MCP) Control** | ✅ **Built-in** | ❌ None | ❌ None |
+| **Native Multi-Language UI (Desktop + iOS + Android + RTL)** | ✅ **12 Built-in Languages (EN/ZH-CN/ZH-TW/JA/KO/ES/RU/DE/FR/PT/TR/HE)** | ⚠️ Often 1–2 languages only | ✅ Multi-language |
 
 ---
 
-<a id="whats-new-in-v369"></a>
+<a id="whats-new-in-v370"></a>
 
-## 🚀 What's New in `v3.6.9`
+## 🚀 What's New in `v3.7.0`
 
-- **Strict OS Lock-Screen Guard (Zero Password Leakage Into Open Dialogs)**: Separated macOS OS-level session lock verification (`CGSessionCopyCurrentDictionary`) from ordinary password inputs, enforced pre-challenge and post-wake OS lock-screen verification on macOS and Windows hosts, and gated mobile auto-unlock on `lock_verified: true` while skipping mid-session reconnects.
+- **Online-Only In-Session Quick-Switch Bar & 12-Language Native UI/Docs (`v3.7.0`)**: The floating in-session `⇄ Switch Screen/Device` bar strictly filters out all offline history/cloud devices and deduplicates by peer ID (only active/connected/online devices appear); completed native 12-language client localization (including RTL Hebrew) alongside a 12-language GitHub documentation switcher, official iOS App Store link, and AI 1-click self-hosted deployment guide.
+- **Strict OS Lock-Screen Guard (`v3.6.9`, Zero Password Leakage Into Open Dialogs)**: Separated macOS OS-level session lock verification (`CGSessionCopyCurrentDictionary`) from ordinary password inputs, enforced pre-challenge and post-wake OS lock-screen verification on macOS and Windows hosts, and gated mobile auto-unlock on `lock_verified: true` while skipping mid-session reconnects.
 - **Pure-Bitmap Screenshot Clipboard & "My Devices" Official / Self-Hosted Badges**: Published pure native bitmap clipboard formats (`PNG / TIFF / CF_DIB`) without temporary `FileURL / CF_HDROP` paths for screenshots, and added clear **Official Public / Self-Hosted** server badges with persisted cross-server routing on all **My Devices** cards.
 - **Sleeping Mac Offline Accuracy, Show Desktop, Instant Text-Focus Keyboard & Post-Reboot Login (`v3.6.8`)**: macOS IOKit sleep interception + DarkWake filtering, `yundesk_show_desktop` native Fullscreen exit, Accessibility `yundesk_text_focus` zero-lag mobile IME popup, and macOS `LoginWindow` pre-login daemon + remote auto-login controls.
 
@@ -94,13 +111,13 @@ See [`apps/desktop/resources/release-notes.json`](apps/desktop/resources/release
 
 <a id="screenshots"></a>
 
-## 🖼️ Interface Preview (v3.6.9 Luminous Ice-Blue UI)
+## 🖼️ Interface Preview (v3.7.0 Luminous Ice-Blue UI)
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/desktop-main-en.png" alt="YunDesk v3.6.9 Desktop 2-Column Workspace" /><br />
-      <sub><b>Desktop 2-Column Workspace (v3.6.9)</b>: Sidebar navigation, Ice-Blue local card, One-Time Cross-Server Code bar, encrypted server pill & visual My Devices</sub>
+      <img src="docs/images/desktop-main-en.png" alt="YunDesk v3.7.0 Desktop 2-Column Workspace" /><br />
+      <sub><b>Desktop 2-Column Workspace (v3.7.0)</b>: Sidebar navigation, Ice-Blue local card, One-Time Cross-Server Code bar, encrypted server pill & visual My Devices</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/images/desktop-lan-en.png" alt="YunDesk Zero-Config LAN Direct Mode" /><br />

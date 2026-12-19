@@ -7347,18 +7347,131 @@ void GuiApplication::SyncStreamDisplayTabs(StreamView& view, bool connected) {
   {
     std::vector<ui::QuickSwitchDevice> quick_items;
     quick_items.reserve(6);
+    std::set<std::string> seen_ids;
+    const std::string local_id = CompactPeerId(client_id_);
+    std::string cur_host;
+    int cur_port = 0;
+    if (config_center_) {
+      const auto [is_sh, sh, sp] = GetSignalServerSettings(*config_center_);
+      (void)is_sh;
+      cur_host = sh;
+      cur_port = (sp > 0 && sp <= 65535)
+                     ? sp
+                     : (cur_host == kOfficialPublicSignalHost ? 443 : 9099);
+    }
+    struct CloudOnlineState {
+      bool online = false;
+      std::string signal_host;
+      int signal_port = 0;
+      std::string device_name;
+    };
+    std::unordered_map<std::string, CloudOnlineState> cloud_map;
+    std::vector<PublicAccountClient::CloudDevice> cloud_devices;
+    if (public_account_ && public_account_->IsSignedIn()) {
+      cloud_devices = public_account_->CloudDevices();
+      for (const auto& d : cloud_devices) {
+        if (!d.can_host || d.peer_id.empty()) continue;
+        if (!local_id.empty() && d.peer_id == local_id) continue;
+        cloud_map[d.peer_id] = CloudOnlineState{
+            d.online, d.signal_host, d.signal_port, d.device_name};
+      }
+    }
+    const auto is_session_live = [&](const std::string& id) -> bool {
+      if (id.empty()) return false;
+      if (id == props->remote_id_) return connected && !props->closing_;
+      const auto target = FindRemoteSession(id);
+      return target && !target->closing_ &&
+             target->connection_status_.load() ==
+                 MiniRtcConnectionStatus::MiniRtcConnectionConnected;
+    };
+    const auto is_peer_online = [&](const std::string& id,
+                                    const std::string& rec_host,
+                                    bool is_lan) -> bool {
+      if (is_session_live(id)) return true;
+      if (is_lan) return false;
+      const bool same_or_unknown_server =
+          rec_host.empty() || (!cur_host.empty() && rec_host == cur_host);
+      if (same_or_unknown_server) {
+        if (const auto live = device_presence_cache_.GetOnline(id);
+            live.has_value()) {
+          return *live;
+        }
+        if (const auto it = cloud_map.find(id); it != cloud_map.end()) {
+          if (it->second.signal_host.empty() ||
+              it->second.signal_host == cur_host || !rec_host.empty()) {
+            return it->second.online;
+          }
+        }
+        return false;
+      }
+      if (const auto it = cloud_map.find(id); it != cloud_map.end()) {
+        return it->second.online;
+      }
+      return false;
+    };
+
+    if (!props->remote_id_.empty()) {
+      std::string active_label = SessionDisplayName(props->remote_id_);
+      if (active_label.empty()) {
+        active_label =
+            view.endpoint.empty() ? props->remote_id_ : view.endpoint;
+      }
+      seen_ids.insert(props->remote_id_);
+      quick_items.push_back(ui::QuickSwitchDevice{
+          UiText(props->remote_id_),
+          UiText(active_label),
+          true,
+          connected && !props->closing_,
+      });
+    }
+
     for (const auto& [_, recent] : recent_connections_) {
       if (!recent.controller_id.empty() || recent.remote_id.empty()) continue;
+      if (!local_id.empty() && recent.remote_id == local_id) continue;
+      if (seen_ids.count(recent.remote_id)) continue;
       if (quick_items.size() >= 6) break;
-      std::string label = recent.remote_host_name;
-      if (label.empty()) label = recent.remote_id;
-      const bool is_active = (recent.remote_id == props->remote_id_);
-      const bool is_connected = is_active || (FindStreamView(recent.remote_id) != nullptr);
+      const bool is_lan = recent.incoming_lan || !recent.lan.address.empty();
+      const bool live_conn = is_session_live(recent.remote_id);
+      const bool online =
+          is_peer_online(recent.remote_id, recent.signal_host, is_lan);
+      if (!live_conn && !online) continue;
+      std::string label = settings_.RecentConnectionDisplayName(recent);
+      if (label.empty()) {
+        label = recent.remote_host_name.empty() ? recent.remote_id
+                                                : recent.remote_host_name;
+      }
+      seen_ids.insert(recent.remote_id);
       quick_items.push_back(ui::QuickSwitchDevice{
           UiText(recent.remote_id),
           UiText(label),
-          is_active,
-          is_connected,
+          false,
+          live_conn,
+      });
+    }
+
+    for (const auto& d : cloud_devices) {
+      if (quick_items.size() >= 6) break;
+      if (!d.can_host || d.peer_id.empty()) continue;
+      if (!local_id.empty() && d.peer_id == local_id) continue;
+      if (seen_ids.count(d.peer_id)) continue;
+      const bool live_conn = is_session_live(d.peer_id);
+      bool eff_online = d.online;
+      if (!cur_host.empty() && d.signal_host == cur_host &&
+          (d.signal_port <= 0 || d.signal_port == cur_port)) {
+        if (const auto live = device_presence_cache_.GetOnline(d.peer_id);
+            live.has_value()) {
+          eff_online = *live;
+        }
+      }
+      if (!live_conn && !eff_online) continue;
+      const std::string label =
+          d.device_name.empty() ? d.peer_id : d.device_name;
+      seen_ids.insert(d.peer_id);
+      quick_items.push_back(ui::QuickSwitchDevice{
+          UiText(d.peer_id),
+          UiText(label),
+          false,
+          live_conn,
       });
     }
     ui::UpdateModelRows(*view.quick_switch_model, std::move(quick_items));
