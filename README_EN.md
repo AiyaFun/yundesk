@@ -1,5 +1,6 @@
 <div align="center">
-  <h1>☁️ YunDesk</h1>
+  <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
+  <h1>YunDesk</h1>
   <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.6.9)</strong></p>
   <p>macOS · Windows · Linux · iOS / iPadOS · Android (Controller + Rootless 1080p Host) · Web · Terminal CLI · AI Agent (MCP)</p>
   <p>
@@ -60,7 +61,7 @@ Beyond hardware-accelerated H.265 / AV1 streaming (up to 144 FPS), low-latency P
 
 ## 📊 How YunDesk Compares
 
-| Capability | **☁️ YunDesk (v3.6.9)** | **Commercial Tools (TeamViewer / ToDesk / Sunlogin)** | **Traditional OSS Tools (RustDesk, etc.)** |
+| Capability | **<img src="docs/images/yundesk-logo.png" width="18" height="18" align="absmiddle" alt="" /> YunDesk (v3.6.9)** | **Commercial Tools (TeamViewer / ToDesk / Sunlogin)** | **Traditional OSS Tools (RustDesk, etc.)** |
 | --- | :---: | :---: | :---: |
 | **100% Open-Source Self-Hosted / Zero Throttling / Zero Ads** | ✅ Full speed, zero paywalls | ❌ Closed-source, free-tier throttling & popups | ✅ Open-source self-hosted |
 | **Encrypted Self-Hosted Domain Shield (`YDS-` Token)** | ✅ **Encrypted at rest + masked UI + `YDS-` import** | ❌ No self-hosting | ❌ Plaintext IP/domain exposed in UI & config |

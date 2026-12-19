@@ -1,5 +1,6 @@
 <div align="center">
-  <h1>☁️ YunDesk</h1>
+  <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
+  <h1>YunDesk</h1>
   <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.6.9）</strong></p>
   <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP)</p>
   <p>
@@ -113,7 +114,7 @@ flowchart LR
 
 ## 📊 与常见远控竞品深度对比
 
-| 核心场景与能力维度 | **☁️ YunDesk（本项目 v3.6.9）** | **常见商业远控（ToDesk / 向日葵 / TeamViewer）** | **传统开源远控（RustDesk 等）** |
+| 核心场景与能力维度 | **<img src="docs/images/yundesk-logo.png" width="18" height="18" align="absmiddle" alt="" /> YunDesk（本项目 v3.6.9）** | **常见商业远控（ToDesk / 向日葵 / TeamViewer）** | **传统开源远控（RustDesk 等）** |
 | --- | :---: | :---: | :---: |
 | **100% 开源自建 / 零限速 / 零广告弹窗** | ✅ 完全开源，自建满速零限制 | ❌ 闭源，免费版限速/限帧/频繁商业弹窗 | ✅ 开源支持自建 |
 | **自有服务器域名/IP 加密防暴露（`YDS-` 接入码）** | ✅ **落盘加密 + UI 全脱敏 + `YDS-` 加密口令** | ❌ 不支持自建服务器 | ❌ 明文显示 IP/域名，易被窥屏或公网扫描 |

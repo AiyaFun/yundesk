@@ -1,4 +1,4 @@
-# ☁️ YunDesk (Русский)
+# <img src="docs/images/yundesk-logo.png" width="28" height="28" align="absmiddle" alt="YunDesk" /> YunDesk (Русский)
 
 **YunDesk (`v3.6.9`)** — лёгкий кроссплатформенный удалённый рабочий стол с открытым исходным кодом и поддержкой 100% собственного сервера (macOS · Windows · Linux · iOS / iPadOS · Android [управление + 1080p хост без Root] · Web · CLI · MCP AI Agent).
 
