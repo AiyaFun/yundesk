@@ -78,6 +78,7 @@ bool ExitFullScreenOrShowMacDesktop();
 bool IsMacTextInputFocused();
 void StartMacPowerSleepObserver(std::function<void(bool sleeping)> on_power_change);
 bool IsMacSleepingOrClamshellClosed();
+bool IsMacOSLockScreenActive();
 void WakeMacDisplayForUnlock();
 bool QueryMacAutoLoginStatus(std::string* username_out);
 bool ConfigureMacAutoLogin(bool enable, const std::string& password, std::string* message_out);

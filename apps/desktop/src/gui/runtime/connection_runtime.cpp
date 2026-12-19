@@ -507,12 +507,14 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
                                             direct->channel->peer_fingerprint}
                      : Thumbnail::LanTarget{};
           const auto& record_id = props->DeviceRecordId();
+          const std::string rec_host = direct ? std::string{} : std::string(props->params_.signal_server_ip);
+          const int rec_port = direct ? 0 : props->params_.signal_server_port;
           if (thumbnail->SaveToThumbnail(
                   nv12, video_width, video_height, record_id,
                   props->remote_host_name_,
                   props->remember_password_ ? props->remote_password_ : "",
                   platform, direct ? &target : nullptr, props->history_generation_,
-                  props->history_password_revision_) != 0) {
+                  props->history_password_revision_, rec_host, rec_port) != 0) {
             LOG_ERROR("Failed to save recent connection");
           }
         }

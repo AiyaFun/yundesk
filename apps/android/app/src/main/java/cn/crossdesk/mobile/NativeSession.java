@@ -562,12 +562,12 @@ final class NativeSession implements AutoCloseable {
                 ui(() -> listener.controlFeedback(L10n.tr("指令发送失败，请重试")));
         });
     }
-    void autoUnlock(String password){
+    void autoUnlock(String password, boolean requireLockVerified){
         if(password==null||password.isEmpty())return;
         final byte[] bytes=password.getBytes(StandardCharsets.UTF_8);
         execute(()->{
             try {
-                if(!viewOnly&&connected&&handle!=0)nAutoUnlock(handle,bytes);
+                if(!viewOnly&&connected&&handle!=0)nAutoUnlock(handle,bytes,requireLockVerified);
             } finally {
                 java.util.Arrays.fill(bytes, (byte) 0);
             }
@@ -889,7 +889,7 @@ final class NativeSession implements AutoCloseable {
     private static native void nControl(long handle, int type, int value);
     private static native boolean nDisplayResolution(long handle,int displayId,String displayKey,int width,int height,long requestId);
     private static native boolean nToggleRemoteDisplayOrientation(long handle, int displayId);
-    private static native boolean nAutoUnlock(long handle,byte[] password);
+    private static native boolean nAutoUnlock(long handle,byte[] password,boolean requireLockVerified);
     private static native boolean nVerifyEd25519(byte[] payload, String sigHex, String pubKeyHex);
     private static native boolean nVideoSettings(long handle,int quality,int frameRate,int preference,long requestId);
     private static native boolean nAnnouncementRequest(long handle,byte[] data);

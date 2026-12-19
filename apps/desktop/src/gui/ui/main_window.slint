@@ -38,6 +38,8 @@ export struct RecentConnection {
     thumbnail: image,
     has-thumbnail: bool,
     platform: string,
+    server-tag: string,
+    self-hosted: bool,
 }
 
 export struct CloudDeviceItem {
@@ -954,7 +956,7 @@ export component MainWindow inherits Window {
         recent-scroll.content-x = 0px;
     }
     out property <length> recent-preview-width: max(1px, (recent-scroll.width - 24px) / 3);
-    out property <length> recent-preview-height: 80px;
+    out property <length> recent-preview-height: 72px;
     in property <[string]> recent-groups: [GalleryStrings.texts[57], GalleryStrings.texts[31]];
     in-out property <int> recent-group-index: 0;
     callback recent-group-selected(int);
@@ -2772,7 +2774,7 @@ export component MainWindow inherits Window {
                     alignment: start;
                     for connection[index] in root.recent-connections: connection-card := Rectangle {
                         width: root.recent-preview-width;
-                        height: 126px;
+                        height: 120px;
                         background: transparent;
                         private property <bool> available: connection.lan || connection.online || connection.connected;
                         private property <string> source: connection.incoming ? connection.source
@@ -2795,7 +2797,7 @@ export component MainWindow inherits Window {
 
                         Rectangle {
                             width: connection-card.content-width;
-                            height: 124px;
+                            height: 118px;
                             border-radius: UiRadius.surface;
                             background: white;
                             clip: true;
@@ -2842,42 +2844,55 @@ export component MainWindow inherits Window {
                                     color: white; font-size: 11px; horizontal-alignment: center;
                                     vertical-alignment: center; overflow: elide;
                                 }
-                                if !connection.incoming: Rectangle {
-                                    x: 8px; y: 8px;
-                                    width: presence-label.preferred-width + 24px; height: 20px;
-                                    background: #fffffff0; border-radius: self.height / 2;
+                                if !connection.incoming: HorizontalLayout {
+                                    x: 8px; y: 8px; height: 20px; spacing: 5px; alignment: start;
                                     Rectangle {
-                                        x: 8px; y: (parent.height - self.height) / 2;
-                                        width: 5px; height: 5px; border-radius: self.height / 2;
-                                        background: connection-card.available ? WorkbenchStyle.success : WorkbenchStyle.muted;
+                                        width: presence-label.preferred-width + 24px; height: 20px;
+                                        background: #fffffff0; border-radius: 10px;
+                                        Rectangle {
+                                            x: 8px; y: (parent.height - self.height) / 2;
+                                            width: 5px; height: 5px; border-radius: self.height / 2;
+                                            background: connection-card.available ? WorkbenchStyle.success : WorkbenchStyle.muted;
+                                        }
+                                        presence-label := Text {
+                                            x: 17px; width: self.preferred-width; height: parent.height;
+                                            text: connection.lan ? "LAN" : connection-card.available ? UiStrings.online : UiStrings.offline;
+                                            color: connection-card.available ? WorkbenchStyle.success : WorkbenchStyle.muted;
+                                            font-size: 10px; font-weight: 500; vertical-alignment: center;
+                                        }
                                     }
-                                    presence-label := Text {
-                                        x: 17px; width: self.preferred-width; height: parent.height;
-                                        text: connection.lan ? "LAN" : connection-card.available ? UiStrings.online : UiStrings.offline;
-                                        color: connection-card.available ? WorkbenchStyle.success : WorkbenchStyle.muted;
-                                        font-size: 10px; font-weight: 500; vertical-alignment: center;
+                                    if !connection.lan && connection.server-tag != "": Rectangle {
+                                        width: server-tag-label.preferred-width + 14px; height: 20px;
+                                        background: connection.self-hosted ? #065f46e6 : #1d4ed8e6;
+                                        border-radius: 10px;
+                                        server-tag-label := Text {
+                                            x: 7px; width: self.preferred-width; height: parent.height;
+                                            text: connection.server-tag;
+                                            color: #ffffff;
+                                            font-size: 10px; font-weight: 600; vertical-alignment: center;
+                                        }
                                     }
                                 }
                             }
                             Rectangle {
                                 x: 0px;
-                                y: 80px;
+                                y: root.recent-preview-height;
                                 width: parent.width;
-                                height: 44px;
+                                height: 46px;
                                 background: white;
                                 SurfaceSeparator { x: 0px; y: 0px; width: parent.width; height: 1px; outline-color: UiSurface.separator; }
                                 Text {
                                     x: 12px; y: 5px; height: 19px;
-                                    width: parent.width - (connection.incoming ? 24px : 56px);
+                                    width: parent.width - (connection.incoming ? 24px : 82px);
                                     text: connection.display-name;
                                     color: WorkbenchStyle.text;
                                     font-size: 13px; font-weight: 600;
                                     overflow: elide; vertical-alignment: center;
                                 }
                                 Text {
-                                    x: 12px; y: 24px; height: 16px; width: parent.width - (connection.incoming ? 24px : 56px);
+                                    x: 12px; y: 24px; height: 16px; width: parent.width - (connection.incoming ? 24px : 82px);
                                     text: connection-card.source; font-size: 11px; color: WorkbenchStyle.muted;
-                                    overflow: elide;
+                                    overflow: elide; vertical-alignment: center;
                                 }
                             }
                             // The software renderer only clips rectangular bounds.
@@ -2894,13 +2909,13 @@ export component MainWindow inherits Window {
                         }
                         card-touch := TouchArea {
                             width: connection-card.content-width;
-                            height: 124px;
+                            height: 118px;
                             mouse-cursor: connection.incoming ? default : pointer;
                             clicked => { connection-card.connect(); }
                             image-touch := TouchArea {
                                 x: 0px; y: 0px;
                                 width: parent.width;
-                                height: 80px;
+                                height: root.recent-preview-height;
                                 mouse-cursor: card-touch.mouse-cursor;
                                 clicked => { connection-card.connect(); }
                                 function show-details() {
@@ -2981,7 +2996,7 @@ export component MainWindow inherits Window {
                                 }
                             }
                             if !connection.incoming: WorkbenchButton {
-                                x: parent.width - self.width - 42px; y: 88px;
+                                x: parent.width - self.width - 42px; y: 81px;
                                 width: 28px; height: 28px;
                                 soft: true;
                                 icon: FontAwesomeIcons.code;
@@ -2994,7 +3009,7 @@ export component MainWindow inherits Window {
                                 }
                             }
                             if !connection.incoming: WorkbenchButton {
-                                x: parent.width - self.width - 8px; y: 88px;
+                                x: parent.width - self.width - 8px; y: 81px;
                                 width: 28px; height: 28px;
                                 soft: true;
                                 primary: !connection.connected;
@@ -3015,7 +3030,7 @@ export component MainWindow inherits Window {
                             }
                         }
                         FlatSurface {
-                            width: parent.width; height: 124px;
+                            width: parent.width; height: 118px;
                              border-radius: UiRadius.surface;
                             outline-color: card-touch.has-hover || card-menu.menu-open ? UiSurface.hover : UiSurface.edge;
                             animate outline-color { duration: 120ms; }
@@ -3104,7 +3119,9 @@ export component MainWindow inherits Window {
                         }
                         Text {
                             x: 130px; y: 42px; width: parent.width - 310px; height: 18px;
-                            text: conn.remote-id + (conn.group-names != "" ? (" · " + conn.group-names) : "");
+                            text: conn.remote-id
+                                + (conn.server-tag != "" ? (" · " + conn.server-tag) : "")
+                                + (conn.group-names != "" ? (" · " + conn.group-names) : "");
                             font-size: 12px; color: WorkbenchStyle.muted;
                             vertical-alignment: center; overflow: elide;
                         }

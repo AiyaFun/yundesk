@@ -157,6 +157,7 @@ struct Session {
   }
   std::optional<VideoPicture> early_picture;
   std::string pending_unlock_secret;
+  bool pending_unlock_require_verified = false;
   mobile_controller::MobileCursorPresentation cursor;
   RemoteCursorShape published_shape = RemoteCursorShape::default_cursor;
 
@@ -564,11 +565,24 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
       ctx->owner->Event(4, data, size);
       return;
     }
+    if (fb.is_object() && fb.value("type", json{}) == "yundesk_auto_unlock_skip") {
+      std::lock_guard lock(ctx->owner->unlock_mutex);
+      if (!ctx->owner->pending_unlock_secret.empty()) {
+        OPENSSL_cleanse(ctx->owner->pending_unlock_secret.data(),
+                        ctx->owner->pending_unlock_secret.size());
+        ctx->owner->pending_unlock_secret.clear();
+      }
+      ctx->owner->pending_unlock_require_verified = false;
+      return;
+    }
     if (fb.is_object() && fb.value("type", json{}) == "yundesk_auto_unlock_challenge") {
       std::string secret;
+      bool require_verified = false;
       {
         std::lock_guard lock(ctx->owner->unlock_mutex);
         secret.swap(ctx->owner->pending_unlock_secret);
+        require_verified = ctx->owner->pending_unlock_require_verified;
+        ctx->owner->pending_unlock_require_verified = false;
       }
       struct CleanSecret {
         std::string& s;
@@ -577,6 +591,9 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
         }
       } clean_secret{secret};
       if (secret.empty()) return;
+      if (require_verified && !fb.value("lock_verified", false)) {
+        return;
+      }
       const std::string pub_hex = fb.value("pub", std::string{});
       const std::string nonce_hex = fb.value("nonce", std::string{});
       std::vector<unsigned char> pub_bytes;
@@ -1056,7 +1073,7 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nToggleRemoteDisplayOrientation
       s->controller, data.data(), data.size(), kControlStream) == 0;
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nAutoUnlock)(
-    JNIEnv* env, jclass, jlong handle, jbyteArray password) {
+    JNIEnv* env, jclass, jlong handle, jbyteArray password, jboolean require_verified) {
   auto* s = From(handle);
   if (!s || !s->controller || s->stopping || !password) return false;
   const auto size = env->GetArrayLength(password);
@@ -1076,6 +1093,7 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nAutoUnlock)(
       OPENSSL_cleanse(s->pending_unlock_secret.data(), s->pending_unlock_secret.size());
     }
     s->pending_unlock_secret = pwd;
+    s->pending_unlock_require_verified = (require_verified == JNI_TRUE);
   }
   const std::string req = json{{"type", "yundesk_auto_unlock_req"}}.dump();
   return MiniRtcSendReliableDataFrame(

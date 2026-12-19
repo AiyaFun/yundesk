@@ -36,6 +36,7 @@
 #ifdef __APPLE__
 #include <CoreGraphics/CoreGraphics.h>
 namespace crossdesk {
+bool IsMacOSLockScreenActive();
 void WakeMacDisplayForUnlock();
 bool QueryMacAutoLoginStatus(std::string* username_out);
 bool ConfigureMacAutoLogin(bool enable, const std::string& password, std::string* message_out);
@@ -48,6 +49,7 @@ bool ConfigureMacAutoLogin(bool enable, const std::string& password, std::string
 #if _WIN32
 #include "desktop_transition_policy.h"
 #include "interactive_desktop.h"
+#include "platform/windows/unlock/windows_unlock.h"
 #include "service_host.h"
 #include "session_helper_shared.h"
 #include "unattended_config.h"
@@ -267,6 +269,30 @@ void PeerEventHandler::OnReceiveDataBuffer(
         return;
       }
       if (ptype == "yundesk_auto_unlock_req") {
+#ifdef __APPLE__
+        const bool display_asleep = CGDisplayIsAsleep(CGMainDisplayID());
+        if (display_asleep) {
+          WakeMacDisplayForUnlock();
+        } else if (!IsMacOSLockScreenActive()) {
+          const auto skip_msg = nlohmann::json{
+              {"type", "yundesk_auto_unlock_skip"},
+              {"reason", "unlocked"}}.dump();
+          PeerSendReliableDataFrameToPeer(bound_peer, skip_msg.data(), skip_msg.size(),
+                                          runtime->control_data_label_.c_str(),
+                                          wire_id.data(), wire_id.size());
+          return;
+        }
+#elif defined(_WIN32)
+        if (!runtime->unattended_host_ && !windows_unlock::ConsoleLocked()) {
+          const auto skip_msg = nlohmann::json{
+              {"type", "yundesk_auto_unlock_skip"},
+              {"reason", "unlocked"}}.dump();
+          PeerSendReliableDataFrameToPeer(bound_peer, skip_msg.data(), skip_msg.size(),
+                                          runtime->control_data_label_.c_str(),
+                                          wire_id.data(), wire_id.size());
+          return;
+        }
+#endif
         std::array<unsigned char, 32> pub{};
         size_t pub_len = pub.size();
         EVP_PKEY* raw_key = nullptr;
@@ -291,7 +317,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
         const auto challenge_msg = nlohmann::json{
             {"type", "yundesk_auto_unlock_challenge"},
             {"pub", pub_hex},
-            {"nonce", nonce_hex}}.dump();
+            {"nonce", nonce_hex},
+            {"lock_verified", true}}.dump();
         PeerSendReliableDataFrameToPeer(bound_peer, challenge_msg.data(), challenge_msg.size(),
                                         runtime->control_data_label_.c_str(),
                                         wire_id.data(), wire_id.size());
@@ -348,38 +375,71 @@ void PeerEventHandler::OnReceiveDataBuffer(
       if (!pwd.empty() && pwd.size() <= 256 && pwd.find('\0') == std::string::npos) {
 #ifdef __APPLE__
         const bool was_asleep = CGDisplayIsAsleep(CGMainDisplayID());
-        WakeMacDisplayForUnlock();
+        if (was_asleep) {
+          WakeMacDisplayForUnlock();
+        } else if (!IsMacOSLockScreenActive()) {
+          LOG_INFO("Skip auto-unlock: macOS session is already unlocked");
+          return;
+        }
         std::string pwd_copy = pwd;
         auto alive = runtime->runtime_alive_;
-        std::thread([runtime, alive, remote_id, pwd_copy, was_asleep]() {
+        std::thread([runtime, alive, remote_id, pwd_copy, was_asleep]() mutable {
+          struct CleanCopy {
+            std::string& s;
+            ~CleanCopy() {
+              if (!s.empty()) OPENSSL_cleanse(s.data(), s.size());
+            }
+          } clean_copy{pwd_copy};
           if (was_asleep) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(160));
+            std::this_thread::sleep_for(std::chrono::milliseconds(320));
           }
           if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
-              !runtime->IsAuthorizedController(remote_id)) {
+              !runtime->IsAuthorizedController(remote_id) ||
+              !IsMacOSLockScreenActive()) {
+            LOG_INFO("Skip auto-unlock after wake: macOS session is not at lock screen");
             return;
           }
           runtime->keyboard_.ApplyRemoteText(remote_id, pwd_copy);
           std::this_thread::sleep_for(std::chrono::milliseconds(35));
-          if (!alive->load(std::memory_order_acquire) || runtime->stopping_) return;
+          if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
+              !IsMacOSLockScreenActive()) {
+            return;
+          }
           runtime->keyboard_.ApplyRemoteText(remote_id, "\n");
         }).detach();
 #elif defined(_WIN32)
+        if (!runtime->unattended_host_ && !windows_unlock::ConsoleLocked()) {
+          LOG_INFO("Skip auto-unlock: Windows console is already unlocked");
+          return;
+        }
         std::string pwd_copy = pwd;
         auto alive = runtime->runtime_alive_;
-        std::thread([runtime, alive, remote_id, pwd_copy]() {
+        std::thread([runtime, alive, remote_id, pwd_copy]() mutable {
+          struct CleanCopy {
+            std::string& s;
+            ~CleanCopy() {
+              if (!s.empty()) OPENSSL_cleanse(s.data(), s.size());
+            }
+          } clean_copy{pwd_copy};
           if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
-              !runtime->IsAuthorizedController(remote_id)) {
+              !runtime->IsAuthorizedController(remote_id) ||
+              (!runtime->unattended_host_ && !windows_unlock::ConsoleLocked())) {
             return;
           }
           // Dismiss Windows lock-screen cover curtain first if present, then type password + Enter
           runtime->keyboard_.ApplyRemoteKey(remote_id, VK_SPACE, true, 0x39, false);
           runtime->keyboard_.ApplyRemoteKey(remote_id, VK_SPACE, false, 0x39, false);
-          std::this_thread::sleep_for(std::chrono::milliseconds(140));
-          if (!alive->load(std::memory_order_acquire) || runtime->stopping_) return;
+          std::this_thread::sleep_for(std::chrono::milliseconds(160));
+          if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
+              (!runtime->unattended_host_ && !windows_unlock::ConsoleLocked())) {
+            return;
+          }
           runtime->keyboard_.ApplyRemoteText(remote_id, pwd_copy);
           std::this_thread::sleep_for(std::chrono::milliseconds(35));
-          if (!alive->load(std::memory_order_acquire) || runtime->stopping_) return;
+          if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
+              (!runtime->unattended_host_ && !windows_unlock::ConsoleLocked())) {
+            return;
+          }
           runtime->keyboard_.ApplyRemoteKey(remote_id, VK_RETURN, true, 0x1C, false);
           runtime->keyboard_.ApplyRemoteKey(remote_id, VK_RETURN, false, 0x1C, false);
         }).detach();

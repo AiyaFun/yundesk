@@ -320,6 +320,13 @@ bool IsImagePlaceholderText(const std::string& raw) {
   for (const char* ph : kPlaceholders) {
     if (s == ph) return true;
   }
+  static const std::string_view kPrefixes[] = {
+      "\x01YUNDESK_IMG_PNG:", "YUNDESK_IMG_PNG:", "data:image/",
+      "<img",                 "<IMG",             "<meta",
+      "file:///",             "iVBORw0KGgo",      "/9j/4AAQ"};
+  for (const auto pfx : kPrefixes) {
+    if (s.size() >= pfx.size() && s.compare(0, pfx.size(), pfx) == 0) return true;
+  }
   return false;
 }
 
@@ -380,8 +387,10 @@ std::string Clipboard::GetImagePngBase64(size_t max_raw_bytes) {
          fmt == CF_DIB || fmt == CF_BITMAP)) {
       img_rank = rank;
     }
-    if ((html_fmt != 0 && fmt == html_fmt) ||
-        (rtf_fmt != 0 && fmt == rtf_fmt) ||
+    // Only RTF/CSV (Word/Excel/WPS rich document copies) indicate real text
+    // ahead of a preview bitmap; browsers/Electron often attach HTML Format
+    // (<img src="data:image/...">) when copying an actual image!
+    if ((rtf_fmt != 0 && fmt == rtf_fmt) ||
         (csv_fmt != 0 && fmt == csv_fmt)) {
       has_rich_doc_fmt = true;
     }
@@ -470,55 +479,16 @@ bool Clipboard::SetImagePngBase64(const std::string& base64) {
     return false;
   }
 
-  // Materialize a real .png file in %TEMP%\yundesk_clipboard and delegate to
-  // SetImageFile so CF_HDROP + CF_DIB + PNG are ALL published simultaneously!
+  // Publish pure bitmap formats (PNG + CF_DIB + YunDesk.RemoteWrite, matching
+  // Windows Win+Shift+S screenshots) WITHOUT CF_HDROP temp file paths so IDEs,
+  // terminals, and chat inputs never paste a %TEMP%\screenshot_...png path string!
   const bool is_png = (raw[0] == 0x89 && raw[1] == 0x50 && raw[2] == 0x4E && raw[3] == 0x47);
-  {
-    std::error_code ec;
-    const auto dir = std::filesystem::temp_directory_path(ec) / "yundesk_clipboard";
-    if (!ec) {
-      std::filesystem::create_directories(dir, ec);
-      static std::once_flag sweep_flag;
-      std::call_once(sweep_flag, [dir] {
-        std::error_code it_ec;
-        const auto cutoff = std::filesystem::file_time_type::clock::now() - std::chrono::hours(6);
-        for (const auto& entry : std::filesystem::directory_iterator(dir, it_ec)) {
-          std::error_code st_ec;
-          if (entry.is_regular_file(st_ec)) {
-            const auto mt = entry.last_write_time(st_ec);
-            if (!st_ec && mt < cutoff) std::filesystem::remove(entry.path(), st_ec);
-          }
-        }
-      });
-      std::vector<uint8_t> png_out;
-      const uint8_t* write_ptr = raw.data();
-      size_t write_len = raw.size();
-      if (!is_png) {
-        stbi_write_png_to_func(StbWriteToVector, &png_out, w, h, 4, rgba, w * 4);
-        if (!png_out.empty()) {
-          write_ptr = png_out.data();
-          write_len = png_out.size();
-        }
-      }
-      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::system_clock::now().time_since_epoch()).count();
-      const auto file_path = dir / ("screenshot_" + std::to_string(ms) + ".png");
-      std::ofstream out(file_path, std::ios::binary);
-      if (out.is_open()) {
-        out.write(reinterpret_cast<const char*>(write_ptr), static_cast<std::streamsize>(write_len));
-        out.close();
-        if (out.good()) {
-          const auto u8 = file_path.u8string();
-          const std::string utf8_path(u8.begin(), u8.end());
-          stbi_image_free(rgba);
-          if (SetImageFile(utf8_path)) return true;
-          rgba = stbi_load_from_memory(
-              raw.data(), static_cast<int>(raw.size()), &w, &h, &comp, 4);
-          if (!rgba || w <= 0 || h <= 0) return false;
-        }
-      }
-    }
+  std::vector<uint8_t> png_out;
+  if (!is_png) {
+    stbi_write_png_to_func(StbWriteToVector, &png_out, w, h, 4, rgba, w * 4);
   }
+  const uint8_t* png_ptr = is_png ? raw.data() : (png_out.empty() ? nullptr : png_out.data());
+  const size_t png_len = is_png ? raw.size() : png_out.size();
 
   const size_t pixel_bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
   HGLOBAL dib_mem = GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPINFOHEADER) + pixel_bytes);
@@ -567,18 +537,29 @@ bool Clipboard::SetImagePngBase64(const std::string& base64) {
     return false;
   }
 
-  // Also publish raw PNG format when available so browsers/Electron/chat apps keep alpha.
-  if (is_png) {
+  // Publish PNG format alongside CF_DIB so browsers/Electron/chat apps preserve crisp PNG.
+  if (png_ptr && png_len > 0) {
     const UINT png_fmt = RegisterClipboardFormatW(L"PNG");
     if (png_fmt != 0) {
-      if (HGLOBAL png_mem = GlobalAlloc(GMEM_MOVEABLE, raw.size())) {
+      if (HGLOBAL png_mem = GlobalAlloc(GMEM_MOVEABLE, png_len)) {
         if (void* ptr = GlobalLock(png_mem)) {
-          std::memcpy(ptr, raw.data(), raw.size());
+          std::memcpy(ptr, png_ptr, png_len);
           GlobalUnlock(png_mem);
           if (!SetClipboardData(png_fmt, png_mem)) GlobalFree(png_mem);
         } else {
           GlobalFree(png_mem);
         }
+      }
+    }
+  }
+  if (const UINT remote_fmt = RegisterClipboardFormatA("YunDesk.RemoteWrite")) {
+    if (HGLOBAL m = GlobalAlloc(GMEM_MOVEABLE, 1)) {
+      if (auto* p = static_cast<char*>(GlobalLock(m))) {
+        *p = 1;
+        GlobalUnlock(m);
+        if (!SetClipboardData(remote_fmt, m)) GlobalFree(m);
+      } else {
+        GlobalFree(m);
       }
     }
   }

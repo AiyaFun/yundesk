@@ -632,6 +632,19 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         statusPill.setPadding(dp(9),dp(3),dp(9),dp(3));statusPill.setBackground(statusBg);
         FrameLayout.LayoutParams sp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START);sp.leftMargin=dp(8);sp.topMargin=dp(8);
         preview.addView(statusPill,sp);
+        if (!id.contains(":")) {
+            boolean isOfficialSrv = server != null && server.toLowerCase(java.util.Locale.ROOT).startsWith(PublicAccountManager.OFFICIAL_HOST.toLowerCase(java.util.Locale.ROOT) + ":");
+            TextView srvPill = text(isOfficialSrv ? L10n.tr("官方公共") : L10n.tr("自有部署"), 10, true);
+            srvPill.setTextColor(Color.WHITE);
+            GradientDrawable srvBg = ui.background(isOfficialSrv ? 0xCC1D4ED8 : 0xD9065F46, 10);
+            srvBg.setStroke(Math.max(1, dp(.5f)), 0x26FFFFFF);
+            srvPill.setPadding(dp(7), dp(2), dp(7), dp(2));
+            srvPill.setBackground(srvBg);
+            FrameLayout.LayoutParams srvLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+            srvLp.leftMargin = dp(8);
+            srvLp.bottomMargin = dp(8);
+            preview.addView(srvPill, srvLp);
+        }
         Runnable actions=()->showRecentActions(server,item);
         GradientDrawable capsule = ui.background(0xCCFFFFFF, 10);
         ImageButton more = new ImageButton(this);
@@ -1827,7 +1840,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private void sendUnlockText(String pwd) {
         if (!ready || session == null || pwd == null || pwd.isEmpty()) return;
-        session.autoUnlock(pwd);
+        session.autoUnlock(pwd, false);
         toast("已发送开机 / 锁屏解锁密码");
     }
     private void sendOrEditUnlockPassword(boolean forceEdit) {
@@ -2402,7 +2415,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
 
     private void serverSettings(LinearLayout content) {
-        boolean custom = !host.equals(PublicAccountManager.OFFICIAL_SIGNAL_HOST) || port != PublicAccountManager.OFFICIAL_SIGNAL_PORT;
+        boolean custom = !host.equals(PublicAccountManager.OFFICIAL_HOST) || port != PublicAccountManager.OFFICIAL_PORT;
         LinearLayout card = section(content, "", MobileUi.SETTINGS_CARD_RADIUS);
         String title = L10n.tr("服务器");
         LinearLayout header = linkRow(card, title, custom ? L10n.tr("自定义") : L10n.tr("默认"));
@@ -2457,7 +2470,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             hideKeyboard();
             fields.setVisibility(View.GONE);
             arrow.setRotation(0);
-            boolean savedCustom = !host.equals(PublicAccountManager.OFFICIAL_SIGNAL_HOST) || port != PublicAccountManager.OFFICIAL_SIGNAL_PORT;
+            boolean savedCustom = !host.equals(PublicAccountManager.OFFICIAL_HOST) || port != PublicAccountManager.OFFICIAL_PORT;
             toggle.setChecked(savedCustom);
             address.setText(savedCustom ? host : "");
             number.setText(savedCustom ? String.valueOf(port) : "");
@@ -2542,8 +2555,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         return new SegmentedControl(ui,titles,selected,enabled,changed);
     }
     private boolean saveNetworkSettings(boolean custom, EditText address, EditText number, EditText proxy) {
-        String name = PublicAccountManager.OFFICIAL_SIGNAL_HOST;
-        int value = PublicAccountManager.OFFICIAL_SIGNAL_PORT;
+        String name = PublicAccountManager.OFFICIAL_HOST;
+        int value = PublicAccountManager.OFFICIAL_PORT;
         if (custom) {
             name = address.getText().toString().trim();
             if (name.length() > 253 || !name.matches("[A-Za-z0-9.-]+") || name.startsWith(".") || name.endsWith(".")) {
@@ -4909,6 +4922,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         // Transport readiness can be reported again after ICE changes its selected path.
         // The first success consumes pendingPassword; a duplicate must not save it again.
         if(session==null||ready)return;
+        final boolean wasInPlaceReconnect = inPlaceReconnecting;
         cancelInPlaceReconnect();
         ready=true;if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}
         if (!sessionEphemeralPass) {
@@ -4929,13 +4943,15 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(!canUsePictureInPicture())prepareBackgroundSession(true);
         if(videoSettings.supported&&videoSettings.requestId==0)updateVideoSettings(videoSettings.selection, 0);
         if(foreground&&preferences.getBoolean("networkConsent",false))remoteVersionCheck.connected();
-        mainHandler.postDelayed(()->{
-            if(!ready||session==null||session.isViewOnly()||connectedRemote.isEmpty())return;
-            try{
-                String saved=new SecretStore(this).get(unlockKey());
-                if(saved!=null&&!saved.isEmpty())session.autoUnlock(saved);
-            }catch(Exception ignored){}
-        },700);
+        if (!wasInPlaceReconnect) {
+            mainHandler.postDelayed(()->{
+                if(!ready||session==null||session.isViewOnly()||connectedRemote.isEmpty()||inPlaceReconnecting)return;
+                try{
+                    String saved=new SecretStore(this).get(unlockKey());
+                    if(saved!=null&&!saved.isEmpty())session.autoUnlock(saved, true);
+                }catch(Exception ignored){}
+            },700);
+        }
     }
     @Override public void connectionLost(int status, String reason) {
         if (session == null && !inPlaceReconnecting) return;

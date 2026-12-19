@@ -2170,16 +2170,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         pendingUnlockSecret = password
         bridge.sendControlJSON(["type": "yundesk_auto_unlock_req"])
         pendingUnlockFallbackTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 450_000_000)
-            guard !Task.isCancelled, let self, !self.pendingUnlockSecret.isEmpty else { return }
-            let secret = self.pendingUnlockSecret
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled, let self else { return }
             self.pendingUnlockSecret = ""
-            self.bridge.sendControlJSON([
-                "type": "yundesk_auto_unlock",
-                "v": 1,
-                "password": secret
-            ])
-            self.showImeToast(NSLocalizedString("已发送解锁密码", comment: ""))
         }
     }
 
@@ -2227,6 +2220,13 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
                 remoteBootStatusMessage = msg
                 showImeToast(msg)
             }
+            return
+        }
+        if type == "yundesk_auto_unlock_skip" {
+            pendingUnlockFallbackTask?.cancel()
+            pendingUnlockFallbackTask = nil
+            pendingUnlockSecret = ""
+            showImeToast(NSLocalizedString("远端屏幕已解锁，无需输入密码", comment: ""))
             return
         }
         if type == "yundesk_auto_unlock_challenge" {

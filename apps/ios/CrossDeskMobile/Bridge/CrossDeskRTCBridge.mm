@@ -2203,6 +2203,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
       }
       if (bytes.find("\"yundesk_text_focus\"") != std::string::npos ||
           bytes.find("\"yundesk_boot_status\"") != std::string::npos ||
+          bytes.find("\"yundesk_auto_unlock_skip\"") != std::string::npos ||
           bytes.find("\"yundesk_auto_unlock_challenge\"") != std::string::npos) {
         NSData *payload = [NSData dataWithBytes:data length:size];
         id decoded = [NSJSONSerialization JSONObjectWithData:payload options:0 error:nullptr];
@@ -2211,6 +2212,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
           NSString *ctype = [controlObj[@"type"] isKindOfClass:NSString.class] ? controlObj[@"type"] : @"";
           if ([ctype isEqualToString:@"yundesk_text_focus"] ||
               [ctype isEqualToString:@"yundesk_boot_status"] ||
+              [ctype isEqualToString:@"yundesk_auto_unlock_skip"] ||
               [ctype isEqualToString:@"yundesk_auto_unlock_challenge"]) {
             DispatchMain(^{
               if (![self isControllerGenerationActive:generation]) return;

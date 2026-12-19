@@ -6342,19 +6342,40 @@ void GuiApplication::SyncMainWindow() {
            (incoming || lan_mode ||
             ui_->gallery.MatchesGroup(connection.remote_id, ui_->recent_group_filter));
   };
+  const bool cur_self_hosted = config_center_ && config_center_->IsSelfHosted();
+  const auto resolve_recent_self_hosted = [&](const Thumbnail::RecentConnection& connection) -> bool {
+    if (lan_mode || connection.incoming_lan || !connection.lan.address.empty()) {
+      return false;
+    }
+    std::string host = connection.signal_host;
+    if (host.empty() && public_account_) {
+      for (const auto& d : public_account_->CloudDevices()) {
+        if (d.peer_id == connection.remote_id && !d.signal_host.empty()) {
+          host = d.signal_host;
+          break;
+        }
+      }
+    }
+    if (host.empty()) {
+      return cur_self_hosted;
+    }
+    return !(host == "yundesk-pub.iyunci.cn" || host == "signal.iyunci.cn");
+  };
   std::ostringstream signature_builder;
   signature_builder << save_previews << '\n'
                     << preview_size.width << ':' << preview_size.height << '\n'
-                    << lan_mode << ':' << incoming << '\n'
+                    << lan_mode << ':' << incoming << ':' << cur_self_hosted << '\n'
                     << bool(ui_->recent_group_filter) << '\0'
                     << ui_->recent_group_filter.value_or("") << '\n';
   for (const auto& [key, connection] : recent_connections_) {
     if (!matches_view(connection)) continue;
+    const bool is_sh = resolve_recent_self_hosted(connection);
     signature_builder << key << '\0' << connection.remote_id << '\0'
                       << connection.lan.address << ':' << connection.lan.port << '\0'
                       << connection.remote_host_name << '\0'
                       << static_cast<int>(connection.platform) << '\0'
-                      << settings_.RecentConnectionDisplayName(connection) << '\0';
+                      << settings_.RecentConnectionDisplayName(connection) << '\0'
+                      << is_sh << '\0';
     if (incoming) {
       signature_builder << connection.controller_id << '\0' << connection.connected_at << '\n';
       continue;
@@ -6383,6 +6404,12 @@ void GuiApplication::SyncMainWindow() {
     item.platform = UiText(HostPlatformName(connection.platform));
     item.lan = lan_mode;
     item.incoming = incoming;
+    item.self_hosted = resolve_recent_self_hosted(connection);
+    if (!lan_mode && !incoming) {
+      item.server_tag = UiText(localization::Literal(
+          item.self_hosted ? "自有部署" : "官方公共",
+          localization_language_index_));
+    }
     if (incoming) {
       item.source = UiText(connection.controller_id);
       item.last_connected = LocalDateTime(connection.connected_at);
@@ -8474,7 +8501,7 @@ void GuiApplication::ConnectTerminalFromUi(const std::string& input) {
     if (parsed.has_server_override) {
       override_host = parsed.signal_host;
       override_port = parsed.signal_port;
-    } else if (public_account_ && public_account_->IsSignedIn()) {
+    } else {
       std::string cur_host;
       int cur_port = 0;
       if (config_center_) {
@@ -8483,13 +8510,26 @@ void GuiApplication::ConnectTerminalFromUi(const std::string& input) {
         cur_host = sh;
         cur_port = sp;
       }
-      for (const auto& d : public_account_->CloudDevices()) {
-        if (d.peer_id == remote_id && !d.signal_host.empty() && d.signal_port > 0) {
-          const bool same_srv = (d.signal_host == cur_host && d.signal_port == cur_port);
-          if (!same_srv) {
-            override_host = d.signal_host;
-            override_port = d.signal_port;
-            if (d.online) break;
+      if (public_account_ && public_account_->IsSignedIn()) {
+        for (const auto& d : public_account_->CloudDevices()) {
+          if (d.peer_id == remote_id && !d.signal_host.empty() && d.signal_port > 0) {
+            const bool same_srv = (d.signal_host == cur_host && d.signal_port == cur_port);
+            if (!same_srv) {
+              override_host = d.signal_host;
+              override_port = d.signal_port;
+              if (d.online) break;
+            }
+          }
+        }
+      }
+      if (override_host.empty()) {
+        for (const auto& [_, rec] : recent_connections_) {
+          if (rec.remote_id == remote_id && !rec.signal_host.empty() && rec.signal_port > 0) {
+            if (rec.signal_host != cur_host || rec.signal_port != cur_port) {
+              override_host = rec.signal_host;
+              override_port = rec.signal_port;
+            }
+            break;
           }
         }
       }
@@ -9544,7 +9584,7 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
     if (parsed.has_server_override) {
       override_host = parsed.signal_host;
       override_port = parsed.signal_port;
-    } else if (public_account_ && public_account_->IsSignedIn()) {
+    } else {
       std::string cur_host;
       int cur_port = 0;
       if (config_center_) {
@@ -9553,13 +9593,26 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
         cur_host = sh;
         cur_port = sp;
       }
-      for (const auto& d : public_account_->CloudDevices()) {
-        if (d.peer_id == remote_id && !d.signal_host.empty() && d.signal_port > 0) {
-          const bool same_srv = (d.signal_host == cur_host && d.signal_port == cur_port);
-          if (!same_srv) {
-            override_host = d.signal_host;
-            override_port = d.signal_port;
-            if (d.online) break;
+      if (public_account_ && public_account_->IsSignedIn()) {
+        for (const auto& d : public_account_->CloudDevices()) {
+          if (d.peer_id == remote_id && !d.signal_host.empty() && d.signal_port > 0) {
+            const bool same_srv = (d.signal_host == cur_host && d.signal_port == cur_port);
+            if (!same_srv) {
+              override_host = d.signal_host;
+              override_port = d.signal_port;
+              if (d.online) break;
+            }
+          }
+        }
+      }
+      if (override_host.empty()) {
+        for (const auto& [_, rec] : recent_connections_) {
+          if (rec.remote_id == remote_id && !rec.signal_host.empty() && rec.signal_port > 0) {
+            if (rec.signal_host != cur_host || rec.signal_port != cur_port) {
+              override_host = rec.signal_host;
+              override_port = rec.signal_port;
+            }
+            break;
           }
         }
       }

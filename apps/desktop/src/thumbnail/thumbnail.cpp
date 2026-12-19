@@ -360,6 +360,12 @@ bool Thumbnail::WriteRecord(const RecentConnection& connection, std::optional<Fi
   }
   record["kind"] = connection.lan.address.empty() ? "cloud_id" : "lan_direct";
   record["lan"] = {{"address", connection.lan.address}, {"port", connection.lan.port}};
+  if (!connection.signal_host.empty()) {
+    record["signal_host"] = connection.signal_host;
+    if (connection.signal_port > 0) {
+      record["signal_port"] = connection.signal_port;
+    }
+  }
   if (connection.remember_password) {
     if (lan::IsDnsName(connection.lan.address)) {
       if (!lan::ValidFingerprint(connection.lan.fingerprint)) return false;
@@ -415,6 +421,8 @@ bool Thumbnail::ReadRecord(const std::filesystem::path& path,
     const auto kind = record.value("kind", "cloud_id");
     connection->remote_host_name = record.value("host_name", "");
     connection->platform = ParseHostPlatform(record.value("platform", "unknown"));
+    connection->signal_host = record.value("signal_host", "");
+    connection->signal_port = record.value("signal_port", 0);
     if (kind == "incoming_lan" || kind == "incoming_cloud") {
       connection->incoming_lan = kind == "incoming_lan";
       connection->controller_id = record.at("controller_id").get<std::string>();
@@ -563,7 +571,9 @@ int Thumbnail::SaveToThumbnail(const char* nv12, int width, int height,
                                const std::string& host_name,
                                const std::string& password,
                                HostPlatform platform, const LanTarget* lan, uint64_t generation,
-                               uint64_t password_revision) {
+                               uint64_t password_revision,
+                               const std::string& signal_host,
+                               int signal_port) {
   std::lock_guard lock(mutex_);
   if (generation != RecordGeneration(remote_id)) return 0;
   // Successful connections are history even without saved credentials.
@@ -582,6 +592,10 @@ int Thumbnail::SaveToThumbnail(const char* nv12, int width, int height,
   connection.password = password;
   connection.remember_password = !connection.password.empty();
   if (platform != HostPlatform::Unknown) connection.platform = platform;
+  if (!signal_host.empty()) {
+    connection.signal_host = signal_host;
+    if (signal_port > 0) connection.signal_port = signal_port;
+  }
   if (password_revision == password_revisions_[remote_id]) {
     if (!WriteRecord(connection, {}, mode)) return -1;
   } else {
@@ -594,6 +608,10 @@ int Thumbnail::SaveToThumbnail(const char* nv12, int width, int height,
     if (!record.is_object()) return -1;
     record["host_name"] = connection.remote_host_name;
     record["platform"] = HostPlatformName(connection.platform);
+    if (!connection.signal_host.empty()) {
+      record["signal_host"] = connection.signal_host;
+      if (connection.signal_port > 0) record["signal_port"] = connection.signal_port;
+    }
     if (!WriteMetadata(path, record, {})) return -1;
   }
 

@@ -900,6 +900,7 @@ private struct ConnectionHomeView: View {
                                 connection: connection,
                                 thumbnail: session.thumbnailImage(for: connection),
                                 online: session.isRecentConnectionOnline(connection),
+                                isSelfHosted: session.customServer != nil,
                                 connect: { connectOrPromptForPassword(for: connection.remoteID) },
                                 rename: { session.editRecentConnection(connection.id, alias: $0) },
                                 editGroups: { groupDevice = connection },
@@ -1051,6 +1052,7 @@ private struct RecentConnectionCard: View {
     let connection: RecentConnection
     let thumbnail: UIImage?
     let online: Bool
+    var isSelfHosted: Bool = false
     let connect: () -> Void
     let rename: (String) -> Void
     let editGroups: () -> Void
@@ -1102,6 +1104,20 @@ private struct RecentConnectionCard: View {
                 .frame(maxWidth: .infinity)
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .clipped()
+                .overlay(alignment: .topLeading) {
+                    if !connection.remoteID.contains(":") {
+                        Text(NSLocalizedString(isSelfHosted ? "自有部署" : "官方公共", comment: ""))
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                (isSelfHosted ? Color(red: 0.02, green: 0.37, blue: 0.27) : Color(red: 0.11, green: 0.31, blue: 0.85)).opacity(0.88),
+                                in: Capsule()
+                            )
+                            .padding(8)
+                    }
+                }
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(connection.displayName)

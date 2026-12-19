@@ -575,11 +575,13 @@ void GuiRuntime::HandleRecentConnections() {
                                         direct->channel->peer_fingerprint}
                  : Thumbnail::LanTarget{};
       const auto& record_id = props->DeviceRecordId();
+      const std::string rec_host = direct ? std::string{} : std::string(props->params_.signal_server_ip);
+      const int rec_port = direct ? 0 : props->params_.signal_server_port;
       if (props->history_store_ && props->history_store_->SaveToThumbnail(
               nullptr, 0, 0, record_id, host_name,
               props->remember_password_ ? props->remote_password_ : "",
               platform, direct ? &target : nullptr, props->history_generation_,
-              props->history_password_revision_) == 0)
+              props->history_password_revision_, rec_host, rec_port) == 0)
         reload_recent_connections_ = true;
       else
         LOG_ERROR("Failed to save recent connection");

@@ -81,14 +81,25 @@ static bool IsImagePlaceholderText(NSString* str) {
       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
   if (without_obj.length == 0) return true;
   static NSArray<NSString*>* placeholders = nil;
+  static NSArray<NSString*>* metadata_prefixes = nil;
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
     placeholders = @[
       @"[图片]", @"[Image]", @"[image]", @"[图片消息]",
       @"[动画表情]", @"[表情]", @"[Sticker]", @"[Photo]", @"[截图]"
     ];
+    metadata_prefixes = @[
+      @"\x01YUNDESK_IMG_PNG:", @"YUNDESK_IMG_PNG:", @"data:image/",
+      @"<img", @"<IMG", @"<meta", @"file:///", @"/var/folders/",
+      @"/private/var/folders/", @"/tmp/yundesk_clipboard/",
+      @"iVBORw0KGgo", @"/9j/4AAQ"
+    ];
   });
-  return [placeholders containsObject:without_obj];
+  if ([placeholders containsObject:without_obj]) return true;
+  for (NSString* prefix in metadata_prefixes) {
+    if ([without_obj hasPrefix:prefix]) return true;
+  }
+  return false;
 }
 
 std::string Clipboard::GetImagePngBase64(size_t max_raw_bytes) {
@@ -184,54 +195,22 @@ bool Clipboard::SetImagePngBase64(const std::string& base64) {
     const bool is_jpg = (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF);
     NSData* png_data = is_png ? data : nil;
     NSBitmapImageRep* rep = [NSBitmapImageRep imageRepWithData:data];
-    if (!png_data && !is_jpg && rep) {
+    if (!png_data && rep) {
       png_data = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     }
 
-    // Materialize a real file in /tmp/yundesk_clipboard preserving original
-    // PNG/JPG bytes so SetImageFile publishes FileURL + image data together.
-    NSData* file_payload = is_jpg ? data : (png_data ?: data);
-    const char* ext = is_jpg ? ".jpg" : (png_data ? ".png" : ".jpg");
-    std::error_code ec;
-    const auto dir = std::filesystem::temp_directory_path(ec) / "yundesk_clipboard";
-    if (!ec) {
-      std::filesystem::create_directories(dir, ec);
-      static std::mutex sweep_mutex;
-      static std::chrono::steady_clock::time_point last_sweep{};
-      {
-        std::lock_guard lock(sweep_mutex);
-        const auto now = std::chrono::steady_clock::now();
-        if (last_sweep.time_since_epoch().count() == 0 ||
-            (now - last_sweep) >= std::chrono::minutes(10)) {
-          last_sweep = now;
-          std::error_code it_ec;
-          const auto cutoff = std::filesystem::file_time_type::clock::now() - std::chrono::hours(6);
-          for (const auto& entry : std::filesystem::directory_iterator(dir, it_ec)) {
-            std::error_code st_ec;
-            if (entry.is_regular_file(st_ec)) {
-              const auto mt = entry.last_write_time(st_ec);
-              if (!st_ec && mt < cutoff) std::filesystem::remove(entry.path(), st_ec);
-            }
-          }
-        }
-      }
-      static std::atomic<uint64_t> seq{0};
-      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::system_clock::now().time_since_epoch()).count();
-      const auto file_path = dir / ("screenshot_" + std::to_string(ms) + "_" +
-                                    std::to_string(++seq) + ext);
-      NSString* ns_out = [NSString stringWithUTF8String:file_path.string().c_str()];
-      if (ns_out && [file_payload writeToFile:ns_out atomically:YES]) {
-        if (SetImageFile(file_path.string())) return true;
-      }
-    }
-
+    // Publish pure bitmap types (PNG + TIFF, matching native macOS screenshots)
+    // WITHOUT NSPasteboardTypeFileURL so terminals, IDEs, and dual-mode chat
+    // boxes never paste a temp /var/folders/... path string instead of the image!
     NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
     [pasteboard clearContents];
     NSPasteboardItem* item = [[NSPasteboardItem alloc] init];
     [item setString:@"1" forType:kYunDeskRemoteType];
     if (png_data) {
       [item setData:png_data forType:NSPasteboardTypePNG];
+    }
+    if (is_jpg) {
+      [item setData:data forType:@"public.jpeg"];
     }
     if (rep) {
       if (NSData* tiff = [rep TIFFRepresentation]) {
@@ -261,11 +240,10 @@ bool Clipboard::SetImageFile(const std::string& path) {
     NSData* raw = [NSData dataWithContentsOfURL:url];
     NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
     [pasteboard clearContents];
-    // Publish FileURL + PNG + TIFF + remote marker simultaneously so every app
-    // accepts Cmd+V while our own monitor never echoes it back as a local copy.
+    // Publish PNG + TIFF BEFORE FileURL so image-capable editors/chat apps
+    // always prefer the rendered image while Finder/Explorer file paste still works.
     NSPasteboardItem* item = [[NSPasteboardItem alloc] init];
     [item setString:@"1" forType:kYunDeskRemoteType];
-    [item setString:url.absoluteString forType:NSPasteboardTypeFileURL];
     if (raw && raw.length >= 4) {
       const uint8_t* bytes = static_cast<const uint8_t*>(raw.bytes);
       const bool is_png = (bytes[0] == 0x89 && bytes[1] == 0x50 &&
@@ -284,6 +262,7 @@ bool Clipboard::SetImageFile(const std::string& path) {
         }
       }
     }
+    [item setString:url.absoluteString forType:NSPasteboardTypeFileURL];
     return [pasteboard writeObjects:@[item]] == YES;
   }
 }

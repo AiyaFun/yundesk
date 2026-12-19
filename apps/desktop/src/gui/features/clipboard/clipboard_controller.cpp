@@ -417,9 +417,26 @@ void ClipboardController::ApplyPendingWrite() {
 
 bool ClipboardController::SetLocalTextWithoutSync(std::string text) {
   static constexpr std::string_view kYunDeskImagePrefix = "\x01YUNDESK_IMG_PNG:";
-  const bool is_image =
-      text.size() > kYunDeskImagePrefix.size() &&
-      text.compare(0, kYunDeskImagePrefix.size(), kYunDeskImagePrefix) == 0;
+  static constexpr std::string_view kYunDeskImagePlainPrefix = "YUNDESK_IMG_PNG:";
+  static constexpr std::string_view kDataPngPrefix = "data:image/png;base64,";
+  static constexpr std::string_view kDataJpgPrefix = "data:image/jpeg;base64,";
+  size_t image_prefix_len = 0;
+  if (text.size() > kYunDeskImagePrefix.size() &&
+      text.compare(0, kYunDeskImagePrefix.size(), kYunDeskImagePrefix) == 0) {
+    image_prefix_len = kYunDeskImagePrefix.size();
+  } else if (text.size() > kYunDeskImagePlainPrefix.size() &&
+             text.compare(0, kYunDeskImagePlainPrefix.size(), kYunDeskImagePlainPrefix) == 0) {
+    image_prefix_len = kYunDeskImagePlainPrefix.size();
+  } else if (text.size() > kDataPngPrefix.size() &&
+             text.compare(0, kDataPngPrefix.size(), kDataPngPrefix) == 0 &&
+             text.find('\n') == std::string::npos) {
+    image_prefix_len = kDataPngPrefix.size();
+  } else if (text.size() > kDataJpgPrefix.size() &&
+             text.compare(0, kDataJpgPrefix.size(), kDataJpgPrefix) == 0 &&
+             text.find('\n') == std::string::npos) {
+    image_prefix_len = kDataJpgPrefix.size();
+  }
+  const bool is_image = image_prefix_len > 0;
   // An incoming remote image supersedes any in-flight eager file materialization;
   // only accompanying text/HTML metadata should yield to an eager file offer.
   if (is_image || !file_offer_ || !file_offer_eager_) {
@@ -427,7 +444,7 @@ bool ClipboardController::SetLocalTextWithoutSync(std::string text) {
     materialized_files_.reset();
   }
   if (is_image) {
-    const auto b64 = text.substr(kYunDeskImagePrefix.size());
+    const auto b64 = text.substr(image_prefix_len);
     if (!Clipboard::SetImagePngBase64(b64)) {
       LOG_ERROR("Failed to write clipboard image ({} bytes base64)", b64.size());
       return false;
@@ -858,9 +875,19 @@ void ClipboardController::SendToPeers(
   bool any_attempted = false;
   bool any_failed = false;
   for (const auto &[remote_id, props] : owner_.remote_sessions_) {
+    if (skip_controllers && skip_controllers->count(remote_id)) {
+      continue;
+    }
     if (!props || !props->clipboard_sync_enabled_ || props->view_only_ ||
         !ConnectedViewer(*props)) {
       continue;
+    }
+    if (text.size() > 17 && text.compare(0, 17, "\x01YUNDESK_IMG_PNG:") == 0) {
+      std::lock_guard vlock(props->remote_version_mutex_);
+      if (props->remote_platform_ == HostPlatform::Android ||
+          props->remote_platform_ == HostPlatform::IOS) {
+        continue;
+      }
     }
     // Eagerly deliver screenshots & text to the active open StreamWindow even
     // while an OS screenshot overlay or external app holds window focus!

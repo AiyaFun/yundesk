@@ -130,15 +130,36 @@ static std::string ReadMacClipboardUtf8() {
   if (PasteboardGetItemCount(pb, &count) == noErr && count > 0) {
     PasteboardItemID item_id = nullptr;
     if (PasteboardGetItemIdentifier(pb, 1, &item_id) == noErr && item_id) {
-      CFDataRef data = nullptr;
-      if (PasteboardCopyItemFlavorData(pb, item_id, CFSTR("public.utf8-plain-text"),
-                                       &data) == noErr && data) {
-        const CFIndex len = CFDataGetLength(data);
-        if (len > 0) {
-          result.assign(reinterpret_cast<const char*>(CFDataGetBytePtr(data)),
-                        static_cast<size_t>(len));
+      // Never convert a synthetic Cmd+V into plain-text input when the
+      // pasteboard currently holds an image, screenshot, or file URL!
+      CFArrayRef flavors = nullptr;
+      bool has_non_text_media = false;
+      if (PasteboardCopyItemFlavors(pb, item_id, &flavors) == noErr && flavors) {
+        const CFIndex n = CFArrayGetCount(flavors);
+        for (CFIndex i = 0; i < n; ++i) {
+          CFStringRef fl = static_cast<CFStringRef>(CFArrayGetValueAtIndex(flavors, i));
+          if (!fl) continue;
+          if (CFEqual(fl, CFSTR("public.png")) ||
+              CFEqual(fl, CFSTR("public.tiff")) ||
+              CFEqual(fl, CFSTR("public.jpeg")) ||
+              CFEqual(fl, CFSTR("public.file-url"))) {
+            has_non_text_media = true;
+            break;
+          }
         }
-        CFRelease(data);
+        CFRelease(flavors);
+      }
+      if (!has_non_text_media) {
+        CFDataRef data = nullptr;
+        if (PasteboardCopyItemFlavorData(pb, item_id, CFSTR("public.utf8-plain-text"),
+                                         &data) == noErr && data) {
+          const CFIndex len = CFDataGetLength(data);
+          if (len > 0) {
+            result.assign(reinterpret_cast<const char*>(CFDataGetBytePtr(data)),
+                          static_cast<size_t>(len));
+          }
+          CFRelease(data);
+        }
       }
     }
   }
@@ -1654,20 +1675,28 @@ static bool WriteMacClipboardUtf8(const std::string& utf8) {
   return ok;
 }
 
-static bool IsMacScreenLocked() {
+bool IsMacOSLockScreenActive() {
   CFDictionaryRef session = CGSessionCopyCurrentDictionary();
   if (!session) return true;
   CFBooleanRef locked = static_cast<CFBooleanRef>(
       CFDictionaryGetValue(session, CFSTR("CGSSessionScreenIsLocked")));
   CFBooleanRef login_done = static_cast<CFBooleanRef>(
       CFDictionaryGetValue(session, CFSTR("kCGSessionLoginDoneKey")));
-  const bool result =
-      (locked == kCFBooleanTrue) || (login_done == kCFBooleanFalse);
+  CFBooleanRef on_console = static_cast<CFBooleanRef>(
+      CFDictionaryGetValue(session, CFSTR("kCGSessionOnConsoleKey")));
+  const bool result = (locked == kCFBooleanTrue) ||
+                      (login_done == kCFBooleanFalse) ||
+                      (on_console == kCFBooleanFalse);
   CFRelease(session);
-  if (result) return true;
+  return result;
+}
 
-  // Also treat any focused AXSecureTextField (macOS password dialog / lock prompt)
-  // as requiring direct HID hardware keystrokes instead of Cmd+V pasteboard.
+static bool IsMacScreenLockedOrSecureField() {
+  if (IsMacOSLockScreenActive()) return true;
+
+  // Also treat any focused AXSecureTextField (macOS password dialog / prompt)
+  // as requiring direct HID hardware keystrokes instead of Cmd+V pasteboard,
+  // ONLY for SendTextCommand keystroke routing (never for auto-unlock!).
   AXUIElementRef sys = AXUIElementCreateSystemWide();
   if (sys) {
     CFTypeRef focused = nullptr;
@@ -1812,7 +1841,7 @@ int PlatformKeyboardCapturer::SendTextCommand(const std::string& text) {
   // On macOS lock/login screen (where Cmd+V pasteboard is disabled by the OS),
   // or for single printable ASCII keystrokes (e.g. phone keyboard password entry),
   // post native hardware keycodes directly so lock screens & password fields work.
-  if ((IsMacScreenLocked() || text.size() == 1) && TryTypePrintableAscii(text)) {
+  if ((IsMacScreenLockedOrSecureField() || text.size() == 1) && TryTypePrintableAscii(text)) {
     return 0;
   }
 

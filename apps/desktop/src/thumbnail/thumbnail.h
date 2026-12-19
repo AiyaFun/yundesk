@@ -50,6 +50,8 @@ class Thumbnail {
     std::string controller_id;
     bool incoming_lan = false;
     int64_t connected_at = 0;
+    std::string signal_host;
+    int signal_port = 0;
   };
 
  public:
@@ -67,7 +69,9 @@ class Thumbnail {
                       const std::string& host_name, const std::string& password,
                       HostPlatform platform = HostPlatform::Unknown,
                       const LanTarget* lan = nullptr, uint64_t generation = 0,
-                      uint64_t password_revision = 0);
+                      uint64_t password_revision = 0,
+                      const std::string& signal_host = {},
+                      int signal_port = 0);
 
   // Merge late controller information without moving its connection time or
   // changing the outgoing credentials and preview for the same device.
