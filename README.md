@@ -1,12 +1,12 @@
 <div align="center">
   <h1>☁️ YunDesk</h1>
-  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.6.8）</strong></p>
+  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.6.9）</strong></p>
   <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP)</p>
   <p>
     <strong>简体中文</strong> · <a href="README_EN.md">English</a> ·
     <a href="#主要功能与独家能力">✨ 主要功能</a> ·
     <a href="#与常见远控竞品深度对比">📊 竞品差异对比</a> ·
-    <a href="#近期核心升级">🚀 近期升级 (v3.6.8)</a> ·
+    <a href="#近期核心升级">🚀 近期升级 (v3.6.9)</a> ·
     <a href="#界面截图">🖼️ 界面预览</a> ·
     <a href="#p2p-直连与网络配置必读">🌐 P2P 直连</a> ·
     <a href="#ai-一键部署服务端">🤖 AI 一键部署</a> ·
@@ -14,7 +14,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.6.8-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.6.9-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web%20%7C%20CLI%20%7C%20MCP-0f172a?style=flat-square)](#全平台下载与构建)
   [![Self-Hosted](https://img.shields.io/badge/Self--Hosted-100%25%20%E8%87%AA%E5%BB%BA%20%C2%B7%20YDS%20%E5%9F%9F%E5%90%8D%E5%8A%A0%E5%AF%86-16a34a?style=flat-square)](#ai-一键部署服务端)
   [![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](LICENSE)
@@ -86,7 +86,7 @@ flowchart LR
 
 ## 📊 与常见远控竞品深度对比
 
-| 核心场景与能力维度 | **☁️ YunDesk（本项目 v3.6.8）** | **常见商业远控（ToDesk / 向日葵 / TeamViewer）** | **传统开源远控（RustDesk 等）** |
+| 核心场景与能力维度 | **☁️ YunDesk（本项目 v3.6.9）** | **常见商业远控（ToDesk / 向日葵 / TeamViewer）** | **传统开源远控（RustDesk 等）** |
 | --- | :---: | :---: | :---: |
 | **100% 开源自建 / 零限速 / 零广告弹窗** | ✅ 完全开源，自建满速零限制 | ❌ 闭源，免费版限速/限帧/频繁商业弹窗 | ✅ 开源支持自建 |
 | **自有服务器域名/IP 加密防暴露（`YDS-` 接入码）** | ✅ **落盘加密 + UI 全脱敏 + `YDS-` 加密口令** | ❌ 不支持自建服务器 | ❌ 明文显示 IP/域名，易被窥屏或公网扫描 |
@@ -110,9 +110,10 @@ flowchart LR
 
 <a id="近期核心升级"></a>
 
-## 🚀 近期核心升级（v3.5.0 → v3.6.8）
+## 🚀 近期核心升级（v3.5.0 → v3.6.9）
 
-- **`v3.6.8`（最新）**：新增 macOS IOKit 睡眠拦截与合盖 `DarkWake / Power Nap` 过滤 + 50s 在线窗口，彻底解决 MacBook 合盖误显在线；新增 `yundesk_show_desktop` 支持移动端「更多 → 电脑桌面」一键退出 macOS 原生全屏空间/网页全屏或显示桌面；新增被控端 Accessibility 文本框焦点探测（`yundesk_text_focus`）与会话对话框自动聚焦，点击任意输入框毫秒级弹出手机输入法；新增 macOS `LoginWindow` 登录窗守护代理及移动端「更多 → 开机自启」远程开关开机自启动、重启后自动登录桌面与 HPKE 加密一键唤醒输密码解锁；iOS / Android / Desktop 全端同步发布。
+- **`v3.6.9`（最新）**：严格分离 macOS 系统级锁屏检测（`CGSessionCopyCurrentDictionary`）与普通密码框探测，并在 macOS / Windows 被控端唤醒屏幕前后双重校验系统真实锁屏状态、移动端增加 `lock_verified` 握手与原地重连免触发保护，彻底杜绝打开已解锁屏幕时将密码误输进聊天/编辑器对话框；桌面端截图剪贴板改为写入原生纯净位图格式（`PNG / TIFF / CF_DIB`）并不再挂载临时文件 `FileURL / CF_HDROP` 路径，彻底解决粘贴截图偶现路径或代码字符串的问题；全端未登录态「我的设备」与「桌面墙」卡片全面补齐醒目「官方公共 / 自有部署」节点归属角标（支持跨服卡片直连）并优化卡片底栏高度。
+- **`v3.6.8`**：新增 macOS IOKit 睡眠拦截与合盖 `DarkWake / Power Nap` 过滤 + 50s 在线窗口，彻底解决 MacBook 合盖误显在线；新增 `yundesk_show_desktop` 支持移动端「更多 → 电脑桌面」一键退出 macOS 原生全屏空间/网页全屏或显示桌面；新增被控端 Accessibility 文本框焦点探测（`yundesk_text_focus`）与会话对话框自动聚焦，点击任意输入框毫秒级弹出手机输入法；新增 macOS `LoginWindow` 登录窗守护代理及移动端「更多 → 开机自启」远程开关开机自启动、重启后自动登录桌面与 HPKE 加密一键唤醒输密码解锁；iOS / Android / Desktop 全端同步发布。
 - **`v3.6.5 – v3.6.7`**：上线无冲突「远端输入法秒切与键盘快捷键实时跟随」（`Ctrl+Space` / `中/英 CapsLock` / `Fn` / `Win+Space` 直接切远端并兼容豆包/搜狗/微信输入法）；Android 手机被控画面从 576p 全面升级至 **1080p 硬件高清编码**；全链路信令启用 `TCP_NODELAY`、省去冗余鉴权 RTT 并并行化移动端启动，密码提交 0ms 直连；上线同账号 `YDM-` 免输密码加密互控。
 - **`v3.6.3 – v3.6.4`**：升级 **8 MiB 大滑窗 + 256 KiB 顺序缓冲 + 16x 突发传输引擎**；支持**整目录文件夹 `Cmd+C / Ctrl+C` 跨机复制粘贴**及桌面 ↔ Android 被控双向剪贴板/截图直达手机相册；上线**自有服务器域名加密存储与 `YDS-` 加密接入码**；Android 被控常驻前台服务并持有 `WIFI_MODE_FULL_LOW_LATENCY` 低延迟锁与实时跟手连续滑动；增加停止被控瞬间 `OPENSSL_cleanse` 内存擦除与软链接/Bidi 扩展名欺骗防御。
 - **`v3.5.3 – v3.6.2`**：桌面端与移动端全面焕新**光感冰川蓝（Luminous Ice-Blue）双栏/卡片架构**与内嵌式桌面墙；上线 **10 分钟阅后即焚一次性跨服码（`YD-XXXX-XXXX`）**；打通**统一邮箱账户与自有服务器无缝并用**及可视化「我的设备」跨服自动同步；上线**免 Root 桌面端远程控制 Android 手机**；macOS 升级保持签名一致免重复授予录屏与辅助功能权限。
@@ -123,16 +124,16 @@ flowchart LR
 
 <a id="界面截图"></a>
 
-## 🖼️ 产品真实界面预览（v3.6.8 光感冰蓝版）
+## 🖼️ 产品真实界面预览（v3.6.9 光感冰蓝版）
 
-> 以下均为 YunDesk `v3.6.8` 真实编译渲染界面截图（演示设备 ID 与地址均已脱敏）。
+> 以下均为 YunDesk `v3.6.9` 真实编译渲染界面截图（演示设备 ID 与地址均已脱敏）。
 
 ### 1. 桌面端光感冰蓝左右双栏工作区 & 局域网 IP 直连模式
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/desktop-main-zh.png" alt="YunDesk v3.6.8 桌面端主界面" /><br />
-      <sub><b>桌面端双栏主界面（v3.6.8）</b>：左侧全功能导航、冰蓝本桌面卡、一次性跨服码专属条、顶栏加密服务胶囊与可视化「我的设备」卡片</sub>
+      <img src="docs/images/desktop-main-zh.png" alt="YunDesk v3.6.9 桌面端主界面" /><br />
+      <sub><b>桌面端双栏主界面（v3.6.9）</b>：左侧全功能导航、冰蓝本桌面卡、一次性跨服码专属条、顶栏加密服务胶囊与可视化「我的设备」卡片</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/images/desktop-lan-zh.png" alt="YunDesk 局域网 IP 直连模式" /><br />

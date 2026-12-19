@@ -19,6 +19,9 @@ on:
         required: false
         default: false
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     strategy:
@@ -152,3 +155,15 @@ jobs:
             ${{ github.workspace }}/apps/desktop/scripts/windows/*.zip
           retention-days: ${{ env.PRIVATE_OTA == 'true' && 1 || 3 }}
           if-no-files-found: error
+
+      - name: Attach OSS installer to GitHub Release if tag exists
+        if: ${{ env.PRIVATE_OTA != 'true' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v$($env:VERSION_NUM)" -R "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            $files = Get-ChildItem -Path "apps\desktop\scripts\windows\*" -Include *.exe, *.zip
+            gh release upload "v$($env:VERSION_NUM)" -R "${{ github.repository }}" --clobber $files.FullName
+          }

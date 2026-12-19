@@ -1,19 +1,19 @@
 <div align="center">
   <h1>☁️ YunDesk</h1>
-  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.6.8)</strong></p>
+  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.6.9)</strong></p>
   <p>macOS · Windows · Linux · iOS / iPadOS · Android (Controller + Rootless 1080p Host) · Web · Terminal CLI · AI Agent (MCP)</p>
   <p>
     <a href="README.md">简体中文</a> · <strong>English</strong> ·
     <a href="#key-features--exclusives">✨ Key Features</a> ·
     <a href="#how-yundesk-compares">📊 Comparison</a> ·
-    <a href="#whats-new-in-v368">🚀 What's New</a> ·
+    <a href="#whats-new-in-v369">🚀 What's New</a> ·
     <a href="#screenshots">🖼️ Screenshots</a> ·
     <a href="#one-command-self-hosted-server">🤖 1-Click Self-Host</a> ·
     <a href="#downloads--building">📦 Downloads & Build</a>
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.6.8-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.6.9-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web%20%7C%20CLI%20%7C%20MCP-0f172a?style=flat-square)](#downloads--building)
   [![Self-Hosted](https://img.shields.io/badge/Self--Hosted-100%25%20Private%20%C2%B7%20YDS%20Domain%20Shield-16a34a?style=flat-square)](#one-command-self-hosted-server)
   [![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](LICENSE)
@@ -46,7 +46,7 @@ Beyond hardware-accelerated H.265 / AV1 streaming (up to 144 FPS), low-latency P
 
 ## 📊 How YunDesk Compares
 
-| Capability | **☁️ YunDesk (v3.6.8)** | **Commercial Tools (TeamViewer / ToDesk / Sunlogin)** | **Traditional OSS Tools (RustDesk, etc.)** |
+| Capability | **☁️ YunDesk (v3.6.9)** | **Commercial Tools (TeamViewer / ToDesk / Sunlogin)** | **Traditional OSS Tools (RustDesk, etc.)** |
 | --- | :---: | :---: | :---: |
 | **100% Open-Source Self-Hosted / Zero Throttling / Zero Ads** | ✅ Full speed, zero paywalls | ❌ Closed-source, free-tier throttling & popups | ✅ Open-source self-hosted |
 | **Encrypted Self-Hosted Domain Shield (`YDS-` Token)** | ✅ **Encrypted at rest + masked UI + `YDS-` import** | ❌ No self-hosting | ❌ Plaintext IP/domain exposed in UI & config |
@@ -64,13 +64,13 @@ Beyond hardware-accelerated H.265 / AV1 streaming (up to 144 FPS), low-latency P
 
 ---
 
-<a id="whats-new-in-v368"></a>
+<a id="whats-new-in-v369"></a>
 
-## 🚀 What's New in `v3.6.8`
+## 🚀 What's New in `v3.6.9`
 
-- **Accurate Sleep / Clamshell Offline Presence**: macOS IOKit `kIOMessageSystemWillSleep` pre-sleep synchronous offline reporting + Clamshell/DarkWake/Power Nap filtering and 50s cloud TTL eliminate false-online sleeping MacBooks.
-- **Mobile "Show Desktop / Exit Fullscreen" & Instant Text-Focus Keyboard**: Added `yundesk_show_desktop` to exit macOS native Fullscreen Spaces / HTML5 fullscreen or reveal Desktop; added host Accessibility text-focus detection (`yundesk_text_focus`) and auto-focused in-session Chat so the mobile soft keyboard pops up instantaneously.
-- **Post-Reboot Login Screen Unlock & Remote Boot/Auto-Login Controls**: Added macOS `LoginWindow` LaunchAgent alongside Windows `SYSTEM` pre-login support for direct hardware-HID password entry after reboot, plus remote **Launch at Startup** and **Auto-Login After Reboot** controls in Mobile `More -> Boot & Login`.
+- **Strict OS Lock-Screen Guard (Zero Password Leakage Into Open Dialogs)**: Separated macOS OS-level session lock verification (`CGSessionCopyCurrentDictionary`) from ordinary password inputs, enforced pre-challenge and post-wake OS lock-screen verification on macOS and Windows hosts, and gated mobile auto-unlock on `lock_verified: true` while skipping mid-session reconnects.
+- **Pure-Bitmap Screenshot Clipboard & "My Devices" Official / Self-Hosted Badges**: Published pure native bitmap clipboard formats (`PNG / TIFF / CF_DIB`) without temporary `FileURL / CF_HDROP` paths for screenshots, and added clear **Official Public / Self-Hosted** server badges with persisted cross-server routing on all **My Devices** cards.
+- **Sleeping Mac Offline Accuracy, Show Desktop, Instant Text-Focus Keyboard & Post-Reboot Login (`v3.6.8`)**: macOS IOKit sleep interception + DarkWake filtering, `yundesk_show_desktop` native Fullscreen exit, Accessibility `yundesk_text_focus` zero-lag mobile IME popup, and macOS `LoginWindow` pre-login daemon + remote auto-login controls.
 
 See [`apps/desktop/resources/release-notes.json`](apps/desktop/resources/release-notes.json) for full release history.
 
@@ -78,13 +78,13 @@ See [`apps/desktop/resources/release-notes.json`](apps/desktop/resources/release
 
 <a id="screenshots"></a>
 
-## 🖼️ Interface Preview (v3.6.8 Luminous Ice-Blue UI)
+## 🖼️ Interface Preview (v3.6.9 Luminous Ice-Blue UI)
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/desktop-main-en.png" alt="YunDesk v3.6.8 Desktop 2-Column Workspace" /><br />
-      <sub><b>Desktop 2-Column Workspace (v3.6.8)</b>: Sidebar navigation, Ice-Blue local card, One-Time Cross-Server Code bar, encrypted server pill & visual My Devices</sub>
+      <img src="docs/images/desktop-main-en.png" alt="YunDesk v3.6.9 Desktop 2-Column Workspace" /><br />
+      <sub><b>Desktop 2-Column Workspace (v3.6.9)</b>: Sidebar navigation, Ice-Blue local card, One-Time Cross-Server Code bar, encrypted server pill & visual My Devices</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/images/desktop-lan-en.png" alt="YunDesk Zero-Config LAN Direct Mode" /><br />

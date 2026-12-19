@@ -1,6 +1,6 @@
 # ☁️ YunDesk 中文主页说明
 
-YunDesk 最新中文主文档（含 `v3.6.8` 全功能介绍、与其他远控竞品的深度差异对比、P2P 直连与私有服务器一键部署指南）已统一合并至仓库首页 **[README.md](README.md)**。
+YunDesk 最新中文主文档（含 `v3.6.9` 全功能介绍、与其他远控竞品的深度差异对比、P2P 直连与私有服务器一键部署指南）已统一合并至仓库首页 **[README.md](README.md)**。
 
 - 🇨🇳 **简体中文主页**：[README.md](README.md)
 - 🇺🇸 **English Homepage**：[README_EN.md](README_EN.md)

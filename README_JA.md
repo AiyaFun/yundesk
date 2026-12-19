@@ -1,6 +1,6 @@
 # ☁️ YunDesk (日本語ガイド)
 
-**YunDesk (`v3.6.8`)** は、100% セルフホスト可能なオープンソース・クロスプラットフォーム対応の低遅延リモートデスクトップです（macOS · Windows · Linux · iOS / iPadOS · Android（操作＋Root不要 1080p 被操作）· Web · CLI · MCP AI Agent 対応）。
+**YunDesk (`v3.6.9`)** は、100% セルフホスト可能なオープンソース・クロスプラットフォーム対応の低遅延リモートデスクトップです（macOS · Windows · Linux · iOS / iPadOS · Android（操作＋Root不要 1080p 被操作）· Web · CLI · MCP AI Agent 対応）。
 
 最新の全機能一覧、競合リモートデスクトップ製品との詳細比較、およびワンコマンド・セルフホスト手順は以下のメインドキュメントをご参照ください：
 
