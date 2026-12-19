@@ -12,7 +12,8 @@
     <a href="#whats-new-in-v369">🚀 What's New</a> ·
     <a href="#screenshots">🖼️ Screenshots</a> ·
     <a href="#ai-one-command-self-hosted-server">🤖 AI 1-Click Self-Host</a> ·
-    <a href="#downloads--building">📦 Downloads & Build</a>
+    <a href="#downloads--building">📦 Downloads & Build</a> ·
+    <a href="#support--community-thanks">💚 Support & Thanks</a>
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
@@ -160,6 +161,28 @@ cd yundesk
 ```
 
 See [Build Guide (English)](docs/BUILD_EN.md), [User Guide](docs/USER_GUIDE_EN.md), [CLI Guide](apps/cli/README.md), and [MCP Guide](apps/mcp/README.md).
+
+---
+
+<a id="support--community-thanks"></a>
+
+## 💚 Support & Community Feedback Thanks
+
+### 🙏 Thank You to Everyone Submitting Issues & Feedback
+
+Every quality-of-life improvement in YunDesk—from conflict-free remote IME shortcut syncing and pure-bitmap screenshot paste to accurate sleeping-Mac presence, post-reboot pre-login unlock, and `YDS-` domain encryption—is driven by real-world feedback from our users.
+
+- **Huge thanks to every single person who submits bug reports, feature ideas, compatibility notes, and discussions in [GitHub Issues](https://github.com/AiyaFun/yundesk/issues)!**
+- Found an edge case or have an idea that would make YunDesk even better? **[👉 Open an Issue anytime](https://github.com/AiyaFun/yundesk/issues/new)**—every submission is read with gratitude and actively tracked.
+
+### ☕ Sponsor via WeChat Pay
+
+If YunDesk saves you time or powers your self-hosted workflow, please consider giving the repository a **⭐ Star** or supporting ongoing open-source development via **WeChat Pay** below (100% optional—all core features remain free and open-source forever):
+
+<div align="center">
+  <img src="docs/images/donate-wechat.png" width="230" alt="Sponsor YunDesk via WeChat Pay" />
+  <p><sub>💚 Thank you for your stars, issues, and support!</sub></p>
+</div>
 
 ---
 

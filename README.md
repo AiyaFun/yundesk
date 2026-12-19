@@ -13,7 +13,8 @@
     <a href="#界面截图">🖼️ 界面预览</a> ·
     <a href="#p2p-直连与网络配置必读">🌐 P2P 直连</a> ·
     <a href="#ai-一键部署服务端">🤖 AI 一键部署</a> ·
-    <a href="#全平台下载与构建">📦 下载与构建</a>
+    <a href="#全平台下载与构建">📦 下载与构建</a> ·
+    <a href="#赞赏支持与社区反馈致谢">💚 赞赏与致谢</a>
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
@@ -305,6 +306,28 @@ cd yundesk
 ```
 
 更多详细编译、签名与增量更新发布说明请参阅 [构建文档](docs/BUILD.md)、[自建服务端指南](docs/SELF_HOSTING.md) 与 [增量升级器文档](docs/UPDATER.md)。
+
+---
+
+<a id="赞赏支持与社区反馈致谢"></a>
+
+## 💚 赞赏支持与社区反馈致谢
+
+### 🙏 衷心感谢每一位提交 Issue 与反馈的朋友
+
+YunDesk 的每一次细节打磨——无论是远端输入法快捷键跟随、跨端纯净截图剪贴板、笔记本合盖精准离线、重启登录窗解锁，还是自有服务器 `YDS-` 域名加密与免 Root 手机被控——都离不开社区用户提出的真实场景与宝贵建议。
+
+- **真诚感谢每一位在 [GitHub Issues](https://github.com/AiyaFun/yundesk/issues) 提交 Bug 反馈、功能建议、适配测试与讨论交流的朋友！** 你们的每一条反馈都是项目持续进化的最大动力。
+- 在日常使用或私有部署中遇到任何问题、或者有任何想要的新功能，欢迎随时 **[👉 点击提交 Issue / 建议](https://github.com/AiyaFun/yundesk/issues/new)**，每一条 Issue 我们都会认真阅读、致谢并持续跟进。
+
+### ☕ 请作者喝杯咖啡（微信赞赏支持）
+
+如果 YunDesk 为你的日常远程办公、跨设备协同或私有化自建省去了麻烦，欢迎在右上角点亮一颗 **⭐ Star**，也欢迎通过下方 **微信支付** 扫码支持项目的长期开源维护与持续迭代（纯属自愿，YunDesk 所有核心功能永久开源免费）：
+
+<div align="center">
+  <img src="docs/images/donate-wechat.png" width="230" alt="YunDesk 微信支付赞赏码" />
+  <p><sub>💚 感谢每一份信任、反馈与支持！</sub></p>
+</div>
 
 ---
 

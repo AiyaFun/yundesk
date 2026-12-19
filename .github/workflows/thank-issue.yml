@@ -1,0 +1,30 @@
+name: Thank Issue Author
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  thank-author:
+    runs-on: ubuntu-24.04
+    if: ${{ github.event.issue.user.type != 'Bot' }}
+    steps:
+      - name: Post warm thank-you comment on new Issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUM: ${{ github.event.issue.number }}
+          AUTHOR: ${{ github.event.issue.user.login }}
+        run: |
+          gh issue comment "${ISSUE_NUM}" -R "${REPO}" --body "$(cat <<EOF
+          你好 @${AUTHOR}，非常感谢你抽出宝贵时间为 **YunDesk** 提交 Issue 与反馈！🙏
+
+          每一条真实的使用痛点、Bug 报告与功能建议都是推动 YunDesk 持续打磨进化的重要动力。我们会尽快阅读并跟进处理这条反馈（若涉及连接或系统环境细节，也欢迎补充客户端版本号与操作系统平台，方便我们更快复现定位）。
+
+          ---
+          Hi @${AUTHOR}, thank you so much for taking the time to open this issue and help improve **YunDesk**! 💚 Every bug report and suggestion means a lot to us, and we will review and follow up on it shortly.
+          EOF
+          )"
