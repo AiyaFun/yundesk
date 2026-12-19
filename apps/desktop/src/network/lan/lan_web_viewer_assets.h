@@ -7,11 +7,16 @@
 #ifndef _YUNDESK_LAN_WEB_VIEWER_ASSETS_H_
 #define _YUNDESK_LAN_WEB_VIEWER_ASSETS_H_
 
+#include <array>
+#include <cstddef>
 #include <string_view>
 
 namespace crossdesk::lan {
 
-inline constexpr std::string_view kYunDeskWebViewerHtml = R"HTML(<!doctype html>
+namespace detail {
+
+// Split into <6 KB chunks so MSVC cl.exe never hits C2026 (16,380-byte single literal limit).
+inline constexpr std::string_view kWebViewerHtmlChunk1 = R"HTML(<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
@@ -178,7 +183,9 @@ inline constexpr std::string_view kYunDeskWebViewerHtml = R"HTML(<!doctype html>
 <div id="toast"></div>
 
 <script>
-(() => {
+)HTML";
+
+inline constexpr std::string_view kWebViewerHtmlChunk2 = R"HTML((() => {
   const isZh = (navigator.language || '').toLowerCase().startsWith('zh');
   if (!isZh) {
     document.getElementById('lbl-sub').textContent = 'Zero-install LAN / Tailscale WebRTC Direct Viewer';
@@ -315,7 +322,9 @@ inline constexpr std::string_view kYunDeskWebViewerHtml = R"HTML(<!doctype html>
   }
 
   async function connectSession(password) {
-    const res = await fetch('/api/web/offer', {
+)HTML";
+
+inline constexpr std::string_view kWebViewerHtmlChunk3 = R"HTML(    const res = await fetch('/api/web/offer', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password })
@@ -442,7 +451,9 @@ inline constexpr std::string_view kYunDeskWebViewerHtml = R"HTML(<!doctype html>
   }
 
   // Pointer & Mouse events
-  video.addEventListener('contextmenu', (e) => e.preventDefault());
+)HTML";
+
+inline constexpr std::string_view kWebViewerHtmlChunk4 = R"HTML(  video.addEventListener('contextmenu', (e) => e.preventDefault());
   video.addEventListener('pointermove', (e) => {
     const pt = videoNormalizedCoords(e.clientX, e.clientY);
     if (pt) sendMotion(pt.x, pt.y);
@@ -590,6 +601,30 @@ inline constexpr std::string_view kYunDeskWebViewerHtml = R"HTML(<!doctype html>
 </body>
 </html>
 )HTML";
+
+inline constexpr std::size_t kWebViewerHtmlSize =
+    kWebViewerHtmlChunk1.size() + kWebViewerHtmlChunk2.size() +
+    kWebViewerHtmlChunk3.size() + kWebViewerHtmlChunk4.size();
+
+constexpr auto BuildWebViewerHtmlStorage() {
+  std::array<char, kWebViewerHtmlSize> buf{};
+  std::size_t pos = 0;
+  for (std::string_view part : {kWebViewerHtmlChunk1, kWebViewerHtmlChunk2,
+                                kWebViewerHtmlChunk3, kWebViewerHtmlChunk4}) {
+    for (char ch : part) {
+      buf[pos++] = ch;
+    }
+  }
+  return buf;
+}
+
+inline constexpr auto kWebViewerHtmlStorage = BuildWebViewerHtmlStorage();
+
+}  // namespace detail
+
+inline constexpr std::string_view kYunDeskWebViewerHtml(
+    detail::kWebViewerHtmlStorage.data(),
+    detail::kWebViewerHtmlStorage.size());
 
 }  // namespace crossdesk::lan
 
