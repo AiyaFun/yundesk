@@ -2402,7 +2402,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
 
     private void serverSettings(LinearLayout content) {
-        boolean custom = !host.equals("43.143.101.145") || port != 9099;
+        boolean custom = !host.equals(PublicAccountManager.OFFICIAL_SIGNAL_HOST) || port != PublicAccountManager.OFFICIAL_SIGNAL_PORT;
         LinearLayout card = section(content, "", MobileUi.SETTINGS_CARD_RADIUS);
         String title = L10n.tr("服务器");
         LinearLayout header = linkRow(card, title, custom ? L10n.tr("自定义") : L10n.tr("默认"));
@@ -2457,7 +2457,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             hideKeyboard();
             fields.setVisibility(View.GONE);
             arrow.setRotation(0);
-            boolean savedCustom = !host.equals("43.143.101.145") || port != 9099;
+            boolean savedCustom = !host.equals(PublicAccountManager.OFFICIAL_SIGNAL_HOST) || port != PublicAccountManager.OFFICIAL_SIGNAL_PORT;
             toggle.setChecked(savedCustom);
             address.setText(savedCustom ? host : "");
             number.setText(savedCustom ? String.valueOf(port) : "");
@@ -2542,8 +2542,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         return new SegmentedControl(ui,titles,selected,enabled,changed);
     }
     private boolean saveNetworkSettings(boolean custom, EditText address, EditText number, EditText proxy) {
-        String name = "43.143.101.145";
-        int value = 9099;
+        String name = PublicAccountManager.OFFICIAL_SIGNAL_HOST;
+        int value = PublicAccountManager.OFFICIAL_SIGNAL_PORT;
         if (custom) {
             name = address.getText().toString().trim();
             if (name.length() > 253 || !name.matches("[A-Za-z0-9.-]+") || name.startsWith(".") || name.endsWith(".")) {

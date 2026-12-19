@@ -1,1 +1,139 @@
-The English README is now the [project homepage](README.md).
+<div align="center">
+  <h1>☁️ YunDesk</h1>
+  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.6.8)</strong></p>
+  <p>macOS · Windows · Linux · iOS / iPadOS · Android (Controller + Rootless 1080p Host) · Web · Terminal CLI · AI Agent (MCP)</p>
+  <p>
+    <a href="README.md">简体中文</a> · <strong>English</strong> ·
+    <a href="#key-features--exclusives">✨ Key Features</a> ·
+    <a href="#how-yundesk-compares">📊 Comparison</a> ·
+    <a href="#whats-new-in-v368">🚀 What's New</a> ·
+    <a href="#screenshots">🖼️ Screenshots</a> ·
+    <a href="#one-command-self-hosted-server">🤖 1-Click Self-Host</a> ·
+    <a href="#downloads--building">📦 Downloads & Build</a>
+  </p>
+
+  [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
+  [![Version](https://img.shields.io/badge/version-v3.6.8-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web%20%7C%20CLI%20%7C%20MCP-0f172a?style=flat-square)](#downloads--building)
+  [![Self-Hosted](https://img.shields.io/badge/Self--Hosted-100%25%20Private%20%C2%B7%20YDS%20Domain%20Shield-16a34a?style=flat-square)](#one-command-self-hosted-server)
+  [![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](LICENSE)
+</div>
+
+---
+
+> **🙏 Acknowledgments**: YunDesk is built upon and customized from the open-source remote desktop project **[CrossDesk](https://github.com/kunkundi/crossdesk)** (created by **DI JUNKUN / kunkundi** under **GPL-3.0**). Huge thanks to the original author and community for the MiniRTC real-time transport and cross-platform foundation!
+
+---
+
+<a id="key-features--exclusives"></a>
+
+## ✨ Key Features & Exclusives
+
+Beyond hardware-accelerated H.265 / AV1 streaming (up to 144 FPS), low-latency P2P NAT traversal, dual-pane file management, and trusted device pairing, **YunDesk** solves real everyday remote-control pain points that commercial and traditional open-source tools miss:
+
+1. **📱 Desktop-to-Android Control (No Root · 1080p Hardware HD)**: Control Android phones directly from macOS, Windows, or Linux with 1080p hardware encoding, real-time continuous follow-finger gestures, inertial fling, scroll-wheel paging, physical keyboard & CJK input, background `WIFI_MODE_FULL_LOW_LATENCY` persistence, and direct desktop-screenshot-to-Android-clipboard/gallery paste.
+2. **🔐 Encrypted Self-Hosted Domain Shield (`YDS-` Access Codes)**: Self-hosted server hostnames and ports are encrypted at rest and masked across the UI (zero plaintext domain/IP exposure on screen). Export a `YDS-` encrypted token to onboard teammates or mobile devices without revealing your server's domain or IP.
+3. **🔥 Burn-After-Read Cross-Server Pass (`YD-XXXX-XXXX`)**: Connect across completely independent self-hosted servers (Server A ↔ Server B ↔ Public Node) using a 10-minute, single-use random 8-character pass code—zero server IP exposure, no config switching, and excluded from recent connection history.
+4. **☁️ Unified Account + Self-Hosted Coexistence & 1-Tap Mutual Control**: Keep your private self-hosted server active while syncing your devices into a visual 2-column **My Devices** grid. Enjoy encrypted `YDM-` 1-tap passwordless mutual control across your own devices (while temporary guest sessions stay strictly one-way), plus accurate macOS IOKit pre-sleep offline reporting & DarkWake/Power Nap filtering.
+5. **⌨️ Conflict-Free Remote IME Shortcut Sync & Zero-Lag Mobile Keyboard Popup**: Desktop controllers lock local input to ASCII while focused so `Ctrl+Space`, Mac `CapsLock CJK`, `Fn/Globe`, and `Win+Space` toggle the **remote host's IME** directly (supporting system & third-party IMEs like Doubao/Sogou/WeChat) with live HUD feedback. On mobile, Accessibility focus probing (`yundesk_text_focus`) pops up the soft keyboard immediately whenever you tap any remote chat/input box.
+6. **🔄 Post-Reboot Pre-Login Unlock (macOS `LoginWindow` & Windows `SYSTEM`) + Remote Startup/Auto-Login Control**: Connect immediately after a reboot while the remote Mac or PC sits at the OS login screen, wake the display, and enter the login password via HPKE-encrypted hardware HID scan codes—plus toggle remote **Launch at Startup** and **Auto-Login After Reboot** right from your phone.
+7. **🎯 Bidirectional Cursor Drag-Into-Chat + Recursive Folder Copy-Paste + 8 MiB Sliding-Window Engine**: Drag files directly into a remote WeChat/Slack/browser/AI chat input box to auto-paste, or drag remote files out of the stream window onto your local desktop; `Cmd+C / Ctrl+C` entire directory trees across OSes; transfer large files via an 8 MiB sliding-window / 16x burst engine with a non-intrusive 4px top progress bar (bidirectional pause/resume/cancel) and `YDLT1` binary delta OTA updates.
+8. **🖥️ Luminous Ice-Blue 2-Column Workspace, Inline DeskHub Wall, Terminal CLI & AI Agent (MCP)**: Unified sidebar workspace with embedded DeskHub multi-device preview wall, zero-config LAN direct mode (`IP:52888`), terminal Kitty/Sixel CLI controller, and native MCP Server for AI Agents.
+
+---
+
+<a id="how-yundesk-compares"></a>
+
+## 📊 How YunDesk Compares
+
+| Capability | **☁️ YunDesk (v3.6.8)** | **Commercial Tools (TeamViewer / ToDesk / Sunlogin)** | **Traditional OSS Tools (RustDesk, etc.)** |
+| --- | :---: | :---: | :---: |
+| **100% Open-Source Self-Hosted / Zero Throttling / Zero Ads** | ✅ Full speed, zero paywalls | ❌ Closed-source, free-tier throttling & popups | ✅ Open-source self-hosted |
+| **Encrypted Self-Hosted Domain Shield (`YDS-` Token)** | ✅ **Encrypted at rest + masked UI + `YDS-` import** | ❌ No self-hosting | ❌ Plaintext IP/domain exposed in UI & config |
+| **Cross-Server Direct Connect (`YD-XXXX-XXXX` Burn-After-Read)** | ✅ **10-min single-use pass across different servers** | ❌ Single vendor cloud | ❌ Isolated self-hosted servers; requires IP exposure |
+| **Self-Hosted Server + Visual Cloud "My Devices" Directory** | ✅ **Coexists seamlessly + `YDM-` 1-tap mutual control** | ❌ Vendor cloud only | ⚠️ Address book sync requires paid Pro server |
+| **Desktop -> Android Control (Rootless 1080p + Image Paste)** | ✅ **Built-in 1080p HD, continuous swipe & clipboard sync** | ❌ Expensive enterprise add-on | ⚠️ Lower responsiveness; no direct image paste |
+| **Conflict-Free Remote IME Shortcut Sync (`Ctrl+Space` / `Win+Space`)** | ✅ **Redirects shortcuts to remote host IME with live toast** | ❌ Toggles local controller IME by mistake | ❌ Intercepted by local OS IME |
+| **Instant Mobile Soft-Keyboard on Remote Chat/Browser Inputs** | ✅ **Accessibility text-focus probe (`yundesk_text_focus`)** | ⚠️ Misses custom/Electron cursors | ⚠️ Often requires manual keyboard button tap |
+| **macOS & Windows Post-Reboot LoginWindow Unlock & Auto-Login** | ✅ **macOS `LoginWindow` agent + remote auto-login toggle** | ⚠️ Paid feature or drops on macOS reboot | ⚠️ Often unreachable at macOS pre-login screen |
+| **Accurate Sleeping / Lid-Closed MacBook Offline Status** | ✅ **IOKit pre-sleep offline report + DarkWake filter** | ⚠️ Stale online delay | ⚠️ Power Nap heartbeats cause false-online status |
+| **1-Tap Exit macOS Native Green-Button Fullscreen from Mobile** | ✅ **Native Accessibility fullscreen exit / Show Desktop** | ❌ `Win+D` fails on macOS Fullscreen Spaces | ❌ Hard to exit macOS Spaces on mobile |
+| **Drag-Into-Chat Auto-Paste & Drag-Out-of-Window Pull** | ✅ **Bidirectional cursor drop + recursive folder `Cmd+C`** | ❌ Folder manager only | ❌ Folder manager only |
+| **8 MiB Sliding-Window Engine + 4px Top Bar + `YDLT1` Delta OTA** | ✅ **Non-blocking 4px bar + KB/MB binary delta updates** | ❌ Full installer downloads & modal popups | ❌ Manual full downloads |
+| **Terminal CLI (Kitty/Sixel) & Native AI Agent (MCP) Control** | ✅ **Built-in** | ❌ None | ❌ None |
+
+---
+
+<a id="whats-new-in-v368"></a>
+
+## 🚀 What's New in `v3.6.8`
+
+- **Accurate Sleep / Clamshell Offline Presence**: macOS IOKit `kIOMessageSystemWillSleep` pre-sleep synchronous offline reporting + Clamshell/DarkWake/Power Nap filtering and 50s cloud TTL eliminate false-online sleeping MacBooks.
+- **Mobile "Show Desktop / Exit Fullscreen" & Instant Text-Focus Keyboard**: Added `yundesk_show_desktop` to exit macOS native Fullscreen Spaces / HTML5 fullscreen or reveal Desktop; added host Accessibility text-focus detection (`yundesk_text_focus`) and auto-focused in-session Chat so the mobile soft keyboard pops up instantaneously.
+- **Post-Reboot Login Screen Unlock & Remote Boot/Auto-Login Controls**: Added macOS `LoginWindow` LaunchAgent alongside Windows `SYSTEM` pre-login support for direct hardware-HID password entry after reboot, plus remote **Launch at Startup** and **Auto-Login After Reboot** controls in Mobile `More -> Boot & Login`.
+
+See [`apps/desktop/resources/release-notes.json`](apps/desktop/resources/release-notes.json) for full release history.
+
+---
+
+<a id="screenshots"></a>
+
+## 🖼️ Interface Preview (v3.6.8 Luminous Ice-Blue UI)
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/desktop-main-en.png" alt="YunDesk v3.6.8 Desktop 2-Column Workspace" /><br />
+      <sub><b>Desktop 2-Column Workspace (v3.6.8)</b>: Sidebar navigation, Ice-Blue local card, One-Time Cross-Server Code bar, encrypted server pill & visual My Devices</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/desktop-lan-en.png" alt="YunDesk Zero-Config LAN Direct Mode" /><br />
+      <sub><b>Zero-Config LAN Direct Mode</b>: Connect directly via IP:52888 and 6-digit password without any signaling server</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/mobile-hub-en.png" width="320" alt="YunDesk v3.6.8 Mobile Home & My Devices" /><br />
+      <sub><b>Mobile Ice-Blue Home & My Devices</b>: YDS encrypted server shield, Cross-Server Pass & 1-tap passwordless cloud devices</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/mobile-live-en.png" width="320" alt="YunDesk v3.6.8 60 FPS Mobile Session" /><br />
+      <sub><b>60 FPS Metal Session & Quick Dock</b>: 1-tap Remote IME switching, trackpad virtual mouse & instant text-focus keyboard</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+<a id="one-command-self-hosted-server"></a>
+
+## 🤖 One-Command Self-Hosted Server
+
+Deploy your own private signaling & TURN relay server on any Linux VPS (1 vCPU / 1 GB RAM+) in 1 minute:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AiyaFun/yundesk/main/server/deploy.sh | sudo bash
+```
+
+Open **TCP 9099**, **TCP/UDP 3478**, and **UDP 50000–60000** in your firewall, enter your domain/IP in YunDesk **Account & Server → Self-Hosted Server**, and share the generated **`YDS-` encrypted access code** across your devices without exposing plaintext domains. See [Self-Hosting Guide](docs/SELF_HOSTING_EN.md).
+
+---
+
+<a id="downloads--building"></a>
+
+## 📦 Downloads & Building
+
+Download releases from [GitHub Releases](https://github.com/AiyaFun/yundesk/releases) or build from source:
+
+```bash
+git clone --recurse-submodules https://github.com/AiyaFun/yundesk.git
+cd yundesk
+```
+
+See [Build Guide (English)](docs/BUILD_EN.md), [User Guide](docs/USER_GUIDE_EN.md), [CLI Guide](apps/cli/README.md), and [MCP Guide](apps/mcp/README.md).
+
+---
+
+## 📄 License
+
+Licensed under the [GNU General Public License v3.0 (GPL-3.0)](LICENSE).

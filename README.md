@@ -1,20 +1,22 @@
 <div align="center">
   <h1>☁️ YunDesk</h1>
-  <p><strong>轻量、开源、100% 自建的跨平台远程桌面</strong></p>
-  <p>支持 Windows · macOS · Linux · iOS · Android · 浏览器 · 终端 CLI · MCP</p>
+  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.6.8）</strong></p>
+  <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP)</p>
   <p>
-    <a href="#致谢原作者">🙏 致谢原作者</a> ·
-    <a href="#近期更新">🚀 近期更新</a> ·
-    <a href="#独家特色">✨ 独家特色</a> ·
-    <a href="#p2p-直连与网络配置必读">🌐 P2P 直连与 Full Cone NAT</a> ·
-    <a href="docs/TAILSCALE_GUIDE.md">🛰️ Tailscale 一键部署</a> ·
+    <strong>简体中文</strong> · <a href="README_EN.md">English</a> ·
+    <a href="#主要功能与独家能力">✨ 主要功能</a> ·
+    <a href="#与常见远控竞品深度对比">📊 竞品差异对比</a> ·
+    <a href="#近期核心升级">🚀 近期升级 (v3.6.8)</a> ·
+    <a href="#界面截图">🖼️ 界面预览</a> ·
+    <a href="#p2p-直连与网络配置必读">🌐 P2P 直连</a> ·
     <a href="#ai-一键部署服务端">🤖 AI 一键部署</a> ·
     <a href="#全平台下载与构建">📦 下载与构建</a>
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-0f172a?style=flat-square)](#全平台下载与构建)
-  [![Self-Hosted](https://img.shields.io/badge/Self--Hosted-100%25%20%E8%87%AA%E5%BB%BA-16a34a?style=flat-square)](#ai-一键部署服务端)
+  [![Version](https://img.shields.io/badge/version-v3.6.8-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web%20%7C%20CLI%20%7C%20MCP-0f172a?style=flat-square)](#全平台下载与构建)
+  [![Self-Hosted](https://img.shields.io/badge/Self--Hosted-100%25%20%E8%87%AA%E5%BB%BA%20%C2%B7%20YDS%20%E5%9F%9F%E5%90%8D%E5%8A%A0%E5%AF%86-16a34a?style=flat-square)](#ai-一键部署服务端)
   [![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](LICENSE)
 </div>
 
@@ -22,130 +24,151 @@
 
 <a id="致谢原作者"></a>
 
-> **🙏 致谢原作者（Acknowledgments）**：YunDesk 基于优秀的开源远程桌面项目 **[CrossDesk](https://github.com/kunkundi/crossdesk)**（原作者 **DI JUNKUN / kunkundi**，遵循 **GPL-3.0** 开源协议）深度定制与二次开发。衷心感谢原作者及 CrossDesk 社区在 MiniRTC 实时传输、跨平台桌面控制与工程架构上奠定的坚实基础！
+> **🙏 致谢原作者（Acknowledgments）**：YunDesk 基于优秀的开源远程桌面项目 **[CrossDesk](https://github.com/kunkundi/crossdesk)**（原作者 **DI JUNKUN / kunkundi**，遵循 **GPL-3.0** 开源协议）深度定制与二次开发。衷心感谢原作者及社区在 MiniRTC 实时传输与跨平台工程架构上奠定的坚实基础！
 >
-> **开源声明**：本仓库及 GitHub Releases 中的所有构建产物均**不含任何作者私有服务器地址或私有更新公钥**，开箱即面向**局域网直连**与**自建服务端**场景，所有连接与数据完全掌握在你自己手中。
+> **🔒 隐私与自建声明**：YunDesk 支持 **100% 私有自建服务器**、**局域网零配置直连** 与 **官方公共体验服务** 自由切换；自建域名填写后自动加密落盘并隐藏明文（支持 `YDS-` 加密接入码跨端免暴露导入），所有远控媒体流全程启用端到端 **DTLS-SRTP** 加密。
 >
-> **🛰️ 动车/弱网与复杂 NAT 推荐方案**：如果你经常在高铁/动车或对称 CGNAT 下远控，推荐配合 **[Tailscale + 国内自建 DERP 一键部署方案](docs/TAILSCALE_GUIDE.md)**（内置一键部署脚本 [`scripts/deploy_tailscale_derp.sh`](scripts/deploy_tailscale_derp.sh)），借助 WireGuard 原生漫游大幅减少基站切换掉线。
+> **🛰️ 动车/弱网与复杂 NAT 推荐方案**：如果你经常在高铁/动车或对称 CGNAT 下远控，推荐配合 **[Tailscale + 国内自建 DERP 一键部署方案](docs/TAILSCALE_GUIDE.md)**（内置脚本 [`scripts/deploy_tailscale_derp.sh`](scripts/deploy_tailscale_derp.sh)），借助 WireGuard 原生漫游大幅减少基站切换掉线。
 
 ---
 
-<a id="近期更新"></a>
+<a id="主要功能与独家能力"></a>
 
-## 🚀 近期核心更新（v3.2 → v3.4.1）
+## ✨ 主要功能与独家能力（解决传统远控真实痛点）
 
-近期围绕 **P2P 穿透直连、弱网断网原地保活、极简统一动效、全屏快捷退出与传输控制** 完成了一轮深度升级：
+在 H.265 / AV1 硬件编解码（最高 144 FPS）、低延迟 P2P 直连、双栏文件管理与可信设备配对之上，**YunDesk** 针对市面上商业远控与传统开源远控长期未解决的高频痛点，打造了一整套独家体验：
 
-- **🌐 网络协议自由选择 & 多 IP CGNAT 打洞增强（v3.2.8 – v3.4.1）**：桌面端「设置 → 网络设置」新增 **网络协议（自动 IPv4+IPv6 / 仅 IPv4 / 仅 IPv6）** 切换；MiniRTC 底层支持多出口公网 IP（CGNAT IP 池 / 多线宽带）参与 UDP Punch 打洞，Anchor 端自动放行多公网 IP 探测并校验 DTLS 认证探测包。
-- **🖥️ 桌面端全屏一键快捷退出 & 快捷键扩展（v3.2.7 – v3.4.1）**：全屏模式下右上角新增半透明悬浮 **「退出全屏」** 胶囊按钮（悬停高亮、一键退出，无需再展开折叠控制条）；macOS 新增 **`Ctrl+Cmd+F`** 与 **`Ctrl+Option+F`** 快捷退出支持（兼容无 Globe/Fn 键的外接键盘）。
-- **⏸️ 全端文件传输暂停 / 取消彻底修复（v3.2.7）**：修复桌面端接收态取消遗漏、剪贴板拖拽传输未联动暂停/取消及长文件名按钮命中区偏移；修复 Android 原生文件泵与上传队列未实际暂停/取消以及对端指令误弹聊天提示的问题。
-- **🔄 全端弱网/断网原地保画面重连（v3.2.5 – v3.2.6）**：桌面端与 Android 端在网络波动或彻底断网时**不再立刻退出回首页**，保留最后一帧画面并叠加半透明重连卡片；断网期间暂停消耗自动重试次数，联网恢复后自动原地重连。
-- **✨ 极简双屏呼吸连接动效全端统一（v3.2.6）**：桌面端连接与等待卡片全面对齐移动端深色磨砂玻璃卡片、双圆角矩形（Dual-Squircle）呼吸光晕与 3px 流光进度条。
-- **⚡ 纯 IPv4 蜂窝/对称 NAT 打洞深度修复（v3.2.2 – v3.2.4）**：单 STUN 服务端自动补齐第二公共 STUN 端点解锁 NAT 映射识别；修复 60s relay-upgrade 窗口与 30s 硬编码上限冲突，样本有效期放宽至 45s；蜂窝对称 NAT 实测 5–20 秒不停流自动从中继升级为 P2P 直连。
+### 1. 📱 桌面端远程控制 Android 手机（免 Root · 1080p 高清硬编）
+- **免 Root 开箱即用**：无需 Root、无需连接数据线或购买商业企业版，在 Android 端开启「允许桌面端控制本手机」后，Mac / Windows / Linux 即可通过 9 位 ID 或「我的设备」一键连入控制手机。
+- **1080p 硬件高清 + 实时连续跟手滑动**：采用 1080p 硬件加速编码（直连 8 Mbps 高清码控 + 静态画面首帧秒出保活），无障碍触控基于连续手势笔画实现**边拖边滑、松手惯性飞滑、鼠标滚轮顺滑翻页、右键返回、中键回主页**及桌面底部专属手机导航条（返回 / 主页 / 多任务 / 通知 / 锁屏）。
+- **电脑键盘直输 & 双向剪贴板/相册互通**：支持电脑实体键盘与中文输入法直接向手机输入框打字（自动规避占位提示词覆盖）；电脑复制文字或拖入截图/图片自动写入**手机系统剪贴板与系统相册**（手机微信/备忘录可直接粘贴），后台前台服务常驻持有低延迟 Wi-Fi 锁不断连。
 
----
+### 2. 🔐 自有服务器域名加密保护（`YDS-` 加密接入码 · 防公网扫描）
+- **零明文域名泄露**：传统自建远控会在主界面、设置页和本地配置中明文暴露服务器 IP 或域名，极易被他人窥屏或公网扫描。YunDesk 保存自有服务器后**自动加密落盘并在 UI 全程脱敏隐藏**（顶栏胶囊、侧栏与设备卡片零明文暴露）。
+- **`YDS-` 加密接入码一键分发**：支持将自建服务器地址与端口一键导出为 `YDS-` 加密口令，团队成员或自己的手机/其他电脑粘贴 `YDS-` 口令即可免暴露真实域名完成接入。
 
-<a id="独家特色"></a>
+### 3. 🔥 一次性跨服码（`YD-XXXX-XXXX` · 阅后即焚 · 跨不同自建服互通）
+- **打破自建服务器孤岛**：传统自建远控中，部署在「自建服 A」的电脑无法直接协助「自建服 B」或「公共服」的朋友，除非双方手动改服务器配置并暴露私有 IP。
+- **10 分钟有效、单次兑换即焚**：被控端一键生成 `YD-XXXX-XXXX` 随机 8 位跨服凭证（复制自动附带指引与下载链接，粘贴整段文字自动提取），主控端在任意节点直接粘贴即可**跨服加密直连**，不改动本机默认服务器、零 IP/端口暴露、且临时连接自动不留历史记录。
 
-## ✨ YunDesk 独家特色（其他常见远控没有的能力）
+### 4. ☁️ 统一账户 + 自有服务器无缝并用 & 同账号「我的设备」免密双向互控
+- **自有服务器也能同步设备目录**：打破「要么用限速官方云同步设备、要么自建但只能手输 ID」的二选一困境——登录统一邮箱账户后**完整保留当前自有服务器部署**，自动将自有服务器与公共服务上的 Mac / Win / Linux / Android 设备同步至可视化双列缩略图 **「我的设备」**。
+- **同账号免密双向互控 vs 临时协助单向隔离**：同一账号下的自有设备采用 `YDM-` 端到端密封凭证**免输密码一键双向互控**（支持独立开关「允许同账号设备相互控制」）；而临时控制他人设备严格保持单向权限隔离。
+- **合盖 / 息屏毫秒级精准离线**：接入信令 WebSocket `<1s` 实时在线状态订阅，并在 macOS 底层通过 IOKit 拦截系统睡眠（`kIOMessageSystemWillSleep` 断网前同步上报离线）与合盖 `DarkWake / Power Nap` 静默唤醒过滤，彻底解决笔记本合盖后偶发「假在线」问题。
 
-在基础远控（H.265/AV1 低延迟画面、局域网直连、DeskHub 多屏监控、可信设备配对）之上，**YunDesk** 针对跨设备日常协作与高频文件/图片互传做了大量独家工程增强：
+### 5. ⌨️ 无冲突「远端输入法秒切 & 快捷键同步跟随」+ 点击输入框毫秒级弹键盘
+- **快捷键不再误切主控端输入法**：Mac / Windows 主控端进入远控窗口自动锁定本地 ASCII 防拼音抢占（离开窗口自动恢复），按下 `Ctrl+Space`、`Ctrl+Option+Space`、Mac `中/英 CapsLock`、`Fn 地球键` 或 Windows `Win+Space` 直接同步切换**被控端输入法**（完整兼容豆包、搜狗、微信输入法与系统拼音/ABC），悬浮工具栏与手机控制栏同步提供一键「输入法」按钮并实时回显当前输入法名称。
+- **手机点击任意输入框零延迟弹键盘**：被控端在收到点击后通过 Accessibility 自动探测焦点控件是否为可编辑文本框（微信、飞书、Chrome、Electron、IDE 等）并实时回传 `yundesk_text_focus`，Android 与 iOS 主控端毫秒级自动弹出系统软键盘；打开会话内「对话框」亦自动聚焦弹出输入法。
 
-### 1. 🎯 双向「光标直拖入对话框」—— 告别繁琐中转文件夹
-- **主控 → 被控对话框直达**：直接把本机桌面/文件夹里的图片、视频、ZIP、PDF、Markdown 等任意文件**拖进远控窗口中光标所在的对话框**（微信、飞书、浏览器、Electron / AI 软件），远端自动激活目标窗口、聚焦输入框并完成粘贴发送。
-- **被控 → 主控「拖出窗口即传输」**：在被控端选中文件，直接往远控窗口边缘外一拖，系统自动取消远端拖拽并无感拉取文件，直接落入主控端鼠标松手位置的对话框或文件夹，**无需先传到下载目录再手动复制粘贴**。
-- **零弹窗打扰**：无需打开额外聊天面板或点选确认，默认开启、一拖即达。
+### 6. 🔄 Mac / Windows 重启登录界面直连输密码 + 远程管理「开机自启 & 自动登录」
+- **重启后无需盲等，登录窗即可连入解锁**：内置 macOS `LoginWindow` 登录窗守护代理（预同步设备身份至系统登录窗会话）与 Windows `SYSTEM` 登录前无人值守服务；电脑重启后停留在系统密码界面时即可直接连入，自动唤醒显示器并通过硬件级 HID 扫描码 + HPKE 加密通道（`yundesk_auto_unlock`）一键输入开机密码进入主桌面。
+- **远程控制开机自启与自动登录**：移动端与主控端在「更多 → 开机自启」中可直接远程开关被控电脑的 **开机自启动 YunDesk** 与 **重启后自动登录系统桌面**，并支持「更多 → 电脑桌面」一键退出 macOS 原生绿灯全屏空间 / 网页全屏或直显桌面。
 
-### 2. ♾️ 全格式、无体积限制 + 极简顶部进度条（双向暂停 / 继续 / 取消）
-- **解除传输体积限制**：截图、高清图片、压缩包、视频等任意格式文件不再受人为大小上限约束，大文件超时放宽至 3 分钟并自动保活。
-- **顶部 4px 细线进度条**：彻底移除遮挡远控画面的大弹窗，改为导航栏正下方一条 4px 进度线 + 右上角紧凑状态胶囊，实时显示 **百分比 · 已传/总大小 · 实时速率**。
-- **双向实时控制**：右上角直接提供高对比实色 **`⏸ 暂停 / ▶ 继续`** 与 **`✕ 取消`** 按钮，**主控端或被控端任意一侧点击，两端同步生效**。
+### 7. 🎯 双向「光标直拖入/拖出对话框」+ 整文件夹 `Cmd+C / Ctrl+C` 跨机粘贴
+- **主控 → 被控对话框直达**：直接把本机文件/截图/视频**拖进远控窗口中光标所在的微信、飞书、浏览器或 AI 对话框**，远端自动激活目标窗口、聚焦输入框并完成粘贴。
+- **被控 → 主控「拖出窗口即回传」**：在被控端选中文件往远控窗口边缘外一拖，自动无感拉取并落入主控端鼠标松手位置的对话框或文件夹，告别中转目录。
+- **整目录文件夹剪贴板 & 8 MiB 大滑窗极速引擎**：支持多文件与**整目录文件夹（含子目录树）** 直接 `Cmd+C / Ctrl+C` 跨系统粘贴还原；底层升级 **8 MiB 滑动窗口 + 256 KiB 顺序 I/O 缓冲 + 聚合 ACK + 16x 突发泵送**（45s 切网抗瞬断），配合顶部 **4px 不挡画面细线进度条** 支持主被控双向暂停 / 继续 / 取消。
 
-### 3. 🖼️ Mac ↔ Windows ↔ 移动端全平台双向剪贴板（文字 + 图片 + 文件）
-- **跨系统图片剪贴板无缝同步**：macOS Retina 截图与 Windows 剪贴板图片双向互通，自动处理 PNG / TIFF / DIB / FileURL / CF_HDROP 双格式写入，粘贴到微信、飞书、浏览器、AI 对话框即刻成图。
-- **移动端深度适配**：
-  - Android / iOS 支持多选任意格式文件直传并自动贴入桌面端当前对话框；
-  - 桌面端发文件到手机自动生成系统分享入口，一键转发微信/飞书；
-  - 移动端快捷导航栏采用 **两行防遮挡布局**，并内置醒目的红色 **`断开`** 按钮，无需再点进「更多」二级菜单。
-
-### 4. ⚡ 自研 `YDLT1` 端到端二进制增量 OTA 升级
-- 桌面端（macOS / Windows）与 Android 均内置 `YDLT1` 二进制差分补丁引擎，配合 Ed25519 签名与 SHA-256 校验。
-- 日常版本升级无需重复下载完整 30 MB 安装包，增量补丁通常仅 **12 KB – 1 MB（节省 96%+ 流量与时间）**，校验失败自动无感回退全量包。
+### 8. 🖥️ 光感冰蓝双栏工作区、内嵌桌面墙（DeskHub）、终端 CLI 与 AI Agent (MCP)
+- **全端统一光感冰蓝 UI**：桌面端采用纯白左侧导航栏 + 冷灰蓝全画布工作区设计，「远程控制 / 桌面墙 / 我的设备 / 账号与服务器 / 设置 / 关于」同窗丝滑切换；「桌面墙」默认内嵌展示多机实时画面，点击「放大独立窗口」再弹出独立多屏监控墙，支持分组、群控与批量文件分发。
+- **局域网零配置直连 & CLI / MCP 原生集成**：无外网环境支持 `IP:52888` + 6 位密码直连；内置终端 CLI（ANSI / Kitty / Sixel 终端画面操控）与 **MCP Server**，可授权 Claude Code / Codex / Cursor 等 AI Agent 安全观察并接管远端电脑。
 
 ```mermaid
 flowchart LR
-    A["主控端 (Mac / Win / 手机)"] -->|"直接拖入远控窗口光标处"| B["自动聚焦目标对话框并粘贴"]
-    B -->|"微信 / 飞书 / 浏览器 / AI 工具"| C["被控端 (Mac / Win)"]
-    C -->|"文件拖出远控窗口边缘"| D["自动回传并落入主控端光标位置"]
-    D --> A
+    A["主控端 (Mac / Win / iOS / Android / CLI / MCP)"] -->|"P2P 直连 · TCP_NODELAY · DTLS-SRTP"| B["同服直连 / YDS 加密自建服 / YD 一次性跨服码"]
+    B -->|"光标直拖直贴 · 整目录复制 · 远端输入法快捷键同步"| C["被控电脑 (macOS LoginWindow / Windows SYSTEM / Linux)"]
+    B -->|"免 Root 1080p 硬编 · 跟手连滑 · 截图直达剪贴板/相册"| D["被控手机 (Android)"]
 ```
 
 ---
 
-<a id="对比常见远控"></a>
+<a id="与常见远控竞品深度对比"></a>
 
-## 📊 核心能力对比
+## 📊 与常见远控竞品深度对比
 
-| 能力维度 | **YunDesk（本项目）** | 常见商业远控 | 传统开源远控 |
+| 核心场景与能力维度 | **☁️ YunDesk（本项目 v3.6.8）** | **常见商业远控（ToDesk / 向日葵 / TeamViewer）** | **传统开源远控（RustDesk 等）** |
 | --- | :---: | :---: | :---: |
-| **100% 开源自建 / 无私有云绑定** | ✅ 完全开源自建 | ❌ 闭源依赖云端 | ✅ 支持自建 |
-| **限速 / 会员付费墙 / 商业弹窗** | ✅ 零限速、零广告 | ❌ 免费版限速/弹窗 | ✅ 免费无广告 |
-| **文件直接拖入对方微信/飞书/AI 对话框** | ✅ 双向光标直拖直贴 | ❌ 仅传文件夹 | ❌ 仅传文件夹 |
-| **被控端文件拖出窗口直接落入主控端** | ✅ 支持 | ❌ 不支持 | ❌ 不支持 |
-| **Mac ↔ Win 双向截图/图片剪贴板** | ✅ 原生双格式互通 | ⚠️ 部分格式受限 | ⚠️ 多仅支持文本 |
-| **文件传输大小限制** | ✅ 无人为体积限制 | ❌ 免费版限速限量 | ⚠️ 易超时中断 |
-| **顶部细线进度条 + 双向暂停/取消** | ✅ 4px 细线不挡画面 | ❌ 独立大窗口 | ❌ 独立大窗口 |
-| **二进制增量 OTA 升级（`YDLT1`）** | ✅ 补丁小至几十 KB | ❌ 全量下载 | ❌ 手动全量更新 |
-| **局域网直连（断网可用）** | ✅ 内置直连模式 | ❌ 依赖公网服务 | ⚠️ 配置较繁琐 |
-| **DeskHub 多机监控墙 + 批量分发** | ✅ 免费内置 | ❌ 付费增值功能 | ❌ 需额外扩展 |
-| **AI Agent / MCP 远程接管** | ✅ 原生支持 | ❌ 不支持 | ❌ 不支持 |
+| **100% 开源自建 / 零限速 / 零广告弹窗** | ✅ 完全开源，自建满速零限制 | ❌ 闭源，免费版限速/限帧/频繁商业弹窗 | ✅ 开源支持自建 |
+| **自有服务器域名/IP 加密防暴露（`YDS-` 接入码）** | ✅ **落盘加密 + UI 全脱敏 + `YDS-` 加密口令** | ❌ 不支持自建服务器 | ❌ 明文显示 IP/域名，易被窥屏或公网扫描 |
+| **不同自建服务器之间跨服直连（`YD-XXXX-XXXX`）** | ✅ **10 分钟阅后即焚跨服码，零 IP 暴露直连** | ❌ 封闭单一官方云 | ❌ 不同自建服完全隔离，需手改配置并暴露 IP |
+| **自有服务器 + 云端「我的设备」可视目录并用** | ✅ **自建服照样同步设备卡片 + 同账号免密互控** | ❌ 强制走官方云端 | ⚠️ 社区版无云端地址簿同步，需付费 Pro 版 |
+| **电脑远程控制 Android 手机（免 Root）** | ✅ **免费内置 · 1080p 高清 + 连续跟手滑动 + 截图直贴手机** | ❌ 需额外购买高价插件/企业版 | ⚠️ 画质/滑动卡顿，无电脑截图直贴手机剪贴板 |
+| **远端输入法跟随主控快捷键（不误切主控端）** | ✅ **`Ctrl+Space` / `中/英` 直切远端并回显名称** | ❌ 经常误切换成主控电脑自己的输入法 | ❌ 快捷键易被本地系统抢占 |
+| **手机点击电脑微信/浏览器输入框自动弹键盘** | ✅ **Accessibility 焦点探测毫秒级秒弹** | ⚠️ 仅识别标准光标，Electron/微信常不弹出 | ⚠️ 经常需手动点工具栏唤出键盘 |
+| **Mac & Win 重启登录窗直连 + 远程开关自启/自动登录** | ✅ **内置 Mac `LoginWindow` 守护 + 手机远程设自动登录** | ⚠️ Win 需付费/登录账号，Mac 重启常卡登录窗 | ⚠️ Mac 重启未登录桌面时常掉线或无法输密码 |
+| **笔记本合盖 / 息屏精准实时离线状态** | ✅ **IOKit 睡眠预上报 + DarkWake 过滤 `<1s` 变离线** | ⚠️ 常延迟数分钟状态不准 | ⚠️ Mac Power Nap 静默唤醒易挂「假在线」 |
+| **移动端一键退出 Mac 原生绿灯全屏空间** | ✅ **「更多 → 电脑桌面」原生退出全屏/显桌面** | ❌ 发送 `Win+D` 对 Mac 全屏空间无效 | ❌ 难以在手机端退出 Mac 全屏空间 |
+| **文件直拖入对方微信/飞书对话框 & 拖出窗口即回传** | ✅ **双向光标直拖直贴，零中转文件夹** | ❌ 仅能传到指定文件夹再手动复制 | ❌ 仅能通过文件管理器传输 |
+| **Mac ↔ Win 双向截图剪贴板 & 整目录文件夹复制粘贴** | ✅ **图片双格式互通 + 整文件夹 `Cmd+C/Ctrl+C` 还原目录树** | ⚠️ 部分付费开放，跨系统图片易变空白 | ⚠️ 跨平台文件夹与富图片剪贴板支持有限 |
+| **大文件传输引擎 & 顶部不挡画面进度条** | ✅ **8 MiB 滑窗 16x 突发 + 顶部 4px 细线双向暂停/取消** | ❌ 免费版限流限量，大弹窗遮挡画面 | ⚠️ 独立窗口遮挡，切网易中断 |
+| **二进制差分增量 OTA 升级（`YDLT1`）** | ✅ **Ed25519 签名差分补丁（节省 80%~96% 流量）** | ❌ 每次全量下载几十~上百 MB | ❌ 需手动去网页下载全量安装包 |
+| **DeskHub 多机实时桌面墙 + 批量分发** | ✅ **主窗内嵌 + 独立放大双模式免费内置** | ❌ 企业版高价增值功能 | ❌ 免费版不支持 |
+| **局域网零配置 IP 直连（彻底断外网可用）** | ✅ **原生内置 `IP:52888` 直连** | ❌ 断外网或未登录官方账号常无法使用 | ✅ 支持 IP 直连 |
+| **终端 CLI 画面主控 & AI Agent (MCP) 原生接管** | ✅ **原生支持 Kitty/Sixel CLI 与 MCP Server** | ❌ 不支持 | ❌ 不支持 |
+
+---
+
+<a id="近期核心升级"></a>
+
+## 🚀 近期核心升级（v3.5.0 → v3.6.8）
+
+- **`v3.6.8`（最新）**：新增 macOS IOKit 睡眠拦截与合盖 `DarkWake / Power Nap` 过滤 + 50s 在线窗口，彻底解决 MacBook 合盖误显在线；新增 `yundesk_show_desktop` 支持移动端「更多 → 电脑桌面」一键退出 macOS 原生全屏空间/网页全屏或显示桌面；新增被控端 Accessibility 文本框焦点探测（`yundesk_text_focus`）与会话对话框自动聚焦，点击任意输入框毫秒级弹出手机输入法；新增 macOS `LoginWindow` 登录窗守护代理及移动端「更多 → 开机自启」远程开关开机自启动、重启后自动登录桌面与 HPKE 加密一键唤醒输密码解锁；iOS / Android / Desktop 全端同步发布。
+- **`v3.6.5 – v3.6.7`**：上线无冲突「远端输入法秒切与键盘快捷键实时跟随」（`Ctrl+Space` / `中/英 CapsLock` / `Fn` / `Win+Space` 直接切远端并兼容豆包/搜狗/微信输入法）；Android 手机被控画面从 576p 全面升级至 **1080p 硬件高清编码**；全链路信令启用 `TCP_NODELAY`、省去冗余鉴权 RTT 并并行化移动端启动，密码提交 0ms 直连；上线同账号 `YDM-` 免输密码加密互控。
+- **`v3.6.3 – v3.6.4`**：升级 **8 MiB 大滑窗 + 256 KiB 顺序缓冲 + 16x 突发传输引擎**；支持**整目录文件夹 `Cmd+C / Ctrl+C` 跨机复制粘贴**及桌面 ↔ Android 被控双向剪贴板/截图直达手机相册；上线**自有服务器域名加密存储与 `YDS-` 加密接入码**；Android 被控常驻前台服务并持有 `WIFI_MODE_FULL_LOW_LATENCY` 低延迟锁与实时跟手连续滑动；增加停止被控瞬间 `OPENSSL_cleanse` 内存擦除与软链接/Bidi 扩展名欺骗防御。
+- **`v3.5.3 – v3.6.2`**：桌面端与移动端全面焕新**光感冰川蓝（Luminous Ice-Blue）双栏/卡片架构**与内嵌式桌面墙；上线 **10 分钟阅后即焚一次性跨服码（`YD-XXXX-XXXX`）**；打通**统一邮箱账户与自有服务器无缝并用**及可视化「我的设备」跨服自动同步；上线**免 Root 桌面端远程控制 Android 手机**；macOS 升级保持签名一致免重复授予录屏与辅助功能权限。
+
+完整逐版本更新记录请参阅 [`apps/desktop/resources/release-notes.json`](apps/desktop/resources/release-notes.json)。
 
 ---
 
 <a id="界面截图"></a>
 
-## 🖼️ 产品真实界面截图
+## 🖼️ 产品真实界面预览（v3.6.8 光感冰蓝版）
 
-> 以下均为 YunDesk 真实编译运行界面截图（演示设备 ID / 内网地址已脱敏）。
+> 以下均为 YunDesk `v3.6.8` 真实编译渲染界面截图（演示设备 ID 与地址均已脱敏）。
 
-### 1. 桌面端主界面 & 局域网 IP 直连模式
+### 1. 桌面端光感冰蓝左右双栏工作区 & 局域网 IP 直连模式
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/desktop-main-zh.png" alt="YunDesk 桌面端主界面" /><br />
-      <sub><b>桌面端主界面</b>：本机 ID/密码一键复制、在线状态实时显示、主控/被控近期设备卡片</sub>
+      <img src="docs/images/desktop-main-zh.png" alt="YunDesk v3.6.8 桌面端主界面" /><br />
+      <sub><b>桌面端双栏主界面（v3.6.8）</b>：左侧全功能导航、冰蓝本桌面卡、一次性跨服码专属条、顶栏加密服务胶囊与可视化「我的设备」卡片</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/images/desktop-lan-zh.png" alt="YunDesk 局域网 IP 直连模式" /><br />
-      <sub><b>局域网 IP 直连模式</b>：无需公网服务端，输入 IP:端口 与 6 位密码零配置直连</sub>
+      <sub><b>局域网 IP 直连模式</b>：无需任何公网服务端，输入 IP:端口 与 6 位密码零配置直连</sub>
     </td>
   </tr>
 </table>
 
-### 2. 远控桌面窗口（画面 / 帧率 / 横竖屏 / 语音直传设置）& 双栏文件传输
+### 2. 移动端（iOS / Android）冰蓝主页、可视化「我的设备」与 60 FPS 远控会话
 <table>
   <tr>
     <td align="center" width="50%">
+      <img src="docs/images/mobile-hub-zh.png" width="320" alt="YunDesk v3.6.8 移动端冰蓝首页与我的设备" /><br />
+      <sub><b>移动端冰蓝首页 & 我的设备</b>：默认清爽空输入、支持跨服码与自有部署 YDS 加密接入，同账号多端设备实时在线一键免密直连</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/mobile-live-zh.png" width="320" alt="YunDesk v3.6.8 移动端高清远控与快捷输入法切换" /><br />
+      <sub><b>移动端 60 FPS 远控与快捷栏</b>：底部悬浮快捷栏直达「键盘 / 远端输入法切换 / 虚拟鼠标 / 发送文件 / 横竖屏」，点击输入框秒弹键盘</sub>
+    </td>
+  </tr>
+</table>
+
+### 3. 桌面远控画面参数控制、双栏文件传输 & DeskHub 多设备监控墙
+<table>
+  <tr>
+    <td align="center" width="33%">
       <img src="docs/images/desktop-stream-video-settings-zh.png" alt="YunDesk 远控窗口与画面参数设置" /><br />
-      <sub><b>远控窗口与实时控制栏</b>：多屏切换、分辨率/高帧率/画质偏好、远程横竖屏、语音/文本直传与灵敏度调节</sub>
+      <sub><b>远控实时控制栏</b>：多屏切换、高帧率/画质偏好、远端输入法秒切与语音直传</sub>
     </td>
-    <td align="center" width="50%">
+    <td align="center" width="33%">
       <img src="docs/images/desktop-files-zh.png" alt="YunDesk 双栏文件传输管理器" /><br />
-      <sub><b>双栏文件传输管理器</b>：本机与远端双栏目录浏览、名称筛选、批量双向收发与传输任务管理</sub>
+      <sub><b>8 MiB 滑窗双栏文件传输</b>：本机与远端目录浏览、批量收发与双向暂停/取消</sub>
     </td>
-  </tr>
-</table>
-
-### 3. DeskHub 多设备监控墙 & 网络/编码设置
-<table>
-  <tr>
-    <td align="center" width="50%">
+    <td align="center" width="33%">
       <img src="docs/images/desktop-deskhub-zh.png" alt="YunDesk DeskHub 多设备监控墙" /><br />
-      <sub><b>DeskHub 多设备监控墙</b>：多台设备实时缩略图预览、分组管理、全屏聚焦与批量文件分发</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/images/desktop-settings-network-zh.png" alt="YunDesk 设置与网络编码选项" /><br />
-      <sub><b>设置中心</b>：Slint 渲染器切换、服务器中继开关、视频编码格式（H.264/H.265/AV1）与全局语音直传快捷键</sub>
+      <sub><b>DeskHub 多设备桌面墙</b>：主窗内嵌预览 + 独立窗口放大、分组群控与批量分发</sub>
     </td>
   </tr>
 </table>
@@ -159,70 +182,46 @@ flowchart LR
 > [!IMPORTANT]
 > **为什么「多个动态公网 IP（多线宽带 / 运营商 CGNAT IP 池）」会走中继、无法纯 IPv4 直连？**
 > - 当主控端处于**多出口动态公网 IP 网络**（例如公司多线路由或运营商大池子 CGNAT，访问不同目标 IP 会被随机分配不同的公网 IP）时：
-> - 如果被控端路由器默认是 **地址/端口受限型 NAT（Restricted Cone）**，路由器只放行被控端主动发过包的目的 IP；主控端从第 3 个未知动态公网 IP 发来的打洞包会被被控端路由器直接丢弃，因此**纯 IPv4 物理上无法穿透，只能回退 TURN 中继**。
-> - 对比之下，普通宽带与单公网 IP 手机蜂窝网络（即便端口随机变化，只要公网 IP 固定）均可通过内置 UDP Punch 在 **5–20 秒内自动升级 P2P 直连**。
+> - 如果被控端路由器默认是 **地址/端口受限型 NAT（Restricted Cone）**，路由器只放行被控端主动发过包的目的 IP；主控端从未知动态公网 IP 发来的打洞包会被路由器丢弃，因此**纯 IPv4 物理上只能回退 TURN 中继**。
+> - 普通家用宽带与单公网 IP 手机蜂窝网络（即便端口随机变化）均可通过内置 128-socket UDP Punch 在 **5–20 秒内自动升级 P2P 直连**。
 
 ### ✅ 彻底实现全场景 P2P 直连的两种推荐方案
 
 #### 方案一（最推荐）：在被控端路由器「开一次 Full Cone NAT」
-1. 登录被控端所在路由器管理后台（常见默认地址 `192.168.31.1` / `192.168.1.1` / `192.168.50.1`），按品牌开启 **Full Cone NAT（全锥型 NAT / NAT1）**：
-   - **小米 / 红米路由器**：打开「米家 / 小米 Wi-Fi App」或浏览器访问 `192.168.31.1` →「常用设置 / 高级设置」→「NAT 类型」→ 选择 **全锥型 NAT（NAT1 / Full Cone）**（若光猫在做路由拨号，需先将光猫改为**桥接模式**由路由器拨号）。
-   - **华硕（ASUS / 梅林）**：`外部网络 (WAN)` → `互联网连接` → `NAT 类型` → 选择 **Full Cone** → 应用。
-   - **OpenWrt / ImmortalWrt**：`网络` → `防火墙` → `常规设置` → 勾选 **FullCone NAT**（或安装 `kmod-nft-fullcone` / `luci-app-turboacc` 后开启）→ 保存并应用。
+1. 登录被控端所在路由器管理后台（如 `192.168.31.1` / `192.168.1.1` / `192.168.50.1`），开启 **Full Cone NAT（全锥型 NAT / NAT1）**：
+   - **小米 / 红米路由器**：「常用设置 / 高级设置」→「NAT 类型」→ 选择 **全锥型 NAT（NAT1 / Full Cone）**（若光猫拨号，建议先将光猫改为**桥接模式**由路由器拨号）。
+   - **华硕（ASUS / 梅林）**：`外部网络 (WAN)` → `互联网连接` → `NAT 类型` → 选择 **Full Cone**。
+   - **OpenWrt / ImmortalWrt**：`网络` → `防火墙` → `常规设置` → 勾选 **FullCone NAT**。
    - **爱快（iKuai）**：`网络设置` → `NAT 转发` / `外网设置` → 开启 **Full Cone NAT（全锥形）**。
-   - **TP-Link / 华为 / 运营商光猫**：若光猫在做路由拨号，优先联系运营商或进光猫后台改为**桥接模式（Bridge）**，由主路由器拨号并开启 Full Cone NAT（避免双层 NAT）。
-2. **只需配置一次**：开启后，外网主控端无论处于单 IP 蜂窝网、还是**多动态 IP 池 / 多线公司网**，发向被控端活跃 UDP 映射端口的数据包都不会被拦截，**1 秒内直接 P2P 直连**。
-3. **安全与日常使用说明**：
-   - ✅ Full Cone NAT **仅作用于本机已主动对外建立的活跃 UDP 端口映射**，不会暴露 SSH / SMB 等本地服务；
-   - ✅ **完全不影响浏览器、代理软件及 AI 工具（均为 TCP / HTTPS）的出口 IP、地区与指纹**；
-   - ❌ **请勿开启 DMZ**（DMZ 会将整机所有 TCP/UDP 端口直接暴露至公网，存在安全风险）。
+2. **安全说明**：Full Cone NAT 仅作用于本机已主动对外建立的活跃 UDP 端口映射，不影响 TCP/HTTPS 代理与本地服务安全；**请勿开启 DMZ**。
 
-> **🤖 AI 一键排查与 Full Cone NAT 配置提示词**（复制发给 Claude Code / Cursor / Codex / Antigravity，让 AI 自动诊断并一步步指导开启）：
-> ```text
-> 请帮我排查 YunDesk 为什么走中继而不是 P2P 直连，并指导我开启 Full Cone NAT：
-> 1. 检查本机默认网关与外网 NAT 映射类型（用 STUN 检测端口与公网 IP 变化），判断当前是单 IP、对称 NAT 还是多公网 IP CGNAT；
-> 2. 检查本机 YunDesk/CrossDesk 日志（macOS: ~/Library/Logs/CrossDesk/minirtc.log，Windows: %LOCALAPPDATA%\CrossDesk\logs\minirtc.log），分析 ICE 选路与 UDP Punch 结果；
-> 3. 根据我的路由器型号（如小米/华硕/OpenWrt/光猫），给出一步步开启 Full Cone NAT（NAT1）或改为光猫桥接的精确操作步骤（不要开 DMZ），并在我开启后重新验证已变成 P2P 直连。
-> ```
-
-#### 方案二：使用 IPv6 直连（支持在设置中自由切换）
-- YunDesk 桌面端「**设置 → 网络设置 → 网络协议 (IPv4 / IPv6)**」支持自由选择：**`自动 (IPv4 + IPv6)` / `仅 IPv4` / `仅 IPv6`**。
-- 当两端网卡均具备公网 IPv6 时，YunDesk 底层 ICE 会直接交换 IPv6 候选地址点对点直连，**100% 绕过多动态 IP 的 IPv4 CGNAT 与受限 NAT**；即使系统代理软件关闭 IPv6，也不影响 YunDesk 走纯 IPv6 直连。
+#### 方案二：使用 IPv6 点对点直连
+- YunDesk 桌面端「**设置 → 网络设置 → 网络协议 (IPv4 / IPv6)**」支持自由选择：**`自动 (IPv4 + IPv6)` / `仅 IPv4` / `仅 IPv6`**。当两端具备公网 IPv6 时，底层 ICE 直接走 IPv6 点对点直连，100% 绕过 IPv4 CGNAT。
 
 ---
 
 <a id="ai-一键部署服务端"></a>
 
-## 🤖 AI 一键部署自建服务端（可直接落地运行）
+## 🤖 AI 一键部署私有自建服务端（1 分钟落地）
 
-本仓库已内置可直接运行的 Docker Compose 编排与自动化部署脚本（[server/compose.yaml](server/compose.yaml)、[server/.env.example](server/.env.example)、[server/deploy.sh](server/deploy.sh)）。
+本仓库内置开箱即用的 Docker Compose 编排与自动化部署脚本（[server/compose.yaml](server/compose.yaml)、[server/.env.example](server/.env.example)、[server/deploy.sh](server/deploy.sh)）。
 
-如果你有一台自己的 Linux 云服务器（Ubuntu / Debian / CentOS / Rocky Linux，1 核 1G 以上即可），既可以直接在服务器终端运行一行命令：
+拥有任意一台 Linux 云服务器（Ubuntu / Debian / CentOS / Rocky Linux，1 核 1G 以上即可），在服务器终端执行一行命令即可完成部署：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AiyaFun/yundesk/main/server/deploy.sh | sudo bash
 ```
 
-也可以把下面这段**可执行提示词**直接发给 **Claude Code / Qiao / Codex / Antigravity**（附带你的服务器 SSH 信息），由 AI 全自动完成部署、验收并把客户端配置清单发给你：
+部署完成后，在 YunDesk 客户端「**账号与服务器 → 自有服务器部署**」填入你的服务器域名/IP 与端口（默认 `9099`），系统会自动加密保存并支持一键复制 **`YDS-` 加密接入码** 导入到你的手机和其他电脑，全程零明文域名暴露！
+
+你也可以把下面这段提示词发给 **Claude Code / Cursor / Codex / Antigravity** 由 AI 全自动部署验收：
 
 ```text
 请帮我在这台 Linux 服务器上使用 YunDesk 官方仓库的编排文件完成私有自建服务端部署与验收：
-
-1. 环境与脚本部署：
-   - 下载并检查 https://raw.githubusercontent.com/AiyaFun/yundesk/main/server/deploy.sh、compose.yaml 和 .env.example 到 /opt/yundesk-server；
-   - 执行 sudo bash /opt/yundesk-server/deploy.sh，自动安装 Docker/Compose（如缺失）、探测公网 IP 与内网 IP、生成 32 位随机 TURN 密钥、放行系统防火墙并启动 yundesk_signal（TCP 9099）与 yundesk_coturn（TCP/UDP 3478 + UDP 50000-60000）。
-
-2. 运行状态与健康验收：
-   - 执行 docker compose ps、ss -tulnp | grep -E '9099|3478' 与 docker compose logs --tail=30，确认两个容器均为 healthy / running 且无报错；
-   - 如若检测到外网 IP 或端口冲突导致启动异常，自动修复 .env 后重新 docker compose up -d 验证。
-
-3. 交付客户端接入清单：
-   - 用清晰表格输出我需要填入 YunDesk 桌面端 / 移动端「设置 → 自建服务器」的地址与端口；
-   - 明确列出我需要在云厂商控制台「安全组」放行的端口清单（TCP 9099、TCP/UDP 3478、UDP 50000-60000）；
-   - 给出从服务器下载自签根证书（scp 命令）并在 macOS / Windows / Linux / iOS 上导入信任的完整命令（如果我有域名，也可以顺便帮我配置 Let's Encrypt 证书免去手动信任步骤）。
+1. 下载 https://raw.githubusercontent.com/AiyaFun/yundesk/main/server/deploy.sh、compose.yaml 和 .env.example 到 /opt/yundesk-server 并执行 sudo bash /opt/yundesk-server/deploy.sh；
+2. 检查 docker compose ps 与 9099 / 3478 端口监听确认容器全部 healthy；
+3. 输出我需要填入 YunDesk「自有服务器部署」的地址与端口、云安全组需放行的端口（TCP 9099、TCP/UDP 3478、UDP 50000-60000）以及根证书导入命令。
 ```
-
-> **提示**：如果你只在局域网或 Tailscale / WireGuard 内网中使用，**无需部署任何服务端**——直接在主界面左上角切换到「局域网直连模式」，输入对方 `IP:52888` 与 6 位密码即可零配置直连。
 
 ---
 
@@ -230,16 +229,16 @@ curl -fsSL https://raw.githubusercontent.com/AiyaFun/yundesk/main/server/deploy.
 
 ## 📦 全平台下载与自行构建
 
-前往 [GitHub Releases](https://github.com/AiyaFun/yundesk/releases) 下载对应平台的**脱敏自建版**安装包，或按下方步骤从源码构建：
+前往 [GitHub Releases](https://github.com/AiyaFun/yundesk/releases) 下载对应平台的自建版安装包，或从源码编译：
 
-| 平台 | 支持能力 | 下载 / 构建方式 |
+| 平台 | 支持角色与核心能力 | 下载 / 构建方式 |
 | --- | --- | --- |
-| **macOS** (Apple Silicon / Intel) | 主控 + 被控 | 下载 `.pkg` 安装包，或参考 [macOS 构建指南](docs/BUILD.md#macos) 编译（首次启动需授予「屏幕录制」与「辅助功能」权限） |
-| **Windows** (x64 / ARM64) | 主控 + 被控 | 下载 Releases 中的 `.exe` 安装包或便携 `.zip`；或参考 [Windows 构建指南](docs/BUILD.md#windows) |
-| **Android** (arm64-v8a) | 主控端 | 下载已签名 `.apk` 直接安装，或 `cd apps/android && ./gradlew assembleRelease` |
-| **iOS / iPadOS** | 主控端 | 用 Xcode 打开 `apps/ios` 工程，连接 iPhone/iPad 选择你自己的 Apple ID 个人免费签名即可真机安装运行（详见 [apps/ios/README.md](apps/ios/README.md)） |
-| **Linux** (amd64 / arm64) | 主控 + 被控 | 参考 [Linux 构建指南](docs/BUILD.md#linux) 与 [无头虚拟桌面部署](docs/HEADLESS.md) |
-| **终端 CLI / MCP** | 主控端 / Agent | 详见 [CLI 文档](apps/cli/README.md) 与 [MCP 文档](apps/mcp/README.md) |
+| **macOS** (Apple Silicon / Intel) | **主控 + 被控**（含 `LoginWindow` 重启登录前连接、合盖精准离线、原生退出全屏） | 下载 `.pkg` 安装包，或参考 [macOS 构建指南](docs/BUILD.md#macos)（首次启动授予「屏幕录制」与「辅助功能」权限） |
+| **Windows** (x64 / ARM64) | **主控 + 被控**（含 `SYSTEM` 登录前远控、远程自启/自动登录、双向文件直拖） | 下载 `.exe` 安装包或便携 `.zip`；或参考 [Windows 构建指南](docs/BUILD.md#windows) |
+| **Android** (arm64-v8a) | **主控 + 被控**（免 Root 1080p 屏幕共享 + 无障碍跟手触控 + 双向剪贴板/相册） | 下载已签名 `.apk` 安装，或 `cd apps/android && ./gradlew assembleRelease` |
+| **iOS / iPadOS** | **主控端**（iPhone / iPad 分屏 / 折叠屏自适应、60 FPS Metal 硬解、快捷输入法切换、开机自启与一键解锁管理） | App Store 搜索 **YunDesk**，或用 Xcode 打开 `apps/ios` 工程签名安装（详见 [apps/ios/README.md](apps/ios/README.md)） |
+| **Linux** (amd64 / arm64) | **主控 + 被控**（支持桌面版与无头 Xfce 虚拟桌面服务器版） | 下载 `.deb` 包，或参考 [Linux 构建指南](docs/BUILD.md#linux) 与 [无头部署](docs/HEADLESS.md) |
+| **Web / 终端 CLI / MCP** | **主控端 / AI Agent**（浏览器免安装、终端 Kitty/Sixel 操控、Agent MCP 工具集） | 详见 [CLI 文档](apps/cli/README.md) 与 [MCP 文档](apps/mcp/README.md) |
 
 ### 从源码克隆
 
@@ -248,7 +247,7 @@ git clone --recurse-submodules https://github.com/AiyaFun/yundesk.git
 cd yundesk
 ```
 
-更多详细编译、签名与增量更新发布说明请参阅 [构建文档](docs/BUILD.md) 与 [增量升级器文档](docs/UPDATER.md)。
+更多详细编译、签名与增量更新发布说明请参阅 [构建文档](docs/BUILD.md)、[自建服务端指南](docs/SELF_HOSTING.md) 与 [增量升级器文档](docs/UPDATER.md)。
 
 ---
 
