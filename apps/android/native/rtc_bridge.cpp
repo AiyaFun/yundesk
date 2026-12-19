@@ -454,10 +454,22 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
       ctx->owner->host_files.Ack(data, size);
       return;
     }
-    if (name == kMouseStream) {
-      if (size <= 16384) ctx->owner->Event(21, data, size);
-    } else if (name == kKeyboardStream) {
-      if (size <= 32768) ctx->owner->Event(22, data, size);
+    if (name == kDataStream || name == kMouseStream || name == kKeyboardStream) {
+      // Desktop controllers send absolute mouse moves/drags on kDataStream ("data"),
+      // and clicks, wheel scrolls, keyboard events, and text_input on kKeyboardStream
+      // ("keyboard") to preserve click-vs-modifier ordering, while mobile controllers
+      // send pointer packets on kMouseStream ("mouse"). Route by payload content!
+      if (size > 65536) return;
+      auto j = json::parse(data, data + size, nullptr, false);
+      if (j.is_object()) {
+        if (j.contains("mouse")) {
+          if (size <= 16384) ctx->owner->Event(21, data, size);
+        } else if (j.contains("text") || j.contains("text_input")) {
+          ctx->owner->Event(23, data, size);
+        } else if (j.contains("keyboard")) {
+          if (size <= 32768) ctx->owner->Event(22, data, size);
+        }
+      }
     } else if (name == kControlStream) {
       if (size > 65536) return;
       const std::string_view msg(data, size);
@@ -1361,6 +1373,23 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nResendCachedHostFrame)(
   if (s->host_peer_id.empty()) return;
   const bool force_kf = s->force_next_host_keyframe.exchange(false, std::memory_order_acq_rel);
   s->SendCachedHostFrameLocked(force_kf);
+}
+
+extern "C" JNIEXPORT void JNICALL JNI_METHOD(nNotifyHostHint)(
+    JNIEnv* env, jclass, jlong handle, jstring message) {
+  auto* s = From(handle);
+  if (!s || !s->identity || !s->host_enabled || s->stopping || !message) return;
+  const std::string msg = String(env, message);
+  if (msg.empty() || msg.size() > 120) return;
+  std::string peer;
+  {
+    std::lock_guard lock(s->host_mutex);
+    peer = s->host_peer_id;
+  }
+  if (peer.empty()) return;
+  const std::string payload = json{{"type", "yundesk_ime_status"}, {"name", msg}}.dump();
+  MiniRtcSendReliableDataFrameToPeer(s->identity, payload.data(), payload.size(),
+                                     kControlStream, peer.data(), peer.size());
 }
 
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nDestroy)(JNIEnv*, jclass, jlong handle) { delete From(handle); }

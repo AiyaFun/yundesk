@@ -166,7 +166,7 @@ struct RemoteSession {
   ScrollAccumulator scroll_;  // UI thread, one fractional remainder per axis and session.
   bool exit_ = false;
   bool signal_connected_ = false;
-  MiniRtcSignalStatus signal_status_ = MiniRtcSignalStatus::MiniRtcSignalClosed;
+  MiniRtcSignalStatus signal_status_ = MiniRtcSignalStatus::MiniRtcSignalConnecting;
   bool connection_established_ = false;
   std::atomic<bool> was_connected_{false};
   // Transport callbacks publish changes; the UI thread persists history.

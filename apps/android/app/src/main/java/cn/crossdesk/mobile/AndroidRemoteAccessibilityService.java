@@ -58,6 +58,10 @@ public final class AndroidRemoteAccessibilityService extends AccessibilityServic
     private float wheelAnchorX = 0f, wheelAnchorY = 0f;
     private boolean wheelFlushScheduled = false;
 
+    // Physical keyboard modifier tracking for Desktop -> Android typing
+    private boolean shiftDown = false;
+    private boolean ctrlOrMetaDown = false;
+
     private final Runnable longPressHoldStarter = () -> {
         if (pointerDown && !liveStreamStarted && continuousSupported) {
             beginLiveContinuousStream();
@@ -445,6 +449,11 @@ public final class AndroidRemoteAccessibilityService extends AccessibilityServic
             main.post(this::switchAndroidInputMethod);
             return;
         }
+        String wireText = action.optString("text", "");
+        if (!wireText.isEmpty()) {
+            main.post(() -> injectText(wireText));
+            return;
+        }
         JSONObject textObj = action.optJSONObject("text_input");
         if (textObj != null) {
             String text = textObj.optString("text", "");
@@ -456,16 +465,99 @@ public final class AndroidRemoteAccessibilityService extends AccessibilityServic
 
     public void handleKeyAction(JSONObject action) {
         if (action == null) return;
+        if (action.has("mouse")) {
+            handleMouseAction(action);
+            return;
+        }
+        String wireText = action.optString("text", "");
+        if (!wireText.isEmpty()) {
+            main.post(() -> injectText(wireText));
+            return;
+        }
         JSONObject k = action.optJSONObject("keyboard");
         if (k == null) return;
         int flag = k.optInt("flag", 0);
-        if (flag != 0) return; // only on key_down
         int keyVal = k.optInt("key_value", 0);
-        if (keyVal == 27 || keyVal == 41) {
-            main.post(() -> performGlobalAction(GLOBAL_ACTION_BACK));
-        } else if (keyVal == 8 || keyVal == 42 || keyVal == 67) {
-            main.post(this::deleteLastCharInFocusedField);
+        boolean down = (flag == 0);
+        if (keyVal == 0x10 || keyVal == 0xA0 || keyVal == 0xA1) {
+            shiftDown = down;
+            return;
         }
+        if (keyVal == 0x11 || keyVal == 0x12 || keyVal == 0x5B || keyVal == 0x5C ||
+                keyVal == 0xA2 || keyVal == 0xA3 || keyVal == 0xA4 || keyVal == 0xA5) {
+            ctrlOrMetaDown = down;
+            return;
+        }
+        if (!down) return; // only act on key_down
+        if (keyVal == 27) {
+            main.post(() -> performGlobalAction(GLOBAL_ACTION_BACK));
+            return;
+        }
+        if (keyVal == 8 || keyVal == 0x2E) {
+            main.post(this::deleteLastCharInFocusedField);
+            return;
+        }
+        if (keyVal == 0x0D) {
+            main.post(this::submitOrNewlineFocusedField);
+            return;
+        }
+        if (ctrlOrMetaDown) return;
+        String ch = mapVkToPrintable(keyVal, shiftDown);
+        if (ch != null && !ch.isEmpty()) {
+            main.post(() -> injectText(ch));
+        }
+    }
+
+    private static String mapVkToPrintable(int vk, boolean shift) {
+        if (vk >= 'A' && vk <= 'Z') {
+            char c = (char) (shift ? vk : (vk + 32));
+            return String.valueOf(c);
+        }
+        if (vk >= '0' && vk <= '9') {
+            if (!shift) return String.valueOf((char) vk);
+            final char[] shifted = {')', '!', '@', '#', '$', '%', '^', '&', '*', '('};
+            return String.valueOf(shifted[vk - '0']);
+        }
+        if (vk >= 0x60 && vk <= 0x69) {
+            return String.valueOf((char) ('0' + (vk - 0x60)));
+        }
+        switch (vk) {
+            case 0x20: return " ";
+            case 0x6A: return "*";
+            case 0x6B: return "+";
+            case 0x6D: return "-";
+            case 0x6E: return ".";
+            case 0x6F: return "/";
+            case 0xBA: return shift ? ":" : ";";
+            case 0xBB: return shift ? "+" : "=";
+            case 0xBC: return shift ? "<" : ",";
+            case 0xBD: return shift ? "_" : "-";
+            case 0xBE: return shift ? ">" : ".";
+            case 0xBF: return shift ? "?" : "/";
+            case 0xC0: return shift ? "~" : "`";
+            case 0xDB: return shift ? "{" : "[";
+            case 0xDC: return shift ? "|" : "\\";
+            case 0xDD: return shift ? "}" : "]";
+            case 0xDE: return shift ? "\"" : "'";
+            default: return null;
+        }
+    }
+
+    private void submitOrNewlineFocusedField() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return;
+        AccessibilityNodeInfo focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        if (focused != null) {
+            boolean handled = false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                handled = focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+            }
+            if (!handled && focused.isMultiLine()) {
+                injectText("\n");
+            }
+            focused.recycle();
+        }
+        root.recycle();
     }
 
     private void deleteLastCharInFocusedField() {
@@ -473,7 +565,8 @@ public final class AndroidRemoteAccessibilityService extends AccessibilityServic
         if (root == null) return;
         AccessibilityNodeInfo focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         if (focused != null) {
-            CharSequence existing = focused.getText();
+            boolean isHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focused.isShowingHintText();
+            CharSequence existing = isHint ? "" : focused.getText();
             if (existing != null && existing.length() > 0 && !focused.isPassword()) {
                 Bundle args = new Bundle();
                 args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
@@ -542,7 +635,8 @@ public final class AndroidRemoteAccessibilityService extends AccessibilityServic
         if (root == null) return;
         AccessibilityNodeInfo focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         if (focused != null) {
-            CharSequence existing = focused.getText();
+            boolean isHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focused.isShowingHintText();
+            CharSequence existing = isHint ? "" : focused.getText();
             String merged = (existing != null ? existing.toString() : "") + text;
             Bundle args = new Bundle();
             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, merged);

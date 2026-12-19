@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <openssl/crypto.h>
+#include <openssl/rand.h>
 
 #include "localization.h"
 #include "platform/video_renderer.h"
@@ -849,7 +850,6 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
       const auto sig_status = stale->signal_status_;
       const bool sig_dead =
           sig_status == MiniRtcSignalStatus::MiniRtcSignalFailed ||
-          sig_status == MiniRtcSignalStatus::MiniRtcSignalClosed ||
           sig_status == MiniRtcSignalStatus::MiniRtcSignalServerClosed ||
           sig_status == MiniRtcSignalStatus::MiniRtcSignalTlsCertError;
       if (sig_dead ||
@@ -883,19 +883,26 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->history_store_ = thumbnail_;
         props->history_generation_ = thumbnail_->RecordGeneration(remote_id);
         props->history_password_revision_ = thumbnail_->PasswordRevision(remote_id);
-        if (client_id_[0] != '\0') {
+        const std::string cur_host = config_center_->GetSignalServerHost();
+        const int cur_port = config_center_->GetSignalServerPort();
+        const bool is_cross_server =
+            has_signal_override &&
+            (override_host != cur_host || override_port != cur_port);
+        if (!is_cross_server && client_id_[0] != '\0') {
           props->local_id_ = "C-" + std::string(client_id_);
         } else {
-          props->local_id_ =
-              "C-" + std::to_string(100000000 + (std::rand() % 899999999));
+          unsigned char rnd[4]{};
+          RAND_bytes(rnd, sizeof(rnd));
+          char hex_buf[16];
+          std::snprintf(hex_buf, sizeof(hex_buf), "C-x%02x%02x%02x%02x",
+                        rnd[0], rnd[1], rnd[2], rnd[3]);
+          props->local_id_ = hex_buf;
         }
         props->remote_id_ = remote_id;
         const std::string effective_host =
-            has_signal_override ? override_host
-                                : config_center_->GetSignalServerHost();
+            has_signal_override ? override_host : cur_host;
         const int effective_port =
-            has_signal_override ? override_port
-                                : config_center_->GetSignalServerPort();
+            has_signal_override ? override_port : cur_port;
         props->device_preference_key_ = nlohmann::json::array({"signal",
             effective_host, effective_port,
             remote_id}).dump();
@@ -935,12 +942,15 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
           props->params_.video_frame_rate = 30;
           props->params_.relay_start_bitrate_bps = 1000000;
         }
-        // Outgoing controller sessions ("C-<id>") are ephemeral guests, never hosts
-        // claiming a 9-digit device identity. Clearing on_signal_exchange avoids
-        // sending host device_key challenges to foreign cross-server nodes (which
-        // rejected cross-server Desktop->Mobile logins with AUTHENTICATION_FAILED)
-        // and saves an entire signaling challenge round-trip on every connection.
-        props->params_.on_signal_exchange = nullptr;
+        // On the same signaling server, preserve PeerEventHandler::OnSignalExchange
+        // so C-<client_id> authenticates its registered device_key (required by
+        // crossdesk_server when client_id has login_public_key bound, and used for
+        // Trusted Devices & Auto-Unlock). On foreign cross-server nodes, use the
+        // ephemeral non-9-digit guest ID above without host device_key exchange so
+        // foreign servers never reject with AUTHENTICATION_FAILED or DEVICE_KEY_REQUIRED.
+        if (is_cross_server) {
+          props->params_.on_signal_exchange = nullptr;
+        }
         props->params_.user_id = props->local_id_.c_str();
         props->params_.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
         props->peer_events_ = std::make_shared<PeerEventHandler>(*this);

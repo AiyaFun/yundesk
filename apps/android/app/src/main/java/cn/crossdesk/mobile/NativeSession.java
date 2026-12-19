@@ -71,6 +71,7 @@ final class NativeSession implements AutoCloseable {
     private static volatile String cachedTrustKey;
     private final java.util.List<ScheduledFuture<?>> kfTasks = new java.util.ArrayList<>();
     private volatile boolean firstFrameReceived;
+    private volatile long lastA11yWarnAtMs;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Context context;
     private volatile Listener listener;
@@ -353,13 +354,22 @@ final class NativeSession implements AutoCloseable {
                 if (type == 20) {
                     boolean isConn = event.optBoolean("connected", false);
                     String pid = event.optString("peer_id", "");
+                    if (isConn && AndroidRemoteAccessibilityService.current() == null) {
+                        warnMissingAccessibility();
+                    }
                     ui(() -> listener.hostConnectionChanged(isConn, pid));
                     return;
                 }
                 if (type == 21) {
                     AndroidRemoteAccessibilityService svc = AndroidRemoteAccessibilityService.current();
                     if (svc != null) svc.handleMouseAction(event);
-                    else ui(() -> listener.hostMouseEvent(event));
+                    else {
+                        JSONObject m = event.optJSONObject("mouse");
+                        if (m != null && m.optInt("flag", 0) == 1) {
+                            warnMissingAccessibility();
+                        }
+                        ui(() -> listener.hostMouseEvent(event));
+                    }
                     return;
                 }
                 if (type == 22) {
@@ -900,10 +910,26 @@ final class NativeSession implements AutoCloseable {
     private static native void nSurface(long handle, Surface surface);
     private static native void nRequestKeyFrame(long handle);
     private static native void nVerifySignaling(long handle, boolean afterBackground);
+    private void warnMissingAccessibility() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastA11yWarnAtMs < 6000L) return;
+        lastA11yWarnAtMs = now;
+        RTC.execute(() -> {
+            if (!closed && handle != 0) {
+                nNotifyHostHint(handle, "⚠️ 请在手机「设置 -> 无障碍」中开启 YunDesk 触控权限");
+            }
+        });
+        ui(() -> android.widget.Toast.makeText(
+                context,
+                L10n.tr("请在系统「设置 -> 无障碍」中开启 YunDesk 远程触控服务"),
+                android.widget.Toast.LENGTH_SHORT
+        ).show());
+    }
     boolean isClosed() { return closed; }
     private static native void nSetHostMode(long handle, boolean enabled, int width, int height, String deviceName);
     private static native void nSendHostVideoRgba(long handle, java.nio.ByteBuffer rgba, int width, int height, int rowStride);
     private static native void nResendCachedHostFrame(long handle);
     private static native boolean nSendHostClipboard(long handle, byte[] data);
+    private static native void nNotifyHostHint(long handle, String message);
     private static native void nDestroy(long handle);
 }
