@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.7.0)</strong></p>
+  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.7.1)</strong></p>
   <p>macOS · Windows · Linux · iOS / iPadOS · Android (Controller + Rootless 1080p Host) · Web · Terminal CLI · AI Agent (MCP) · <strong>12 Native UI Languages</strong></p>
   <p>
     🌐 <a href="README.md">简体中文</a> ·
@@ -32,7 +32,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.7.0-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.7.1-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#reproducible-minirtc-120fps--impairment-benchmark)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#key-features--exclusives)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -125,7 +125,7 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 ## 📊 How YunDesk Compares
 
-| Capability | **<img src="docs/images/yundesk-logo.png" width="18" height="18" align="absmiddle" alt="" /> YunDesk (v3.7.0)** | **Commercial Tools (TeamViewer / ToDesk / Sunlogin)** | **Traditional OSS Tools (RustDesk, etc.)** |
+| Capability | **<img src="docs/images/yundesk-logo.png" width="18" height="18" align="absmiddle" alt="" /> YunDesk (v3.7.1)** | **Commercial Tools (TeamViewer / ToDesk / Sunlogin)** | **Traditional OSS Tools (RustDesk, etc.)** |
 | --- | :---: | :---: | :---: |
 | **100% Open-Source Self-Hosted / Zero Throttling / Zero Ads** | ✅ Full speed, zero paywalls | ❌ Closed-source, free-tier throttling & popups | ✅ Open-source self-hosted |
 | **Encrypted Self-Hosted Domain Shield (`YDS-` Token)** | ✅ **Encrypted at rest + masked UI + `YDS-` import** | ❌ No self-hosting | ❌ Plaintext IP/domain exposed in UI & config |
@@ -150,9 +150,9 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="whats-new-in-v370"></a>
 
-## 🚀 What's New in `v3.7.0` & Latest Architecture Upgrades
+## 🚀 What's New in `v3.7.1`
 
-- **Embedded Browser WebRTC Viewer (`https://IP:52889`), Peer-Relayed Wake-on-LAN, Zero-PII AI Diagnostics & 120FPS Micro-Burst Preemption**:
+- **`v3.7.1` — Embedded Browser WebRTC Viewer (`https://IP:52889`), Peer-Relayed Wake-on-LAN, Zero-PII AI Diagnostics & 120FPS Micro-Burst Preemption**:
   - **Zero-Install Browser Direct (`https://IP:52889`)**: Embedded HTTPS + WebRTC viewer bound strictly to private LAN / Tailscale / WireGuard interfaces with PBKDF2 auth, brute-force backoff, and zero external CDN requests;
   - **Auto MAC Learning & Cross-Subnet Wake-on-LAN**: Automatic MAC/subnet learning on connect, 1-click local magic packet or cross-subnet peer-relayed wake (`yundesk_wol_relay`), plus `crossdesk-cli wol`;
   - **Zero-PII `Copy for AI` & [`SKILL.md`](SKILL.md)**: 1-click anonymized stream diagnostics (all IPs, ports, peer IDs, and `YDS-/YDM-/YD-` tokens scrubbed) paired with root `SKILL.md` for AI agents;

@@ -1,3 +1,11 @@
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#endif
+
 #include "application/gui_application.h"
 #include "application/login_launch_policy.h"
 #include "common/server_endpoint_shield.h"
@@ -22,9 +30,7 @@ bool IsMacSleepingOrClamshellClosed();
 #include <slint.h>
 #include <tinyfiledialogs.h>
 
-#ifdef _WIN32
-#include <ws2tcpip.h>
-#else
+#ifndef _WIN32
 #include <netdb.h>
 #endif
 

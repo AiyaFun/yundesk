@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.7.0）</strong></p>
+  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.7.1）</strong></p>
   <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP) · <strong>全端原生 12 种语言</strong></p>
   <p>
     🌐 <strong>简体中文</strong> ·
@@ -33,7 +33,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.7.0-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.7.1-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#minirtc-确定性弱网与-120fps-延迟基准实测)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#主要功能与独家能力)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -199,7 +199,7 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 ## 📊 与常见远控竞品深度对比
 
-| 核心场景与能力维度 | **<img src="docs/images/yundesk-logo.png" width="18" height="18" align="absmiddle" alt="" /> YunDesk（本项目 v3.7.0）** | **常见商业远控（ToDesk / 向日葵 / TeamViewer）** | **传统开源远控（RustDesk 等）** |
+| 核心场景与能力维度 | **<img src="docs/images/yundesk-logo.png" width="18" height="18" align="absmiddle" alt="" /> YunDesk（本项目 v3.7.1）** | **常见商业远控（ToDesk / 向日葵 / TeamViewer）** | **传统开源远控（RustDesk 等）** |
 | --- | :---: | :---: | :---: |
 | **100% 开源自建 / 零限速 / 零广告弹窗** | ✅ 完全开源，自建满速零限制 | ❌ 闭源，免费版限速/限帧/频繁商业弹窗 | ✅ 开源支持自建 |
 | **自有服务器域名/IP 加密防暴露（`YDS-` 接入码）** | ✅ **落盘加密 + UI 全脱敏 + `YDS-` 加密口令** | ❌ 不支持自建服务器 | ❌ 明文显示 IP/域名，易被窥屏或公网扫描 |
@@ -228,9 +228,9 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="近期核心升级"></a>
 
-## 🚀 近期核心升级（v3.5.0 → 最新架构升级）
+## 🚀 近期核心升级（v3.5.0 → v3.7.1）
 
-- **最新架构升级（浏览器免装直连 · 跨网段代发 WoL · 零隐私 AI 诊断 · 120FPS 微突发抢占 · Wayland/无GPU 兜底）**：
+- **`v3.7.1`（最新 · 浏览器免装直连 · 跨网段代发 WoL · 零隐私 AI 诊断 · 120FPS 微突发抢占 · Wayland/无GPU 兜底）**：
   - **免安装浏览器 WebRTC 直连（`https://IP:52889`）**：开启局域网直连时自动伴随启动离线自包含 HTTPS WebRTC 直连端（内置 PBKDF2 6 位密码鉴权、防爆破退避与完整键鼠 DataChannel 控制）；
   - **自动网卡学习 & 跨网段远程开机（Wake-on-LAN）**：在线连接自动记录被控机 MAC 与子网广播，离线卡片支持本机直发魔术包或通过同网在线设备跨网段代发（`yundesk_wol_relay`），并新增 `crossdesk-cli wol` 命令；
   - **一键 `Copy for AI` 零隐私诊断与 [`SKILL.md`](SKILL.md)**：流窗口一键复制 100% 擦除 IP/设备号/`YDS-` 密钥的拓扑诊断报告与排障 Hints，配合根目录 `SKILL.md` 支持 AI Agent 零上下文接管；

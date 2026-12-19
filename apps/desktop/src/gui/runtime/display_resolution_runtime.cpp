@@ -415,25 +415,52 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
       if (GetWindowRect(fg, &wr) && GetMonitorInfoW(mon, &mi)) {
         if ((wr.right - wr.left) >= (mi.rcMonitor.right - mi.rcMonitor.left - 2) &&
             (wr.bottom - wr.top) >= (mi.rcMonitor.bottom - mi.rcMonitor.top - 2)) {
-          keyboard_.ApplyRemoteKey(command.remote_id, VK_ESCAPE, true, 0x01, false);
-          keyboard_.ApplyRemoteKey(command.remote_id, VK_ESCAPE, false, 0x01, false);
+          auto send_vk = [&](int vk, bool down, uint32_t sc, bool ext) {
+            RemoteAction action{};
+            action.type = ControlType::keyboard;
+            action.k.flag = down ? KeyFlag::key_down : KeyFlag::key_up;
+            action.k.key_value = vk;
+            action.k.scan_code = sc;
+            action.k.extended = ext;
+            keyboard_.ApplyRemoteEvent(command.remote_id, action);
+          };
+          send_vk(VK_ESCAPE, true, 0x01, false);
+          send_vk(VK_ESCAPE, false, 0x01, false);
           exited_fs = true;
         }
       }
     }
     if (!exited_fs) {
-      keyboard_.ApplyRemoteKey(command.remote_id, VK_LWIN, true, 0x5B, true);
-      keyboard_.ApplyRemoteKey(command.remote_id, 'D', true, 0x20, false);
-      keyboard_.ApplyRemoteKey(command.remote_id, 'D', false, 0x20, false);
-      keyboard_.ApplyRemoteKey(command.remote_id, VK_LWIN, false, 0x5B, true);
+      auto send_vk = [&](int vk, bool down, uint32_t sc, bool ext) {
+        RemoteAction action{};
+        action.type = ControlType::keyboard;
+        action.k.flag = down ? KeyFlag::key_down : KeyFlag::key_up;
+        action.k.key_value = vk;
+        action.k.scan_code = sc;
+        action.k.extended = ext;
+        keyboard_.ApplyRemoteEvent(command.remote_id, action);
+      };
+      send_vk(VK_LWIN, true, 0x5B, true);
+      send_vk('D', true, 0x20, false);
+      send_vk('D', false, 0x20, false);
+      send_vk(VK_LWIN, false, 0x5B, true);
     }
 #else
-    keyboard_.ApplyRemoteKey(command.remote_id, 0x1B, true, 0x01, false);
-    keyboard_.ApplyRemoteKey(command.remote_id, 0x1B, false, 0x01, false);
-    keyboard_.ApplyRemoteKey(command.remote_id, 0x5B, true, 0x5B, true);
-    keyboard_.ApplyRemoteKey(command.remote_id, 'D', true, 0x20, false);
-    keyboard_.ApplyRemoteKey(command.remote_id, 'D', false, 0x20, false);
-    keyboard_.ApplyRemoteKey(command.remote_id, 0x5B, false, 0x5B, true);
+    auto send_vk = [&](int vk, bool down, uint32_t sc, bool ext) {
+      RemoteAction action{};
+      action.type = ControlType::keyboard;
+      action.k.flag = down ? KeyFlag::key_down : KeyFlag::key_up;
+      action.k.key_value = vk;
+      action.k.scan_code = sc;
+      action.k.extended = ext;
+      keyboard_.ApplyRemoteEvent(command.remote_id, action);
+    };
+    send_vk(0x1B, true, 0x01, false);
+    send_vk(0x1B, false, 0x01, false);
+    send_vk(0x5B, true, 0x5B, true);
+    send_vk('D', true, 0x20, false);
+    send_vk('D', false, 0x20, false);
+    send_vk(0x5B, false, 0x5B, true);
 #endif
   }
   for (const auto &command : ime_commands) {
@@ -456,15 +483,33 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
     } else {
       // Single keyboard layout (e.g. Chinese Windows Microsoft Pinyin / Sogou):
       // tap Left Shift cleanly so the active IME toggles Chinese/English mode.
-      keyboard_.ApplyRemoteKey(command.remote_id, VK_LSHIFT, true, 0x2A, false);
-      keyboard_.ApplyRemoteKey(command.remote_id, VK_LSHIFT, false, 0x2A, false);
+      auto send_vk = [&](int vk, bool down, uint32_t sc, bool ext) {
+        RemoteAction action{};
+        action.type = ControlType::keyboard;
+        action.k.flag = down ? KeyFlag::key_down : KeyFlag::key_up;
+        action.k.key_value = vk;
+        action.k.scan_code = sc;
+        action.k.extended = ext;
+        keyboard_.ApplyRemoteEvent(command.remote_id, action);
+      };
+      send_vk(VK_LSHIFT, true, 0x2A, false);
+      send_vk(VK_LSHIFT, false, 0x2A, false);
       switched_name = "已切换中/英输入状态";
     }
 #else
-    keyboard_.ApplyRemoteKey(command.remote_id, 0x11, true, 0x1D, false);
-    keyboard_.ApplyRemoteKey(command.remote_id, 0x20, true, 0x39, false);
-    keyboard_.ApplyRemoteKey(command.remote_id, 0x20, false, 0x39, false);
-    keyboard_.ApplyRemoteKey(command.remote_id, 0x11, false, 0x1D, false);
+    auto send_vk = [&](int vk, bool down, uint32_t sc, bool ext) {
+      RemoteAction action{};
+      action.type = ControlType::keyboard;
+      action.k.flag = down ? KeyFlag::key_down : KeyFlag::key_up;
+      action.k.key_value = vk;
+      action.k.scan_code = sc;
+      action.k.extended = ext;
+      keyboard_.ApplyRemoteEvent(command.remote_id, action);
+    };
+    send_vk(0x11, true, 0x1D, false);
+    send_vk(0x20, true, 0x39, false);
+    send_vk(0x20, false, 0x39, false);
+    send_vk(0x11, false, 0x1D, false);
     switched_name = "已切换远端输入法";
 #endif
     if (!switched_name.empty()) {

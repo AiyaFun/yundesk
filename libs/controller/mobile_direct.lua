@@ -7,4 +7,5 @@ function add_mobile_direct_connection(source_dir)
     add_defines("ASIO_STANDALONE")
     add_files(path.join(lan_dir, "*.cpp"), path.join(common_dir, "private_file.cpp"),
         path.join(source_dir, "libs/controller/src/mobile_direct_connection.cpp"))
+    remove_files(path.join(lan_dir, "lan_web_viewer_server.cpp"))
 end
