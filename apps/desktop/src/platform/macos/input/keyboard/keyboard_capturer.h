@@ -46,6 +46,7 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   void ObserveModifierFlags(CGEventFlags flags, CGEventTimestamp time,
                             int changing_key = -1);
   void OnLocalInputSourceChanged();
+  void TriggerRemoteImeSwitch();
 
  private:
   void LockLocalInputSourceToAscii();

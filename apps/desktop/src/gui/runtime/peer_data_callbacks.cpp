@@ -209,7 +209,9 @@ void PeerEventHandler::OnReceiveDataBuffer(
       (json_str.find("\"deskhub_preview") != std::string::npos ||
        json_str.find("\"yundesk_display_orientation") != std::string::npos ||
        json_str.find("\"yundesk_display_mouse") != std::string::npos ||
-       json_str.find("\"yundesk_auto_unlock") != std::string::npos)
+       json_str.find("\"yundesk_auto_unlock") != std::string::npos ||
+       json_str.find("\"yundesk_switch_ime") != std::string::npos ||
+       json_str.find("\"yundesk_ime_status") != std::string::npos)
           ? nlohmann::json::parse(json_str, nullptr, false)
           : nlohmann::json{};
   if (preview_json.is_object()) {

@@ -4769,18 +4769,22 @@ void GuiApplication::Tick() {
   if (devices_.TakeFullscreenToggle() && focused_stream && ui_->gallery_control_id.empty())
     focused_stream->window->invoke_toggle_fullscreen();
   if (const int display_action = devices_.TakeDisplayShortcut();
-      display_action != -999 && focused_stream && ui_->gallery_control_id.empty()) {
+      display_action != -999 && ui_->gallery_control_id.empty()) {
+    auto* target_stream = focused_stream ? focused_stream
+                                         : (display_action == -12 ? FindStreamView(controlled_remote_id_) : nullptr);
     if (display_action == -12) {
-      const auto& props = focused_stream->session;
-      if (props && props->peer_ && !props->closing_ && !props->view_only_ &&
-          props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
-        const std::string payload = nlohmann::json{{"type", "yundesk_switch_ime"}}.dump();
-        if (MiniRtcSendReliableDataFrame(props->peer_, payload.data(), payload.size(),
-                                         props->control_data_label_.c_str()) == 0) {
-          focused_stream->window->invoke_show_ime_toast(UiText("正在切换远端输入法…"));
+      if (target_stream) {
+        const auto& props = target_stream->session;
+        if (props && props->peer_ && !props->closing_ && !props->view_only_ &&
+            props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+          const std::string payload = nlohmann::json{{"type", "yundesk_switch_ime"}}.dump();
+          if (MiniRtcSendReliableDataFrame(props->peer_, payload.data(), payload.size(),
+                                           props->control_data_label_.c_str()) == 0) {
+            target_stream->window->invoke_show_ime_toast(UiText("正在切换远端输入法…"));
+          }
         }
       }
-    } else
+    } else if (focused_stream) {
 #ifdef __APPLE__
     if (display_action == -10 || display_action == -11) {
       const bool one_shot = (display_action == -10);
@@ -4842,6 +4846,7 @@ void GuiApplication::Tick() {
           }
         }
       }
+    }
     }
   }
   devices_.UpdateInteractions(WindowFullscreenKeyDown());
@@ -5160,7 +5165,7 @@ void GuiApplication::SyncCloudDevicesModel() {
     const std::string server_label =
         (d.signal_host == kOfficialPublicSignalHost)
             ? std::string("官方公共服务")
-            : std::string("自有服务器部署 · 节点已加密");
+            : std::string("自有服务器部署");
     item.server_label = UiText(server_label);
     item.signal_host = UiText(d.signal_host);
     item.signal_port = d.signal_port;

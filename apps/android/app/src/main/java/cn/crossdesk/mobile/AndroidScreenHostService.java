@@ -70,8 +70,8 @@ public final class AndroidScreenHostService extends Service {
     private static volatile String retainedDeviceName = "";
     private static volatile String lastInboundHostClip = "";
     private static volatile long lastInboundHostClipMs = 0L;
-    private static volatile int activeWidth = 576;
-    private static volatile int activeHeight = 1280;
+    private static volatile int activeWidth = 1088;
+    private static volatile int activeHeight = 2400;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private ClipboardManager clipboardManager;
@@ -484,9 +484,10 @@ public final class AndroidScreenHostService extends Service {
         int rawW = Math.max(32, dm.widthPixels);
         int rawH = Math.max(32, dm.heightPixels);
         int shortSide = Math.min(rawW, rawH);
-        // 576p short-side with strict 16-pixel macroblock alignment ensures zero-fallback
-        // MediaCodec hardware H.264 encoding (<2ms/frame) and fluid 45fps swiping.
-        float scale = shortSide > 576 ? (576f / shortSide) : 1f;
+        // 1080p HD short-side with strict 16-pixel macroblock alignment ensures razor-sharp
+        // fonts/icons on Desktop Retina/2K monitors alongside zero-fallback MediaCodec
+        // hardware encoding and NEON zero-copy row-stride conversion.
+        float scale = shortSide > 1080 ? (1080f / shortSide) : 1f;
         int w = Math.max(32, (((int) Math.round(rawW * scale) + 8) & ~15));
         int h = Math.max(32, (((int) Math.round(rawH * scale) + 8) & ~15));
         int dpi = Math.max(120, (int) (dm.densityDpi * scale));

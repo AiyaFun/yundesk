@@ -931,16 +931,14 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
             props->params_.video_frame_rate = 30;
           }
           if (is_official_target) {
-            props->params_.video_quality = MiniRtcVideoQualityLow;
-            props->params_.relay_start_bitrate_bps = 1000000;
+            props->params_.relay_start_bitrate_bps = 2500000;
           }
         } else if (is_official_target) {
           props->params_.turn_mode = MiniRtcTurnAutoUdpTcp;
           props->params_.video_degradation_preference =
-              MiniRtcVideoDegradationPreference::MaintainFrameRate;
-          props->params_.video_quality = MiniRtcVideoQualityLow;
+              MiniRtcVideoDegradationPreference::Balanced;
           props->params_.video_frame_rate = 30;
-          props->params_.relay_start_bitrate_bps = 1000000;
+          props->params_.relay_start_bitrate_bps = 2500000;
         }
         // On the same signaling server, preserve PeerEventHandler::OnSignalExchange
         // so C-<client_id> authenticates its registered device_key (required by

@@ -1985,30 +1985,50 @@ export component MainWindow inherits Window {
                 if root.sidebar-tab == 0: Rectangle {
                     x: (controlled-button.visible ? controlled-button.x - 10px : parent.width - 24px) - self.width;
                     y: 12px;
-                    width: mode-badge-row.preferred-width + 22px;
+                    width: mode-badge-row.preferred-width + 4px;
                     height: 28px;
                     border-radius: 14px;
-                    background: mode-badge-touch.has-hover ? #e0ecff : (root.account-using-public-service ? #eff6ff : #ecfdf5);
+                    background: mode-badge-touch.pressed
+                        ? (root.account-using-public-service ? #dbeafe : #d1fae5)
+                        : mode-badge-touch.has-hover
+                            ? (root.account-using-public-service ? #e0ecff : #dcfce7)
+                            : (root.account-using-public-service ? #eff6ff : #ecfdf5);
                     border-width: 1px;
                     border-color: root.account-using-public-service ? #bfdbfe : #a7f3d0;
                     mode-badge-row := HorizontalLayout {
-                        x: 11px; y: 0px; height: parent.height; spacing: 6px; alignment: center;
-                        Rectangle {
-                            y: 10px; width: 7px; height: 7px; border-radius: 4px;
-                            background: root.account-using-public-service ? #2563eb : #059669;
+                        x: 0px; y: 0px; width: parent.width; height: parent.height;
+                        padding-left: 12px; padding-right: 12px;
+                        spacing: 6px; alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 7px; height: 7px; border-radius: 3.5px;
+                                background: root.account-using-public-service ? #2563eb : #059669;
+                            }
                         }
                         Text {
                             text: root.account-using-public-service
                                 ? "官方公共服务"
-                                : "自有服务器部署 · 已加密";
+                                : "自有服务器部署";
                             font-size: 11px; font-weight: 600;
                             color: root.account-using-public-service ? #1d4ed8 : #047857;
                             vertical-alignment: center;
                         }
+                        Text {
+                            text: "›";
+                            font-size: 13px; font-weight: 700;
+                            color: root.account-using-public-service ? #3b82f6 : #10b981;
+                            vertical-alignment: center;
+                        }
                     }
                     mode-badge-touch := TouchArea {
+                        x: 0px; y: 0px; width: parent.width; height: parent.height;
                         mouse-cursor: pointer;
-                        clicked => { root.open-account-dialog(); }
+                        clicked => {
+                            root.menu-open = false;
+                            root.controller-panel-open = false;
+                            root.open-account-dialog();
+                        }
                     }
                 }
                 if root.sidebar-tab == 1: popout-gallery-button := WorkbenchButton {
@@ -3469,7 +3489,7 @@ export component MainWindow inherits Window {
                         }
                         if !root.account-using-public-service: SettingsButton {
                             width: parent.width; height: 36px; primary: true;
-                            text: "切换至官方公共服务";
+                            text: root.settings-session-active ? "断开当前远控后可切换至官方服务" : "切换至官方公共服务";
                             enabled: !root.account-busy && !root.settings-session-active;
                             clicked => { root.account-use-public-service(); }
                         }
@@ -3519,7 +3539,7 @@ export component MainWindow inherits Window {
                                 }
                                 SettingsButton {
                                     horizontal-stretch: 1; height: 34px;
-                                    text: "重新配置地址";
+                                    text: root.settings-session-active ? "远控中不可改" : "重新配置地址";
                                     enabled: !root.settings-session-active;
                                     clicked => {
                                         root.account-custom-host = "";
@@ -3943,7 +3963,7 @@ export component MainWindow inherits Window {
                           : root.signal-tls-error ? UiStrings.tls-error
                           : root.identity-rejected ? UiStrings.identity-rejected
                           : root.host-presence == HostPresence.checking ? UiStrings.signal-checking
-                          : status-bar.online ? (UiStrings.signal-connected + " · " + (root.account-using-public-service ? "官方公共服务" : "自有服务器部署（已加密）"))
+                          : status-bar.online ? (UiStrings.signal-connected + " · " + (root.account-using-public-service ? "官方公共服务" : "自有服务器部署"))
                           : root.signal-reconnecting ? UiStrings.signal-reconnecting
                           : UiStrings.signal-disconnected);
                     color: WorkbenchStyle.muted;

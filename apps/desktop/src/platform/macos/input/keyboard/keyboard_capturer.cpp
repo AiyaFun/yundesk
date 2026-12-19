@@ -393,25 +393,31 @@ static bool TryConsumeDisplayShortcut(CGKeyCode key_code, CGEventFlags flags,
     }
   }
   const int vs = g_voice_shortcut_index.load(std::memory_order_relaxed);
+  // Ctrl+Space and Ctrl+Option+Space ALWAYS switch the REMOTE host's input method
+  // cleanly without toggling the local Mac's IME (matching macOS & Windows habits).
+  if (key_code == kVK_Space &&
+      (mods == kCGEventFlagMaskControl ||
+       mods == (kCGEventFlagMaskControl | kCGEventFlagMaskAlternate))) {
+    if (is_key_down) {
+      capturer->TriggerRemoteImeSwitch();
+    }
+    return true;
+  }
+  // JIS Eisu/Kana dedicated input-source keys on Mac keyboards
+  if (key_code == kVK_JIS_Eisu || key_code == kVK_JIS_Kana) {
+    if (is_key_down) {
+      capturer->TriggerRemoteImeSwitch();
+    }
+    return true;
+  }
   const bool match_voice_combo =
       (vs == 1 && key_code == kVK_Space && mods == (kCGEventFlagMaskCommand | kCGEventFlagMaskShift)) ||
-      (vs == 2 && key_code == kVK_Space && mods == kCGEventFlagMaskControl) ||
       (vs == 3 && key_code == kVK_Space && mods == kCGEventFlagMaskAlternate) ||
       (vs == 4 && key_code == kVK_F2 && mods == 0) ||
       (key_code == kVK_Space && mods == (kCGEventFlagMaskCommand | kCGEventFlagMaskShift));
   if (match_voice_combo) {
     if (is_key_down) {
       capturer->RequestDisplayShortcut(-11, g_user_ptr);
-    }
-    return true;
-  }
-  // Intercept Ctrl+Space (when not bound to voice panel) and Ctrl+Option+Space
-  // to switch the REMOTE host's input method without toggling the local Mac IME.
-  if (key_code == kVK_Space &&
-      ((mods == kCGEventFlagMaskControl && vs != 2) ||
-       mods == (kCGEventFlagMaskControl | kCGEventFlagMaskAlternate))) {
-    if (is_key_down) {
-      capturer->RequestDisplayShortcut(-12, g_user_ptr);
     }
     return true;
   }
@@ -518,10 +524,19 @@ CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,
           (flags & kCGEventFlagMaskAlphaShift) != 0;
       if (caps_lock_state != keyboard_capturer->caps_lock_flag_) {
         keyboard_capturer->caps_lock_flag_ = caps_lock_state;
-        // Each lock-state change represents a complete press of Caps Lock.
-        const int vk_code = CGKeyCodeToVkCode.at(kVK_CapsLock);
-        g_on_key_action(vk_code, true, 0, false, g_user_ptr);
-        g_on_key_action(vk_code, false, 0, false, g_user_ptr);
+        // On Mac keyboards, tapping Caps Lock (中/英 key) without modifiers is the
+        // primary Chinese/English input-method switch shortcut. Route it directly
+        // to switch the remote host's input method!
+        constexpr CGEventFlags kNonCapsMods =
+            kCGEventFlagMaskControl | kCGEventFlagMaskAlternate |
+            kCGEventFlagMaskCommand | kCGEventFlagMaskShift;
+        if ((flags & kNonCapsMods) == 0) {
+          keyboard_capturer->TriggerRemoteImeSwitch();
+        } else {
+          const int vk_code = CGKeyCodeToVkCode.at(kVK_CapsLock);
+          g_on_key_action(vk_code, true, 0, false, g_user_ptr);
+          g_on_key_action(vk_code, false, 0, false, g_user_ptr);
+        }
       }
       return nullptr;
     }
@@ -648,7 +663,8 @@ std::string SwitchMacHostInputMethod() {
     if (!type) continue;
     const bool is_kbd =
         CFEqual(type, kTISTypeKeyboardLayout) ||
-        CFEqual(type, kTISTypeKeyboardInputMode);
+        CFEqual(type, kTISTypeKeyboardInputMode) ||
+        CFEqual(type, kTISTypeKeyboardInputMethodWithoutModes);
     if (!is_kbd) continue;
     std::string id = CfStringToStdString(static_cast<CFStringRef>(
         TISGetInputSourceProperty(src, kTISPropertyInputSourceID)));
@@ -742,9 +758,18 @@ void PlatformKeyboardCapturer::RestoreLocalInputSource() {
   }
 }
 
+void PlatformKeyboardCapturer::TriggerRemoteImeSwitch() {
+  const int64_t now = SteadyNowMs();
+  if (now - last_remote_ime_switch_ms_ < 220) {
+    return;
+  }
+  last_remote_ime_switch_ms_ = now;
+  RequestDisplayShortcut(-12, g_user_ptr);
+}
+
 void PlatformKeyboardCapturer::OnLocalInputSourceChanged() {
   const int64_t now = SteadyNowMs();
-  if (!event_tap_ || now < suppress_ime_notify_until_ms_ || !CaptureAllowed()) {
+  if (!event_tap_ || now < suppress_ime_notify_until_ms_) {
     return;
   }
   std::string cur_id;
@@ -755,16 +780,13 @@ void PlatformKeyboardCapturer::OnLocalInputSourceChanged() {
   }
   // When the user presses Ctrl+Space, CapsLock (中/英), or Fn/Globe while focused
   // inside the remote desktop window, macOS WindowServer/HID switches the local
-  // Mac's IME before session CGEventTap can block it. Immediately revert the
-  // local Mac to ASCII so local IME never hijacks remote typing, and forward a
-  // remote IME switch command so the REMOTE host switches its input method!
+  // Mac's IME (and may momentarily flash the system input HUD, briefly dropping
+  // CaptureAllowed() for ~50ms). Immediately revert the local Mac to ASCII so
+  // local IME never hijacks remote typing, and forward a remote IME switch!
   if (!ascii_ime_id_.empty() && !cur_id.empty() && cur_id != ascii_ime_id_) {
-    suppress_ime_notify_until_ms_ = now + 180;
+    suppress_ime_notify_until_ms_ = now + 200;
     SelectMacInputSourceById(ascii_ime_id_);
-    if (now - last_remote_ime_switch_ms_ >= 160) {
-      last_remote_ime_switch_ms_ = now;
-      RequestDisplayShortcut(-12, g_user_ptr);
-    }
+    TriggerRemoteImeSwitch();
   }
 }
 
