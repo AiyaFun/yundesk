@@ -429,9 +429,18 @@ void PeerEventHandler::OnReceiveDataBuffer(
               (!runtime->unattended_host_ && !windows_unlock::ConsoleLocked())) {
             return;
           }
+          auto send_vk = [&](int vk, bool down, uint32_t sc, bool ext) {
+            RemoteAction action{};
+            action.type = ControlType::keyboard;
+            action.k.flag = down ? KeyFlag::key_down : KeyFlag::key_up;
+            action.k.key_value = vk;
+            action.k.scan_code = sc;
+            action.k.extended = ext;
+            runtime->keyboard_.ApplyRemoteEvent(remote_id, action);
+          };
           // Dismiss Windows lock-screen cover curtain first if present, then type password + Enter
-          runtime->keyboard_.ApplyRemoteKey(remote_id, VK_SPACE, true, 0x39, false);
-          runtime->keyboard_.ApplyRemoteKey(remote_id, VK_SPACE, false, 0x39, false);
+          send_vk(VK_SPACE, true, 0x39, false);
+          send_vk(VK_SPACE, false, 0x39, false);
           std::this_thread::sleep_for(std::chrono::milliseconds(160));
           if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
               (!runtime->unattended_host_ && !windows_unlock::ConsoleLocked())) {
@@ -443,8 +452,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
               (!runtime->unattended_host_ && !windows_unlock::ConsoleLocked())) {
             return;
           }
-          runtime->keyboard_.ApplyRemoteKey(remote_id, VK_RETURN, true, 0x1C, false);
-          runtime->keyboard_.ApplyRemoteKey(remote_id, VK_RETURN, false, 0x1C, false);
+          send_vk(VK_RETURN, true, 0x1C, false);
+          send_vk(VK_RETURN, false, 0x1C, false);
         }).detach();
 #endif
       }
