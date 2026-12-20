@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.7.4）</strong></p>
+  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.7.5）</strong></p>
   <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP) · <strong>全端原生 12 种语言</strong></p>
   <p>
     🌐 <strong>简体中文</strong> ·
@@ -33,7 +33,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.7.4-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.7.5-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#minirtc-确定性弱网与-120fps-延迟基准实测)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#主要功能与独家能力)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -229,9 +229,13 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="近期核心升级"></a>
 
-## 🚀 近期核心升级（v3.5.0 → v3.7.4）
+## 🚀 近期核心升级（v3.5.0 → v3.7.5）
 
-- **`v3.7.4`（最新 · 远控点击防崩溃与久置首连秒通 · 国内虚拟网卡 `172.19.0.1` 网页直连兼容 · 全端锁屏即时自动秒解 · 「桌面墙」可视屏幕墙重设计）**：
+- **`v3.7.5`（最新 · 精简冗余代码提速全端连接 · 彻底消除断续卡顿与键鼠延迟 · 网页直连 `https://IP:52889` SAN 证书与 mDNS 穿透）**：
+  - **跨端连接全面提速（桌面 ↔ 桌面 / 移动 ↔ 桌面）**：删除桌面端 ICE `3000 ms` UPnP 多播等待，发出 Offer 瞬间立即并行启动 STUN/TURN 候选收集（省去完整信令 RTT），并收敛桌面端与 iOS 预探测超时实现零阻塞直进握手；
+  - **彻底消除断续卡顿与高延迟**：删除 Pacer 微切片限流与控制包扣减视频预算逻辑、恢复大队列自动排空并区分真局域网（`8 Mbps`）与跨网打洞（`2.5 Mbps` 防冲爆上行/TUN 缓冲）；键鼠与控制通道永久锁定 KCP `5ms + nc=1` 零慢启动阻塞，彻底移除 UI 主线程周期性锁屏 IPC 与网卡同步调用；
+  - **网页直连 `https://IP:52889` 浏览器 SAN 证书与 `.local` 穿透**：自动签发 `≤365 天` 且涵盖 `localhost`、`127.0.0.1` 与全部局域网/Tailscale 网卡 IP 的 X.509v3 SAN 证书（不影响 `52888` 配对指纹），服务端自动解开浏览器 `.local` mDNS 候选地址，Clash TUN / Tailscale / AP 隔离下秒通 WebRTC。
+- **`v3.7.4`（远控点击防崩溃与久置首连秒通 · 国内虚拟网卡 `172.19.0.1` 网页直连兼容 · 全端锁屏即时自动秒解 · 「桌面墙」可视屏幕墙重设计）**：
   - **远控冻结崩溃与久置首连修复**：修复被控 Mac 前台在 YunDesk 窗口时后台无障碍焦点探测跨线程借用 Slint `RefCell` 引发的崩溃冻结，并在久置唤醒主窗口或点击连接时即时恢复半开信令连接、消除 5 秒假离线等待；
   - **国内环境网页直连深度适配（`https://IP:52889`）**：优先选取物理局域网网卡并自动剔除 Clash / Sing-box / Mihomo TUN（`172.19.0.1` / `198.18.0.1`）与 Docker/WSL 虚拟网关，升级原生 IPv4 `0.0.0.0` + 独立 IPv6 `[::]` 双监听并自动补全目标网卡及 `127.0.0.1` 回环 `host` ICE 候选；
   - **全端锁屏即时自动解锁**：修复 macOS 息屏唤醒后锁屏状态延迟与密码框失焦吞字问题，新增被控端实时锁屏状态推送（`yundesk_lock_state`），全面打通桌面端、iOS（新增钥匙串保存）与 Android 连接及中途遇锁屏即时自动解锁；

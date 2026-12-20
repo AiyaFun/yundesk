@@ -1,5 +1,5 @@
 diff --git a/src/qos/congestion_control.cpp b/src/qos/congestion_control.cpp
-index 38d7076..7e1a86a 100644
+index 38d7076..c6496ae 100644
 --- a/src/qos/congestion_control.cpp
 +++ b/src/qos/congestion_control.cpp
 @@ -62,7 +62,9 @@ CongestionControl::CongestionControl(StartingBitrates starting_bitrates,
@@ -13,8 +13,24 @@ index 38d7076..7e1a86a 100644
    constraints.max_data_rate =
        DataRate::BitsPerSec(kDefaultMaxNetworkBitrateBps);
    constraints.starting_rate =
+@@ -89,9 +91,12 @@ NetworkControlUpdate CongestionControl::SetRelayPath(bool relay_path,
+   last_lan_wire_rtt_ = TimeDelta::PlusInfinity();
+   lan_low_latency_policy_.Reset();
+   probe_controller_->SetRelayPath(relay_path);
+-  const DataRate start =
+-      DataRate::BitsPerSec(relay_path ? starting_bitrates_.relay_bps
+-                                      : starting_bitrates_.direct_bps);
++  const int64_t start_bps =
++      relay_path ? starting_bitrates_.relay_bps
++      : normalized_host_direct
++          ? starting_bitrates_.direct_bps
++          : std::min<int64_t>(starting_bitrates_.direct_bps, 2'500'000);
++  const DataRate start = DataRate::BitsPerSec(start_bps);
+   bandwidth_estimation_->OnRouteChange(
+       relay_path ? relay_config_.loss_recovery_max_increase : 1.3);
+   if (relay_path) {
 diff --git a/src/transport/channel/data_channel_send.cpp b/src/transport/channel/data_channel_send.cpp
-index e95475e..cc0547d 100644
+index e95475e..efc1d25 100644
 --- a/src/transport/channel/data_channel_send.cpp
 +++ b/src/transport/channel/data_channel_send.cpp
 @@ -75,6 +75,16 @@ int DataChannelSend::SendReliableData(const char* data, size_t size) {
@@ -34,18 +50,24 @@ index e95475e..cc0547d 100644
    int ret = ikcp_send(kcp_, data, static_cast<int>(size));
    if (ret < 0) {
      LOG_ERROR("ikcp_send failed, ret={}", ret);
-@@ -107,6 +117,10 @@ bool DataChannelSend::InitKcpLocked() {
+@@ -105,8 +115,15 @@ bool DataChannelSend::InitKcpLocked() {
+     return false;
+   }
  
-   ikcp_nodelay(kcp_, 1, 10, 2, 1);
+-  ikcp_nodelay(kcp_, 1, 10, 2, 1);
++  const bool bulk_channel =
++      channel_name_.rfind("file", 0) == 0 ||
++      channel_name_.rfind("clipboard", 0) == 0;
++  ikcp_nodelay(kcp_, 1, bulk_channel ? 10 : 5, 2, 1);
    ikcp_wndsize(kcp_, 256, 256);
-+  kcp_->rx_minrto = 50;
++  kcp_->rx_minrto = bulk_channel ? 50 : 25;
 +  kcp_->dead_link = 50;
 +  weak_network_mode_ = false;
 +  last_mode_switch_ms_ = GetCurrentTimeMs();
    if (ikcp_setmtu(kcp_, kReliableDataKcpMtu) != 0) {
      LOG_ERROR("Failed to set KCP MTU for data channel [{}], mtu={}",
                channel_name_, kReliableDataKcpMtu);
-@@ -171,12 +185,37 @@ int DataChannelSend::OnReceiveRtpPacket(const char* data, size_t size) {
+@@ -171,12 +188,43 @@ int DataChannelSend::OnReceiveRtpPacket(const char* data, size_t size) {
      return -1;
    }
  
@@ -58,6 +80,12 @@ index e95475e..cc0547d 100644
  
 +void DataChannelSend::AdaptKcpProfileLocked(uint32_t now) {
 +  if (!kcp_) return;
++  // Interactive channels (mouse, keyboard, control_data, cursor) must never
++  // enter slow-start congestion window throttling (nc=0) or 20 ms tick delay.
++  const bool bulk_channel =
++      channel_name_.rfind("file", 0) == 0 ||
++      channel_name_.rfind("clipboard", 0) == 0;
++  if (!bulk_channel) return;
 +  const int32_t srtt = kcp_->rx_srtt;
 +  if (srtt <= 0) return;
 +  if (static_cast<int32_t>(now - last_mode_switch_ms_) < 5000) return;

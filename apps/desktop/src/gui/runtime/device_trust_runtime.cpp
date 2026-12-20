@@ -274,12 +274,17 @@ void GuiRuntime::TickControllerTrust() {
 #endif
 #if defined(__APPLE__) || defined(_WIN32)
   {
+    // Sample host lock state asynchronously off the Slint UI thread so
+    // CGSessionCopyCurrentDictionary() / WindowServer IPC never stalls rendering.
     static std::chrono::steady_clock::time_point last_lock_poll{};
     static std::chrono::steady_clock::time_point last_lock_broadcast{};
+    static std::atomic<bool> probe_in_flight{false};
+    static std::atomic<bool> async_host_locked{false};
     static bool was_host_locked = false;
+
     const auto now_tp = std::chrono::steady_clock::now();
     if (last_lock_poll.time_since_epoch().count() == 0 ||
-        (now_tp - last_lock_poll) >= std::chrono::milliseconds(400)) {
+        (now_tp - last_lock_poll) >= std::chrono::seconds(3)) {
       last_lock_poll = now_tp;
       std::vector<std::string> active_controllers;
       {
@@ -297,14 +302,33 @@ void GuiRuntime::TickControllerTrust() {
         }
       }
       if (active_controllers.empty()) {
+        async_host_locked.store(false, std::memory_order_relaxed);
         was_host_locked = false;
       } else {
-        bool now_locked = false;
+        if (!probe_in_flight.exchange(true, std::memory_order_acq_rel)) {
+#ifdef _WIN32
+          const bool unattended = unattended_host_;
+#endif
+          session_cleanup_queue_.PostTask([
+#ifdef _WIN32
+              unattended
+#endif
+          ]() {
+            bool locked = false;
 #ifdef __APPLE__
-        now_locked = IsMacOSLockScreenActive();
+            locked = IsMacOSLockScreenActive();
+#elif defined(_WIN32)
+            locked = unattended || windows_unlock::ConsoleLocked();
+#endif
+            async_host_locked.store(locked, std::memory_order_release);
+            probe_in_flight.store(false, std::memory_order_release);
+          });
+        }
+        const bool now_locked =
+            async_host_locked.load(std::memory_order_acquire);
+#ifdef __APPLE__
         const char* plat = "macos";
 #elif defined(_WIN32)
-        now_locked = unattended_host_ || windows_unlock::ConsoleLocked();
         const char* plat = "windows";
 #endif
         if (now_locked && !was_host_locked &&

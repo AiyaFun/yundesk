@@ -17,10 +17,18 @@
 #define CPPHTTPLIB_OPENSSL_SUPPORT
 #endif
 #include <httplib.h>
+#include <openssl/bio.h>
 #include <openssl/crypto.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/rand.h>
+#include <openssl/x509.h>
+#include <openssl/x509v3.h>
 
 #include <algorithm>
 #include <cstdlib>
+#include <fstream>
+#include <set>
 
 #include "lan_web_viewer_assets.h"
 #include "lan_web_viewer_logo.h"
@@ -80,6 +88,115 @@ void ApplySecurityHeaders(httplib::Response& res) {
       "frame-ancestors 'none'");
 }
 
+// Generates a dedicated <=365-day X.509v3 ECDSA P-256 TLS certificate with
+// Subject Alternative Name (SAN) covering localhost, loopback, and all current
+// local LAN / Tailscale interface IPs so modern browsers (Apple/Chromium <=398d
+// & SAN rules) never hard-reject the HTTPS listener, while keeping native port
+// 52888's pinned identity certificate untouched.
+bool GenerateBrowserSanCertificate(const std::filesystem::path& cert_dir,
+                                   std::filesystem::path& out_cert,
+                                   std::filesystem::path& out_key) {
+  std::error_code ec;
+  if (cert_dir.empty() || !std::filesystem::exists(cert_dir, ec)) return false;
+
+  std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
+      EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "prime256v1"), EVP_PKEY_free);
+  std::unique_ptr<X509, decltype(&X509_free)> cert(X509_new(), X509_free);
+  if (!key || !cert) return false;
+
+  X509_set_version(cert.get(), 2);
+  uint64_t serial_rand = 1;
+  RAND_bytes(reinterpret_cast<unsigned char*>(&serial_rand),
+             sizeof(serial_rand));
+  serial_rand = (serial_rand & 0x7fffffffffffffffULL) | 1ULL;
+  ASN1_INTEGER_set_uint64(X509_get_serialNumber(cert.get()), serial_rand);
+  X509_gmtime_adj(X509_getm_notBefore(cert.get()), -300);
+  X509_gmtime_adj(X509_getm_notAfter(cert.get()), 365L * 86400);
+  X509_set_pubkey(cert.get(), key.get());
+
+  auto* name = X509_get_subject_name(cert.get());
+  X509_NAME_add_entry_by_txt(
+      name, "CN", MBSTRING_ASC,
+      reinterpret_cast<const unsigned char*>("YunDesk LAN Web Direct"), -1, -1,
+      0);
+  X509_set_issuer_name(cert.get(), name);
+
+  std::string san = "DNS:localhost,IP:127.0.0.1,IP:::1";
+  std::set<std::string> seen_ips{"127.0.0.1", "::1"};
+  for (const auto& iface : LocalIpInterfaces(/*physical_only=*/false)) {
+    std::string ip = iface.address;
+    if (ip.empty() || ip.find('%') != std::string::npos ||
+        ip.find(',') != std::string::npos || ip.find(' ') != std::string::npos) {
+      continue;
+    }
+    if (seen_ips.insert(ip).second) {
+      san += ",IP:" + ip;
+    }
+  }
+
+  X509V3_CTX v3ctx;
+  X509V3_set_ctx_nodb(&v3ctx);
+  X509V3_set_ctx(&v3ctx, cert.get(), cert.get(), nullptr, nullptr, 0);
+
+  const std::pair<int, const char*> exts[] = {
+      {NID_basic_constraints, "critical,CA:FALSE"},
+      {NID_key_usage, "critical,digitalSignature"},
+      {NID_ext_key_usage, "serverAuth"},
+      {NID_subject_alt_name, san.c_str()},
+  };
+  for (const auto& [nid, val] : exts) {
+    X509_EXTENSION* ext =
+        X509V3_EXT_conf_nid(nullptr, &v3ctx, nid, const_cast<char*>(val));
+    if (!ext) return false;
+    const int added = X509_add_ext(cert.get(), ext, -1);
+    X509_EXTENSION_free(ext);
+    if (added != 1) return false;
+  }
+
+  if (X509_sign(cert.get(), key.get(), EVP_sha256()) <= 0) return false;
+
+  const auto write_bio_file = [&](const std::filesystem::path& target,
+                                  BIO* bio, bool secret) -> bool {
+    BUF_MEM* mem = nullptr;
+    BIO_get_mem_ptr(bio, &mem);
+    if (!mem || !mem->data || mem->length == 0) return false;
+    std::ofstream ofs(target, std::ios::binary | std::ios::trunc);
+    if (!ofs) return false;
+    ofs.write(mem->data, static_cast<std::streamsize>(mem->length));
+    ofs.close();
+    if (!ofs) return false;
+    if (secret) {
+      std::filesystem::permissions(
+          target,
+          std::filesystem::perms::owner_read |
+              std::filesystem::perms::owner_write,
+          std::filesystem::perm_options::replace, ec);
+    }
+    return true;
+  };
+
+  std::unique_ptr<BIO, decltype(&BIO_free)> key_bio(BIO_new(BIO_s_mem()),
+                                                    BIO_free);
+  std::unique_ptr<BIO, decltype(&BIO_free)> cert_bio(BIO_new(BIO_s_mem()),
+                                                     BIO_free);
+  if (!key_bio || !cert_bio) return false;
+  if (PEM_write_bio_PrivateKey(key_bio.get(), key.get(), nullptr, nullptr, 0,
+                               nullptr, nullptr) != 1 ||
+      PEM_write_bio_X509(cert_bio.get(), cert.get()) != 1) {
+    return false;
+  }
+
+  const auto next_cert = cert_dir / "web-viewer-cert.pem";
+  const auto next_key = cert_dir / "web-viewer-key.pem";
+  if (!write_bio_file(next_key, key_bio.get(), true) ||
+      !write_bio_file(next_cert, cert_bio.get(), false)) {
+    return false;
+  }
+  out_cert = next_cert;
+  out_key = next_key;
+  return true;
+}
+
 }  // namespace
 
 struct WebViewerServer::HttpServerHolder {
@@ -100,7 +217,11 @@ WebViewerServer::WebViewerServer(const Identity& identity,
     LOG_INFO("LAN Browser WebRTC Viewer disabled via YUNDESK_WEB_VIEWER_PORT=0");
     return;
   }
-  StartHttpThread(identity.certificate(), identity.private_key(), desired_port);
+  std::filesystem::path web_cert = identity.certificate();
+  std::filesystem::path web_key = identity.private_key();
+  GenerateBrowserSanCertificate(identity.certificate().parent_path(), web_cert,
+                                web_key);
+  StartHttpThread(std::move(web_cert), std::move(web_key), desired_port);
 }
 
 WebViewerServer::~WebViewerServer() {
@@ -317,6 +438,22 @@ void WebViewerServer::StartHttpThread(std::filesystem::path cert_path,
         }
 
         if (type != "poll" && peer) {
+          if ((type == "new_candidate_mid" || type == "candidate") &&
+              body.contains("candidate") && body["candidate"].is_string()) {
+            const std::string remote_sock_ip =
+                (entry && entry->session &&
+                 !entry->session->target.address.empty())
+                    ? entry->session->target.address
+                    : NormalizeSocketIp(req.remote_addr);
+            if (auto unmasked = SynthesizeRemoteMdnsIceCandidate(
+                    body["candidate"].get<std::string>(), remote_sock_ip)) {
+              auto direct_body = body;
+              direct_body["candidate"] = std::move(*unmasked);
+              const std::string direct_payload = direct_body.dump();
+              (void)MiniRtcReceiveDirectBrowserSignal(
+                  peer, direct_payload.data(), direct_payload.size());
+            }
+          }
           const std::string payload = body.dump();
           if (MiniRtcReceiveDirectBrowserSignal(peer, payload.data(),
                                                 payload.size()) != 0) {

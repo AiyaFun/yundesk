@@ -1003,15 +1003,14 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         connectionStatus = NSLocalizedString("正在确认设备状态…", comment: "")
         requestPresenceProbe(identifier)
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             guard let self,
                   self.presenceProbeGeneration == generation,
                   self.pendingPresenceRemoteID == identifier else {
                 return
             }
             self.cancelPresenceProbe()
-            self.refreshRecentConnectionPresence()
-            self.showDeviceOffline()
+            self.beginRemoteConnection(identifier)
         }
     }
 
@@ -2352,7 +2351,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func copyZeroPiiAiDiagnostics() {
         let snap = networkSnapshot
-        let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.7.4"
+        let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.7.5"
         let res = (frameSize.width > 0 && frameSize.height > 0)
             ? "\(Int(frameSize.width))x\(Int(frameSize.height))"
             : "0x0"

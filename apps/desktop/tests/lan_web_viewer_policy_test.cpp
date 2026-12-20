@@ -115,6 +115,22 @@ int main() {
                  "Loopback host candidate must be synthesized on the exact gathered port");
   }
 
+  // 6. Browser mDNS (.local) candidate unmasking via authenticated socket IP
+  {
+    const auto mdns_unmasked = SynthesizeRemoteMdnsIceCandidate(
+        "candidate:4128391 1 udp 2113937151 9c1b8a4e-3f2a-4d1c-8e7b-1234567890ab.local 59812 typ host generation 0",
+        "192.168.31.224");
+    ok &= Expect(mdns_unmasked.has_value() &&
+                     mdns_unmasked->find(" 192.168.31.224 59812 typ host generation 0") !=
+                         std::string::npos,
+                 "Browser mDNS .local candidate must synthesize direct LAN IP candidate");
+    const auto non_mdns = SynthesizeRemoteMdnsIceCandidate(
+        "candidate:1 1 udp 2113937151 192.168.31.45 59812 typ host",
+        "192.168.31.45");
+    ok &= Expect(!non_mdns.has_value(),
+                 "Literal IP candidate must not synthesize redundant mDNS candidate");
+  }
+
   if (!ok) return 1;
   std::cout << "lan_web_viewer_policy_test passed\n";
   return 0;

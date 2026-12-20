@@ -261,6 +261,67 @@ inline std::optional<std::string> SynthesizeLocalHostIceCandidate(
   return out;
 }
 
+// Modern browsers obfuscate host ICE candidates as "<uuid>.local" via mDNS.
+// Under Clash/Sing-box TUN, Tailscale utun, or Wi-Fi AP multicast isolation,
+// OS mDNS resolution for the browser's ephemeral .local name frequently times
+// out even though WebViewerServer already sees the browser's exact IP on the
+// authenticated /api/web/signal HTTPS socket. Synthesize a direct IP companion
+// candidate pinned to remote_socket_ip:<port>.
+inline std::optional<std::string> SynthesizeRemoteMdnsIceCandidate(
+    std::string_view raw_candidate,
+    std::string_view remote_socket_ip) {
+  raw_candidate = web_policy_detail::TrimWs(raw_candidate);
+  remote_socket_ip = web_policy_detail::TrimWs(remote_socket_ip);
+  if (raw_candidate.empty() || remote_socket_ip.empty() ||
+      !IsAllowedWebViewerPeerIp(remote_socket_ip)) {
+    return std::nullopt;
+  }
+  if (remote_socket_ip.front() == '[' && remote_socket_ip.back() == ']' &&
+      remote_socket_ip.size() > 2) {
+    remote_socket_ip = remote_socket_ip.substr(1, remote_socket_ip.size() - 2);
+  }
+  if (remote_socket_ip.find('%') != std::string_view::npos ||
+      remote_socket_ip.find(' ') != std::string_view::npos) {
+    return std::nullopt;
+  }
+
+  const bool had_attr_prefix = raw_candidate.rfind("a=", 0) == 0;
+  const std::string body(had_attr_prefix ? raw_candidate.substr(2)
+                                         : raw_candidate);
+  std::istringstream iss(body);
+  std::vector<std::string> tokens;
+  std::string tok;
+  while (iss >> tok) {
+    tokens.push_back(std::move(tok));
+  }
+  if (tokens.size() < 8 || tokens[0].rfind("candidate:", 0) != 0 ||
+      tokens[6] != "typ" || tokens[7] != "host") {
+    return std::nullopt;
+  }
+
+  std::string lower_addr;
+  lower_addr.reserve(tokens[4].size());
+  for (char c : tokens[4]) {
+    lower_addr.push_back(
+        static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  }
+  constexpr std::string_view kDotLocal = ".local";
+  if (lower_addr.size() <= kDotLocal.size() ||
+      lower_addr.compare(lower_addr.size() - kDotLocal.size(),
+                         kDotLocal.size(), kDotLocal) != 0) {
+    return std::nullopt;
+  }
+
+  tokens[0] = "candidate:ydpeer" + tokens[2];
+  tokens[4] = std::string(remote_socket_ip);
+  std::string out = had_attr_prefix ? "a=" : "";
+  for (std::size_t i = 0; i < tokens.size(); ++i) {
+    if (i > 0) out.push_back(' ');
+    out += tokens[i];
+  }
+  return out;
+}
+
 }  // namespace crossdesk::lan
 
 #endif

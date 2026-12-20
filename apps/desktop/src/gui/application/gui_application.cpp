@@ -3598,10 +3598,10 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
 #endif
     if (ok) {
       main->invoke_show_share_code_notice(
-          UiText(localization::Literal("已复制浏览器直连地址：",
+          UiText(localization::Literal("已复制局域网直连地址：",
                                        localization_language_index_) +
                  url +
-                 localization::Literal("（浏览器打开并输入本机 6 位密码即可远控）",
+                 localization::Literal("（同一 Wi-Fi/局域网或 Tailscale 下浏览器打开，跨外网请用 9 位本机 ID）",
                                        localization_language_index_)),
           false);
     } else {
@@ -4841,59 +4841,76 @@ void GuiApplication::Tick() {
     }
   }
   {
-    std::string web_url;
+    static std::vector<std::string> last_iface_addrs;
+    static unsigned last_web_port = 0;
+    static std::string cached_web_url;
+    static std::string last_pushed_url = "\x01";
+
     if (LanAvailable() && lan_web_viewer_ && lan_web_viewer_->listening() &&
         lan_web_viewer_->port() > 0) {
-      static std::chrono::steady_clock::time_point last_probe_at{};
-      static std::vector<lan::Interface> cached_physical_ifaces;
-      static std::string cached_primary_route_ipv4;
-      const auto now_tp = std::chrono::steady_clock::now();
-      if (last_probe_at.time_since_epoch().count() == 0 ||
-          (now_tp - last_probe_at) >= std::chrono::seconds(3)) {
-        last_probe_at = now_tp;
-        cached_physical_ifaces = lan::LocalIpInterfaces(/*physical_only=*/true);
-        cached_primary_route_ipv4 = wol::DiscoverPrimaryHostNetInfo().ipv4;
-      }
-
-      std::vector<lan::WebDirectIpCandidate> candidates;
-      candidates.reserve(cached_physical_ifaces.size() +
-                         lan_->interfaces().size());
-      for (const auto& iface : cached_physical_ifaces) {
-        candidates.push_back(
-            {iface.address, iface.prefix_length, /*physical=*/true});
-      }
+      const unsigned cur_port = lan_web_viewer_->port();
+      std::vector<std::string> cur_iface_addrs;
+      cur_iface_addrs.reserve(lan_->interfaces().size());
       for (const auto& iface : lan_->interfaces()) {
-        bool already_physical = false;
-        for (const auto& phys : cached_physical_ifaces) {
-          if (phys.address == iface.address) {
-            already_physical = true;
-            break;
+        cur_iface_addrs.push_back(iface.address);
+      }
+      if (cur_port != last_web_port || cur_iface_addrs != last_iface_addrs ||
+          cached_web_url.empty()) {
+        last_web_port = cur_port;
+        last_iface_addrs = std::move(cur_iface_addrs);
+
+        const auto physical_ifaces =
+            lan::LocalIpInterfaces(/*physical_only=*/true);
+        const std::string primary_route_ipv4 =
+            wol::DiscoverPrimaryHostNetInfo().ipv4;
+
+        std::vector<lan::WebDirectIpCandidate> candidates;
+        candidates.reserve(physical_ifaces.size() + lan_->interfaces().size());
+        for (const auto& iface : physical_ifaces) {
+          candidates.push_back(
+              {iface.address, iface.prefix_length, /*physical=*/true});
+        }
+        for (const auto& iface : lan_->interfaces()) {
+          bool already_physical = false;
+          for (const auto& phys : physical_ifaces) {
+            if (phys.address == iface.address) {
+              already_physical = true;
+              break;
+            }
+          }
+          if (!already_physical) {
+            candidates.push_back(
+                {iface.address, iface.prefix_length, /*physical=*/false});
           }
         }
-        if (!already_physical) {
-          candidates.push_back(
-              {iface.address, iface.prefix_length, /*physical=*/false});
-        }
-      }
 
-      std::string best_ip = lan::SelectPreferredWebDirectIp(
-          candidates, cached_primary_route_ipv4);
-      if (best_ip == "127.0.0.1") {
-        const std::string listener_ip(ui_->main->get_lan_listener_ip());
-        if (!listener_ip.empty() &&
-            !lan::IsLikelyVirtualTunIpv4(listener_ip, 0, false)) {
-          best_ip = listener_ip;
+        std::string best_ip =
+            lan::SelectPreferredWebDirectIp(candidates, primary_route_ipv4);
+        if (best_ip == "127.0.0.1") {
+          const std::string listener_ip(ui_->main->get_lan_listener_ip());
+          if (!listener_ip.empty() &&
+              !lan::IsLikelyVirtualTunIpv4(listener_ip, 0, false)) {
+            best_ip = listener_ip;
+          }
         }
+        const std::string host_part =
+            (best_ip.find(':') != std::string::npos && best_ip.front() != '[')
+                ? ("[" + best_ip + "]")
+                : best_ip;
+        cached_web_url =
+            "https://" + host_part + ":" + std::to_string(cur_port);
       }
-      const std::string host_part =
-          (best_ip.find(':') != std::string::npos && best_ip.front() != '[')
-              ? ("[" + best_ip + "]")
-              : best_ip;
-      web_url = "https://" + host_part + ":" +
-                std::to_string(lan_web_viewer_->port());
+    } else {
+      last_web_port = 0;
+      last_iface_addrs.clear();
+      cached_web_url.clear();
     }
-    ui_->main->set_web_direct_url(UiText(web_url));
-    ui_->wall->set_web_direct_url(UiText(web_url));
+
+    if (cached_web_url != last_pushed_url) {
+      last_pushed_url = cached_web_url;
+      ui_->main->set_web_direct_url(UiText(cached_web_url));
+      ui_->wall->set_web_direct_url(UiText(cached_web_url));
+    }
   }
   const auto lan_message = lan_error_.rfind("ConnectionFailed", 0) == 0
                                ? std::string("ConnectionFailed")

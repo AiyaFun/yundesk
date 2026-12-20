@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.7.4)</strong></p>
+  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.7.5)</strong></p>
   <p>macOS · Windows · Linux · iOS / iPadOS · Android (Controller + Rootless 1080p Host) · Web · Terminal CLI · AI Agent (MCP) · <strong>12 Native UI Languages</strong></p>
   <p>
     🌐 <a href="README.md">简体中文</a> ·
@@ -32,7 +32,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.7.4-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.7.5-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#reproducible-minirtc-120fps--impairment-benchmark)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#key-features--exclusives)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -151,8 +151,12 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="whats-new-in-v370"></a>
 
-## 🚀 What's New in `v3.7.4`
+## 🚀 What's New in `v3.7.5`
 
+- **`v3.7.5` — Streamlined Hot Paths & Faster Cross-Platform Handshake, Zero Intermittent Stutter / Ultra-Low Input Latency & Browser Direct (`https://IP:52889`) SAN TLS + mDNS Unmasking**:
+  - **Faster Cross-Platform Connection Speed**: Removed the `3000 ms` Desktop UPnP SSDP discovery stall, parallelized Trickle ICE STUN/TURN candidate gathering immediately upon sending SDP Offer, and tightened Desktop/iOS pre-connect probe fallback;
+  - **Zero Intermittent Stutter & Ultra-Low Latency**: Removed pacer micro-slice throttling and control-byte video debt starvation, restored bounded large-queue draining (`drain_large_queues=true`), capped non-LAN WAN `srflx/prflx` initial bitrate at `2.5 Mbps` (keeping `8 Mbps` on true LAN), locked interactive KCP channels (`mouse`/`keyboard`/`control`) to `5ms + nc=1` permanently, and moved macOS WindowServer IPC & NIC route checks off the main UI thread;
+  - **Browser WebRTC Direct (`https://IP:52889`) SAN Certificate & mDNS Fix**: Auto-generates a dedicated `≤365-day` X.509v3 SAN certificate covering `localhost`, `127.0.0.1`, `::1`, and all active LAN/Tailscale IPs without altering port `52888` fingerprints, and unmasks browser `.local` mDNS ICE candidates via the authenticated HTTPS socket IP.
 - **`v3.7.4` — Remote-Click Freeze & Long-Idle Recovery Fix, China TUN Browser Direct (`https://IP:52889`) Compatibility, Instant Lock-Screen Auto-Unlock & Visual Desktop Wall Grid Redesign**:
   - **Freeze & Long-Idle Reconnect Fix**: Eliminated background macOS Accessibility focus probes racing Slint `RefCell` when YunDesk is focused, and added instant signaling liveness resume on window wake/connect with fast fallback to fresh session sockets;
   - **China TUN & Dual-Listener Browser Direct (`https://IP:52889`)**: Prioritized physical LAN NICs over virtual Clash/Sing-box/Mihomo TUN (`172.19.0.1` / `198.18.0.1`) and Docker/WSL gateways, bound independent native IPv4 (`0.0.0.0`) + IPv6 (`[::]`) listeners, and synthesized exact-interface & `127.0.0.1` loopback host ICE candidates;
