@@ -987,10 +987,10 @@ index 4fffe9a..6918525 100644
    webrtc::Timestamp last_call_time_;
 diff --git a/tests/network_impairment_benchmark_test.cpp b/tests/network_impairment_benchmark_test.cpp
 new file mode 100644
-index 0000000..091ab52
+index 0000000..1111111
 --- /dev/null
 +++ b/tests/network_impairment_benchmark_test.cpp
-@@ -0,0 +1,542 @@
+@@ -0,0 +1,566 @@
 +// Deterministic Seeded Network Impairment & High-Priority Preemption Benchmark
 +// for MiniRTC (YunDesk). Licensed under GPL-3.0-only.
 +// Build & run via Xmake:
@@ -1361,7 +1361,9 @@ index 0000000..091ab52
 +      }
 +      const std::size_t delta_bytes =
 +          static_cast<std::size_t>((effective_mbps * 1e6 / 8.0) / fps);
-+      const std::size_t total_bytes = is_key ? std::max<std::size_t>(64 * 1024, delta_bytes * 4)
++      const std::size_t min_key_bytes =
++          (effective_mbps <= 2.5) ? (24 * 1024) : (64 * 1024);
++      const std::size_t total_bytes = is_key ? std::max<std::size_t>(min_key_bytes, delta_bytes * 4)
 +                                             : std::max<std::size_t>(1100, delta_bytes);
 +      const int pkt_count = static_cast<int>((total_bytes + 1149) / 1150);
 +      sender.RegisterFrame(frame_id, now_us, pkt_count);
@@ -1515,6 +1517,28 @@ index 0000000..091ab52
 +    results.push_back(m);
 +    ok &= Expect(m.pacer_p99_ms < 30.0,
 +                 "High-speed rail handover pacer p99 must stay bounded (< 30 ms)");
++  }
++
++  // 5. 4G LTE Indoor/Basement Weak Cellular (2.5 Mbps, 5% Loss, 110 ms RTT ± 15 ms Jitter + 80 ms Fade)
++  {
++    SeededImpairmentLink::Config link;
++    link.bandwidth_mbps = 2.5;
++    link.one_way_delay_ms = 55.0;  // 110 ms cellular 4G RTT
++    link.jitter_ms = 15.0;         // LTE RLC/HARQ radio jitter
++    link.loss_rate = 0.05;         // 5% packet loss
++    link.blackout_start_us = 2'100'000;  // 80 ms indoor signal fade at t = +1100..1180 ms
++    link.blackout_end_us = 2'180'000;
++    auto m = RunWorkload("4G Weak Cellular (2.5Mbps, 5% Loss, 110ms RTT)", /*fps=*/30,
++                         /*duration_ms=*/3000, /*target_video_mbps=*/1.4, link,
++                         /*lan_low_latency=*/false, /*bandwidth_step=*/false,
++                         /*keyframe_interval=*/45);
++    results.push_back(m);
++    ok &= Expect(m.max_slice_packets <= 16,
++                 "4G weak cellular bursts must stay bounded to <= 16 packets/slice");
++    ok &= Expect(m.pacer_p95_ms <= 45.0,
++                 "4G weak cellular pacer p95 queue delay must stay bounded (<= 45 ms)");
++    ok &= Expect(m.e2e_p95_ms < 160.0,
++                 "4G weak cellular end-to-end p95 must stay < 160 ms without bufferbloat");
 +  }
 +
 +  std::cout << "\n| Scenario | Frames (Done/Total) | Pacer p50/p95/p99 (ms) | E2E p50/p95/p99 (ms) | Max Slice Pkts | Ctrl/Audio Max Link Wait |\n";

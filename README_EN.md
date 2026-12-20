@@ -101,6 +101,7 @@ YunDesk ships a deterministic, seeded network-impairment benchmark ([`network_im
 | **Lossy WAN + Keyframe Bursts** | `1440p @ 60 FPS` HEVC | 18 Mbps · **`3%` loss** · `80 ms` RTT + jitter | `0.00 / 12.10 / 15.50 ms` | **`41.72 / 49.46 / 62.40 ms`** | Micro-burst slice capped at `≤ 16` pkts |
 | **Sharp Bandwidth Step** | `1440p @ 60 FPS` HEVC | `20 → 4 → 15 Mbps` step throttle | `0.00 / 36.25 / 38.75 ms` | **`21.74 / 65.32 / 71.47 ms`** | 40 ms bounded queue prevents bloat |
 | **High-Speed Rail Handover** | `1080p @ 60 FPS` HEVC | Periodic **`120 ms` total blackout** + RTT spike | `0.00 / 0.00 / 15.50 ms` | **`22.29 / 31.07 / 49.69 ms`** | Instant drain after cell handover |
+| **4G Indoor / Basement Weak Cellular** | `1080p @ 30 FPS` HEVC | **`2.5 Mbps` cap** · **`5%` loss** · `110±30 ms` RTT + `80 ms` fade | `0.00 / 31.00 / 52.75 ms` | **`84.73 / 122.52 / 141.53 ms`** | Zero bufferbloat · Ctrl wait `≤ 53.92 ms` |
 
 Reproduce locally with one command:
 
