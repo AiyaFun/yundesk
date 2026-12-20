@@ -22,7 +22,11 @@
 namespace crossdesk::gui_detail {
 
 struct AiDiagnosticsSnapshot {
-  std::string app_version = "3.7.0";
+#ifdef CROSSDESK_VERSION
+  std::string app_version = CROSSDESK_VERSION;
+#else
+  std::string app_version = "3.7.2";
+#endif
   std::string local_platform;
   std::string remote_platform;
   bool connected = false;

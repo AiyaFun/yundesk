@@ -314,6 +314,9 @@ void GuiRuntime::HandleServerControllerDisconnected(
   clipboard_.ForgetWeb(remote_id);
   terminal_.OnControllerDisconnected(remote_id);
   ReleaseIncomingMicrophone(remote_id);
+  if (remote_id.rfind("lan/web-", 0) == 0 && lan_web_viewer_) {
+    lan_web_viewer_->RequestCloseByKey(remote_id);
+  }
   if (has_connected_controller) {
     remote_client_id_ = remaining_controller_id;
     return;
@@ -548,6 +551,9 @@ void GuiRuntime::CloseServerController(const std::string& remote_id) {
         session = it->second.session;
     }
     if (session && lan_) lan_->Close(session);
+    if (remote_id.rfind("lan/web-", 0) == 0 && lan_web_viewer_) {
+      lan_web_viewer_->RequestCloseByKey(remote_id);
+    }
     return;
   }
   if (!peer_ || remote_id.empty() || controller_cleanup_tasks_.count(remote_id))

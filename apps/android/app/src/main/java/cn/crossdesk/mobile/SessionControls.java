@@ -41,6 +41,7 @@ final class SessionControls extends FrameLayout {
         default void reshareLastFile() { }
         default void switchRemoteIme() { }
         default void bootSettings() { }
+        default void copyAiDiagnostics() { }
     }
     private final MobileUi ui;
     private final Actions actions;
@@ -911,14 +912,14 @@ final class SessionControls extends FrameLayout {
                 ui.gap(body, 6);
             }
             int orientation = actions.orientationMode();
-            String[] labels={L10n.tr("键盘"),mouseVisible?L10n.tr("隐藏鼠标"):L10n.tr("虚拟鼠标"),relative?L10n.tr("相对鼠标"):L10n.tr("绝对鼠标"),L10n.tr("显示器"),L10n.tr("画面"),muted?L10n.tr("静音"):L10n.tr("声音"),L10n.tr("传文件"),L10n.tr("网络"),"Ctrl+Alt+Del",L10n.tr("剪贴板"),L10n.tr("隐私屏"),L10n.tr(gameActive?"退游戏":"游戏"),L10n.tr("触控"),L10n.tr("仅观看"),RemoteOrientation.label(orientation),L10n.tr(actions.remotePortrait()?"电脑横屏":"电脑竖屏"),L10n.tr("对话框"),L10n.tr("电脑桌面"),L10n.tr("再次分享"),L10n.tr("远程终端"),L10n.tr("开机自启")};
-            String[] icons={"keyboard","mouse","cursor","display","sliders","audio","upload","chart","lock","clipboard","eye","gamepad","touch","monitor_eye","rotate","portrait","chat","desktop","share","terminal","key"};
+            String[] labels={L10n.tr("键盘"),mouseVisible?L10n.tr("隐藏鼠标"):L10n.tr("虚拟鼠标"),relative?L10n.tr("相对鼠标"):L10n.tr("绝对鼠标"),L10n.tr("显示器"),L10n.tr("画面"),muted?L10n.tr("静音"):L10n.tr("声音"),L10n.tr("传文件"),L10n.tr("网络"),"Ctrl+Alt+Del",L10n.tr("剪贴板"),L10n.tr("隐私屏"),L10n.tr(gameActive?"退游戏":"游戏"),L10n.tr("触控"),L10n.tr("仅观看"),RemoteOrientation.label(orientation),L10n.tr(actions.remotePortrait()?"电脑横屏":"电脑竖屏"),L10n.tr("对话框"),L10n.tr("电脑桌面"),L10n.tr("再次分享"),L10n.tr("远程终端"),L10n.tr("开机自启"),L10n.tr("AI 诊断")};
+            String[] icons={"keyboard","mouse","cursor","display","sliders","audio","upload","chart","lock","clipboard","eye","gamepad","touch","monitor_eye","rotate","portrait","chat","desktop","share","terminal","key","chart"};
             Runnable[] clicks={()->{closeMenu();toggleKeyboard();},this::toggleMouse,actions::mouse,actions::display,()->openMenu("video"),actions::mute,actions::sendFile,()->openMenu("network"),actions::secureAttention,()->{closeMenu();actions.clipboard();},actions::togglePrivacy,this::toggleGame,this::toggleNativeTouch,this::toggleViewOnly,
-                    this::cycleOrientation,()->{actions.toggleRemotePortrait();if(menu!=null)openMenu("controls");},()->{closeMenu();actions.sessionChat();},()->{closeMenu();actions.showRemoteDesktop();},()->{closeMenu();actions.reshareLastFile();},()->{closeMenu();actions.remoteTerminal();},()->{closeMenu();actions.bootSettings();}};
+                    this::cycleOrientation,()->{actions.toggleRemotePortrait();if(menu!=null)openMenu("controls");},()->{closeMenu();actions.sessionChat();},()->{closeMenu();actions.showRemoteDesktop();},()->{closeMenu();actions.reshareLastFile();},()->{closeMenu();actions.remoteTerminal();},()->{closeMenu();actions.bootSettings();},()->{closeMenu();actions.copyAiDiagnostics();}};
             menuColumns=4;
             java.util.List<Integer> visibleControls=new java.util.ArrayList<>();
             int[] primaryOrder = {0, 1, 2, 4, 5, 10, 6, 14};
-            int[] extraOrder = {17, 20, 16, 19, 18, 9, 3, 15, 7, 13, 11, 12, 8};
+            int[] extraOrder = {17, 20, 16, 19, 18, 9, 3, 15, 7, 21, 13, 11, 12, 8};
             for (int index : primaryOrder) {
                 if (gameSession != null && gameSession.isViewOnly() &&
                         index != 4 && index != 5 && index != 14) continue;
@@ -931,7 +932,7 @@ final class SessionControls extends FrameLayout {
             for (int index : extraOrder) {
                 if (index == 13 && gameSession == null) continue;
                 if (gameSession != null && gameSession.isViewOnly() &&
-                        index != 3 && index != 7 && index != 13) continue;
+                        index != 3 && index != 7 && index != 13 && index != 21) continue;
                 if (index == 12 && (gameActive || gameSession == null || !gameSession.supportsNativeTouch())) continue;
                 if (index == 8 && !secureAttentionVisible) continue;
                 visibleControls.add(index);
@@ -1088,6 +1089,16 @@ final class SessionControls extends FrameLayout {
             if(i>0)layout.topMargin=ui.dp(7);
             body.addView(row,layout);
         }
+        ui.gap(body, 10);
+        TextView diagBtn = ui.action(L10n.tr("复制 AI 诊断报告（零隐私）"), BLUE, () -> {
+            closeMenu();
+            actions.copyAiDiagnostics();
+        });
+        diagBtn.setTextSize(12);
+        android.graphics.drawable.GradientDrawable diagBg = ui.background(MobileUi.BLUE_SOFT, 10);
+        diagBg.setStroke(Math.max(1, ui.dp(0.5f)), MobileUi.BLUE_BORDER);
+        diagBtn.setBackground(diagBg);
+        body.addView(diagBtn, ui.size(-1, 34));
         renderNetwork();
     }
     private LinearLayout trafficRow(LinearLayout body,String title,TextView[] cells,boolean total){

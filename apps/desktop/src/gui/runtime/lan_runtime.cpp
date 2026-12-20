@@ -96,12 +96,22 @@ void GuiRuntime::InitializeLan() {
   hooks.attached = [this](const std::shared_ptr<lan::Session>& session) {
     auto events =
         std::static_pointer_cast<PeerEventHandler>(session->callback_owner);
-    std::unique_lock lock(remote_sessions_mutex_);
-    if (session->incoming)
-      lan_controllers_[session->key] = {session, events};
-    else if (auto it = remote_sessions_.find(session->key);
-             it != remote_sessions_.end())
-      it->second->peer_ = session->peer;
+    {
+      std::unique_lock lock(remote_sessions_mutex_);
+      if (session->incoming)
+        lan_controllers_[session->key] = {session, events};
+      else if (auto it = remote_sessions_.find(session->key);
+               it != remote_sessions_.end())
+        it->second->peer_ = session->peer;
+    }
+    if (session->incoming && session->key.rfind("lan/web-", 0) == 0) {
+      std::unique_lock status_lock(connection_status_mutex_);
+      connection_host_names_[session->key] =
+          session->target.address.empty()
+              ? "Browser WebRTC"
+              : ("Browser (" + session->target.address + ")");
+      incoming_controllers_changed_ = true;
+    }
   };
   hooks.connected = [this](const std::shared_ptr<lan::Session>& session) {
     if (!session->incoming && lan::IsDnsName(session->target.address)) {
@@ -143,6 +153,7 @@ void GuiRuntime::InitializeLan() {
     const unsigned base_port = lan_->PortFor(lan::kAllInterfaces);
     lan_web_viewer_ = std::make_unique<lan::WebViewerServer>(
         lan_->identity(), base_port, std::move(web_hooks));
+    lan_web_viewer_->UpdateHostPassword(std::string(password_saved_));
   } catch (const std::exception& error) {
     lan_error_ = error.what();
     LOG_ERROR("LAN initialization failed: {}", error.what());
@@ -169,6 +180,7 @@ void GuiRuntime::TickLan() {
     lan_->Tick();
     if (lan_web_viewer_) {
       lan_web_viewer_->UpdateVerifier(lan_->identity().verifier());
+      lan_web_viewer_->UpdateHostPassword(std::string(password_saved_));
       lan_web_viewer_->Tick();
     }
   }

@@ -87,7 +87,7 @@ inline constexpr std::string_view kWebViewerHtmlChunk1 = R"HTML(<!doctype html>
   }
   #remote-video {
     max-width: 100%; max-height: 100%; width: 100%; height: 100%;
-    object-fit: contain; outline: none; cursor: default;
+    object-fit: contain; outline: none; cursor: default; touch-action: none;
   }
   #hud {
     position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
@@ -154,6 +154,7 @@ inline constexpr std::string_view kWebViewerHtmlChunk1 = R"HTML(<!doctype html>
 <div id="hud">
   <span class="hud-stat" id="hud-info">P2P · —</span>
   <div id="display-tabs" style="display:flex;gap:4px;"></div>
+  <button class="hud-btn" id="btn-desk" type="button">桌面</button>
   <button class="hud-btn" id="btn-ime" type="button">输入法</button>
   <button class="hud-btn" id="btn-text" type="button">文字注入</button>
   <button class="hud-btn active" id="btn-mode" type="button">Maxxing</button>
@@ -191,6 +192,7 @@ inline constexpr std::string_view kWebViewerHtmlChunk2 = R"HTML((() => {
     document.getElementById('lbl-sub').textContent = 'Zero-install LAN / Tailscale WebRTC Direct Viewer';
     document.getElementById('pwd').placeholder = '6-char password';
     document.getElementById('btn-login').textContent = 'Connect';
+    document.getElementById('btn-desk').textContent = 'Desktop';
     document.getElementById('btn-ime').textContent = 'IME';
     document.getElementById('btn-text').textContent = 'Type Text';
     document.getElementById('btn-fs').textContent = 'Fullscreen';
@@ -203,6 +205,7 @@ inline constexpr std::string_view kWebViewerHtmlChunk2 = R"HTML((() => {
   let inputEpoch = 1, inputSeq = 1, currentDisplay = 0, dataSaver = false;
   let lastStatsReport = { codec: 'unknown', rttMs: -1, fps: 0, rxBytes: 0, packetsLost: 0 };
   const heldMods = new Set();
+  const pressedVks = new Set();
 
   const video = document.getElementById('remote-video');
   const audio = document.getElementById('remote-audio');
@@ -278,8 +281,8 @@ inline constexpr std::string_view kWebViewerHtmlChunk2 = R"HTML((() => {
           tabs.appendChild(b);
         });
       }
-    } else if (msg.type === 'yundesk_ime_status' && msg.ime) {
-      showToast((isZh ? '远端输入法：' : 'Remote IME: ') + msg.ime);
+    } else if (msg.type === 'yundesk_ime_status' && (msg.name || msg.ime)) {
+      showToast((isZh ? '远端输入法：' : 'Remote IME: ') + (msg.name || msg.ime));
     }
   }
 
@@ -430,7 +433,20 @@ inline constexpr std::string_view kWebViewerHtmlChunk3 = R"HTML(    const res = 
     } catch {}
   }
 
+  function releaseAllKeys() {
+    pressedVks.forEach((vk) => {
+      sendReliable({ type: 1, keyboard: { key_value: vk, flag: 1 } }, true);
+    });
+    pressedVks.clear();
+    heldMods.forEach((vk) => {
+      sendReliable({ type: 1, keyboard: { key_value: vk, flag: 1 } }, true);
+    });
+    heldMods.clear();
+    document.querySelectorAll('.mod-btn.active').forEach((b) => b.classList.remove('active'));
+  }
+
   function teardown(reason) {
+    releaseAllKeys();
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
     if (sessionId && authToken) {
@@ -510,6 +526,7 @@ inline constexpr std::string_view kWebViewerHtmlChunk4 = R"HTML(  video.addEvent
     const vk = eventToVk(e);
     if (!vk) return;
     e.preventDefault();
+    pressedVks.add(vk);
     sendReliable({ type: 1, keyboard: { key_value: vk, flag: 0 } }, true);
   });
   window.addEventListener('keyup', (e) => {
@@ -519,7 +536,23 @@ inline constexpr std::string_view kWebViewerHtmlChunk4 = R"HTML(  video.addEvent
     const vk = eventToVk(e);
     if (!vk) return;
     e.preventDefault();
+    pressedVks.delete(vk);
     sendReliable({ type: 1, keyboard: { key_value: vk, flag: 1 } }, true);
+  });
+  window.addEventListener('blur', releaseAllKeys);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) releaseAllKeys();
+  });
+  window.addEventListener('paste', (e) => {
+    if (!ctrlDc || ctrlDc.readyState !== 'open') return;
+    if (document.activeElement === document.getElementById('remote-text-box') ||
+        document.activeElement === document.getElementById('pwd')) return;
+    const txt = (e.clipboardData && e.clipboardData.getData('text/plain')) || '';
+    if (txt) {
+      e.preventDefault();
+      sendReliable({ type: 13, text: txt }, true);
+      showToast(isZh ? '已粘贴文本至远端' : 'Pasted text to remote');
+    }
   });
 
   // Toolbar controls
@@ -532,11 +565,21 @@ inline constexpr std::string_view kWebViewerHtmlChunk4 = R"HTML(  video.addEvent
     try {
       await connectSession(document.getElementById('pwd').value.trim());
     } catch (ex) {
-      err.textContent = ex.message || 'Connect failed';
+      const code = (ex && ex.message) || '';
+      if (code === 'invalid_password') {
+        err.textContent = isZh ? '密码错误：请输入被控端主页显示的 6 位本机密码' : 'Invalid password: enter the 6-char host password';
+      } else if (code === 'too_many_attempts' || code === 'rate_limited') {
+        err.textContent = isZh ? '尝试过于频繁，请稍后重试' : 'Too many attempts, please wait';
+      } else {
+        err.textContent = code || 'Connect failed';
+      }
     } finally {
       btn.disabled = false;
     }
   });
+  document.getElementById('btn-desk').onclick = () => {
+    sendReliable({ type: 'yundesk_show_desktop' }, false);
+  };
   document.getElementById('btn-ime').onclick = () => {
     sendReliable({ type: 'yundesk_switch_ime' }, false);
   };

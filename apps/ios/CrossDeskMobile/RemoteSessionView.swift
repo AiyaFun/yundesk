@@ -2098,7 +2098,11 @@ private struct FloatingSessionMenu: View {
         } else if page == .networkStats {
             FloatingNetworkStatistics(snapshot: displayedNetworkSnapshot,
                                       frameSize: displayedFrameSize,
-                                      endpointsExpanded: $endpointsExpanded)
+                                      endpointsExpanded: $endpointsExpanded,
+                                      copyAiDiagnostics: {
+                                          session.copyZeroPiiAiDiagnostics()
+                                          close()
+                                      })
         } else {
             VStack(spacing: 9) {
                 LazyVGrid(columns: columns, spacing: 7) {
@@ -2195,6 +2199,11 @@ private struct FloatingSessionMenu: View {
                                               symbol: "power.circle",
                                               selected: session.remoteAutologinEnabled,
                                               action: openBootControl)
+                    }
+                    FloatingControlButton(title: NSLocalizedString("AI 诊断", comment: ""),
+                                          symbol: "stethoscope") {
+                        session.copyZeroPiiAiDiagnostics()
+                        close()
                     }
                     if !session.viewOnly && session.privacyScreen.desktopAvailable {
                         FloatingControlButton(
@@ -2302,6 +2311,7 @@ private struct FloatingNetworkStatistics: View {
     let snapshot: RemoteNetworkSnapshot
     let frameSize: CGSize
     @Binding var endpointsExpanded: Bool
+    var copyAiDiagnostics: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 10) {
@@ -2359,6 +2369,22 @@ private struct FloatingNetworkStatistics: View {
                 .accessibilityElement(children: .combine)
                 codec(NSLocalizedString("被控端编码器", comment: ""), value: snapshot.remoteVideoEncoder)
                 codec(NSLocalizedString("控制端解码器", comment: ""), value: snapshot.localVideoDecoder)
+                if let copyAiDiagnostics {
+                    Button(action: copyAiDiagnostics) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "stethoscope")
+                            Text(NSLocalizedString("复制 AI 诊断报告（零隐私）", comment: ""))
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color(red: 0.11, green: 0.31, blue: 0.85))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(Color(red: 0.11, green: 0.31, blue: 0.85).opacity(0.10),
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                }
             }
             .font(.caption.monospacedDigit())
         }

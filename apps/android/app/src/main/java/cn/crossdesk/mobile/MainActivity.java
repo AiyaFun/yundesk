@@ -681,16 +681,17 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private void showRecentActions(String server, JSONObject item) {
         String id = item.optString("id");
-        String[] actions = {L10n.tr("连接远程桌面"), L10n.tr("直连远程终端（免进画面）"), L10n.tr("修改名称"), L10n.tr("修改分组"), L10n.tr("删除记录")};
-        boolean[] danger = {false, false, false, false, true};
+        String[] actions = {L10n.tr("连接远程桌面"), L10n.tr("远程唤醒"), L10n.tr("直连远程终端（免进画面）"), L10n.tr("修改名称"), L10n.tr("修改分组"), L10n.tr("删除记录")};
+        boolean[] danger = {false, false, false, false, false, true};
         ui.showChoiceCard(this, "desktop", RecentConnections.displayName(item), "ID " + formatId(id),
             actions, -1, danger, index -> {
                 switch (index) {
                     case 0: promptConnection(id); break;
-                    case 1: promptTerminalConnection(id); break;
-                    case 2: editRecentDevice(server, item, false); break;
-                    case 3: editRecentDevice(server, item, true); break;
-                    case 4: history.delete(server, id); home(""); break;
+                    case 1: wakeRemoteDevice(id); break;
+                    case 2: promptTerminalConnection(id); break;
+                    case 3: editRecentDevice(server, item, false); break;
+                    case 4: editRecentDevice(server, item, true); break;
+                    case 5: history.delete(server, id); home(""); break;
                 }
             });
     }
@@ -895,16 +896,20 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         sp.topMargin = dp(8);
         preview.addView(statusPill, sp);
 
+        boolean canWakeCloud = !plat.contains("android") && !plat.contains("ios");
         Runnable actions = () -> ui.showChoiceCard(this, "desktop",
                 (d.deviceName != null && !d.deviceName.isEmpty()) ? d.deviceName : formatId(id),
                 formatId(id) + " · " + (PublicAccountManager.OFFICIAL_HOST.equalsIgnoreCase(d.signalHost) ? L10n.tr("官方公共") : devServer),
-                new String[]{ L10n.tr("连接桌面"), L10n.tr("远程终端"), L10n.tr("移除设备") },
+                canWakeCloud
+                        ? new String[]{ L10n.tr("连接桌面"), L10n.tr("远程唤醒"), L10n.tr("远程终端"), L10n.tr("移除设备") }
+                        : new String[]{ L10n.tr("连接桌面"), L10n.tr("远程终端"), L10n.tr("移除设备") },
                 -1,
-                new boolean[]{ false, false, true },
+                canWakeCloud ? new boolean[]{ false, false, false, true } : new boolean[]{ false, false, true },
                 idx -> {
                     if (idx == 0) promptConnection(d.peerId, d.signalHost, d.signalPort);
-                    else if (idx == 1) promptTerminalConnection(d.peerId);
-                    else if (idx == 2) {
+                    else if (canWakeCloud && idx == 1) wakeRemoteDevice(d.peerId);
+                    else if ((canWakeCloud && idx == 2) || (!canWakeCloud && idx == 1)) promptTerminalConnection(d.peerId);
+                    else {
                         if (d.deviceKey != null && d.deviceKey.startsWith("local-")) {
                             history.delete(devServer, d.peerId);
                             if ("home".equals(page)) renderCloudDevices();
@@ -959,6 +964,20 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         detail.setSingleLine();
         detail.setEllipsize(TextUtils.TruncateAt.END);
         details.addView(detail, new LinearLayout.LayoutParams(0, -2, 1));
+        if (!d.online && canWakeCloud) {
+            TextView wakeQuick = text("⚡ " + L10n.tr("唤醒"), 10, true);
+            wakeQuick.setTextColor(BLUE);
+            wakeQuick.setPadding(dp(7), dp(2), dp(7), dp(2));
+            GradientDrawable wqBg = ui.background(MobileUi.BLUE_SOFT, 8);
+            wqBg.setStroke(Math.max(1, dp(0.5f)), MobileUi.BLUE_BORDER);
+            wakeQuick.setBackground(wqBg);
+            wakeQuick.setClickable(true);
+            wakeQuick.setFocusable(true);
+            wakeQuick.setOnClickListener(v -> wakeRemoteDevice(d.peerId));
+            LinearLayout.LayoutParams wqLp = ui.size(-2, -2);
+            wqLp.leftMargin = dp(6);
+            details.addView(wakeQuick, wqLp);
+        }
         TextView termQuick = text(">_ " + L10n.tr("终端"), 10, true);
         termQuick.setTextColor(BLUE);
         termQuick.setPadding(dp(7), dp(2), dp(7), dp(2));
@@ -1730,6 +1749,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             public void reshareLastFile(){MainActivity.this.reshareLastReceivedFile();}
             public void switchRemoteIme(){MainActivity.this.switchRemoteIme();}
             public void bootSettings(){MainActivity.this.openRemoteBootSettings();}
+            public void copyAiDiagnostics(){MainActivity.this.copyAiDiagnostics();}
             public void pickFiles(){pickLocalFilesToUpload();}
             public void sendFile(){chooseFile();}public void saveFile(){saveReceivedFile();}public void secureAttention(){MainActivity.this.secureAttention();}
             public void releasePhysicalKeys(){ releaseKeys(); }
@@ -3424,6 +3444,146 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         toast(L10n.tr("已发送退出全屏 / 显示电脑桌面"));
     }
 
+    private RemoteNetworkStatistics.Snapshot latestNetSnapshot;
+
+    private static String compactPeerDigits(String peerId) {
+        if (peerId == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < peerId.length(); i++) {
+            char c = peerId.charAt(i);
+            if (c >= '0' && c <= '9') sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    private static String normalizeWolMac(String raw) {
+        if (raw == null) return "";
+        StringBuilder hex = new StringBuilder(12);
+        for (int i = 0; i < raw.length(); i++) {
+            char c = Character.toUpperCase(raw.charAt(i));
+            if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F')) hex.append(c);
+        }
+        if (hex.length() != 12) return "";
+        StringBuilder norm = new StringBuilder(17);
+        for (int i = 0; i < 12; i += 2) {
+            if (i > 0) norm.append(':');
+            norm.append(hex.charAt(i)).append(hex.charAt(i + 1));
+        }
+        String s = norm.toString();
+        if ("00:00:00:00:00:00".equals(s) || "FF:FF:FF:FF:FF:FF".equals(s)) return "";
+        return s;
+    }
+
+    private static byte[] buildWolMagicPacket(String normalizedMac) {
+        String[] parts = normalizedMac.split(":");
+        if (parts.length != 6) return null;
+        byte[] macBytes = new byte[6];
+        try {
+            for (int i = 0; i < 6; i++) {
+                macBytes[i] = (byte) Integer.parseInt(parts[i], 16);
+            }
+        } catch (Exception e) {
+            return null;
+        }
+        byte[] pkt = new byte[102];
+        for (int i = 0; i < 6; i++) pkt[i] = (byte) 0xFF;
+        for (int r = 0; r < 16; r++) {
+            System.arraycopy(macBytes, 0, pkt, 6 + r * 6, 6);
+        }
+        return pkt;
+    }
+
+    private void wakeRemoteDevice(String peerId) {
+        String digits = compactPeerDigits(peerId);
+        android.content.SharedPreferences wolPrefs = getSharedPreferences("yundesk_wol", MODE_PRIVATE);
+        String mac = digits.isEmpty() ? "" : normalizeWolMac(wolPrefs.getString("mac_" + digits, ""));
+        if (mac.isEmpty()) {
+            toast(L10n.tr("该设备尚未记录网卡信息，请在其开机在线时连接一次后即可自动记住并支持远程唤醒"));
+            return;
+        }
+        final String bcast = wolPrefs.getString("bcast_" + digits, "").trim();
+        final byte[] packet = buildWolMagicPacket(mac);
+        if (packet == null) return;
+        if (ready && session != null) {
+            try {
+                JSONObject relay = new JSONObject();
+                relay.put("type", "yundesk_wol_relay");
+                relay.put("mac", mac);
+                relay.put("broadcast", bcast.isEmpty() ? "255.255.255.255" : bcast);
+                relay.put("port", 9);
+                session.terminalSend(relay.toString());
+            } catch (Exception ignored) {}
+        }
+        new Thread(() -> {
+            try (java.net.DatagramSocket sock = new java.net.DatagramSocket()) {
+                sock.setBroadcast(true);
+                java.net.InetAddress globalBcast = java.net.InetAddress.getByName("255.255.255.255");
+                sock.send(new java.net.DatagramPacket(packet, packet.length, globalBcast, 9));
+                sock.send(new java.net.DatagramPacket(packet, packet.length, globalBcast, 7));
+                if (!bcast.isEmpty() && !"255.255.255.255".equals(bcast)) {
+                    java.net.InetAddress subBcast = java.net.InetAddress.getByName(bcast);
+                    sock.send(new java.net.DatagramPacket(packet, packet.length, subBcast, 9));
+                    sock.send(new java.net.DatagramPacket(packet, packet.length, subBcast, 7));
+                }
+            } catch (Exception ignored) {}
+        }, "yundesk-wol").start();
+        toast(L10n.tr("已发送远程唤醒指令") + " (" + mac + ")");
+    }
+
+    private void copyAiDiagnostics() {
+        String appVer = "3.7.2";
+        try {
+            String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (vn != null && !vn.isEmpty()) appVer = vn;
+        } catch (Exception ignored) {}
+        RemoteNetworkStatistics.Snapshot snap = latestNetSnapshot;
+        String transport = "disconnected";
+        String srtp = "inactive";
+        String vIn = "—";
+        String vLoss = "—";
+        int fps = 0;
+        String res = "0x0";
+        String rtt = "n/a";
+        String lat = "n/a";
+        String enc = "unknown";
+        String dec = "unknown";
+        if (snap != null) {
+            fps = snap.fps;
+            res = snap.resolution();
+            rtt = RemoteNetworkStatistics.latency(snap.rtt);
+            lat = RemoteNetworkStatistics.latency(snap.latency);
+            if (snap.remoteEncoder != null && !snap.remoteEncoder.isEmpty()) enc = snap.remoteEncoder;
+            if (snap.localDecoder != null && !snap.localDecoder.isEmpty()) dec = snap.localDecoder;
+            if (snap.report != null) {
+                transport = (snap.report.mode == 0) ? "p2p-direct" : "turn-relay";
+                srtp = snap.report.srtp ? "srtp-aes-gcm" : "inactive";
+                if (snap.report.traffic != null && snap.report.traffic.length > 0 && snap.report.traffic[0] != null) {
+                    vIn = RemoteNetworkStatistics.bitrate(snap.report.traffic[0].inbound);
+                    vLoss = RemoteNetworkStatistics.loss(snap.report.traffic[0].loss);
+                }
+            } else if (ready) {
+                transport = "negotiating";
+            }
+        }
+        String reportText = "YunDesk AI Diagnostics: v1 (android zero-pii)\n"
+                + "client_version: " + appVer + " (Android)\n"
+                + "remote_platform: " + (hostPlatform == null || hostPlatform.isEmpty() ? "unknown" : hostPlatform)
+                + " (v" + (remoteHostAppVersion == null || remoteHostAppVersion.isEmpty() ? "unknown" : remoteHostAppVersion) + ")\n"
+                + "session_state: " + (ready ? "connected" : "disconnected") + "\n"
+                + "transport_path: " + transport + " (endpoints redacted)\n"
+                + "media_encryption: " + srtp + "\n"
+                + "video_resolution: " + res + " @ " + fps + " fps\n"
+                + "rtt: " + rtt + ", frame_latency: " + lat + "\n"
+                + "video_rx_bitrate: " + vIn + ", packet_loss: " + vLoss + "\n"
+                + "codecs: encoder=" + enc + ", decoder=" + dec;
+        ClipboardManager cm = getSystemService(ClipboardManager.class);
+        if (cm != null) {
+            lastAutoSyncedLocalClip = reportText;
+            try { cm.setPrimaryClip(ClipData.newPlainText("YunDesk Diagnostics", reportText)); } catch (Exception ignored) {}
+        }
+        toast(L10n.tr("已复制 AI 诊断报告（零隐私）"));
+    }
+
     private void openRemoteBootSettings() {
         if (!ready || session == null || session.isViewOnly()) return;
         session.terminalSend("{\"type\":\"yundesk_boot_control\",\"op\":\"query\"}");
@@ -5098,6 +5258,24 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if (remoteBootDialogRefresh != null) remoteBootDialogRefresh.run();
             return;
         }
+        if ("yundesk_net_info".equals(message.opt("type"))) {
+            String mac = normalizeWolMac(message.optString("mac", ""));
+            String digits = compactPeerDigits(connectedRemote);
+            if (!mac.isEmpty() && !digits.isEmpty()) {
+                getSharedPreferences("yundesk_wol", MODE_PRIVATE).edit()
+                        .putString("mac_" + digits, mac)
+                        .putString("ip_" + digits, message.optString("lan_ip", ""))
+                        .putString("bcast_" + digits, message.optString("broadcast", ""))
+                        .apply();
+            }
+            return;
+        }
+        if ("yundesk_wol_status".equals(message.opt("type"))) {
+            if (message.optBoolean("ok", false)) {
+                toast(L10n.tr("已通过在线设备中继局域网唤醒指令"));
+            }
+            return;
+        }
         if(message.optInt("type",-1)==3||message.optInt("type",-1)==16){
             RemoteDisplayResolutions.Display confirmed=displayResolutions.receive(message);
             if(confirmed!=null&&session!=null)session.rememberDisplayResolution(confirmed);
@@ -5163,6 +5341,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if(controls!=null)controls.videoSettings(videoSettings);
             if(videoSettings.supported&&!wasSupported)updateVideoSettings(videoSettings.selection, 0);
             remoteHostAppVersion = info.optString("app_version", "");
+            String lowerPlat = hostPlatform != null ? hostPlatform.toLowerCase(java.util.Locale.ROOT) : "";
+            if (session != null && !lowerPlat.contains("android") && !lowerPlat.contains("ios")) {
+                session.terminalSend("{\"type\":\"yundesk_net_info_req\"}");
+            }
             if(foreground&&preferences.getBoolean("networkConsent",false))remoteVersionCheck.hostInfo(info);
         }
     }
@@ -5250,6 +5432,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }
     }
     @Override public void statistics(RemoteNetworkStatistics.Snapshot value){
+        latestNetSnapshot = value;
         if(value.fps>0){
             lastLiveFrameMs = android.os.SystemClock.elapsedRealtime();
             capturePreviewIfNeeded();

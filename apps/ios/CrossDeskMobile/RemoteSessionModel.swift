@@ -581,6 +581,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var remoteAutologinEnabled = false
     @Published private(set) var remoteBootUsername = ""
     @Published private(set) var remoteBootStatusMessage = ""
+    @Published var wakeStatusMessage: String?
     private var pendingUnlockSecret = ""
     private var pendingUnlockFallbackTask: Task<Void, Never>?
     var nativeTouchEnabled: Bool { !viewOnly && supportsNativeTouch && preferences.nativeTouch }
@@ -2193,6 +2194,152 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         data.map { String(format: "%02x", $0) }.joined()
     }
 
+    private static func compactPeerDigits(_ peerId: String) -> String {
+        peerId.filter(\.isNumber)
+    }
+
+    private static func normalizeMacAddress(_ raw: String) -> String? {
+        let hexChars = raw.uppercased().filter {
+            ("0"..."9").contains($0) || ("A"..."F").contains($0)
+        }
+        guard hexChars.count == 12 else { return nil }
+        let chars = Array(hexChars)
+        var pairs: [String] = []
+        pairs.reserveCapacity(6)
+        for i in stride(from: 0, to: 12, by: 2) {
+            pairs.append(String(chars[i...i + 1]))
+        }
+        let normalized = pairs.joined(separator: ":")
+        if normalized == "00:00:00:00:00:00" || normalized == "FF:FF:FF:FF:FF:FF" {
+            return nil
+        }
+        return normalized
+    }
+
+    private static func buildWolMagicPacket(mac: String) -> Data? {
+        guard let norm = normalizeMacAddress(mac) else { return nil }
+        let parts = norm.split(separator: ":")
+        guard parts.count == 6 else { return nil }
+        var macBytes: [UInt8] = []
+        macBytes.reserveCapacity(6)
+        for part in parts {
+            guard let b = UInt8(part, radix: 16) else { return nil }
+            macBytes.append(b)
+        }
+        var packet = Data(repeating: 0xFF, count: 6)
+        for _ in 0..<16 {
+            packet.append(contentsOf: macBytes)
+        }
+        return packet
+    }
+
+    func hasSavedWakeInfo(for peerId: String) -> Bool {
+        let digits = Self.compactPeerDigits(peerId)
+        guard !digits.isEmpty,
+              let dict = UserDefaults.standard.dictionary(forKey: "yundesk.wol.\(digits)"),
+              let mac = dict["mac"] as? String else {
+            return false
+        }
+        return Self.normalizeMacAddress(mac) != nil
+    }
+
+    func wakeRemoteDevice(peerId: String) {
+        let digits = Self.compactPeerDigits(peerId)
+        guard !digits.isEmpty,
+              let dict = UserDefaults.standard.dictionary(forKey: "yundesk.wol.\(digits)"),
+              let rawMac = dict["mac"] as? String,
+              let mac = Self.normalizeMacAddress(rawMac),
+              let packet = Self.buildWolMagicPacket(mac: mac) else {
+            wakeStatusMessage = NSLocalizedString("该设备尚未记录网卡信息，请在其开机在线时连接一次后即可自动记住并支持远程唤醒。", comment: "")
+            return
+        }
+        let broadcast = (dict["broadcast"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if isConnected {
+            bridge.sendControlJSON([
+                "type": "yundesk_wol_relay",
+                "mac": mac,
+                "broadcast": broadcast.isEmpty ? "255.255.255.255" : broadcast,
+                "port": 9
+            ])
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fd = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+            guard fd >= 0 else { return }
+            defer { Darwin.close(fd) }
+            var yes: Int32 = 1
+            _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &yes, socklen_t(MemoryLayout<Int32>.size))
+            var targets: [(String, UInt16)] = [("255.255.255.255", 9), ("255.255.255.255", 7)]
+            if !broadcast.isEmpty && broadcast != "255.255.255.255" {
+                targets.append((broadcast, 9))
+                targets.append((broadcast, 7))
+            }
+            packet.withUnsafeBytes { rawBuf in
+                guard let base = rawBuf.baseAddress else { return }
+                for (host, port) in targets {
+                    var addr = sockaddr_in()
+                    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                    addr.sin_family = sa_family_t(AF_INET)
+                    addr.sin_port = port.bigEndian
+                    let ok = host.withCString { cstr in
+                        Darwin.inet_pton(AF_INET, cstr, &addr.sin_addr)
+                    }
+                    guard ok == 1 else { continue }
+                    withUnsafePointer(to: &addr) { ptr in
+                        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                            _ = Darwin.sendto(fd, base, rawBuf.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                        }
+                    }
+                }
+            }
+        }
+        let feedback = String(format: NSLocalizedString("已发送远程唤醒指令（%@）", comment: ""), mac)
+        if sessionVisible {
+            showImeToast(feedback)
+        } else {
+            wakeStatusMessage = feedback
+        }
+    }
+
+    func copyZeroPiiAiDiagnostics() {
+        let snap = networkSnapshot
+        let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.7.2"
+        let res = (frameSize.width > 0 && frameSize.height > 0)
+            ? "\(Int(frameSize.width))x\(Int(frameSize.height))"
+            : "0x0"
+        let rttStr = snap.rttMilliseconds.map { String(format: "%.1f ms", $0) } ?? "n/a"
+        let latStr = snap.videoLatencyMilliseconds.map { String(format: "%.1f ms", $0) } ?? "n/a"
+        let transport: String
+        if let report = snap.report {
+            transport = report.hasDirectEndpoints ? "p2p-direct" : "turn-relay"
+        } else {
+            transport = isConnected ? "negotiating" : "disconnected"
+        }
+        let srtp = (snap.report?.srtpActive == true) ? "srtp-aes-gcm" : "inactive"
+        let vIn = RemoteNetworkSnapshot.bitrate(snap.report?.video.inboundBitrate)
+        let vLoss = RemoteNetworkSnapshot.lossRate(snap.report?.video.lossRate)
+        let enc = snap.remoteVideoEncoder.isEmpty ? "unknown" : snap.remoteVideoEncoder
+        let dec = snap.localVideoDecoder.isEmpty ? "unknown" : snap.localVideoDecoder
+        let lines: [String] = [
+            "YunDesk AI Diagnostics: v1 (ios zero-pii)",
+            "client_version: \(appVer) (iOS)",
+            "remote_platform: \(remotePlatform.rawValue) (v\(remoteAppVersion.isEmpty ? "unknown" : remoteAppVersion))",
+            "session_state: \(isConnected ? "connected" : "disconnected")",
+            "transport_path: \(transport) (endpoints redacted)",
+            "media_encryption: \(srtp)",
+            "video_resolution: \(res) @ \(snap.framesPerSecond) fps",
+            "video_policy: \(preferences.videoAdaptationPolicy.rawValue)",
+            "rtt: \(rttStr), frame_latency: \(latStr)",
+            "video_rx_bitrate: \(vIn), packet_loss: \(vLoss)",
+            "codecs: encoder=\(enc), decoder=\(dec)"
+        ]
+        let reportText = lines.joined(separator: "\n")
+        UIPasteboard.general.string = reportText
+        lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
+        let msg = NSLocalizedString("已复制 AI 诊断报告（零隐私）", comment: "")
+        controlStatus = msg
+        showImeToast(msg)
+    }
+
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveControlJSON json: [String: Any]) {
         guard hasNetworkConsent, isConnected else { return }
         guard let type = json["type"] as? String else { return }
@@ -2219,6 +2366,28 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             if let msg = json["message"] as? String, !msg.isEmpty {
                 remoteBootStatusMessage = msg
                 showImeToast(msg)
+            }
+            return
+        }
+        if type == "yundesk_net_info" {
+            let rawMac = (json["mac"] as? String) ?? ""
+            if let mac = Self.normalizeMacAddress(rawMac) {
+                let digits = Self.compactPeerDigits(activeRemoteID)
+                if !digits.isEmpty {
+                    let lanIp = (json["lan_ip"] as? String) ?? ""
+                    let bcast = (json["broadcast"] as? String) ?? ""
+                    UserDefaults.standard.set([
+                        "mac": mac,
+                        "lan_ip": lanIp,
+                        "broadcast": bcast
+                    ], forKey: "yundesk.wol.\(digits)")
+                }
+            }
+            return
+        }
+        if type == "yundesk_wol_status" {
+            if let ok = (json["ok"] as? Bool) ?? (json["ok"] as? NSNumber)?.boolValue, ok {
+                showImeToast(NSLocalizedString("已通过在线设备中继局域网唤醒指令", comment: ""))
             }
             return
         }
@@ -2579,6 +2748,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         remoteHostInfoReceived = true
         remoteAppVersion = appVersion
         remotePlatform = RemoteHostPlatform(rawValue: platform) ?? .unknown
+        let lowerPlat = platform.lowercased()
+        if !lowerPlat.contains("ios") && !lowerPlat.contains("android") {
+            bridge.sendControlJSON(["type": "yundesk_net_info_req"])
+        }
         checkRemoteVersionIfNeeded()
         updateActiveConnectionHostInfo(hostName)
         let names = remoteDisplayNames.enumerated().map { index, displayName in

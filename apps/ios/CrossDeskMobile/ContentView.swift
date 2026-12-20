@@ -464,6 +464,18 @@ private struct ConnectionHomeView: View {
                 session.dismissDeviceOfflineAlert()
             }
         }
+        .alert(NSLocalizedString("远程唤醒", comment: ""), isPresented: Binding(
+            get: { session.wakeStatusMessage != nil },
+            set: { visible in
+                if !visible { session.wakeStatusMessage = nil }
+            }
+        )) {
+            Button(NSLocalizedString("确定", comment: "")) {
+                session.wakeStatusMessage = nil
+            }
+        } message: {
+            Text(session.wakeStatusMessage ?? "")
+        }
         .onDisappear {
             remoteIDFocused = false
             passwordPromptVisible = false
@@ -825,10 +837,26 @@ private struct ConnectionHomeView: View {
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)
-                                    Text(formatRemoteID(dev.peerId))
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                                    HStack(spacing: 6) {
+                                        Text(formatRemoteID(dev.peerId))
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 2)
+                                        if !dev.online && !plat.contains("android") && !plat.contains("ios") {
+                                            Button {
+                                                session.wakeRemoteDevice(peerId: dev.peerId)
+                                            } label: {
+                                                Label(NSLocalizedString("唤醒", comment: ""), systemImage: "bolt.fill")
+                                                    .font(.system(size: 10, weight: .semibold))
+                                                    .foregroundStyle(Color(red: 0.11, green: 0.31, blue: 0.85))
+                                                    .padding(.horizontal, 7)
+                                                    .padding(.vertical, 2.5)
+                                                    .background(Color(red: 0.11, green: 0.31, blue: 0.85).opacity(0.12), in: Capsule())
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
                                 }
                                 .padding(10)
                             }
@@ -840,6 +868,21 @@ private struct ConnectionHomeView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                let overrideSrv = SignalServerConfiguration(host: dev.signalHost, signalPort: dev.signalPort)
+                                connectOrPromptForPassword(for: dev.peerId, overrideServer: overrideSrv, mutualToken: dev.mutualToken)
+                            } label: {
+                                Label(NSLocalizedString("连接", comment: ""), systemImage: "arrow.right")
+                            }
+                            if !plat.contains("android") && !plat.contains("ios") {
+                                Button {
+                                    session.wakeRemoteDevice(peerId: dev.peerId)
+                                } label: {
+                                    Label(NSLocalizedString("远程唤醒", comment: ""), systemImage: "bolt.horizontal.circle")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -901,7 +944,9 @@ private struct ConnectionHomeView: View {
                                 thumbnail: session.thumbnailImage(for: connection),
                                 online: session.isRecentConnectionOnline(connection),
                                 isSelfHosted: session.customServer != nil,
+                                canWake: !connection.remoteID.contains(":") && connection.platform != .ios,
                                 connect: { connectOrPromptForPassword(for: connection.remoteID) },
+                                wake: { session.wakeRemoteDevice(peerId: connection.remoteID) },
                                 rename: { session.editRecentConnection(connection.id, alias: $0) },
                                 editGroups: { groupDevice = connection },
                                 delete: {
@@ -1053,7 +1098,9 @@ private struct RecentConnectionCard: View {
     let thumbnail: UIImage?
     let online: Bool
     var isSelfHosted: Bool = false
+    var canWake: Bool = false
     let connect: () -> Void
+    var wake: (() -> Void)? = nil
     let rename: (String) -> Void
     let editGroups: () -> Void
     let delete: () -> Void
@@ -1186,6 +1233,9 @@ private struct RecentConnectionCard: View {
 
     @ViewBuilder private var actions: some View {
         Button(action: connect) { Label(NSLocalizedString("连接", comment: ""), systemImage: "arrow.right") }
+        if canWake, let wake {
+            Button(action: wake) { Label(NSLocalizedString("远程唤醒", comment: ""), systemImage: "bolt.horizontal.circle") }
+        }
         Button {
             nameDraft = connection.displayName
             renaming = true

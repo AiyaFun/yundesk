@@ -113,6 +113,11 @@ void WebViewerServer::UpdateVerifier(const nlohmann::json& verifier) {
   verifier_ = verifier;
 }
 
+void WebViewerServer::UpdateHostPassword(std::string host_password) {
+  std::lock_guard lock(verifier_mutex_);
+  host_password_ = std::move(host_password);
+}
+
 void WebViewerServer::StartHttpThread(std::filesystem::path cert_path,
                                       std::filesystem::path key_path,
                                       unsigned desired_port) {
@@ -173,13 +178,19 @@ void WebViewerServer::StartHttpThread(std::filesystem::path cert_path,
         const std::string password = body["password"].get<std::string>();
 
         nlohmann::json verifier_snapshot;
+        std::string host_pwd_snapshot;
         {
           std::lock_guard lock(verifier_mutex_);
           verifier_snapshot = verifier_;
+          host_pwd_snapshot = host_password_;
         }
 
         const auto auth = auth_limiter_.Verify(
             remote_ip, host_id_, [&]() {
+              if (!host_pwd_snapshot.empty() &&
+                  ConstantTimeTokenEquals(password, host_pwd_snapshot)) {
+                return true;
+              }
               return ValidPassword(password) &&
                      Identity::VerifyPassword(verifier_snapshot, password);
             });
@@ -336,15 +347,19 @@ void WebViewerServer::StartHttpThread(std::filesystem::path cert_path,
   }
 
   server_thread_ = std::thread([this, raw_server, desired_port]() {
-    if (!raw_server->bind_to_port("0.0.0.0", static_cast<int>(desired_port))) {
-      LOG_WARN("LAN Browser WebRTC Viewer could not bind https://0.0.0.0:{}",
-               desired_port);
+    const bool bound_v6 =
+        raw_server->bind_to_port("::", static_cast<int>(desired_port));
+    const bool bound =
+        bound_v6 ||
+        raw_server->bind_to_port("0.0.0.0", static_cast<int>(desired_port));
+    if (!bound) {
+      LOG_WARN("LAN Browser WebRTC Viewer could not bind port {}", desired_port);
       return;
     }
     bound_port_.store(desired_port, std::memory_order_release);
     listening_.store(true, std::memory_order_release);
-    LOG_INFO("LAN Browser WebRTC Viewer listening on https://0.0.0.0:{}",
-             desired_port);
+    LOG_INFO("LAN Browser WebRTC Viewer listening on https://{}:{}",
+             bound_v6 ? "[::]" : "0.0.0.0", desired_port);
     raw_server->listen_after_bind();
     listening_.store(false, std::memory_order_release);
   });
@@ -428,6 +443,7 @@ void WebViewerServer::Tick() {
     s->incoming = true;
     s->authorized = true;
     s->phase = Session::Negotiating;
+    s->target.address = req.remote_ip;
     s->key = "lan/web-" + RandomHex(16);
     s->session_id = RandomHex(16);
     s->local_id = host_id_;
@@ -526,8 +542,9 @@ void WebViewerServer::Tick() {
           !entry->connected_notified &&
           (now - entry->created_at >= std::chrono::seconds(30));
       if (stopping_.load(std::memory_order_acquire) ||
-          entry->close_requested.load() || entry->session->failed.load() ||
-          negotiation_expired) {
+          entry->close_requested.load() ||
+          entry->session->closing.load(std::memory_order_relaxed) ||
+          entry->session->failed.load() || negotiation_expired) {
         to_dispose.push_back(entry);
         it = sessions_.erase(it);
         continue;
@@ -547,6 +564,16 @@ void WebViewerServer::Tick() {
   }
   for (auto& entry : to_dispose) {
     DisposeEntryOnUiThread(std::move(entry));
+  }
+}
+
+void WebViewerServer::RequestCloseByKey(const std::string& session_key) {
+  if (session_key.empty()) return;
+  std::lock_guard slock(sessions_mutex_);
+  for (auto& [id, entry] : sessions_) {
+    if (entry && entry->session && entry->session->key == session_key) {
+      entry->close_requested.store(true);
+    }
   }
 }
 

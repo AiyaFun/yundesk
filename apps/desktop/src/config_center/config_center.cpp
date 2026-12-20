@@ -168,8 +168,9 @@ int ConfigCenter::Load(LoadMode mode) {
   language_ = LanguageFromSetting(
       ini_->GetLongValue(section_, "language", LanguageSettingValue(language_)));
 
-  // YunDesk: simplified ID-only connection model (direct IP mode disabled).
-  enable_ip_direct_ = false;
+  // Keep the home screen in 9-digit Device ID mode while persisting the user's
+  // LAN / Embedded Browser Direct (https://IP:52889) listener toggle (enabled by default).
+  enable_ip_direct_ = ini_->GetBoolValue(section_, "enable_ip_direct", true);
   ip_direct_only_ = false;
   connection_mode_ = CONNECTION_MODE::DEVICE_ID;
 

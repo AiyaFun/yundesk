@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.7.1）</strong></p>
+  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.7.2）</strong></p>
   <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP) · <strong>全端原生 12 种语言</strong></p>
   <p>
     🌐 <strong>简体中文</strong> ·
@@ -33,7 +33,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.7.1-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.7.2-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#minirtc-确定性弱网与-120fps-延迟基准实测)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#主要功能与独家能力)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -228,9 +228,12 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="近期核心升级"></a>
 
-## 🚀 近期核心升级（v3.5.0 → v3.7.1）
+## 🚀 近期核心升级（v3.5.0 → v3.7.2）
 
-- **`v3.7.1`（最新 · 浏览器免装直连 · 跨网段代发 WoL · 零隐私 AI 诊断 · 120FPS 微突发抢占 · Wayland/无GPU 兜底）**：
+- **`v3.7.2`（最新 · 浏览器直连 `https://IP:52889` 开箱即用与防泄漏 · iOS / Android 远程唤醒 & 零隐私 AI 诊断全端对齐）**：
+  - **浏览器免装直连深度优化（`https://IP:52889`）**：恢复默认开启与配置持久化、升级 IPv6/IPv4 双栈监听、打通首页 6 位本机密码直连鉴权，新增设置页可视化即时开关与首页「网页直连」一键复制；彻底消除浏览器关页会话泄漏、支持被控端一键踢出并显示 `Browser (IP)` 来源，同时补齐网页端中文输入、剪贴板粘贴直传、一键回桌面与切走自动释放修饰键；
+  - **iOS 与 Android 全面支持远程唤醒（WoL）与零隐私 AI 诊断**：手机端连接电脑时自动记住网卡 MAC 与子网广播地址，离线电脑卡片支持一键 **「⚡ 唤醒」**（本地广播魔术包 + 跨网段在线设备代发唤醒），并在移动端远控菜单与网络状态页新增一键 **「复制 AI 诊断报告（零隐私）」**。
+- **`v3.7.1`（浏览器免装直连 · 跨网段代发 WoL · 零隐私 AI 诊断 · 120FPS 微突发抢占 · Wayland/无GPU 兜底）**：
   - **免安装浏览器 WebRTC 直连（`https://IP:52889`）**：开启局域网直连时自动伴随启动离线自包含 HTTPS WebRTC 直连端（内置 PBKDF2 6 位密码鉴权、防爆破退避与完整键鼠 DataChannel 控制）；
   - **自动网卡学习 & 跨网段远程开机（Wake-on-LAN）**：在线连接自动记录被控机 MAC 与子网广播，离线卡片支持本机直发魔术包或通过同网在线设备跨网段代发（`yundesk_wol_relay`），并新增 `crossdesk-cli wol` 命令；
   - **一键 `Copy for AI` 零隐私诊断与 [`SKILL.md`](SKILL.md)**：流窗口一键复制 100% 擦除 IP/设备号/`YDS-` 密钥的拓扑诊断报告与排障 Hints，配合根目录 `SKILL.md` 支持 AI Agent 零上下文接管；

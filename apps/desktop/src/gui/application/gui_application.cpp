@@ -3554,6 +3554,49 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     if (!public_account_ || !public_account_->IsSignedIn()) return;
     public_account_->RemoveDeviceAsync(std::string(device_key));
   });
+  main->on_toggle_ip_direct_now([this, main](bool enabled) {
+    if (config_center_->SetIpDirectEnabled(enabled) != 0) {
+      main->set_ip_direct_enabled_draft(config_center_->IsIpDirectEnabled());
+      main->invoke_show_share_code_notice(
+          UiText(localization::Literal("无法切换局域网/浏览器直连设置，请重试",
+                                       localization_language_index_)),
+          true);
+      return;
+    }
+    for (const auto& win : {ui_->main, ui_->wall}) {
+      win->set_ip_direct_enabled(enabled);
+      win->set_ip_direct_enabled_draft(enabled);
+    }
+    ApplyLanSettings();
+    main->invoke_show_share_code_notice(
+        UiText(localization::Literal(
+            enabled ? "已开启局域网与免装浏览器直连 (https://IP:52889)"
+                    : "已关闭局域网与免装浏览器直连",
+            localization_language_index_)),
+        false);
+  });
+  main->on_copy_web_direct_url([this, main] {
+    const std::string url(main->get_web_direct_url());
+    if (url.empty()) return;
+    bool ok = SDL_SetClipboardText(url.c_str());
+#ifndef __OHOS__
+    if (!ok) ok = Clipboard::SetText(url);
+#endif
+    if (ok) {
+      main->invoke_show_share_code_notice(
+          UiText(localization::Literal("已复制浏览器直连地址：",
+                                       localization_language_index_) +
+                 url +
+                 localization::Literal("（浏览器打开并输入本机 6 位密码即可远控）",
+                                       localization_language_index_)),
+          false);
+    } else {
+      main->invoke_show_share_code_notice(
+          UiText(localization::Literal("复制失败，请重试",
+                                       localization_language_index_)),
+          true);
+    }
+  });
   main->on_wake_remote_device([this, main](slint::SharedString raw_id) {
     const std::string target_raw = Trim(std::string(raw_id));
     const std::string compact_id = CompactPeerId(target_raw);
@@ -4782,6 +4825,37 @@ void GuiApplication::Tick() {
         ui_->main->set_lan_access_warning(UiText(issue->error));
       }
     }
+  }
+  {
+    std::string web_url;
+    if (LanAvailable() && lan_web_viewer_ && lan_web_viewer_->listening() &&
+        lan_web_viewer_->port() > 0) {
+      std::string best_ip;
+      for (const auto& iface : lan_->interfaces()) {
+        if (iface.address.find(':') == std::string::npos &&
+            iface.address.rfind("169.254.", 0) != 0 &&
+            iface.address != "127.0.0.1") {
+          best_ip = iface.address;
+          break;
+        }
+      }
+      if (best_ip.empty()) {
+        const auto net_info = wol::DiscoverPrimaryHostNetInfo();
+        if (!net_info.ipv4.empty()) best_ip = net_info.ipv4;
+      }
+      if (best_ip.empty()) {
+        best_ip = std::string(ui_->main->get_lan_listener_ip());
+      }
+      if (best_ip.empty()) best_ip = "127.0.0.1";
+      const std::string host_part =
+          (best_ip.find(':') != std::string::npos && best_ip.front() != '[')
+              ? ("[" + best_ip + "]")
+              : best_ip;
+      web_url = "https://" + host_part + ":" +
+                std::to_string(lan_web_viewer_->port());
+    }
+    ui_->main->set_web_direct_url(UiText(web_url));
+    ui_->wall->set_web_direct_url(UiText(web_url));
   }
   const auto lan_message = lan_error_.rfind("ConnectionFailed", 0) == 0
                                ? std::string("ConnectionFailed")

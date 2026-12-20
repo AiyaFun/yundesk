@@ -39,6 +39,8 @@ class WebViewerServer {
   bool listening() const { return listening_.load(std::memory_order_relaxed); }
 
   void UpdateVerifier(const nlohmann::json& verifier);
+  void UpdateHostPassword(std::string host_password);
+  void RequestCloseByKey(const std::string& session_key);
   void Tick();
   void Stop();
   bool Quiescent() const;
@@ -91,6 +93,7 @@ class WebViewerServer {
 
   mutable std::mutex verifier_mutex_;
   nlohmann::json verifier_;
+  std::string host_password_;
 
   DeviceAuthLimiter auth_limiter_;
   CredentialWorkLimiter work_limiter_;
