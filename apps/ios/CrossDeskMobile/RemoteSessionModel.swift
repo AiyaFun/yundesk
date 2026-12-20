@@ -583,7 +583,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var remoteBootStatusMessage = ""
     @Published var wakeStatusMessage: String?
     private var pendingUnlockSecret = ""
+    private var pendingUnlockSilentSkip = false
     private var pendingUnlockFallbackTask: Task<Void, Never>?
+    @Published private(set) var hasSavedUnlockPassword = false
     var nativeTouchEnabled: Bool { !viewOnly && supportsNativeTouch && preferences.nativeTouch }
     @Published private(set) var supportsNativePen = false
     @Published private(set) var supportsNativeTouch = false
@@ -1101,6 +1103,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         pendingUnlockFallbackTask?.cancel()
         pendingUnlockFallbackTask = nil
         pendingUnlockSecret = ""
+        pendingUnlockSilentSkip = false
         remoteBootStatusMessage = ""
         remoteBootUsername = ""
         remoteAutostartEnabled = true
@@ -1460,6 +1463,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             connectionFailureMessage = NSLocalizedString("安全存储不可用，请解锁设备后重试", comment: "")
             return
         }
+        _ = ConnectionCredentialStore.removePassword(for: unlockCredentialAccount(for: connection.id))
         recentConnections = updated
         if activeRemoteID == connection.id { connectionRecorded = true }
         recentConnectionPresence.removeValue(forKey: connection.remoteID)
@@ -2164,16 +2168,62 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         ])
     }
 
-    func sendRemoteAutoUnlock(password: String) {
+    private func unlockCredentialAccount(for remoteID: String) -> String {
+        let trimmed = remoteID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if CrossDeskRTCBridge.isDomainEndpoint(trimmed) {
+            return "unlock:v1:" + trimmed.lowercased()
+        }
+        let digits = Self.compactPeerDigits(trimmed)
+        return "unlock:v1:" + (digits.isEmpty ? trimmed : digits)
+    }
+
+    func savedUnlockPassword(for remoteID: String? = nil) -> String {
+        let target = (remoteID ?? activeRemoteID).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return "" }
+        return ConnectionCredentialStore.password(for: unlockCredentialAccount(for: target)) ?? ""
+    }
+
+    func refreshSavedUnlockPasswordState() {
+        hasSavedUnlockPassword = !savedUnlockPassword().isEmpty
+    }
+
+    func saveUnlockPassword(_ password: String) {
+        let target = activeRemoteID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty, !password.isEmpty, password.utf8.count <= 256 else { return }
+        _ = ConnectionCredentialStore.save(password: password, for: unlockCredentialAccount(for: target))
+        refreshSavedUnlockPasswordState()
+    }
+
+    func clearSavedUnlockPassword() {
+        let target = activeRemoteID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+        _ = ConnectionCredentialStore.removePassword(for: unlockCredentialAccount(for: target))
+        refreshSavedUnlockPasswordState()
+        showImeToast(NSLocalizedString("已清除保存的锁屏密码", comment: ""))
+    }
+
+    func triggerAutomaticUnlockIfSaved() {
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
+        let saved = savedUnlockPassword()
+        guard !saved.isEmpty else { return }
+        sendRemoteAutoUnlock(password: saved, remember: false, silentSkip: true)
+    }
+
+    func sendRemoteAutoUnlock(password: String, remember: Bool = true, silentSkip: Bool = false) {
         guard hasNetworkConsent, isConnected, !viewOnly else { return }
         guard !password.isEmpty, password.utf8.count <= 256 else { return }
+        if remember {
+            saveUnlockPassword(password)
+        }
         pendingUnlockFallbackTask?.cancel()
         pendingUnlockSecret = password
+        pendingUnlockSilentSkip = silentSkip
         bridge.sendControlJSON(["type": "yundesk_auto_unlock_req"])
         pendingUnlockFallbackTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !Task.isCancelled, let self else { return }
             self.pendingUnlockSecret = ""
+            self.pendingUnlockSilentSkip = false
         }
     }
 
@@ -2302,7 +2352,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func copyZeroPiiAiDiagnostics() {
         let snap = networkSnapshot
-        let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.7.2"
+        let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.7.4"
         let res = (frameSize.width > 0 && frameSize.height > 0)
             ? "\(Int(frameSize.width))x\(Int(frameSize.height))"
             : "0x0"
@@ -2391,11 +2441,22 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             }
             return
         }
+        if type == "yundesk_lock_state" {
+            let locked = (json["locked"] as? Bool) ?? ((json["locked"] as? NSNumber)?.boolValue ?? false)
+            if locked {
+                triggerAutomaticUnlockIfSaved()
+            }
+            return
+        }
         if type == "yundesk_auto_unlock_skip" {
+            let silent = pendingUnlockSilentSkip
             pendingUnlockFallbackTask?.cancel()
             pendingUnlockFallbackTask = nil
             pendingUnlockSecret = ""
-            showImeToast(NSLocalizedString("远端屏幕已解锁，无需输入密码", comment: ""))
+            pendingUnlockSilentSkip = false
+            if !silent {
+                showImeToast(NSLocalizedString("远端屏幕已解锁，无需输入密码", comment: ""))
+            }
             return
         }
         if type == "yundesk_auto_unlock_challenge" {
@@ -2403,6 +2464,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             pendingUnlockFallbackTask = nil
             let secret = pendingUnlockSecret
             pendingUnlockSecret = ""
+            pendingUnlockSilentSkip = false
             guard !secret.isEmpty else { return }
             let pubHex = (json["pub"] as? String) ?? ""
             let nonceHex = (json["nonce"] as? String) ?? ""
@@ -2561,6 +2623,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             audioPlayer.setEnabled(audioEnabled)
             bridge.setAudioEnabled(audioEnabled)
             AppOrientation.setSessionOrientation(preferences.orientationMode)
+            refreshSavedUnlockPasswordState()
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard !Task.isCancelled else { return }
+                self?.triggerAutomaticUnlockIfSaved()
+            }
         case 2: connectionStatus = NSLocalizedString("正在收集 ICE 候选", comment: "")
         case 3:
             if sessionVisible || isReconnectingInPlace {

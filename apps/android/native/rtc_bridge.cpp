@@ -563,7 +563,8 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
                            fb.value("type", json{}) == "yundesk_text_focus" ||
                            fb.value("type", json{}) == "yundesk_boot_status" ||
                            fb.value("type", json{}) == "yundesk_net_info" ||
-                           fb.value("type", json{}) == "yundesk_wol_status")) {
+                           fb.value("type", json{}) == "yundesk_wol_status" ||
+                           fb.value("type", json{}) == "yundesk_lock_state")) {
       ctx->owner->Event(4, data, size);
       return;
     }

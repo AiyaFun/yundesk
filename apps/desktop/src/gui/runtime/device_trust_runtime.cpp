@@ -4,6 +4,10 @@
 #include "platform/windows/unlock/windows_unlock.h"
 #elif defined(__linux__)
 #include "platform/linux/linux_unlock.h"
+#elif defined(__APPLE__)
+namespace crossdesk {
+bool IsMacOSLockScreenActive();
+}
 #endif
 #include "platform.h"
 #include "rd_log.h"
@@ -267,6 +271,61 @@ void GuiRuntime::TickControllerTrust() {
   }
 #if defined(_WIN32) || defined(__linux__)
   TickSessionUnlock();
+#endif
+#if defined(__APPLE__) || defined(_WIN32)
+  {
+    static std::chrono::steady_clock::time_point last_lock_poll{};
+    static std::chrono::steady_clock::time_point last_lock_broadcast{};
+    static bool was_host_locked = false;
+    const auto now_tp = std::chrono::steady_clock::now();
+    if (last_lock_poll.time_since_epoch().count() == 0 ||
+        (now_tp - last_lock_poll) >= std::chrono::milliseconds(400)) {
+      last_lock_poll = now_tp;
+      std::vector<std::string> active_controllers;
+      {
+        std::shared_lock c_lock(connection_status_mutex_);
+        for (const auto& [cid, cstatus] : connection_status_) {
+          if (cstatus == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+            active_controllers.push_back(cid);
+          }
+        }
+        for (const auto& [lkey, lentry] : lan_controllers_) {
+          if (lentry.session && !lentry.session->closing &&
+              lentry.session->phase == lan::Session::Connected) {
+            active_controllers.push_back(lkey);
+          }
+        }
+      }
+      if (active_controllers.empty()) {
+        was_host_locked = false;
+      } else {
+        bool now_locked = false;
+#ifdef __APPLE__
+        now_locked = IsMacOSLockScreenActive();
+        const char* plat = "macos";
+#elif defined(_WIN32)
+        now_locked = unattended_host_ || windows_unlock::ConsoleLocked();
+        const char* plat = "windows";
+#endif
+        if (now_locked && !was_host_locked &&
+            (last_lock_broadcast.time_since_epoch().count() == 0 ||
+             (now_tp - last_lock_broadcast) >= std::chrono::seconds(3))) {
+          last_lock_broadcast = now_tp;
+          const auto lock_msg = nlohmann::json{
+              {"type", "yundesk_lock_state"},
+              {"locked", true},
+              {"platform", plat}}.dump();
+          for (const auto& cid : active_controllers) {
+            if (IsAuthorizedController(cid)) {
+              SendControllerData(cid, lock_msg.data(), lock_msg.size(),
+                                 control_data_label_.c_str());
+            }
+          }
+        }
+        was_host_locked = now_locked;
+      }
+    }
+  }
 #endif
 }
 

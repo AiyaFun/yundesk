@@ -26,6 +26,7 @@ int PeerSendVideoFrameToPeer(MiniRtcPeerPtr*, const MiniRtcVideoFrame*,
                             const char*, const char*, size_t);
 int PeerSendSignalMessage(MiniRtcPeerPtr*, const char*, size_t);
 int PeerReconnectSignal(MiniRtcPeerPtr*);
+int PeerResumeSignal(MiniRtcPeerPtr*);
 int PeerDisconnectPeerConnection(MiniRtcPeerPtr*, const char*, const char*);
 int PeerUpdateConnectionParams(MiniRtcPeerPtr* peer, const MiniRtcConnectionParams& params);
 

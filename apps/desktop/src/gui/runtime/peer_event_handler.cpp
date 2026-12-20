@@ -34,7 +34,15 @@
 
 #if _WIN32
 #include "interactive_state.h"
+#include "platform/windows/unlock/windows_unlock.h"
 #include "service_host.h"
+#elif defined(__APPLE__)
+#include <CoreGraphics/CoreGraphics.h>
+namespace crossdesk {
+bool IsMacOSLockScreenActive();
+void WakeMacDisplayForUnlock();
+bool RecentlyWokeMacDisplay(int64_t within_ms = 1800);
+}
 #endif
 
 namespace crossdesk {
@@ -858,6 +866,31 @@ void GuiRuntime::AnnounceHostCapabilities(const std::string& id) {
 #endif
   const int ret = SendControllerData(id, message.data(), message.size(), control_data_label_.c_str());
   if (ret != 0) LOG_WARN("Host information send failed, ret={}", ret);
+#ifdef __APPLE__
+  if (IsAuthorizedController(id)) {
+    if (CGDisplayIsAsleep(CGMainDisplayID())) {
+      WakeMacDisplayForUnlock();
+    }
+    if (IsMacOSLockScreenActive() || RecentlyWokeMacDisplay(1800)) {
+      const auto lock_msg = nlohmann::json{
+          {"type", "yundesk_lock_state"},
+          {"locked", true},
+          {"platform", "macos"}}.dump();
+      SendControllerData(id, lock_msg.data(), lock_msg.size(),
+                         control_data_label_.c_str());
+    }
+  }
+#elif defined(_WIN32)
+  if (IsAuthorizedController(id) &&
+      (unattended_host_ || windows_unlock::ConsoleLocked())) {
+    const auto lock_msg = nlohmann::json{
+        {"type", "yundesk_lock_state"},
+        {"locked", true},
+        {"platform", "windows"}}.dump();
+    SendControllerData(id, lock_msg.data(), lock_msg.size(),
+                       control_data_label_.c_str());
+  }
+#endif
 }
 
 }  // namespace crossdesk

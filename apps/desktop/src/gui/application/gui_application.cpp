@@ -2437,6 +2437,9 @@ void GuiApplication::PresentInitialMainWindow() {
   if (!ui_) {
     return;
   }
+  if (IdConnectionsAllowed() && peer_) {
+    PeerResumeSignal(peer_);
+  }
   ui_->login_launch_tray.Cancel();
   ui_->main->show();
 #if _WIN32
@@ -2453,6 +2456,9 @@ void GuiApplication::ShowMainWindow(const std::string& activation_token) {
 #endif
   if (!ui_) {
     return;
+  }
+  if (IdConnectionsAllowed() && peer_) {
+    PeerResumeSignal(peer_);
   }
   ui_->login_launch_tray.Cancel();
   ui_->main->show();
@@ -3073,8 +3079,8 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     unlock::Secret password;
     password.text.assign(input.data(), input.size());
     if (lock_screen) {
-      if ((row->second.platform != HostPlatform::Windows && row->second.platform != HostPlatform::Linux &&
-           row->second.platform != HostPlatform::Unknown) ||
+      if ((row->second.platform == HostPlatform::Android ||
+           row->second.platform == HostPlatform::IOS) ||
           !unlock::EditPassword(thumbnail_->UnlockHistoryKey(remote_id), password))
         return error("无法保存密码，请检查系统凭据库后重试。");
     } else {
@@ -4838,23 +4844,47 @@ void GuiApplication::Tick() {
     std::string web_url;
     if (LanAvailable() && lan_web_viewer_ && lan_web_viewer_->listening() &&
         lan_web_viewer_->port() > 0) {
-      std::string best_ip;
+      static std::chrono::steady_clock::time_point last_probe_at{};
+      static std::vector<lan::Interface> cached_physical_ifaces;
+      static std::string cached_primary_route_ipv4;
+      const auto now_tp = std::chrono::steady_clock::now();
+      if (last_probe_at.time_since_epoch().count() == 0 ||
+          (now_tp - last_probe_at) >= std::chrono::seconds(3)) {
+        last_probe_at = now_tp;
+        cached_physical_ifaces = lan::LocalIpInterfaces(/*physical_only=*/true);
+        cached_primary_route_ipv4 = wol::DiscoverPrimaryHostNetInfo().ipv4;
+      }
+
+      std::vector<lan::WebDirectIpCandidate> candidates;
+      candidates.reserve(cached_physical_ifaces.size() +
+                         lan_->interfaces().size());
+      for (const auto& iface : cached_physical_ifaces) {
+        candidates.push_back(
+            {iface.address, iface.prefix_length, /*physical=*/true});
+      }
       for (const auto& iface : lan_->interfaces()) {
-        if (iface.address.find(':') == std::string::npos &&
-            iface.address.rfind("169.254.", 0) != 0 &&
-            iface.address != "127.0.0.1") {
-          best_ip = iface.address;
-          break;
+        bool already_physical = false;
+        for (const auto& phys : cached_physical_ifaces) {
+          if (phys.address == iface.address) {
+            already_physical = true;
+            break;
+          }
+        }
+        if (!already_physical) {
+          candidates.push_back(
+              {iface.address, iface.prefix_length, /*physical=*/false});
         }
       }
-      if (best_ip.empty()) {
-        const auto net_info = wol::DiscoverPrimaryHostNetInfo();
-        if (!net_info.ipv4.empty()) best_ip = net_info.ipv4;
+
+      std::string best_ip = lan::SelectPreferredWebDirectIp(
+          candidates, cached_primary_route_ipv4);
+      if (best_ip == "127.0.0.1") {
+        const std::string listener_ip(ui_->main->get_lan_listener_ip());
+        if (!listener_ip.empty() &&
+            !lan::IsLikelyVirtualTunIpv4(listener_ip, 0, false)) {
+          best_ip = listener_ip;
+        }
       }
-      if (best_ip.empty()) {
-        best_ip = std::string(ui_->main->get_lan_listener_ip());
-      }
-      if (best_ip.empty()) best_ip = "127.0.0.1";
       const std::string host_part =
           (best_ip.find(':') != std::string::npos && best_ip.front() != '[')
               ? ("[" + best_ip + "]")
@@ -6700,6 +6730,29 @@ void GuiApplication::SyncConnectionDialog() {
     return;
   }
   if (!props || props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+    bool waiting_on_presence_probe = false;
+    if (!props && !gallery_dialog && show_connection_status_window_ &&
+        !connection_dialog_target_.empty()) {
+      std::lock_guard lock(pending_presence_probe_mutex_);
+      waiting_on_presence_probe =
+          pending_presence_probe_ &&
+          pending_presence_remote_id_ == connection_dialog_target_;
+    }
+    if (waiting_on_presence_probe) {
+      ui_->connection_dialog_gallery = false;
+      ui_->connection_dialog_remote_id = connection_dialog_target_;
+      ui_->wall->set_connection_pending(false);
+      ui_->wall->set_connection_dialog_open(false);
+      ui_->main->set_connection_dialog_open(true);
+      ui_->main->set_connection_status_text(UiText(ConnectionStatusText(
+          MiniRtcConnectionStatus::MiniRtcConnectionConnecting,
+          localization_language_index_)));
+      ui_->main->set_connection_pending(true);
+      ui_->main->set_connection_password_required(false);
+      ui_->main->set_connection_validating(false);
+      ui_->connection_password_initialized = false;
+      return;
+    }
     if (props && !gallery_dialog && props->stream_window_open_) {
       const auto* view = FindStreamView(props->remote_id_);
       if (!view || view->position_attempts > 0) {
@@ -9972,6 +10025,9 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
     }
   }
   ui_->main->set_connection_input_error("");
+  if (IdConnectionsAllowed() && peer_) {
+    PeerResumeSignal(peer_);
+  }
   if (auto existing = FindRemoteSession(remote_id);
       existing && !existing->closing_ && existing->connection_established_) {
     ShowStreamWindow(existing);

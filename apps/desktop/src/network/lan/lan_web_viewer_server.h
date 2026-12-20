@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -73,9 +74,11 @@ class WebViewerServer {
   struct WebSessionEntry {
     SessionManager::SessionPtr session;
     std::string token;
+    std::string local_ip;
     std::shared_ptr<OfferExchange> pending_offer;
     std::string offer_sdp;
     std::vector<CandidateItem> trickle_candidates;
+    std::set<std::string> emitted_candidates;
     std::chrono::steady_clock::time_point created_at{};
     std::chrono::steady_clock::time_point offer_deadline{};
     bool connected_notified = false;
@@ -109,6 +112,7 @@ class WebViewerServer {
   struct HttpServerHolder;
   std::unique_ptr<HttpServerHolder> http_holder_;
   std::thread server_thread_;
+  std::thread server_thread_v6_;
   std::atomic<unsigned> bound_port_{0};
   std::atomic<bool> listening_{false};
   std::atomic<bool> stopping_{false};

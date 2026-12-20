@@ -30,6 +30,7 @@
 #include "runtime/gui_runtime.h"
 #include "screen_capturer.h"
 #include "web_clipboard_protocol.h"
+#include "windows_unlock_credentials.h"
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/hpke.h>
@@ -39,6 +40,8 @@
 namespace crossdesk {
 bool IsMacOSLockScreenActive();
 void WakeMacDisplayForUnlock();
+bool RecentlyWokeMacDisplay(int64_t within_ms = 1800);
+void FocusMacLockScreenPasswordField();
 bool QueryMacAutoLoginStatus(std::string* username_out);
 bool ConfigureMacAutoLogin(bool enable, const std::string& password, std::string* message_out);
 }
@@ -218,6 +221,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
        json_str.find("\"yundesk_display_orientation") != std::string::npos ||
        json_str.find("\"yundesk_display_mouse") != std::string::npos ||
        json_str.find("\"yundesk_auto_unlock") != std::string::npos ||
+       json_str.find("\"yundesk_lock_state") != std::string::npos ||
        json_str.find("\"yundesk_switch_ime") != std::string::npos ||
        json_str.find("\"yundesk_ime_status") != std::string::npos ||
        json_str.find("\"yundesk_show_desktop") != std::string::npos ||
@@ -276,7 +280,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
         const bool display_asleep = CGDisplayIsAsleep(CGMainDisplayID());
         if (display_asleep) {
           WakeMacDisplayForUnlock();
-        } else if (!IsMacOSLockScreenActive()) {
+        } else if (!IsMacOSLockScreenActive() && !RecentlyWokeMacDisplay(1800)) {
           const auto skip_msg = nlohmann::json{
               {"type", "yundesk_auto_unlock_skip"},
               {"reason", "unlocked"}}.dump();
@@ -378,23 +382,35 @@ void PeerEventHandler::OnReceiveDataBuffer(
       if (!pwd.empty() && pwd.size() <= 256 && pwd.find('\0') == std::string::npos) {
 #ifdef __APPLE__
         const bool was_asleep = CGDisplayIsAsleep(CGMainDisplayID());
+        const bool recent_wake = RecentlyWokeMacDisplay(1800);
         if (was_asleep) {
           WakeMacDisplayForUnlock();
-        } else if (!IsMacOSLockScreenActive()) {
+        } else if (!IsMacOSLockScreenActive() && !recent_wake) {
           LOG_INFO("Skip auto-unlock: macOS session is already unlocked");
           return;
         }
         std::string pwd_copy = pwd;
         auto alive = runtime->runtime_alive_;
-        std::thread([runtime, alive, remote_id, pwd_copy, was_asleep]() mutable {
+        std::thread([runtime, alive, remote_id, pwd_copy, was_asleep, recent_wake]() mutable {
           struct CleanCopy {
             std::string& s;
             ~CleanCopy() {
               if (!s.empty()) OPENSSL_cleanse(s.data(), s.size());
             }
           } clean_copy{pwd_copy};
-          if (was_asleep) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(320));
+          if (was_asleep || recent_wake) {
+            // Wait up to 600ms after display wake for loginwindow to assert
+            // CGSSessionScreenIsLocked and mount the LockScreenUI prompt.
+            for (int step = 0; step < 12; ++step) {
+              if (!alive->load(std::memory_order_acquire) || runtime->stopping_) {
+                return;
+              }
+              if (!CGDisplayIsAsleep(CGMainDisplayID()) &&
+                  IsMacOSLockScreenActive()) {
+                break;
+              }
+              std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
           }
           if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
               !runtime->IsAuthorizedController(remote_id) ||
@@ -402,8 +418,17 @@ void PeerEventHandler::OnReceiveDataBuffer(
             LOG_INFO("Skip auto-unlock after wake: macOS session is not at lock screen");
             return;
           }
+          // Reveal & focus the macOS Lock Screen password SecureTextField so
+          // the first password character is never swallowed by waking the prompt.
+          FocusMacLockScreenPasswordField();
+          std::this_thread::sleep_for(std::chrono::milliseconds(140));
+          if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
+              !runtime->IsAuthorizedController(remote_id) ||
+              !IsMacOSLockScreenActive()) {
+            return;
+          }
           runtime->keyboard_.ApplyRemoteText(remote_id, pwd_copy);
-          std::this_thread::sleep_for(std::chrono::milliseconds(35));
+          std::this_thread::sleep_for(std::chrono::milliseconds(50));
           if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
               !IsMacOSLockScreenActive()) {
             return;
@@ -441,7 +466,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
           // Dismiss Windows lock-screen cover curtain first if present, then type password + Enter
           send_vk(VK_SPACE, true, 0x39, false);
           send_vk(VK_SPACE, false, 0x39, false);
-          std::this_thread::sleep_for(std::chrono::milliseconds(160));
+          std::this_thread::sleep_for(std::chrono::milliseconds(240));
           if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
               (!runtime->unattended_host_ && !windows_unlock::ConsoleLocked())) {
             return;
@@ -699,6 +724,124 @@ void PeerEventHandler::OnReceiveDataBuffer(
         SDL_Event wake{};
         wake.type = ev;
         SDL_PushEvent(&wake);
+      }
+    }
+    return;
+  }
+  if (preview_json.is_object() &&
+      (preview_json.value("type", nlohmann::json{}) == "yundesk_lock_state" ||
+       preview_json.value("type", nlohmann::json{}) ==
+           "yundesk_auto_unlock_challenge" ||
+       preview_json.value("type", nlohmann::json{}) ==
+           "yundesk_auto_unlock_skip")) {
+    if (viewer && source_id == viewer->control_data_label_ && !viewer->closing_ &&
+        !viewer->view_only_ && viewer->history_store_) {
+      const std::string mtype = preview_json.value("type", std::string{});
+      if (mtype == "yundesk_lock_state" &&
+          preview_json.value("locked", false)) {
+        const std::string plat = preview_json.value("platform", std::string{});
+        bool native_win_unlock_active = false;
+        if (plat == "windows") {
+          std::lock_guard ulock(viewer->unlock_.mutex);
+          native_win_unlock_active =
+              viewer->unlock_.step == unlock::Step::offered ||
+              viewer->unlock_.step == unlock::Step::loading ||
+              viewer->unlock_.step == unlock::Step::prompt ||
+              viewer->unlock_.step == unlock::Step::submitted;
+        }
+        if (!native_win_unlock_active) {
+          unlock::Secret saved_secret;
+          if (unlock::LoadSavedUnlockPassword(
+                  viewer->history_store_->UnlockHistoryKey(
+                      viewer->DeviceRecordId()),
+                  saved_secret) &&
+              !saved_secret.text.empty()) {
+            const std::string req =
+                nlohmann::json{{"type", "yundesk_auto_unlock_req"}}.dump();
+            MiniRtcSendReliableDataFrame(
+                handler->IsDirect() ? handler->DirectPeer() : viewer->peer_,
+                req.data(), req.size(), viewer->control_data_label_.c_str());
+          }
+        }
+      } else if (mtype == "yundesk_auto_unlock_challenge" &&
+                 preview_json.value("lock_verified", false)) {
+        unlock::Secret saved_secret;
+        if (unlock::LoadSavedUnlockPassword(
+                viewer->history_store_->UnlockHistoryKey(
+                    viewer->DeviceRecordId()),
+                saved_secret) &&
+            !saved_secret.text.empty()) {
+          const std::string pub_hex = preview_json.value("pub", std::string{});
+          const std::string nonce_hex =
+              preview_json.value("nonce", std::string{});
+          auto decode_hex = [](const std::string& h,
+                               std::vector<unsigned char>& out) {
+            if (h.empty() || (h.size() % 2) != 0) return false;
+            out.resize(h.size() / 2);
+            auto nib = [](char c) -> int {
+              if (c >= '0' && c <= '9') return c - '0';
+              if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+              if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+              return -1;
+            };
+            for (size_t i = 0; i < out.size(); ++i) {
+              int hi = nib(h[2 * i]), lo = nib(h[2 * i + 1]);
+              if (hi < 0 || lo < 0) return false;
+              out[i] = static_cast<unsigned char>((hi << 4) | lo);
+            }
+            return true;
+          };
+          auto encode_hex = [](const unsigned char* b, size_t n) {
+            constexpr char kH[] = "0123456789abcdef";
+            std::string s(n * 2, '0');
+            for (size_t i = 0; i < n; ++i) {
+              s[2 * i] = kH[b[i] >> 4];
+              s[2 * i + 1] = kH[b[i] & 15];
+            }
+            return s;
+          };
+          std::vector<unsigned char> pub_bytes;
+          if (nonce_hex.size() == 32 && decode_hex(pub_hex, pub_bytes) &&
+              pub_bytes.size() == 32) {
+            constexpr OSSL_HPKE_SUITE kSuite{
+                OSSL_HPKE_KEM_ID_X25519, OSSL_HPKE_KDF_ID_HKDF_SHA256,
+                OSSL_HPKE_AEAD_ID_AES_GCM_128};
+            std::unique_ptr<OSSL_HPKE_CTX, decltype(&OSSL_HPKE_CTX_free)> hpke(
+                OSSL_HPKE_CTX_new(OSSL_HPKE_MODE_BASE, kSuite,
+                                  OSSL_HPKE_ROLE_SENDER, nullptr, nullptr),
+                OSSL_HPKE_CTX_free);
+            std::array<unsigned char, 32> enc{};
+            size_t enc_len = enc.size();
+            size_t ct_len =
+                OSSL_HPKE_get_ciphertext_size(kSuite, saved_secret.text.size());
+            std::vector<unsigned char> ct(ct_len);
+            const std::string info = "yundesk.auto-unlock.v2:" + nonce_hex;
+            if (hpke &&
+                OSSL_HPKE_encap(
+                    hpke.get(), enc.data(), &enc_len, pub_bytes.data(),
+                    pub_bytes.size(),
+                    reinterpret_cast<const unsigned char*>(info.data()),
+                    info.size()) == 1 &&
+                OSSL_HPKE_seal(
+                    hpke.get(), ct.data(), &ct_len, nullptr, 0,
+                    reinterpret_cast<const unsigned char*>(
+                        saved_secret.text.data()),
+                    saved_secret.text.size()) == 1) {
+              ct.resize(ct_len);
+              const std::string sealed =
+                  nlohmann::json{{"type", "yundesk_auto_unlock"},
+                                 {"v", 2},
+                                 {"nonce", nonce_hex},
+                                 {"enc", encode_hex(enc.data(), enc_len)},
+                                 {"ciphertext", encode_hex(ct.data(), ct.size())}}
+                      .dump();
+              MiniRtcSendReliableDataFrame(
+                  handler->IsDirect() ? handler->DirectPeer() : viewer->peer_,
+                  sealed.data(), sealed.size(),
+                  viewer->control_data_label_.c_str());
+            }
+          }
+        }
       }
     }
     return;
@@ -1167,6 +1310,22 @@ void PeerEventHandler::OnReceiveDataBuffer(
               handler->IsDirect() ? handler->DirectPeer() : props->peer_,
               message.data(), message.size(),
               props->control_data_label_.c_str());
+          if (!props->view_only_ && props->history_store_ &&
+              remote_action.i.platform == HostPlatform::MacOS) {
+            unlock::Secret saved_secret;
+            if (unlock::LoadSavedUnlockPassword(
+                    props->history_store_->UnlockHistoryKey(
+                        props->DeviceRecordId()),
+                    saved_secret) &&
+                !saved_secret.text.empty()) {
+              const std::string unlock_req =
+                  nlohmann::json{{"type", "yundesk_auto_unlock_req"}}.dump();
+              MiniRtcSendReliableDataFrame(
+                  handler->IsDirect() ? handler->DirectPeer() : props->peer_,
+                  unlock_req.data(), unlock_req.size(),
+                  props->control_data_label_.c_str());
+            }
+          }
           if (!props->view_only_ && runtime->config_center_ &&
               runtime->config_center_->IsDeviceRemotePortraitPreferred(
                   props->device_preference_key_)) {

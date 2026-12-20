@@ -9,10 +9,19 @@
 
 #include <cctype>
 #include <cstdint>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace crossdesk::lan {
+
+struct WebDirectIpCandidate {
+  std::string address;
+  unsigned prefix = 0;
+  bool physical = false;
+};
 
 namespace web_policy_detail {
 
@@ -102,6 +111,154 @@ inline bool IsAllowedWebViewerPeerIp(std::string_view remote_ip) {
 inline constexpr unsigned DefaultWebViewerPortForLanPort(unsigned lan_port) {
   if (lan_port == 0 || lan_port >= 65535) return 52889;
   return lan_port + 1;
+}
+
+// Detects virtual proxy TUN / container / WSL bridge addresses common on PCs
+// (e.g., Sing-box / Clash Verge / Mihomo / FlClash TUN 172.19.0.1/30 or
+// 198.18.0.1/15, Docker 172.17.0.1, WSL/Hyper-V 172.18-31.x.1) so YunDesk
+// never advertises an unreachable virtual TUN gateway IP as its LAN Web URL.
+inline bool IsLikelyVirtualTunIpv4(std::string_view ip,
+                                   unsigned prefix,
+                                   bool physical) {
+  uint8_t v4[4]{};
+  if (!web_policy_detail::ParseIpv4Bytes(web_policy_detail::TrimWs(ip), v4)) {
+    return false;
+  }
+  if (v4[0] == 169 && v4[1] == 254) return true;  // APIPA link-local
+  if (v4[0] == 198 && (v4[1] == 18 || v4[1] == 19)) {
+    return true;  // RFC2544 / Clash & Sing-box Fake-IP TUN range
+  }
+  if (physical) return false;
+  if (prefix >= 30) {
+    return true;  // Point-to-point /30-/32 virtual TUN adapter
+  }
+  if (v4[0] == 172 && v4[1] >= 17 && v4[1] <= 31 && v4[3] == 1) {
+    // Non-physical 172.17-31.*.1 adapters are almost universally Clash/Sing-box
+    // TUN (172.19.0.1), Docker0 (172.17.0.1), or WSL/Hyper-V vEthernet (.1).
+    return true;
+  }
+  return false;
+}
+
+inline std::string SelectPreferredWebDirectIp(
+    const std::vector<WebDirectIpCandidate>& candidates,
+    std::string_view primary_route_ipv4 = {}) {
+  using namespace web_policy_detail;
+  primary_route_ipv4 = TrimWs(primary_route_ipv4);
+
+  auto score_candidate = [&](const WebDirectIpCandidate& c) -> int {
+    const std::string_view ip = TrimWs(c.address);
+    uint8_t v4[4]{};
+    if (!ParseIpv4Bytes(ip, v4)) return -1;
+    if (v4[0] == 0 || v4[0] == 127 || v4[0] >= 224) return -1;
+    if (IsLikelyVirtualTunIpv4(ip, c.prefix, c.physical)) return -1;
+
+    int score = 0;
+    if (c.physical) {
+      if (v4[0] == 192 && v4[1] == 168) {
+        score = 160;
+      } else if (v4[0] == 10) {
+        score = 150;
+      } else if (v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31) {
+        score = 140;
+      } else if (v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127) {
+        score = 95;
+      } else {
+        return -1;
+      }
+    } else {
+      if (v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127) {
+        score = 85;  // Tailscale / CGNAT overlay
+      } else if (v4[0] == 192 && v4[1] == 168) {
+        score = 65;
+      } else if (v4[0] == 10) {
+        score = 55;
+      } else if (v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31) {
+        score = 35;
+      } else {
+        return -1;
+      }
+    }
+    if (!primary_route_ipv4.empty() && ip == primary_route_ipv4) {
+      score += 40;
+    }
+    return score;
+  };
+
+  int best_score = -1;
+  std::string best_ip;
+  for (const auto& c : candidates) {
+    const int s = score_candidate(c);
+    if (s > best_score) {
+      best_score = s;
+      best_ip = std::string(TrimWs(c.address));
+    }
+  }
+
+  if (best_ip.empty() && !primary_route_ipv4.empty()) {
+    WebDirectIpCandidate fallback{std::string(primary_route_ipv4), 24, false};
+    if (score_candidate(fallback) > 0) {
+      best_ip = fallback.address;
+    }
+  }
+
+  return best_ip.empty() ? std::string("127.0.0.1") : best_ip;
+}
+
+// libjuice binds its host ICE UDP/TCP sockets to wildcard 0.0.0.0:<port> but
+// skips 127.0.0.1 during interface enumeration (and on multi-NIC PCs with TUN
+// adapters may enumerate a different NIC order). Given a gathered IPv4 host
+// candidate and the exact local_ip that the browser's HTTPS socket reached,
+// synthesize a companion host candidate pinned to target_local_ip:<port>.
+inline std::optional<std::string> SynthesizeLocalHostIceCandidate(
+    std::string_view raw_candidate,
+    std::string_view target_local_ip,
+    bool* out_is_virtual_tun = nullptr) {
+  if (out_is_virtual_tun) *out_is_virtual_tun = false;
+  raw_candidate = web_policy_detail::TrimWs(raw_candidate);
+  target_local_ip = web_policy_detail::TrimWs(target_local_ip);
+  if (raw_candidate.empty()) return std::nullopt;
+
+  const bool had_attr_prefix = raw_candidate.rfind("a=", 0) == 0;
+  const std::string body(had_attr_prefix ? raw_candidate.substr(2)
+                                         : raw_candidate);
+  std::istringstream iss(body);
+  std::vector<std::string> tokens;
+  std::string tok;
+  while (iss >> tok) {
+    tokens.push_back(std::move(tok));
+  }
+  // Standard ICE candidate format:
+  // candidate:<foundation> <component> <transport> <priority> <ip> <port> typ host ...
+  if (tokens.size() < 8 || tokens[0].rfind("candidate:", 0) != 0 ||
+      tokens[6] != "typ" || tokens[7] != "host") {
+    return std::nullopt;
+  }
+
+  uint8_t cand_v4[4]{};
+  if (!web_policy_detail::ParseIpv4Bytes(tokens[4], cand_v4)) {
+    return std::nullopt;
+  }
+  if (out_is_virtual_tun && IsLikelyVirtualTunIpv4(tokens[4], 0, false)) {
+    *out_is_virtual_tun = true;
+  }
+
+  uint8_t target_v4[4]{};
+  if (target_local_ip.empty() ||
+      !web_policy_detail::ParseIpv4Bytes(target_local_ip, target_v4) ||
+      target_v4[0] == 0 || target_v4[0] >= 224 ||
+      tokens[4] == target_local_ip) {
+    return std::nullopt;
+  }
+
+  tokens[0] = "candidate:ydlocal" + tokens[2];
+  tokens[4] = std::string(target_local_ip);
+  std::string out = had_attr_prefix ? "a=" : "";
+  for (std::size_t i = 0; i < tokens.size(); ++i) {
+    if (i > 0) out.push_back(' ');
+    out += tokens[i];
+  }
+  return out;
 }
 
 }  // namespace crossdesk::lan

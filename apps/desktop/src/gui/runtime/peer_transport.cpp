@@ -84,6 +84,10 @@ int PeerReconnectSignal(MiniRtcPeerPtr* peer) {
   if (auto send = FindLocalSender(peer)) return send({{"op", "reconnect"}}) ? 0 : -1;
   return MiniRtcReconnectSignal(peer);
 }
+int PeerResumeSignal(MiniRtcPeerPtr* peer) {
+  if (IsLocalPeer(peer)) return 0;
+  return MiniRtcResumeSignal(peer);
+}
 int PeerDisconnectPeerConnection(MiniRtcPeerPtr* peer, const char* host, const char* id) {
   if (auto send = FindLocalSender(peer))
     return send({{"op", "disconnect"}, {"id", id}}) ? 0 : -1;

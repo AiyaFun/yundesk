@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.7.3）</strong></p>
+  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.7.4）</strong></p>
   <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP) · <strong>全端原生 12 种语言</strong></p>
   <p>
     🌐 <strong>简体中文</strong> ·
@@ -33,7 +33,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.7.3-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.7.4-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#minirtc-确定性弱网与-120fps-延迟基准实测)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#主要功能与独家能力)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -228,9 +228,14 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="近期核心升级"></a>
 
-## 🚀 近期核心升级（v3.5.0 → v3.7.3）
+## 🚀 近期核心升级（v3.5.0 → v3.7.4）
 
-- **`v3.7.3`（最新 · 网页直连原生品牌 Logo · 桌面端「桌面墙」一键断开连接与移除设备）**：
+- **`v3.7.4`（最新 · 远控点击防崩溃与久置首连秒通 · 国内虚拟网卡 `172.19.0.1` 网页直连兼容 · 全端锁屏即时自动秒解 · 「桌面墙」可视屏幕墙重设计）**：
+  - **远控冻结崩溃与久置首连修复**：修复被控 Mac 前台在 YunDesk 窗口时后台无障碍焦点探测跨线程借用 Slint `RefCell` 引发的崩溃冻结，并在久置唤醒主窗口或点击连接时即时恢复半开信令连接、消除 5 秒假离线等待；
+  - **国内环境网页直连深度适配（`https://IP:52889`）**：优先选取物理局域网网卡并自动剔除 Clash / Sing-box / Mihomo TUN（`172.19.0.1` / `198.18.0.1`）与 Docker/WSL 虚拟网关，升级原生 IPv4 `0.0.0.0` + 独立 IPv6 `[::]` 双监听并自动补全目标网卡及 `127.0.0.1` 回环 `host` ICE 候选；
+  - **全端锁屏即时自动解锁**：修复 macOS 息屏唤醒后锁屏状态延迟与密码框失焦吞字问题，新增被控端实时锁屏状态推送（`yundesk_lock_state`），全面打通桌面端、iOS（新增钥匙串保存）与 Android 连接及中途遇锁屏即时自动解锁；
+  - **桌面端「桌面墙」重设计**：重构为响应式 2/3 列 16:9 可视化屏幕墙卡片网格，修复「跟随系统」语言下英文混排与右侧操作按钮重叠裁切。
+- **`v3.7.3`（网页直连原生品牌 Logo · 桌面端「桌面墙」一键断开连接与移除设备）**：
   - **网页直连补齐原生品牌 Logo（`https://IP:52889`）**：单二进制内嵌高清 YunDesk 冰川蓝双屏 Logo（`/logo.png` 与 `/favicon.ico` 全离线直出），登录主卡、会话顶部悬浮 HUD 与浏览器标签页图标完整统一；
   - **桌面墙（内嵌页 & 独立窗口）一键断开与移除**：主窗口内嵌「桌面墙」新增实时「已连接」胶囊、「断开连接」与「移除」按钮；独立放大「桌面墙」窗口同步支持已连卡片常驻断开/移除操作条与单机聚焦顶栏一键「断开 / 从桌面墙移除」，移除时自动干净释放无独立窗口占用的后台连接。
 - **`v3.7.2`（浏览器直连 `https://IP:52889` 开箱即用与防泄漏 · iOS / Android 远程唤醒 & 零隐私 AI 诊断全端对齐）**：

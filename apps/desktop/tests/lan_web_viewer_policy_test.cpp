@@ -58,6 +58,63 @@ int main() {
   ok &= Expect(kYunDeskWebViewerHtml.find("Copy for AI") != std::string_view::npos,
                "Embedded HTML viewer must include zero-PII Copy for AI diagnostics");
 
+  // 4. China PC virtual TUN / Clash / Sing-box IP filtering & physical NIC selection
+  ok &= Expect(IsLikelyVirtualTunIpv4("172.19.0.1", 30, false),
+               "Clash/Sing-box TUN 172.19.0.1/30 must be detected as virtual TUN");
+  ok &= Expect(IsLikelyVirtualTunIpv4("172.19.0.1", 0, false),
+               "Non-physical 172.19.0.1 must be detected as virtual TUN");
+  ok &= Expect(IsLikelyVirtualTunIpv4("198.18.0.1", 15, true),
+               "Clash Fake-IP 198.18.0.1 must always be detected as virtual TUN");
+  ok &= Expect(!IsLikelyVirtualTunIpv4("192.168.31.88", 24, true),
+               "Physical 192.168.31.88/24 must not be flagged as virtual TUN");
+  ok &= Expect(!IsLikelyVirtualTunIpv4("172.20.10.2", 28, true),
+               "Physical iPhone hotspot 172.20.10.2/28 must not be flagged as virtual TUN");
+
+  {
+    std::vector<WebDirectIpCandidate> china_pc_ifaces = {
+        {"172.19.0.1", 30, false},     // Clash / Sing-box TUN (sorts first alphabetically!)
+        {"198.18.0.1", 15, false},     // Fake-IP TUN
+        {"172.17.0.1", 16, false},     // Docker bridge
+        {"192.168.31.108", 24, true},  // Real physical Wi-Fi / Ethernet NIC
+        {"100.88.12.34", 10, false},   // Tailscale overlay
+    };
+    const std::string chosen =
+        SelectPreferredWebDirectIp(china_pc_ifaces, "192.168.31.108");
+    ok &= Expect(chosen == "192.168.31.108",
+                 "Must prefer physical 192.168.31.108 over Clash TUN 172.19.0.1");
+  }
+  {
+    std::vector<WebDirectIpCandidate> tun_plus_tailscale = {
+        {"172.19.0.1", 30, false},
+        {"100.91.5.19", 10, false},
+    };
+    const std::string chosen = SelectPreferredWebDirectIp(tun_plus_tailscale);
+    ok &= Expect(chosen == "100.91.5.19",
+                 "When offline from LAN, must prefer Tailscale over Clash TUN 172.19.0.1");
+  }
+  {
+    std::vector<WebDirectIpCandidate> only_tun = {
+        {"172.19.0.1", 30, false},
+        {"198.18.0.1", 15, false},
+    };
+    const std::string chosen = SelectPreferredWebDirectIp(only_tun);
+    ok &= Expect(chosen == "127.0.0.1",
+                 "When only virtual TUN exists, must fall back to 127.0.0.1 instead of 172.19.0.1");
+  }
+
+  // 5. Same-PC loopback / multi-NIC host ICE candidate synthesis
+  {
+    bool is_tun = false;
+    const auto synth = SynthesizeLocalHostIceCandidate(
+        "candidate:1 1 UDP 2130706431 172.19.0.1 54321 typ host",
+        "127.0.0.1",
+        &is_tun);
+    ok &= Expect(is_tun, "172.19.0.1 host candidate must flag is_virtual_tun=true");
+    ok &= Expect(synth.has_value() &&
+                     synth->find(" 127.0.0.1 54321 typ host") != std::string::npos,
+                 "Loopback host candidate must be synthesized on the exact gathered port");
+  }
+
   if (!ok) return 1;
   std::cout << "lan_web_viewer_policy_test passed\n";
   return 0;

@@ -889,23 +889,50 @@ bool ExitFullScreenOrShowMacDesktop() {
 bool IsMacTextInputFocused() {
   AXUIElementRef sys = AXUIElementCreateSystemWide();
   if (!sys) return false;
+  AXUIElementSetMessagingTimeout(sys, 0.12f);
+
+  // Query focused application FIRST and check its PID before ever reading
+  // kAXFocusedUIElementAttribute. When YunDesk itself (target_pid == getpid())
+  // is focused, HIServices short-circuits AX queries in-process into NSWindow's
+  // AccessKit callbacks on this background thread, racing Slint's non-Sync
+  // RefCell on Thread 0 and aborting with core::cell::panic_already_borrowed.
+  CFTypeRef app_ref = nullptr;
+  if (AXUIElementCopyAttributeValue(sys, kAXFocusedApplicationAttribute,
+                                    &app_ref) != kAXErrorSuccess ||
+      !app_ref) {
+    CFRelease(sys);
+    return false;
+  }
+  auto app_elem = static_cast<AXUIElementRef>(app_ref);
+  pid_t focused_pid = 0;
+  const AXError pid_err = AXUIElementGetPid(app_elem, &focused_pid);
+  if (pid_err != kAXErrorSuccess || focused_pid <= 0 ||
+      focused_pid == getpid()) {
+    CFRelease(app_ref);
+    CFRelease(sys);
+    return false;
+  }
+
+  AXUIElementSetMessagingTimeout(app_elem, 0.12f);
   CFTypeRef focused_ref = nullptr;
-  if (AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute,
+  if (AXUIElementCopyAttributeValue(app_elem, kAXFocusedUIElementAttribute,
                                     &focused_ref) != kAXErrorSuccess ||
       !focused_ref) {
-    CFTypeRef app_ref = nullptr;
-    if (AXUIElementCopyAttributeValue(sys, kAXFocusedApplicationAttribute,
-                                      &app_ref) == kAXErrorSuccess &&
-        app_ref) {
-      AXUIElementCopyAttributeValue(static_cast<AXUIElementRef>(app_ref),
-                                    kAXFocusedUIElementAttribute, &focused_ref);
-      CFRelease(app_ref);
-    }
+    AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute,
+                                  &focused_ref);
   }
+  CFRelease(app_ref);
   CFRelease(sys);
   if (!focused_ref) return false;
 
   auto focused = static_cast<AXUIElementRef>(focused_ref);
+  pid_t elem_pid = 0;
+  if (AXUIElementGetPid(focused, &elem_pid) == kAXErrorSuccess &&
+      elem_pid == getpid()) {
+    CFRelease(focused_ref);
+    return false;
+  }
+  AXUIElementSetMessagingTimeout(focused, 0.12f);
   std::string role;
   CFTypeRef role_ref = nullptr;
   if (AXUIElementCopyAttributeValue(focused, kAXRoleAttribute, &role_ref) ==
@@ -1055,14 +1082,43 @@ bool IsMacSleepingOrClamshellClosed() {
   return IsMacClamshellSleepState();
 }
 
+static std::atomic<int64_t> g_last_mac_display_wake_ms{0};
+
+static int64_t SteadyClockMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
 void WakeMacDisplayForUnlock() {
+  const bool was_asleep = CGDisplayIsAsleep(CGMainDisplayID());
   IOPMAssertionID assertion_id = 0;
-  IOPMAssertionDeclareUserActivity(CFSTR("YunDesk Remote Unlock"),
-                                   kIOPMUserActiveLocal, &assertion_id);
-  if (CGDisplayIsAsleep(CGMainDisplayID())) {
-    // Nudge modifier state so macOS wakes the lock/login password field
+  const IOReturn rc = IOPMAssertionDeclareUserActivity(
+      CFSTR("YunDesk Remote Unlock"), kIOPMUserActiveLocal, &assertion_id);
+  if (rc == kIOReturnSuccess && assertion_id != kIOPMNullAssertionID) {
+    IOPMAssertionRelease(assertion_id);
+  }
+  if (was_asleep) {
+    g_last_mac_display_wake_ms.store(SteadyClockMs(),
+                                     std::memory_order_release);
+    // Nudge modifier state so macOS wakes the lock/login password field.
     PostMacKeyTap(0x38 /* kVK_Shift */, 0);
   }
+}
+
+bool RecentlyWokeMacDisplay(int64_t within_ms) {
+  const int64_t last =
+      g_last_mac_display_wake_ms.load(std::memory_order_acquire);
+  if (last <= 0) return false;
+  const int64_t delta = SteadyClockMs() - last;
+  return delta >= 0 && delta <= within_ms;
+}
+
+void FocusMacLockScreenPasswordField() {
+  // On macOS Ventura/Sonoma/Sequoia, a dormant Lock Screen hides/blurs the
+  // password SecureTextField until a benign key or click wakes the prompt.
+  // Tapping Shift reveals & focuses the password box without inserting text.
+  PostMacKeyTap(0x38 /* kVK_Shift */, 0);
 }
 
 static std::string CurrentConsoleMacUsername() {
@@ -1805,8 +1861,11 @@ static bool TryTypePrintableAscii(const std::string& text) {
     if (!MapAsciiToMacKey(static_cast<char>(uc), kc, sh)) return false;
     keys.emplace_back(kc, sh);
   }
+  const bool pace_for_lock_screen =
+      text.size() > 1 && IsMacOSLockScreenActive();
   CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
-  for (const auto& [kc, sh] : keys) {
+  for (size_t i = 0; i < keys.size(); ++i) {
+    const auto& [kc, sh] = keys[i];
     CGEventRef down = CGEventCreateKeyboardEvent(source, kc, true);
     CGEventRef up = CGEventCreateKeyboardEvent(source, kc, false);
     if (down && up) {
@@ -1816,7 +1875,13 @@ static bool TryTypePrintableAscii(const std::string& text) {
       CGEventSetIntegerValueField(down, kCGEventSourceUserData, kCrossDeskInjectedEvent);
       CGEventSetIntegerValueField(up, kCGEventSourceUserData, kCrossDeskInjectedEvent);
       CGEventPost(kCGHIDEventTap, down);
+      if (pace_for_lock_screen) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
       CGEventPost(kCGHIDEventTap, up);
+      if (pace_for_lock_screen && i + 1 < keys.size()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+      }
     }
     if (down) CFRelease(down);
     if (up) CFRelease(up);

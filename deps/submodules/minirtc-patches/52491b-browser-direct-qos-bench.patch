@@ -150,29 +150,42 @@ index f4902e4..ba45cb1 100644
    auto peer_connection =
        std::make_shared<::rtc::PeerConnection>(resolved_config);
 diff --git a/src/pc/direct_peer.cpp b/src/pc/direct_peer.cpp
-index 39bb1c9..3b559c8 100644
+index 39bb1c9..2269b2c 100644
 --- a/src/pc/direct_peer.cpp
 +++ b/src/pc/direct_peer.cpp
-@@ -18,6 +18,18 @@ bool ValidIdentity(const char* value) {
+@@ -18,6 +18,31 @@ bool ValidIdentity(const char* value) {
    }
    return true;
  }
 +
++bool IsBrowserDirectAddressAllowed(std::string_view addr) {
++  if (ParseDirectAddress(addr).has_value()) return true;
++  if (addr.rfind("::ffff:", 0) == 0) addr.remove_prefix(7);
++  asio::error_code ec;
++  const auto parsed = asio::ip::make_address(std::string(addr), ec);
++  if (ec) return false;
++  if (parsed.is_v4()) {
++    const auto first = parsed.to_v4().to_bytes()[0];
++    return first != 0 && first < 224;
++  }
++  const auto v6 = parsed.to_v6();
++  return !v6.is_unspecified() && !v6.is_multicast();
++}
++
 +bool IsBrowserDirectAddressPairAllowed(std::string_view local,
 +                                       std::string_view remote) {
 +  if (IsDirectAddressPair(local, remote)) return true;
-+  // Also permit same-host loopback when previewing or port-forwarding the
-+  // embedded browser viewer on 127.0.0.1 / ::1.
-+  auto is_loopback = [](std::string_view addr) {
-+    return addr == "127.0.0.1" || addr == "::1" ||
-+           addr == "::ffff:127.0.0.1";
-+  };
-+  return is_loopback(local) && is_loopback(remote);
++  // Embedded browser viewer access control is enforced upstream by
++  // WebViewerServer (private LAN / Tailscale / loopback filter + password
++  // verifier). Permit loopback and local proxy/multi-homed address pairs
++  // (e.g., local=192.168.x.x with remote=127.0.0.1 under system HTTP proxies).
++  return IsBrowserDirectAddressAllowed(local) &&
++         IsBrowserDirectAddressAllowed(remote);
 +}
  }  // namespace
  
  int PeerConnection::InitDirect(PeerConnectionParams params,
-@@ -204,4 +216,166 @@ int PeerConnection::CloseDirect() {
+@@ -204,4 +229,166 @@ int PeerConnection::CloseDirect() {
    }
    return Destroy();
  }

@@ -80,6 +80,8 @@ void StartMacPowerSleepObserver(std::function<void(bool sleeping)> on_power_chan
 bool IsMacSleepingOrClamshellClosed();
 bool IsMacOSLockScreenActive();
 void WakeMacDisplayForUnlock();
+bool RecentlyWokeMacDisplay(int64_t within_ms = 1800);
+void FocusMacLockScreenPasswordField();
 bool QueryMacAutoLoginStatus(std::string* username_out);
 bool ConfigureMacAutoLogin(bool enable, const std::string& password, std::string* message_out);
 }  // namespace crossdesk

@@ -2205,6 +2205,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
           bytes.find("\"yundesk_boot_status\"") != std::string::npos ||
           bytes.find("\"yundesk_net_info\"") != std::string::npos ||
           bytes.find("\"yundesk_wol_status\"") != std::string::npos ||
+          bytes.find("\"yundesk_lock_state\"") != std::string::npos ||
           bytes.find("\"yundesk_auto_unlock_skip\"") != std::string::npos ||
           bytes.find("\"yundesk_auto_unlock_challenge\"") != std::string::npos) {
         NSData *payload = [NSData dataWithBytes:data length:size];
@@ -2216,6 +2217,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
               [ctype isEqualToString:@"yundesk_boot_status"] ||
               [ctype isEqualToString:@"yundesk_net_info"] ||
               [ctype isEqualToString:@"yundesk_wol_status"] ||
+              [ctype isEqualToString:@"yundesk_lock_state"] ||
               [ctype isEqualToString:@"yundesk_auto_unlock_skip"] ||
               [ctype isEqualToString:@"yundesk_auto_unlock_challenge"]) {
             DispatchMain(^{

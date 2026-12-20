@@ -42,7 +42,9 @@ std::shared_ptr<SavedPassword> LookupPassword(const std::string& history, const 
   // explicit submission in the control window may send it to this account.
   if (!entry.text.empty() && entry.text.front() == '?') {
     result->password.text.assign(entry.text, 1);
-    result->confirm = !result->password.text.empty();
+    // User explicitly saved this unlock password for this device; allow
+    // immediate auto-unlock on lock screen without blocking behind a prompt.
+    result->confirm = false;
   } else {
     // Only a previously remembered account may become the offline edit target.
     // A different signed offer alone does not change that association.
@@ -102,5 +104,23 @@ bool ForgetPassword(const std::string& history) {
     if (!credential_store::Remove(purpose, entry.text)) return false;
   }
   return credential_store::Remove(purpose, history);
+}
+
+bool LoadSavedUnlockPassword(const std::string& history, Secret& out) {
+  out.text.clear();
+  if (history.empty()) return false;
+  std::lock_guard lock(vault_mutex);
+  Secret entry;
+  if (!credential_store::Load(purpose, history, entry) || entry.text.empty()) {
+    return false;
+  }
+  if (entry.text.front() == '?') {
+    out.text.assign(entry.text, 1);
+    return !out.text.empty();
+  }
+  if (IsAccount(entry.text)) {
+    return credential_store::Load(purpose, entry.text, out) && !out.text.empty();
+  }
+  return false;
 }
 }  // namespace crossdesk::unlock

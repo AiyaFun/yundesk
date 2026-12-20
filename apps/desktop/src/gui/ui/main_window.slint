@@ -2982,8 +2982,8 @@ export component MainWindow inherits Window {
                                     {label: GalleryStrings.texts[30], enabled: !connection.lan},
                                     {label: GalleryStrings.texts[251], enabled: true},
                                     {label: GalleryStrings.texts[252],
-                                     enabled: connection.platform == "windows" || connection.platform == "linux" || connection.platform == "unknown",
-                                     disabled-reason: connection.platform == "macos" ? GalleryStrings.texts[255] : GalleryStrings.texts[256]},
+                                     enabled: connection.platform != "android" && connection.platform != "ios",
+                                     disabled-reason: GalleryStrings.texts[256]},
                                     {label: GalleryStrings.texts[257],
                                      enabled: connection.platform != "android" && connection.platform != "ios"},
                                     {label: GalleryStrings.texts[95], enabled: true},
@@ -3106,77 +3106,217 @@ export component MainWindow inherits Window {
                 }
             }
 
-            if root.recent-connections.length > 0: ScrollView {
-                width: parent.width; height: parent.height;
-                viewport-width: self.visible-width;
-                VerticalLayout {
-                    spacing: 10px; padding-bottom: 12px;
-                    for conn[idx] in root.recent-connections: WorkbenchCard {
-                        height: 82px;
+            if root.recent-connections.length > 0: wall-scroll := ScrollView {
+                private property <int> wall-cols: self.visible-width >= 860px ? 3 : 2;
+                private property <length> wall-gap: 14px;
+                private property <length> wall-avail-w: max(360px, self.visible-width - 4px);
+                private property <length> wall-card-w: Math.floor(((self.wall-avail-w - (self.wall-cols - 1) * self.wall-gap) / self.wall-cols) / 1px) * 1px;
+                private property <length> wall-preview-h: 132px;
+                private property <length> wall-footer-h: 58px;
+                private property <length> wall-card-h: self.wall-preview-h + self.wall-footer-h;
+                private property <int> wall-rows: Math.ceil(root.recent-connections.length / self.wall-cols);
+
+                width: parent.width;
+                height: parent.height;
+                content-width: self.visible-width;
+                content-height: max(self.visible-height, self.wall-rows * self.wall-card-h + max(0, self.wall-rows - 1) * self.wall-gap + 16px);
+
+                Rectangle {
+                    width: parent.visible-width;
+                    height: wall-scroll.content-height;
+                    background: transparent;
+
+                    for conn[idx] in root.recent-connections: wall-card := Rectangle {
+                        private property <int> grid-col: Math.mod(idx, wall-scroll.wall-cols);
+                        private property <int> grid-row: Math.floor(idx / wall-scroll.wall-cols);
+                        private property <bool> available: conn.connected || conn.online || conn.lan;
+                        private property <bool> show-terminal: !conn.incoming && conn.platform != "android" && conn.platform != "ios";
+                        private property <length> connect-btn-w: conn.connected ? 68px : 64px;
+                        private property <length> right-actions-w: 30px + 6px + self.connect-btn-w + (self.show-terminal ? 36px : 0px);
+                        private property <string> platform-title:
+                            conn.platform == "macos" ? "macOS" :
+                            conn.platform == "windows" ? "Windows" :
+                            conn.platform == "linux" ? "Linux" :
+                            conn.platform == "android" ? "Android" :
+                            conn.platform == "ios" ? "iOS" : "Desktop";
+
+                        x: self.grid-col * (wall-scroll.wall-card-w + wall-scroll.wall-gap);
+                        y: self.grid-row * (wall-scroll.wall-card-h + wall-scroll.wall-gap);
+                        width: wall-scroll.wall-card-w;
+                        height: wall-scroll.wall-card-h;
                         border-radius: 14px;
-                        outline-color: #e2e8f0;
+                        background: #ffffff;
+                        clip: true;
+
+                        // Top 16:9 visual monitor preview canvas
                         Rectangle {
-                            x: 10px; y: 10px; width: 108px; height: 62px;
-                            border-radius: 8px; background: #e8eef7; clip: true;
+                            x: 0px; y: 0px;
+                            width: parent.width;
+                            height: wall-scroll.wall-preview-h;
+                            background: conn.platform == "windows" ? #1e3a8a : #0f172a;
+                            clip: true;
+
                             if conn.has-thumbnail: Image {
-                                width: parent.width; height: parent.height;
-                                source: conn.thumbnail; image-fit: cover;
+                                width: parent.width;
+                                height: parent.height;
+                                source: conn.thumbnail;
+                                image-fit: cover;
                             }
-                            if !conn.has-thumbnail: Text {
-                                text: conn.platform == "" ? "桌面" : conn.platform;
-                                font-size: 12px; font-weight: 600; color: #64748b;
-                                horizontal-alignment: center; vertical-alignment: center;
+                            if !conn.has-thumbnail: VerticalLayout {
+                                alignment: center;
+                                spacing: 6px;
+                                Text {
+                                    text: FontAwesomeIcons.display;
+                                    font-family: "Font Awesome 6 Free";
+                                    font-weight: 900;
+                                    font-size: 22px;
+                                    color: #93c5fd;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: wall-card.platform-title;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: #e2e8f0;
+                                    horizontal-alignment: center;
+                                }
                             }
+
+                            // Subtle dim veil when device is offline
+                            if !wall-card.available: Rectangle {
+                                width: parent.width;
+                                height: parent.height;
+                                background: #0f172a52;
+                            }
+                            // Subtle hover highlight over monitor preview
+                            if preview-touch.has-hover: Rectangle {
+                                width: parent.width;
+                                height: parent.height;
+                                background: #2563eb18;
+                            }
+
+                            preview-touch := TouchArea {
+                                width: parent.width;
+                                height: parent.height;
+                                mouse-cursor: conn.incoming ? default : pointer;
+                                clicked => {
+                                    if !conn.incoming {
+                                        root.recent-connect(conn.remote-id);
+                                    }
+                                }
+                            }
+
+                            // Top-left frosted status badge (Connected / LAN / Online / Offline)
                             Rectangle {
-                                x: 6px; y: 6px; width: 8px; height: 8px; border-radius: 4px;
-                                background: (conn.online || conn.lan || conn.connected) ? #16a34a : #94a3b8;
+                                x: 10px; y: 10px;
+                                height: 22px;
+                                width: status-text.preferred-width + 24px;
+                                border-radius: 11px;
+                                background: conn.connected ? #dcfce7f2 : #ffffffeb;
+                                border-width: 1px;
+                                border-color: conn.connected ? #86efac : #e2e8f080;
+
+                                Rectangle {
+                                    x: 8px;
+                                    y: (parent.height - 6px) / 2;
+                                    width: 6px; height: 6px;
+                                    border-radius: 3px;
+                                    background: conn.connected ? #16a34a : (wall-card.available ? WorkbenchStyle.success : #94a3b8);
+                                }
+                                status-text := Text {
+                                    x: 18px;
+                                    width: self.preferred-width;
+                                    height: parent.height;
+                                    text: conn.connected ? ServerStrings.connected
+                                        : conn.lan ? "LAN"
+                                        : wall-card.available ? UiStrings.online : UiStrings.offline;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: conn.connected ? #15803d : (wall-card.available ? #15803d : #64748b);
+                                    vertical-alignment: center;
+                                }
                             }
-                        }
-                        HorizontalLayout {
-                            x: 130px; y: 15px; width: max(80px, parent.width - 396px); height: 24px;
-                            spacing: 8px; alignment: start;
-                            Text {
-                                text: conn.display-name != "" ? conn.display-name : conn.remote-id;
-                                font-size: 14px; font-weight: 600; color: #0f172a;
-                                vertical-alignment: center; overflow: elide;
-                            }
-                            if conn.connected: Rectangle {
-                                width: wall-conn-pill.preferred-width + 14px; height: 20px;
-                                y: 2px; border-radius: 10px; background: #dcfce7;
-                                wall-conn-pill := Text {
-                                    x: 7px; width: self.preferred-width; height: parent.height;
-                                    text: root.language-index == 0 ? "已连接" : "Connected";
-                                    font-size: 11px; font-weight: 600; color: #15803d;
+
+                            // Top-right server badge (Self-hosted / Official)
+                            if !conn.lan && conn.server-tag != "": Rectangle {
+                                x: parent.width - self.width - 10px;
+                                y: 10px;
+                                height: 22px;
+                                width: wall-srv-label.preferred-width + 16px;
+                                border-radius: 11px;
+                                background: conn.self-hosted ? #065f46e6 : #1d4ed8e6;
+
+                                wall-srv-label := Text {
+                                    x: 8px;
+                                    width: self.preferred-width;
+                                    height: parent.height;
+                                    text: conn.server-tag;
+                                    font-size: 10.5px;
+                                    font-weight: 600;
+                                    color: #ffffff;
                                     vertical-alignment: center;
                                 }
                             }
                         }
-                        Text {
-                            x: 130px; y: 43px; width: max(80px, parent.width - 396px); height: 18px;
-                            text: conn.remote-id
-                                + (conn.server-tag != "" ? (" · " + conn.server-tag) : "")
-                                + (conn.group-names != "" ? (" · " + conn.group-names) : "");
-                            font-size: 12px; color: WorkbenchStyle.muted;
-                            vertical-alignment: center; overflow: elide;
-                        }
-                        HorizontalLayout {
-                            x: parent.width - self.width - 12px; y: 25px; height: 32px;
-                            width: self.preferred-width; spacing: 8px;
-                            WorkbenchButton {
-                                width: 68px; height: 32px;
-                                soft: true; icon: FontAwesomeIcons.code;
-                                text: root.language-index == 0 ? "终端" : "Terminal"; text-size: 12px;
-                                enabled: !conn.incoming;
+
+                        // Card footer with device identity + non-overlapping action buttons
+                        Rectangle {
+                            x: 0px;
+                            y: wall-scroll.wall-preview-h;
+                            width: parent.width;
+                            height: wall-scroll.wall-footer-h;
+                            background: #ffffff;
+
+                            SurfaceSeparator {
+                                x: 0px; y: 0px;
+                                width: parent.width; height: 1px;
+                                outline-color: #e2e8f0;
+                            }
+
+                            Text {
+                                x: 14px; y: 9px;
+                                width: max(60px, parent.width - wall-card.right-actions-w - 36px);
+                                height: 20px;
+                                text: conn.display-name != "" ? conn.display-name : conn.remote-id;
+                                font-size: 13.5px;
+                                font-weight: 600;
+                                color: #0f172a;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                x: 14px; y: 31px;
+                                width: max(60px, parent.width - wall-card.right-actions-w - 36px);
+                                height: 17px;
+                                text: conn.remote-id + (conn.group-names != "" ? (" · " + conn.group-names) : "");
+                                font-size: 11.5px;
+                                color: WorkbenchStyle.muted;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            // Explicit right-anchored buttons: Terminal (desktop only) | Connect/Disconnect | Remove
+                            if wall-card.show-terminal: WorkbenchButton {
+                                x: parent.width - 12px - 30px - 6px - wall-card.connect-btn-w - 6px - 30px;
+                                y: 14px;
+                                width: 30px; height: 30px;
+                                soft: true;
+                                icon: FontAwesomeIcons.code;
+                                tooltip: (GalleryStrings.language == 0 || GalleryStrings.language == 3)
+                                    ? "直连远程终端" : "Remote Terminal";
+                                tooltip-above: true;
                                 clicked => { root.recent-terminal-connect(conn.remote-id); }
                             }
+
                             WorkbenchButton {
-                                width: conn.connected ? 88px : 74px; height: 32px;
+                                x: parent.width - 12px - 30px - 6px - self.width;
+                                y: 14px;
+                                width: wall-card.connect-btn-w;
+                                height: 30px;
                                 primary: !conn.connected;
                                 destructive: conn.connected;
                                 icon: conn.connected ? FontAwesomeIcons.xmark : "";
-                                text: conn.connected
-                                    ? (root.language-index == 0 ? "断开连接" : GalleryStrings.texts[36])
-                                    : UiStrings.connect;
+                                text: conn.connected ? ServerStrings.disconnect : UiStrings.connect;
                                 text-size: 12px;
                                 enabled: conn.connected || !conn.incoming;
                                 clicked => {
@@ -3189,10 +3329,13 @@ export component MainWindow inherits Window {
                                     }
                                 }
                             }
+
                             WorkbenchButton {
-                                width: 68px; height: 32px;
-                                soft: true; icon: FontAwesomeIcons.trash-can;
-                                text: root.language-index == 0 ? "移除" : "Remove"; text-size: 12px;
+                                x: parent.width - 12px - 30px;
+                                y: 14px;
+                                width: 30px; height: 30px;
+                                soft: true;
+                                icon: FontAwesomeIcons.trash-can;
                                 tooltip: GalleryStrings.texts[168];
                                 tooltip-above: true;
                                 clicked => {
@@ -3202,6 +3345,25 @@ export component MainWindow inherits Window {
                                     root.delete-open = true;
                                 }
                             }
+                        }
+
+                        // Software-renderer corner mask + responsive hover/connected outline
+                        Rectangle {
+                            x: -parent.border-radius;
+                            y: -parent.border-radius;
+                            width: parent.width + 2 * parent.border-radius;
+                            height: parent.height + 2 * parent.border-radius;
+                            border-width: parent.border-radius;
+                            border-radius: 2 * parent.border-radius;
+                            border-color: WorkbenchStyle.canvas;
+                        }
+                        FlatSurface {
+                            width: parent.width;
+                            height: parent.height;
+                            border-radius: 14px;
+                            outline-color: conn.connected ? #86efac
+                                : (preview-touch.has-hover ? #93c5fd : #e2e8f0);
+                            animate outline-color { duration: 120ms; }
                         }
                     }
                 }
@@ -3742,7 +3904,7 @@ export component MainWindow inherits Window {
                         title: GalleryStrings.texts[116];
                         rows: root.ip-direct-enabled-draft ? 4 : 3;
                         SettingsRow {
-                            label: root.language-index == 0
+                            label: (GalleryStrings.language == 0 || GalleryStrings.language == 3)
                                 ? "局域网与浏览器免装直连 (https://IP:52889)"
                                 : "LAN & Zero-Install Browser Direct (https://IP:52889)";
                             divider: true;
@@ -3753,12 +3915,12 @@ export component MainWindow inherits Window {
                             }
                         }
                         if root.ip-direct-enabled-draft: SettingsRow {
-                            label: (root.language-index == 0 ? "浏览器免装直连地址 · " : "Browser Direct URL · ")
-                                + (root.web-direct-url != "" ? root.web-direct-url : (root.language-index == 0 ? "正在启动监听…" : "Starting…"));
+                            label: ((GalleryStrings.language == 0 || GalleryStrings.language == 3) ? "浏览器免装直连地址 · " : "Browser Direct URL · ")
+                                + (root.web-direct-url != "" ? root.web-direct-url : ((GalleryStrings.language == 0 || GalleryStrings.language == 3) ? "正在启动监听…" : "Starting…"));
                             divider: true;
                             SettingsButton {
                                 x: parent.width - 116px; y: 5px; width: 102px; height: 28px;
-                                text: root.language-index == 0 ? "复制链接" : "Copy URL";
+                                text: (GalleryStrings.language == 0 || GalleryStrings.language == 3) ? "复制链接" : "Copy URL";
                                 enabled: root.web-direct-url != "";
                                 clicked => { root.copy-web-direct-url(); }
                             }
@@ -3768,11 +3930,11 @@ export component MainWindow inherits Window {
                             checked <=> root.disable-relay-enabled;
                         }
                         SettingsRow {
-                            label: root.language-index == 0 ? "网络协议 (IPv4 / IPv6)" : "IP Protocol (IPv4 / IPv6)";
+                            label: (GalleryStrings.language == 0 || GalleryStrings.language == 3) ? "网络协议 (IPv4 / IPv6)" : "IP Protocol (IPv4 / IPv6)";
                             divider: false;
                             SettingsSelect {
                                 x: parent.width - 182px; y: 5px; width: 168px;
-                                model: root.language-index == 0
+                                model: (GalleryStrings.language == 0 || GalleryStrings.language == 3)
                                     ? ["自动 (IPv4 + IPv6)", "仅 IPv4", "仅 IPv6"]
                                     : ["Auto (IPv4 + IPv6)", "IPv4 Only", "IPv6 Only"];
                                 current-index <=> root.ip-protocol-index;
@@ -5141,7 +5303,7 @@ export component MainWindow inherits Window {
                             title: GalleryStrings.texts[116];
                             rows: 3;
                             SettingsToggleRow {
-                                label: root.language-index == 0
+                                label: (GalleryStrings.language == 0 || GalleryStrings.language == 3)
                                     ? "局域网与浏览器免装直连 (https://IP:52889)"
                                     : "LAN & Browser Direct (https://IP:52889)";
                                 divider: true;
@@ -5155,12 +5317,12 @@ export component MainWindow inherits Window {
                                 }
                             }
                             SettingsRow {
-                                label: root.language-index == 0 ? "网络协议 (IPv4 / IPv6)" : "IP Protocol (IPv4 / IPv6)";
+                                label: (GalleryStrings.language == 0 || GalleryStrings.language == 3) ? "网络协议 (IPv4 / IPv6)" : "IP Protocol (IPv4 / IPv6)";
                                 divider: false;
                                 label-reserve: ip-protocol-select.width + 28px;
                                 ip-protocol-select := SettingsSelect {
                                     x: parent.width - self.width - 12px; y: 4px; width: 164px;
-                                    model: root.language-index == 0
+                                    model: (GalleryStrings.language == 0 || GalleryStrings.language == 3)
                                         ? ["自动 (IPv4 + IPv6)", "仅 IPv4", "仅 IPv6"]
                                         : ["Auto (IPv4 + IPv6)", "IPv4 Only", "IPv6 Only"];
                                     current-index <=> root.ip-protocol-index;

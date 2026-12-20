@@ -27,7 +27,7 @@
 namespace crossdesk {
 
 namespace {
-constexpr auto kPresenceProbeTimeout = std::chrono::seconds(5);
+constexpr auto kPresenceProbeTimeout = std::chrono::milliseconds(1200);
 constexpr auto kPresenceRefreshInterval = std::chrono::seconds(10);
 constexpr auto kPresenceRetryInterval = std::chrono::seconds(1);
 }  // namespace
@@ -238,12 +238,16 @@ void GuiRuntime::HandlePresenceProbeTimeout() {
 
   bool presence_probe_timed_out = false;
   std::string presence_remote_id;
+  std::string presence_password;
+  bool presence_remember_password = false;
   {
     std::lock_guard<std::mutex> lock(pending_presence_probe_mutex_);
     if (pending_presence_probe_ && !pending_presence_result_ready_ &&
         now - pending_presence_probe_started_at_ >= kPresenceProbeTimeout) {
       presence_probe_timed_out = true;
       presence_remote_id = pending_presence_remote_id_;
+      presence_password = pending_presence_password_;
+      presence_remember_password = pending_presence_remember_password_;
       pending_presence_probe_ = false;
       pending_presence_result_ready_ = false;
       pending_presence_online_ = false;
@@ -254,10 +258,15 @@ void GuiRuntime::HandlePresenceProbeTimeout() {
   }
 
   if (presence_probe_timed_out) {
-    offline_warning_text_ =
-        localization::device_offline[localization_language_index_];
-    show_offline_warning_window_ = true;
-    LOG_WARN("Presence probe timed out");
+    LOG_WARN("Presence probe timed out; resuming host signaling and proceeding "
+             "with fresh session join");
+    if (peer_) {
+      PeerResumeSignal(peer_);
+    }
+    if (!presence_remote_id.empty()) {
+      ConnectTo(presence_remote_id, presence_password.c_str(),
+                presence_remember_password, /*bypass_presence_check=*/true);
+    }
   }
 }
 
@@ -825,20 +834,19 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
   // interactive presence probe. Join reports availability for each session.
   if (!has_signal_override && !background && !bypass_presence_check && !DetachedHostFrontend() && (!password || !*password) &&
       !device_presence_cache_.IsOnline(remote_id)) {
+    if (peer_) {
+      PeerResumeSignal(peer_);
+    }
     int ret = RequestSingleDevicePresence(remote_id, password,
                                           remember_password);
-    if (ret != 0 && DetachedHostFrontend()) {
+    if (ret != 0) {
+      LOG_WARN("Presence probe unavailable (ret={}); falling back to direct session join", ret);
       return ConnectTo(remote_id, password, remember_password, true);
     }
-    if (ret != 0) {
-      offline_warning_text_ =
-          localization::device_offline[localization_language_index_];
-      show_offline_warning_window_ = true;
-      LOG_WARN("Presence probe failed, ret={}", ret);
-    } else {
-      LOG_INFO("Presence probe requested before connect");
-    }
-    return -1;
+    connection_dialog_target_ = remote_id;
+    show_connection_status_window_ = true;
+    LOG_INFO("Presence probe requested before connect");
+    return 0;
   }
 
   // A DeskHub request may bypass presence checks while a server switch is

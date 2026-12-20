@@ -5110,7 +5110,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                     String saved=new SecretStore(this).get(unlockKey());
                     if(saved!=null&&!saved.isEmpty())session.autoUnlock(saved, true);
                 }catch(Exception ignored){}
-            },700);
+            },120);
         }
     }
     @Override public void connectionLost(int status, String reason) {
@@ -5246,6 +5246,19 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                     && controls != null && ready && !session.isViewOnly()
                     && android.os.SystemClock.elapsedRealtime() - lastRemoteTapMs <= 1500) {
                 controls.openSystemKeyboard();
+            }
+            return;
+        }
+        if ("yundesk_lock_state".equals(message.opt("type"))) {
+            if (message.optBoolean("locked", false)
+                    && ready && session != null && !session.isViewOnly()
+                    && !connectedRemote.isEmpty() && !inPlaceReconnecting) {
+                try {
+                    String saved = new SecretStore(this).get(unlockKey());
+                    if (saved != null && !saved.isEmpty()) {
+                        session.autoUnlock(saved, true);
+                    }
+                } catch (Exception ignored) {}
             }
             return;
         }

@@ -599,14 +599,33 @@ struct RemoteSessionView: View {
                         session.sendRemoteAutoUnlock(password: pwd)
                         showingBootControlSheet = false
                     } label: {
-                        Label(NSLocalizedString("立即输入密码进入桌面", comment: ""), systemImage: "lock.open.fill")
+                        Label(NSLocalizedString("立即解锁并保存（下次遇锁屏自动解锁）", comment: ""), systemImage: "lock.open.fill")
                             .fontWeight(.semibold)
                     }
                     .disabled(bootPasswordDraft.isEmpty)
+
+                    Button {
+                        let pwd = bootPasswordDraft
+                        guard !pwd.isEmpty else { return }
+                        session.saveUnlockPassword(pwd)
+                        showingBootControlSheet = false
+                    } label: {
+                        Label(NSLocalizedString("仅保存锁屏密码（遇锁屏自动秒解）", comment: ""), systemImage: "key.fill")
+                    }
+                    .disabled(bootPasswordDraft.isEmpty)
+
+                    if session.hasSavedUnlockPassword {
+                        Button(role: .destructive) {
+                            bootPasswordDraft = ""
+                            session.clearSavedUnlockPassword()
+                        } label: {
+                            Label(NSLocalizedString("清除已保存的锁屏密码", comment: ""), systemImage: "trash")
+                        }
+                    }
                 } header: {
-                    Text(NSLocalizedString("重启 / 锁屏一键解锁", comment: ""))
+                    Text(NSLocalizedString("重启 / 锁屏自动解锁", comment: ""))
                 } footer: {
-                    Text(NSLocalizedString("适用于 Mac / Windows 重启后登录界面或锁屏界面，自动唤醒屏幕并硬件级输入密码进入主页面。", comment: ""))
+                    Text(NSLocalizedString("保存密码至本机钥匙串后，连接已锁屏的 Mac / Windows 或远端中途锁屏时将立即自动唤醒并输入密码解锁。", comment: ""))
                 }
 
                 Section {
@@ -866,7 +885,8 @@ struct RemoteSessionView: View {
                             openBootControl: {
                                 statusMenuVisible = false
                                 keyboardInputVisible = false
-                                bootPasswordDraft = ""
+                                session.refreshSavedUnlockPasswordState()
+                                bootPasswordDraft = session.savedUnlockPassword()
                                 showingBootControlSheet = true
                             },
                             close: {

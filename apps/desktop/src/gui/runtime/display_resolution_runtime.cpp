@@ -114,42 +114,76 @@ void GuiRuntime::QueueHostShowDesktop(const std::string &id,
 void GuiRuntime::ProbeHostTextFocusAfterClick(const std::string &id) {
 #if defined(__APPLE__) || defined(_WIN32)
   const uint64_t seq = text_focus_probe_seq_.fetch_add(1) + 1;
+  static std::atomic<bool> probe_worker_active{false};
+  static std::mutex probe_target_mutex;
+  static std::string latest_probe_id;
+  {
+    std::lock_guard lock(probe_target_mutex);
+    latest_probe_id = id;
+  }
+  if (probe_worker_active.exchange(true, std::memory_order_acq_rel)) {
+    return;
+  }
   auto alive = runtime_alive_;
-  std::thread([this, alive, id, seq]() {
-    for (int delay_ms : {35, 95}) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
-      if (!alive->load(std::memory_order_acquire) || stopping_ ||
-          text_focus_probe_seq_.load() != seq || !IsAuthorizedController(id)) {
-        return;
-      }
-      bool focused = false;
+  std::thread([this, alive, initial_seq = seq]() {
+    struct Guard {
+      ~Guard() { probe_worker_active.store(false, std::memory_order_release); }
+    } guard;
+    uint64_t observed_seq = initial_seq;
+    for (;;) {
+      for (int delay_ms : {35, 95}) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+        if (!alive->load(std::memory_order_acquire) || stopping_) {
+          return;
+        }
+        const uint64_t cur_seq =
+            text_focus_probe_seq_.load(std::memory_order_acquire);
+        if (cur_seq != observed_seq) {
+          observed_seq = cur_seq;
+          break;
+        }
+        std::string target_id;
+        {
+          std::lock_guard lock(probe_target_mutex);
+          target_id = latest_probe_id;
+        }
+        if (target_id.empty() || !IsAuthorizedController(target_id)) {
+          return;
+        }
+        bool focused = false;
 #ifdef __APPLE__
-      focused = IsMacTextInputFocused();
+        focused = IsMacTextInputFocused();
 #elif defined(_WIN32)
-      GUITHREADINFO gti{};
-      gti.cbSize = sizeof(gti);
-      if (GetGUIThreadInfo(0, &gti)) {
-        if ((gti.flags & GUI_CARETBLINKING) != 0 || gti.hwndCaret != nullptr) {
-          focused = true;
+        GUITHREADINFO gti{};
+        gti.cbSize = sizeof(gti);
+        if (GetGUIThreadInfo(0, &gti)) {
+          if ((gti.flags & GUI_CARETBLINKING) != 0 || gti.hwndCaret != nullptr) {
+            focused = true;
+          }
         }
-      }
-      if (!focused) {
-        CURSORINFO ci{};
-        ci.cbSize = sizeof(ci);
-        if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) != 0 &&
-            ci.hCursor == LoadCursor(nullptr, IDC_IBEAM)) {
-          focused = true;
+        if (!focused) {
+          CURSORINFO ci{};
+          ci.cbSize = sizeof(ci);
+          if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) != 0 &&
+              ci.hCursor == LoadCursor(nullptr, IDC_IBEAM)) {
+            focused = true;
+          }
         }
-      }
 #endif
-      if (focused) {
-        const auto msg =
-            nlohmann::json{{"type", "yundesk_text_focus"}, {"focused", true}}
-                .dump();
-        SendControllerData(id, msg.data(), msg.size(),
-                           control_data_label_.c_str());
+        if (focused) {
+          const auto msg =
+              nlohmann::json{{"type", "yundesk_text_focus"}, {"focused", true}}
+                  .dump();
+          SendControllerData(target_id, msg.data(), msg.size(),
+                             control_data_label_.c_str());
+          return;
+        }
+      }
+      if (text_focus_probe_seq_.load(std::memory_order_acquire) ==
+          observed_seq) {
         return;
       }
+      observed_seq = text_focus_probe_seq_.load(std::memory_order_acquire);
     }
   }).detach();
 #else

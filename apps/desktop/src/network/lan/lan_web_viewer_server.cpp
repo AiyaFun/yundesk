@@ -84,6 +84,7 @@ void ApplySecurityHeaders(httplib::Response& res) {
 
 struct WebViewerServer::HttpServerHolder {
   std::unique_ptr<httplib::SSLServer> server;
+  std::unique_ptr<httplib::SSLServer> server_v6;
   std::mutex mutex;
 };
 
@@ -124,13 +125,16 @@ void WebViewerServer::StartHttpThread(std::filesystem::path cert_path,
                                       unsigned desired_port) {
   const std::string cert_str = cert_path.string();
   const std::string key_str = key_path.string();
-  auto server = std::make_unique<httplib::SSLServer>(cert_str.c_str(),
-                                                     key_str.c_str());
-  if (!server->is_valid()) {
+  auto server_v4 = std::make_unique<httplib::SSLServer>(cert_str.c_str(),
+                                                        key_str.c_str());
+  if (!server_v4->is_valid()) {
     LOG_WARN("LAN Browser WebRTC Viewer TLS init skipped (invalid cert/key)");
     return;
   }
+  auto server_v6 = std::make_unique<httplib::SSLServer>(cert_str.c_str(),
+                                                        key_str.c_str());
 
+  const auto configure_server = [this](httplib::SSLServer* server) {
   server->set_payload_max_length(256 * 1024);
   server->set_read_timeout(5, 0);
   server->set_write_timeout(5, 0);
@@ -348,30 +352,54 @@ void WebViewerServer::StartHttpThread(std::filesystem::path cert_path,
         res.status = 200;
         res.set_content("{\"ok\":true}", "application/json");
       });
+  };
 
-  httplib::SSLServer* raw_server = server.get();
-  {
-    std::lock_guard hlock(http_holder_->mutex);
-    http_holder_->server = std::move(server);
+  configure_server(server_v4.get());
+  bool has_v6 = server_v6 && server_v6->is_valid();
+  if (has_v6) {
+    server_v6->set_ipv6_v6only(true);
+    configure_server(server_v6.get());
   }
 
-  server_thread_ = std::thread([this, raw_server, desired_port]() {
-    const bool bound_v6 =
-        raw_server->bind_to_port("::", static_cast<int>(desired_port));
-    const bool bound =
-        bound_v6 ||
-        raw_server->bind_to_port("0.0.0.0", static_cast<int>(desired_port));
-    if (!bound) {
-      LOG_WARN("LAN Browser WebRTC Viewer could not bind port {}", desired_port);
-      return;
+  httplib::SSLServer* raw_v4 = server_v4.get();
+  httplib::SSLServer* raw_v6 = has_v6 ? server_v6.get() : nullptr;
+  {
+    std::lock_guard hlock(http_holder_->mutex);
+    http_holder_->server = std::move(server_v4);
+    if (has_v6) {
+      http_holder_->server_v6 = std::move(server_v6);
     }
-    bound_port_.store(desired_port, std::memory_order_release);
-    listening_.store(true, std::memory_order_release);
-    LOG_INFO("LAN Browser WebRTC Viewer listening on https://{}:{}",
-             bound_v6 ? "[::]" : "0.0.0.0", desired_port);
-    raw_server->listen_after_bind();
-    listening_.store(false, std::memory_order_release);
-  });
+  }
+
+  const bool bound_v4 =
+      raw_v4->bind_to_port("0.0.0.0", static_cast<int>(desired_port));
+  const bool bound_v6 =
+      raw_v6 && raw_v6->bind_to_port("::", static_cast<int>(desired_port));
+  if (!bound_v4 && !bound_v6) {
+    LOG_WARN("LAN Browser WebRTC Viewer could not bind port {}", desired_port);
+    return;
+  }
+  bound_port_.store(desired_port, std::memory_order_release);
+  listening_.store(true, std::memory_order_release);
+  LOG_INFO("LAN Browser WebRTC Viewer listening on port {} (ipv4={}, ipv6={})",
+           desired_port, bound_v4, bound_v6);
+
+  if (bound_v4) {
+    server_thread_ = std::thread([this, raw_v4, bound_v6]() {
+      raw_v4->listen_after_bind();
+      if (!bound_v6) {
+        listening_.store(false, std::memory_order_release);
+      }
+    });
+  }
+  if (bound_v6) {
+    server_thread_v6_ = std::thread([this, raw_v6, bound_v4]() {
+      raw_v6->listen_after_bind();
+      if (!bound_v4) {
+        listening_.store(false, std::memory_order_release);
+      }
+    });
+  }
 }
 
 void WebViewerServer::DrainSessionSignalsLocked(WebSessionEntry& entry) {
@@ -381,6 +409,12 @@ void WebViewerServer::DrainSessionSignalsLocked(WebSessionEntry& entry) {
     std::lock_guard sig_lock(entry.session->signal_mutex);
     batch.swap(entry.session->signals);
   }
+  const auto push_candidate = [&entry](std::string cand, std::string mid) {
+    if (cand.empty()) return;
+    if (!entry.emitted_candidates.insert(mid + "|" + cand).second) return;
+    entry.trickle_candidates.push_back(
+        CandidateItem{std::move(cand), std::move(mid)});
+  };
   for (const auto& raw : batch) {
     const auto msg = nlohmann::json::parse(raw, nullptr, false);
     if (!msg.is_object()) continue;
@@ -391,8 +425,19 @@ void WebViewerServer::DrainSessionSignalsLocked(WebSessionEntry& entry) {
                msg["candidate"].is_string()) {
       const std::string cand = msg["candidate"].get<std::string>();
       if (!cand.empty()) {
-        entry.trickle_candidates.push_back(
-            CandidateItem{cand, msg.value("mid", std::string{"0"})});
+        const std::string mid = msg.value("mid", std::string{"0"});
+        bool is_virtual_tun = false;
+        auto pinned = SynthesizeLocalHostIceCandidate(cand, entry.local_ip,
+                                                      &is_virtual_tun);
+        if (pinned) {
+          push_candidate(std::move(*pinned), mid);
+        }
+        // Keep real interface candidates; skip unrelated virtual TUN gateway
+        // addresses (e.g. 172.19.0.1 / 198.18.0.1) unless the browser actually
+        // connected through that address.
+        if (!is_virtual_tun) {
+          push_candidate(cand, mid);
+        }
       }
     }
   }
@@ -491,6 +536,7 @@ void WebViewerServer::Tick() {
       auto entry = std::make_shared<WebSessionEntry>();
       entry->session = s;
       entry->token = RandomHex(24);
+      entry->local_ip = req.local_ip;
       entry->pending_offer = req.exchange;
       entry->created_at = now;
       entry->offer_deadline = now + std::chrono::seconds(3);
@@ -604,16 +650,23 @@ void WebViewerServer::Stop() {
       if (http_holder_->server) {
         http_holder_->server->stop();
       }
+      if (http_holder_->server_v6) {
+        http_holder_->server_v6->stop();
+      }
     }
+    listening_.store(false, std::memory_order_release);
   }
   if (server_thread_.joinable()) {
     server_thread_.join();
+  }
+  if (server_thread_v6_.joinable()) {
+    server_thread_v6_.join();
   }
 }
 
 bool WebViewerServer::Quiescent() const {
   if (!stopping_.load(std::memory_order_acquire)) return false;
-  if (server_thread_.joinable()) return false;
+  if (server_thread_.joinable() || server_thread_v6_.joinable()) return false;
   std::lock_guard slock(sessions_mutex_);
   return sessions_.empty() && cleanup_jobs_.empty();
 }

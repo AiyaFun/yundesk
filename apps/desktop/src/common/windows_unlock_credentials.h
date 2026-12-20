@@ -27,6 +27,7 @@ bool IsCurrent(const SavedPassword& saved);
 bool FinishPassword(const SavedPassword& saved, bool accepted, const Secret* remember);
 bool EditPassword(const std::string& history, const Secret& value);
 bool ForgetPassword(const std::string& history);
+bool LoadSavedUnlockPassword(const std::string& history, Secret& out);
 }  // namespace crossdesk::unlock
 
 #endif
