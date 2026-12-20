@@ -3132,31 +3132,76 @@ export component MainWindow inherits Window {
                                 background: (conn.online || conn.lan || conn.connected) ? #16a34a : #94a3b8;
                             }
                         }
-                        Text {
-                            x: 130px; y: 16px; width: parent.width - 310px; height: 22px;
-                            text: conn.display-name != "" ? conn.display-name : conn.remote-id;
-                            font-size: 14px; font-weight: 600; color: #0f172a;
-                            vertical-alignment: center; overflow: elide;
+                        HorizontalLayout {
+                            x: 130px; y: 15px; width: max(80px, parent.width - 396px); height: 24px;
+                            spacing: 8px; alignment: start;
+                            Text {
+                                text: conn.display-name != "" ? conn.display-name : conn.remote-id;
+                                font-size: 14px; font-weight: 600; color: #0f172a;
+                                vertical-alignment: center; overflow: elide;
+                            }
+                            if conn.connected: Rectangle {
+                                width: wall-conn-pill.preferred-width + 14px; height: 20px;
+                                y: 2px; border-radius: 10px; background: #dcfce7;
+                                wall-conn-pill := Text {
+                                    x: 7px; width: self.preferred-width; height: parent.height;
+                                    text: root.language-index == 0 ? "已连接" : "Connected";
+                                    font-size: 11px; font-weight: 600; color: #15803d;
+                                    vertical-alignment: center;
+                                }
+                            }
                         }
                         Text {
-                            x: 130px; y: 42px; width: parent.width - 310px; height: 18px;
+                            x: 130px; y: 43px; width: max(80px, parent.width - 396px); height: 18px;
                             text: conn.remote-id
                                 + (conn.server-tag != "" ? (" · " + conn.server-tag) : "")
                                 + (conn.group-names != "" ? (" · " + conn.group-names) : "");
                             font-size: 12px; color: WorkbenchStyle.muted;
                             vertical-alignment: center; overflow: elide;
                         }
-                        WorkbenchButton {
-                            x: parent.width - 166px; y: 25px; width: 72px; height: 32px;
-                            soft: true; icon: FontAwesomeIcons.code; text: "终端"; text-size: 12px;
-                            enabled: !conn.incoming;
-                            clicked => { root.recent-terminal-connect(conn.remote-id); }
-                        }
-                        WorkbenchButton {
-                            x: parent.width - 86px; y: 25px; width: 74px; height: 32px;
-                            primary: true; text: "连接"; text-size: 12px;
-                            enabled: !conn.incoming;
-                            clicked => { root.recent-connect(conn.remote-id); }
+                        HorizontalLayout {
+                            x: parent.width - self.width - 12px; y: 25px; height: 32px;
+                            width: self.preferred-width; spacing: 8px;
+                            WorkbenchButton {
+                                width: 68px; height: 32px;
+                                soft: true; icon: FontAwesomeIcons.code;
+                                text: root.language-index == 0 ? "终端" : "Terminal"; text-size: 12px;
+                                enabled: !conn.incoming;
+                                clicked => { root.recent-terminal-connect(conn.remote-id); }
+                            }
+                            WorkbenchButton {
+                                width: conn.connected ? 88px : 74px; height: 32px;
+                                primary: !conn.connected;
+                                destructive: conn.connected;
+                                icon: conn.connected ? FontAwesomeIcons.xmark : "";
+                                text: conn.connected
+                                    ? (root.language-index == 0 ? "断开连接" : GalleryStrings.texts[36])
+                                    : UiStrings.connect;
+                                text-size: 12px;
+                                enabled: conn.connected || !conn.incoming;
+                                clicked => {
+                                    if conn.connected {
+                                        root.disconnect-remote-id = conn.remote-id;
+                                        root.disconnect-device-name = conn.display-name != "" ? conn.display-name : conn.remote-id;
+                                        root.disconnect-open = true;
+                                    } else {
+                                        root.recent-connect(conn.remote-id);
+                                    }
+                                }
+                            }
+                            WorkbenchButton {
+                                width: 68px; height: 32px;
+                                soft: true; icon: FontAwesomeIcons.trash-can;
+                                text: root.language-index == 0 ? "移除" : "Remove"; text-size: 12px;
+                                tooltip: GalleryStrings.texts[168];
+                                tooltip-above: true;
+                                clicked => {
+                                    root.delete-group-name = "";
+                                    root.delete-remote-id = conn.remote-id;
+                                    root.delete-from-gallery = false;
+                                    root.delete-open = true;
+                                }
+                            }
                         }
                     }
                 }

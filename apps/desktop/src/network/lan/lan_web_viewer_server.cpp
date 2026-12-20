@@ -23,6 +23,7 @@
 #include <cstdlib>
 
 #include "lan_web_viewer_assets.h"
+#include "lan_web_viewer_logo.h"
 #include "rd_log.h"
 
 namespace crossdesk::lan {
@@ -151,6 +152,14 @@ void WebViewerServer::StartHttpThread(std::filesystem::path cert_path,
     res.set_content(std::string(kYunDeskWebViewerHtml),
                     "text/html; charset=utf-8");
   });
+
+  const auto serve_logo = [](const httplib::Request&, httplib::Response& res) {
+    res.set_header("Cache-Control", "public, max-age=86400");
+    res.set_content(reinterpret_cast<const char*>(kYunDeskWebLogoPng),
+                    kYunDeskWebLogoPngSize, "image/png");
+  };
+  server->Get("/logo.png", serve_logo);
+  server->Get("/favicon.ico", serve_logo);
 
   server->Post(
       "/api/web/offer",

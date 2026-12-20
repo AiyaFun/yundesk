@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.7.2)</strong></p>
+  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.7.3)</strong></p>
   <p>macOS · Windows · Linux · iOS / iPadOS · Android (Controller + Rootless 1080p Host) · Web · Terminal CLI · AI Agent (MCP) · <strong>12 Native UI Languages</strong></p>
   <p>
     🌐 <a href="README.md">简体中文</a> ·
@@ -32,7 +32,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.7.2-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.7.3-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#reproducible-minirtc-120fps--impairment-benchmark)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#key-features--exclusives)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -150,8 +150,11 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="whats-new-in-v370"></a>
 
-## 🚀 What's New in `v3.7.2`
+## 🚀 What's New in `v3.7.3`
 
+- **`v3.7.3` — Browser WebRTC Direct Brand Logo & Favicon + Desktop Wall / DeskHub 1-Click Disconnect & Remove**:
+  - **Embedded Brand Logo on Browser Direct (`https://IP:52889`)**: Offline-embedded 128x128 Retina YunDesk Ice-Blue dual-squircle logo (`/logo.png` & `/favicon.ico`) across the login card, live HUD control bar, and browser tab icon;
+  - **DeskHub Wall 1-Click Disconnect & Remove**: Added live `Connected` badges, `Disconnect`, and `Remove` buttons on inline Desktop Wall cards, persistent action bars on connected standalone DeskHub tiles, and explicit `Disconnect` + `Remove from DeskHub` actions in the focused-device top bar (automatically tearing down DeskHub-only background streams on removal).
 - **`v3.7.2` — Out-of-the-Box Browser WebRTC Direct (`https://IP:52889`) Hardening & Full iOS / Android Wake-on-LAN + Zero-PII AI Diagnostics Parity**:
   - **Turnkey Browser Direct (`https://IP:52889`) & Lifecycle Fix**: Default-enabled INI persistence, IPv6/IPv4 dual-stack bind, direct 6-character home password sync, live Settings toggle + Home `Web Direct` 1-click copy, zero zombie session slot leaks on tab close, host-side `Disconnect` kick + `Browser (IP)` labels, plus CJK/Unicode text input, paste forwarding, Show Desktop, and blur key release;
   - **iOS & Android Wake-on-LAN + Zero-PII AI Diagnostics**: Automatic remote MAC/subnet learning on connect, 1-tap offline **`⚡ Wake`** cards (local UDP magic packets + cross-subnet peer-relayed wake), and 1-tap **`Copy AI Diagnostics (Zero-PII)`** in both mobile session menus and Network Status panels.

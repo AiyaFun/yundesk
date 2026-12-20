@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.7.2）</strong></p>
+  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.7.3）</strong></p>
   <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP) · <strong>全端原生 12 种语言</strong></p>
   <p>
     🌐 <strong>简体中文</strong> ·
@@ -33,7 +33,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.7.2-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.7.3-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#minirtc-确定性弱网与-120fps-延迟基准实测)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#主要功能与独家能力)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -228,9 +228,12 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="近期核心升级"></a>
 
-## 🚀 近期核心升级（v3.5.0 → v3.7.2）
+## 🚀 近期核心升级（v3.5.0 → v3.7.3）
 
-- **`v3.7.2`（最新 · 浏览器直连 `https://IP:52889` 开箱即用与防泄漏 · iOS / Android 远程唤醒 & 零隐私 AI 诊断全端对齐）**：
+- **`v3.7.3`（最新 · 网页直连原生品牌 Logo · 桌面端「桌面墙」一键断开连接与移除设备）**：
+  - **网页直连补齐原生品牌 Logo（`https://IP:52889`）**：单二进制内嵌高清 YunDesk 冰川蓝双屏 Logo（`/logo.png` 与 `/favicon.ico` 全离线直出），登录主卡、会话顶部悬浮 HUD 与浏览器标签页图标完整统一；
+  - **桌面墙（内嵌页 & 独立窗口）一键断开与移除**：主窗口内嵌「桌面墙」新增实时「已连接」胶囊、「断开连接」与「移除」按钮；独立放大「桌面墙」窗口同步支持已连卡片常驻断开/移除操作条与单机聚焦顶栏一键「断开 / 从桌面墙移除」，移除时自动干净释放无独立窗口占用的后台连接。
+- **`v3.7.2`（浏览器直连 `https://IP:52889` 开箱即用与防泄漏 · iOS / Android 远程唤醒 & 零隐私 AI 诊断全端对齐）**：
   - **浏览器免装直连深度优化（`https://IP:52889`）**：恢复默认开启与配置持久化、升级 IPv6/IPv4 双栈监听、打通首页 6 位本机密码直连鉴权，新增设置页可视化即时开关与首页「网页直连」一键复制；彻底消除浏览器关页会话泄漏、支持被控端一键踢出并显示 `Browser (IP)` 来源，同时补齐网页端中文输入、剪贴板粘贴直传、一键回桌面与切走自动释放修饰键；
   - **iOS 与 Android 全面支持远程唤醒（WoL）与零隐私 AI 诊断**：手机端连接电脑时自动记住网卡 MAC 与子网广播地址，离线电脑卡片支持一键 **「⚡ 唤醒」**（本地广播魔术包 + 跨网段在线设备代发唤醒），并在移动端远控菜单与网络状态页新增一键 **「复制 AI 诊断报告（零隐私）」**。
 - **`v3.7.1`（浏览器免装直连 · 跨网段代发 WoL · 零隐私 AI 诊断 · 120FPS 微突发抢占 · Wayland/无GPU 兜底）**：

@@ -3094,15 +3094,23 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   });
   main->on_recent_delete([this](slint::SharedString id) {
     const std::string remote_id(id);
+    if (FindRemoteSession(remote_id)) {
+      DisconnectSession(remote_id);
+    }
     const auto connection = std::find_if(
         recent_connections_.begin(), recent_connections_.end(),
         [&](const auto& entry) { return entry.second.remote_id == remote_id; });
     if (connection != recent_connections_.end()) {
       if (thumbnail_->DeleteThumbnail(connection->first) != 0) return;
-      if (ui_->gallery.HasAssignments(remote_id) && !ui_->gallery.Contains(remote_id)) {
+      if (ui_->gallery.Contains(remote_id) || ui_->gallery.HasAssignments(remote_id)) {
         auto updated = ui_->gallery;
+        updated.Remove(remote_id, "");
         updated.Forget(remote_id);
-        if (updated.Save(ui_->gallery_path)) ui_->gallery = std::move(updated);
+        if (updated.Save(ui_->gallery_path)) {
+          ui_->gallery = std::move(updated);
+          ui_->gallery_synced = {};
+          SyncGallery();
+        }
       }
       settings_.EraseRecentConnectionAlias(remote_id);
       settings_.SaveRecentConnectionAliases();
@@ -11402,8 +11410,13 @@ void GuiApplication::GalleryAction(const std::string& action,
           : int(retained - wall.groups.begin()) + 1);
       // Only removing from All devices hides an active session. Removing a
       // group assignment still leaves the device enrolled in the wall.
-      if (group.empty())
+      if (group.empty()) {
         ui_->gallery_hidden_active_ids.insert(value);
+        if (auto props = FindRemoteSession(value);
+            props && !props->stream_window_open_) {
+          DisconnectSession(value);
+        }
+      }
       ui_->gallery_focus.clear();
     }
   } else if (action == "release") {

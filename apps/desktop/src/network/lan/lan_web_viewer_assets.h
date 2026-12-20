@@ -22,6 +22,8 @@ inline constexpr std::string_view kWebViewerHtmlChunk1 = R"HTML(<!doctype html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
 <title>YunDesk · Browser Direct</title>
+<link rel="icon" type="image/png" href="/logo.png" />
+<link rel="apple-touch-icon" href="/logo.png" />
 <style>
   :root {
     --bg: #0b1120;
@@ -52,14 +54,15 @@ inline constexpr std::string_view kWebViewerHtmlChunk1 = R"HTML(<!doctype html>
     border-radius: 16px; padding: 26px 24px;
     box-shadow: 0 24px 60px rgba(2, 6, 23, 0.55);
   }
-  .brand-row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-  .brand-badge {
-    width: 34px; height: 34px; border-radius: 10px;
-    background: linear-gradient(135deg, #2563eb, #38bdf8);
-    color: #fff; font-weight: 800; font-size: 16px;
-    display: flex; align-items: center; justify-content: center;
+  .brand-row { display: flex; align-items: center; gap: 11px; margin-bottom: 8px; }
+  .brand-logo {
+    width: 42px; height: 42px; border-radius: 11px; display: block; flex-shrink: 0;
+    box-shadow: 0 6px 16px rgba(37, 99, 235, 0.16);
   }
-  .brand-title { font-size: 19px; font-weight: 700; }
+  .hud-logo {
+    width: 22px; height: 22px; border-radius: 6px; display: block; flex-shrink: 0; margin-left: 2px;
+  }
+  .brand-title { font-size: 20px; font-weight: 700; letter-spacing: -0.2px; }
   .brand-sub { font-size: 12px; color: var(--muted); margin-bottom: 18px; }
   .pwd-input {
     width: 100%; height: 44px; padding: 0 14px;
@@ -137,7 +140,7 @@ inline constexpr std::string_view kWebViewerHtmlChunk1 = R"HTML(<!doctype html>
 <div id="auth-overlay">
   <form class="auth-card" id="auth-form">
     <div class="brand-row">
-      <div class="brand-badge">Y</div>
+      <img class="brand-logo" src="/logo.png" alt="YunDesk" />
       <div class="brand-title">YunDesk</div>
     </div>
     <div class="brand-sub" id="lbl-sub">局域网 / Tailscale 零安装浏览器 WebRTC 直连</div>
@@ -152,6 +155,7 @@ inline constexpr std::string_view kWebViewerHtmlChunk1 = R"HTML(<!doctype html>
 </div>
 
 <div id="hud">
+  <img class="hud-logo" src="/logo.png" alt="YunDesk" />
   <span class="hud-stat" id="hud-info">P2P · —</span>
   <div id="display-tabs" style="display:flex;gap:4px;"></div>
   <button class="hud-btn" id="btn-desk" type="button">桌面</button>
