@@ -580,6 +580,99 @@ index a18683d..82ef704 100644
    bool direct_offerer_ = false;
    bool direct_started_ = false;
    bool direct_remote_sdp_ = false;
+diff --git a/src/qos/aimd_rate_control.cc b/src/qos/aimd_rate_control.cc
+index fd6be55..a23ea96 100644
+--- a/src/qos/aimd_rate_control.cc
++++ b/src/qos/aimd_rate_control.cc
+@@ -153,6 +153,12 @@ double AimdRateControl::GetNearMaxIncreaseRateBpsPerSecond() const {
+   double increase_rate_bps_per_second =
+       (avg_packet_size / response_time).bps<double>();
+   double kMinIncreaseRateBpsPerSecond = 4000;
++  if (send_side_ && current_bitrate_ < DataRate::KilobitsPerSec(2500)) {
++    // Prevent sub-Mbps desktop BWE from crawling at ~20 kbps/s (minutes to
++    // recover) when active screen updates fill a temporarily depressed budget.
++    kMinIncreaseRateBpsPerSecond =
++        latest_estimated_throughput_ >= current_bitrate_ * 0.7 ? 160000 : 64000;
++  }
+   return std::max(kMinIncreaseRateBpsPerSecond, increase_rate_bps_per_second);
+ }
+ 
+@@ -234,11 +240,40 @@ void AimdRateControl::ChangeBitrate(const RateControlInput& input,
+     case RateControlState::kRcDecrease: {
+       DataRate decreased_bitrate = DataRate::PlusInfinity();
+ 
+-      // Set bit rate to something slightly lower than the measured throughput
+-      // to get rid of any self-induced delay.
+-      decreased_bitrate = estimated_throughput * beta_;
+-      if (decreased_bitrate > DataRate::KilobitsPerSec(5)) {
+-        decreased_bitrate -= DataRate::KilobitsPerSec(5);
++      const bool isolated_overuse =
++          !time_last_bitrate_decrease_.IsFinite() ||
++          at_time - time_last_bitrate_decrease_ > TimeDelta::Millis(1000);
++      const bool sparse_desktop_throughput =
++          send_side_ && bitrate_is_initialized_ &&
++          estimated_throughput < current_bitrate_ * 0.5;
++
++      if (send_side_ && bitrate_is_initialized_ && in_alr_ &&
++          isolated_overuse) {
++        // While application-limited (static/low-motion remote desktop), low
++        // acked throughput on an isolated jitter spike reflects screen idleness
++        // rather than link capacity. Back off gently from current_bitrate_
++        // instead of collapsing 95%+ down to idle send rate (e.g. 15 Mbps ->
++        // 200 kbps). If overuse persists on a subsequent feedback within 1 s,
++        // fall through to throughput-based backoff so genuine link drops (even
++        // when pacer admission throttles input below the old ALR threshold)
++        // converge immediately.
++        decreased_bitrate = current_bitrate_ * beta_;
++      } else {
++        // Set bit rate to something slightly lower than the measured throughput
++        // to get rid of any self-induced delay.
++        decreased_bitrate = estimated_throughput * beta_;
++        if (decreased_bitrate > DataRate::KilobitsPerSec(5)) {
++          decreased_bitrate -= DataRate::KilobitsPerSec(5);
++        }
++        if (sparse_desktop_throughput && isolated_overuse) {
++          // The first burst frame after an idle screen exits ALR on send, one
++          // RTT before its feedback arrives, while 500 ms acked throughput still
++          // averages over the idle window. Bound the first isolated step; if a
++          // real bottleneck drop persists on the next RTT (<= 1000 ms), full
++          // throughput-based backoff engages immediately.
++          decreased_bitrate =
++              std::max(decreased_bitrate, current_bitrate_ * 0.55);
++        }
+       }
+ 
+       if (decreased_bitrate > current_bitrate_) {
+@@ -261,14 +296,24 @@ void AimdRateControl::ChangeBitrate(const RateControlInput& input,
+           last_decrease_ = current_bitrate_ - *new_bitrate;
+         }
+       }
+-      if (estimated_throughput < link_capacity_.LowerBound()) {
+-        // The current throughput is far from the estimated link capacity. Clear
+-        // the estimate to allow an immediate update in OnOveruseDetected.
+-        link_capacity_.Reset();
++
++      const bool skip_idle_capacity_poison =
++          send_side_ && bitrate_is_initialized_ && isolated_overuse &&
++          (in_alr_ || sparse_desktop_throughput);
++      if (!skip_idle_capacity_poison) {
++        if (estimated_throughput < link_capacity_.LowerBound()) {
++          // The current throughput is far from the estimated link capacity.
++          // Clear the estimate to allow an immediate update in
++          // OnOveruseDetected.
++          link_capacity_.Reset();
++        }
++        link_capacity_.OnOveruseDetected(estimated_throughput);
++      } else if (new_bitrate.has_value() && link_capacity_.has_estimate() &&
++                 *new_bitrate < link_capacity_.estimate()) {
++        link_capacity_.OnOveruseDetected(*new_bitrate);
+       }
+ 
+       bitrate_is_initialized_ = true;
+-      link_capacity_.OnOveruseDetected(estimated_throughput);
+       // Stay on hold until the pipes are cleared.
+       rate_control_state_ = RateControlState::kRcHold;
+       time_last_bitrate_change_ = at_time;
 diff --git a/src/qos/congestion_control.cpp b/src/qos/congestion_control.cpp
 index 38d7076..3a6241d 100644
 --- a/src/qos/congestion_control.cpp
@@ -660,6 +753,24 @@ index e828ee7..e430daa 100644
    static constexpr double kMinEncodingRateRatio = 0.99;
  
    struct Input {
+diff --git a/src/qos/loss_based_bwe_v2.cc b/src/qos/loss_based_bwe_v2.cc
+index deba574..23bfd4b 100644
+--- a/src/qos/loss_based_bwe_v2.cc
++++ b/src/qos/loss_based_bwe_v2.cc
+@@ -201,8 +201,11 @@ void LossBasedBweV2::UpdateBandwidthEstimate(
+     bool increasing_when_loss_limited = IsEstimateIncreasingWhenLossLimited(
+         /*old_estimate=*/current_best_estimate_.loss_limited_bandwidth,
+         /*new_estimate=*/best_candidate.loss_limited_bandwidth);
+-    // Bound the best candidate by the acked bitrate.
+-    if (increasing_when_loss_limited && IsValid(acknowledged_bitrate_)) {
++    // Bound the best candidate by the acked bitrate, except when application-
++    // limited on a virtually lossless link (where low acked rate reflects an
++    // idle desktop rather than link capacity).
++    if (increasing_when_loss_limited && IsValid(acknowledged_bitrate_) &&
++        !(in_alr && average_reported_loss_ratio_ <= 0.005)) {
+       double rampup_factor = config_.bandwidth_rampup_upper_bound_factor;
+       if (IsValid(last_hold_info_.rate) &&
+           acknowledged_bitrate_ <
 diff --git a/src/qos/pacing_controller.cc b/src/qos/pacing_controller.cc
 index 3b7f5fa..b9fdfe3 100644
 --- a/src/qos/pacing_controller.cc
@@ -735,6 +846,75 @@ index 428412d..5d77ff6 100644
  };
  }  // namespace webrtc
  }  // namespace minirtc
+diff --git a/src/qos/probe_controller.cc b/src/qos/probe_controller.cc
+index 89dabbb..df90e2e 100644
+--- a/src/qos/probe_controller.cc
++++ b/src/qos/probe_controller.cc
+@@ -32,10 +32,11 @@ constexpr TimeDelta kMaxWaitingTimeForProbingResult = TimeDelta::Seconds(1);
+ constexpr DataRate kDefaultMaxProbingBitrate =
+     DataRate::BitsPerSec(kDefaultMaxNetworkBitrateBps);
+ constexpr double kBitrateDropThreshold = 0.66;
+-constexpr TimeDelta kBitrateDropTimeout = TimeDelta::Seconds(5);
++constexpr TimeDelta kBitrateDropTimeout = TimeDelta::Seconds(12);
+ constexpr double kProbeFractionAfterDrop = 0.85;
+ constexpr TimeDelta kAlrEndedTimeout = TimeDelta::Seconds(3);
+-constexpr TimeDelta kMinTimeBetweenAlrProbes = TimeDelta::Seconds(5);
++constexpr TimeDelta kMinTimeBetweenAlrProbes = TimeDelta::Millis(2500);
++constexpr TimeDelta kNonAlrDropRecoveryHold = TimeDelta::Millis(500);
+ constexpr double kProbeUncertainty = 0.05;
+ }  // namespace
+ 
+@@ -155,9 +156,17 @@ std::vector<ProbeClusterConfig> ProbeController::SetEstimatedBitrate(
+       RememberCongestedProbe(at_time);
+     last_drop_in_alr_ =
+         alr_start_time_.has_value() ||
+-        (alr_end_time_ && at_time - *alr_end_time_ < kAlrEndedTimeout);
++        (alr_end_time_ && at_time - *alr_end_time_ < kAlrEndedTimeout) ||
++        (last_drop_in_alr_ &&
++         at_time - time_of_last_large_drop_ < TimeDelta::Seconds(3));
++    if (at_time - time_of_last_large_drop_ < TimeDelta::Seconds(3) &&
++        bitrate_before_last_large_drop_ > estimated_bitrate_) {
++      bitrate_before_last_large_drop_ =
++          std::max(bitrate_before_last_large_drop_, estimated_bitrate_);
++    } else {
++      bitrate_before_last_large_drop_ = estimated_bitrate_;
++    }
+     time_of_last_large_drop_ = at_time;
+-    bitrate_before_last_large_drop_ = estimated_bitrate_;
+   }
+   estimated_bitrate_ = bitrate;
+ 
+@@ -434,7 +443,16 @@ std::vector<ProbeClusterConfig> ProbeController::RequestProbe(
+        at_time - alr_end_time_.value() < kAlrEndedTimeout);
+   // Preserve the ALR context of the drop while waiting for the cooldown.
+   // Sending at the reduced target can end ALR before that cooldown expires.
+-  if (in_alr || alr_ended_recently || last_drop_in_alr_) {
++  // Also allow a single bounded recovery probe after a non-ALR delay-based
++  // drop once the path has settled cleanly with no significant loss: when a
++  // transient dip lowers BWE, active desktop scrolling fills the reduced target
++  // so ALR never triggers, which would otherwise lock recovery into a ~22 kbps/s
++  // additive crawl.
++  const bool settled_non_alr_drop =
++      !HasSignificantSettledLoss(at_time) &&
++      at_time - time_of_last_large_drop_ >= kNonAlrDropRecoveryHold;
++  if (in_alr || alr_ended_recently || last_drop_in_alr_ ||
++      settled_non_alr_drop) {
+     if (state_ == State::kProbingComplete) {
+       DataRate suggested_probe =
+           kProbeFractionAfterDrop * bitrate_before_last_large_drop_;
+diff --git a/src/qos/probe_controller.h b/src/qos/probe_controller.h
+index 082c101..d743d20 100644
+--- a/src/qos/probe_controller.h
++++ b/src/qos/probe_controller.h
+@@ -34,7 +34,7 @@ struct ProbeControllerConfig {
+   double second_exponential_probe_scale = 6.0;
+   double further_exponential_probe_scale = 2.0;
+   double further_probe_threshold = 0.7;
+-  TimeDelta alr_probing_interval = TimeDelta::Seconds(5);
++  TimeDelta alr_probing_interval = TimeDelta::Seconds(3);
+   double alr_probe_scale = 2.0;
+   int min_probe_packets_sent = 5;
+   TimeDelta min_probe_duration = TimeDelta::Millis(15);
 diff --git a/src/qos/web/web_media_handler.cpp b/src/qos/web/web_media_handler.cpp
 index f8affff..c693712 100644
 --- a/src/qos/web/web_media_handler.cpp
@@ -1236,7 +1416,7 @@ index 2970222..e21324d 100644
    static int KcpOutputCallback(const char* buf, int len, ikcpcb* kcp,
                                 void* user);
 diff --git a/src/transport/ice_transport_controller.cpp b/src/transport/ice_transport_controller.cpp
-index 18ce6f5..ad8a514 100644
+index 18ce6f5..94bde09 100644
 --- a/src/transport/ice_transport_controller.cpp
 +++ b/src/transport/ice_transport_controller.cpp
 @@ -33,8 +33,10 @@
@@ -1381,7 +1561,15 @@ index 18ce6f5..ad8a514 100644
        }
      }
      return result;
-@@ -4529,9 +4575,11 @@ void IceTransportController::UpdateVideoBitrateAllocation() {
+@@ -4233,6 +4279,7 @@ void IceTransportController::PostUpdates(webrtc::NetworkControlUpdate update) {
+             context->last_resolution_change_ms = now_ms;
+             context->encode_exceed_count = 0;
+             context->encode_below_threshold_count = 0;
++            context->native_resolution_probe_attempted = false;
+             context->ClearResolutionUpgradeProbe();
+             context->ResetEncodedFrameRateTracking();
+             context->ResetEncoderQualityTracking();
+@@ -4529,9 +4576,11 @@ void IceTransportController::UpdateVideoBitrateAllocation() {
          continue;
        }
  
@@ -1541,10 +1729,10 @@ index 43879e1..658521b 100644
        return true;
 diff --git a/tests/network_impairment_benchmark_test.cpp b/tests/network_impairment_benchmark_test.cpp
 new file mode 100644
-index 0000000..0f3df08
+index 0000000..7cd9d05
 --- /dev/null
 +++ b/tests/network_impairment_benchmark_test.cpp
-@@ -0,0 +1,566 @@
+@@ -0,0 +1,839 @@
 +// Deterministic Seeded Network Impairment & High-Priority Preemption Benchmark
 +// for MiniRTC (YunDesk). Licensed under GPL-3.0-only.
 +// Build & run via Xmake:
@@ -1562,6 +1750,7 @@ index 0000000..0f3df08
 +#include <string>
 +#include <vector>
 +
++#include "congestion_control.h"
 +#include "lan_low_latency_policy.h"
 +#include "pacing_controller.h"
 +#include "ringbuffer.h"
@@ -1832,6 +2021,277 @@ index 0000000..0f3df08
 +  return ok;
 +}
 +
++bool TestStableNetworkDesktopBweResilience() {
++  using minirtc::CongestionControl;
++  using minirtc::StartingBitrates;
++  using minirtc::webrtc::NetworkAvailability;
++  using minirtc::webrtc::NetworkControlUpdate;
++  using minirtc::webrtc::PacketResult;
++  using minirtc::webrtc::ProcessInterval;
++  using minirtc::webrtc::SentPacket;
++  using minirtc::webrtc::TransportPacketsFeedback;
++
++  bool ok = true;
++  SimulatedClock clock(1'000'000);
++  StartingBitrates starts;
++  starts.direct_bps = 3'000'000;
++  starts.relay_bps = 1'500'000;
++  CongestionControl cc(starts, /*disable_receiver_padding_probing=*/false);
++
++  DataRate current_target = DataRate::BitsPerSec(starts.direct_bps);
++  std::vector<minirtc::webrtc::ProbeClusterConfig> pending_probes;
++
++  auto apply_update = [&](const NetworkControlUpdate& u) {
++    if (u.target_rate) {
++      current_target = u.target_rate->target_rate;
++    }
++    for (const auto& p : u.probe_cluster_configs) {
++      pending_probes.push_back(p);
++    }
++  };
++
++  NetworkAvailability avail;
++  avail.at_time = clock.CurrentTime();
++  avail.network_available = true;
++  apply_update(cc.OnNetworkAvailability(avail));
++  {
++    ProcessInterval tick;
++    tick.at_time = clock.CurrentTime();
++    apply_update(cc.OnProcessInterval(tick));
++  }
++
++  double link_bps = 15'000'000.0;
++  int64_t bottleneck_free_us = clock.TimeInMicroseconds();
++  int64_t extra_one_way_jitter_us = 0;
++  int64_t seq = 1;
++
++  auto send_and_ack_burst = [&](std::size_t total_bytes, int probe_id,
++                                int packet_count_hint = 0) {
++    const int pkt_count =
++        packet_count_hint > 0
++            ? packet_count_hint
++            : std::max(1, static_cast<int>((total_bytes + 1199) / 1200));
++    std::vector<PacketResult> results;
++    results.reserve(pkt_count);
++    int64_t last_recv_us = clock.TimeInMicroseconds();
++    const int64_t send_spacing_us =
++        probe_id != PacedPacketInfo::kNotAProbe ? 1000 : 250;
++    for (int i = 0; i < pkt_count; ++i) {
++      const std::size_t sz =
++          (i + 1 == pkt_count)
++              ? (total_bytes -
++                 static_cast<std::size_t>(i) * (total_bytes / pkt_count))
++              : std::max<std::size_t>(200, total_bytes / pkt_count);
++      const Timestamp send_ts =
++          Timestamp::Micros(clock.TimeInMicroseconds() + i * send_spacing_us);
++      PacedPacketInfo pinfo;
++      pinfo.probe_cluster_id = probe_id;
++      cc.OnSentPacket(sz, send_ts, probe_id, /*is_video=*/true,
++                      DataSize::Bytes(sz));
++
++      const int64_t serialize_us = static_cast<int64_t>(
++          std::llround((static_cast<double>(sz) * 8.0 / link_bps) * 1e6));
++      const int64_t tx_start_us =
++          std::max(send_ts.us(), bottleneck_free_us);
++      bottleneck_free_us = tx_start_us + serialize_us;
++      // Linearly ramp extra jitter across the burst when simulating Wi-Fi
++      // aggregation overuse.
++      const int64_t jitter_ramp_us =
++          (extra_one_way_jitter_us * (i + 1)) / pkt_count;
++      const int64_t recv_us =
++          bottleneck_free_us + 12'000 + jitter_ramp_us;  // 24 ms RTT
++      last_recv_us = std::max(last_recv_us, recv_us);
++
++      PacketResult pr;
++      pr.sent_packet.send_time = send_ts;
++      pr.sent_packet.size = DataSize::Bytes(sz);
++      pr.sent_packet.pacing_info = pinfo;
++      pr.sent_packet.sequence_number = seq++;
++      pr.receive_time = Timestamp::Micros(recv_us);
++      results.push_back(pr);
++    }
++    if (probe_id != PacedPacketInfo::kNotAProbe) {
++      cc.OnProbeCompleted(
++          probe_id, pkt_count,
++          Timestamp::Micros(clock.TimeInMicroseconds() +
++                            pkt_count * send_spacing_us));
++    }
++    clock.SetTimeUs(std::max(clock.TimeInMicroseconds() + 20'000,
++                             last_recv_us + 12'000));
++    TransportPacketsFeedback fb;
++    fb.feedback_time = clock.CurrentTime();
++    fb.data_in_flight = DataSize::Zero();
++    fb.packet_feedbacks = std::move(results);
++    apply_update(cc.OnTransportPacketsFeedback(fb));
++  };
++
++  auto drain_probes = [&]() {
++    while (!pending_probes.empty()) {
++      auto cluster = pending_probes.front();
++      pending_probes.erase(pending_probes.begin());
++      const double target_bps =
++          std::min<double>(cluster.target_data_rate.bps(), 14'500'000.0);
++      const std::size_t probe_bytes = std::max<std::size_t>(
++          6000, static_cast<std::size_t>((target_bps / 8.0) * 0.016));
++      const int pkts = std::max(cluster.target_probe_count, 6);
++      // Pace probe packets at cluster target rate into the simulated link.
++      const int64_t interval_us = std::max<int64_t>(
++          200, static_cast<int64_t>(std::llround(
++                   (static_cast<double>(probe_bytes / pkts) * 8.0 /
++                    target_bps) *
++                   1e6)));
++      std::vector<PacketResult> results;
++      int64_t last_recv_us = clock.TimeInMicroseconds();
++      for (int i = 0; i < pkts; ++i) {
++        const std::size_t sz = probe_bytes / pkts;
++        const Timestamp send_ts =
++            Timestamp::Micros(clock.TimeInMicroseconds() + i * interval_us);
++        PacedPacketInfo pinfo;
++        pinfo.probe_cluster_id = cluster.id;
++        pinfo.send_bitrate = DataRate::BitsPerSec(static_cast<int64_t>(target_bps));
++        pinfo.probe_cluster_min_probes = pkts;
++        pinfo.probe_cluster_min_bytes = static_cast<int>(probe_bytes);
++        cc.OnSentPacket(sz, send_ts, cluster.id, /*is_video=*/true,
++                        DataSize::Bytes(sz));
++        const int64_t serialize_us = static_cast<int64_t>(
++            std::llround((static_cast<double>(sz) * 8.0 / link_bps) * 1e6));
++        const int64_t tx_start_us =
++            std::max(send_ts.us(), bottleneck_free_us);
++        bottleneck_free_us = tx_start_us + serialize_us;
++        const int64_t recv_us = bottleneck_free_us + 12'000;
++        last_recv_us = std::max(last_recv_us, recv_us);
++        PacketResult pr;
++        pr.sent_packet.send_time = send_ts;
++        pr.sent_packet.size = DataSize::Bytes(sz);
++        pr.sent_packet.pacing_info = pinfo;
++        pr.sent_packet.sequence_number = seq++;
++        pr.receive_time = Timestamp::Micros(recv_us);
++        results.push_back(pr);
++      }
++      cc.OnProbeCompleted(
++          cluster.id, pkts,
++          Timestamp::Micros(clock.TimeInMicroseconds() + pkts * interval_us));
++      clock.SetTimeUs(std::max(clock.TimeInMicroseconds() + 20'000,
++                               last_recv_us + 12'000));
++      TransportPacketsFeedback fb;
++      fb.feedback_time = clock.CurrentTime();
++      fb.data_in_flight = DataSize::Zero();
++      fb.packet_feedbacks = std::move(results);
++      apply_update(cc.OnTransportPacketsFeedback(fb));
++      ProcessInterval tick;
++      tick.at_time = clock.CurrentTime();
++      apply_update(cc.OnProcessInterval(tick));
++    }
++  };
++
++  // 1. Warm up to ~12-14.5 Mbps on clean 15 Mbps link.
++  send_and_ack_burst(12000, PacedPacketInfo::kNotAProbe);
++  drain_probes();
++  for (int i = 0; i < 15; ++i) {
++    send_and_ack_burst(24000, PacedPacketInfo::kNotAProbe);
++    ProcessInterval tick;
++    tick.at_time = clock.CurrentTime();
++    apply_update(cc.OnProcessInterval(tick));
++    drain_probes();
++  }
++  ok &= Expect(current_target >= DataRate::KilobitsPerSec(10000),
++               "Startup probing on 15 Mbps link must reach >= 10 Mbps");
++
++  // 2. Static desktop for 2.0 s (~160 kbps light cursor traffic -> enters ALR).
++  for (int i = 0; i < 40; ++i) {
++    send_and_ack_burst(1000, PacedPacketInfo::kNotAProbe, 1);
++    clock.AdvanceUs(30'000);
++    ProcessInterval tick;
++    tick.at_time = clock.CurrentTime();
++    apply_update(cc.OnProcessInterval(tick));
++    pending_probes.clear();
++  }
++
++  // 3. Inject a single transient Wi-Fi aggregation jitter spike (+45 ms ramp)
++  // on the first scroll burst frame after idle (0% packet loss).
++  extra_one_way_jitter_us = 45'000;
++  send_and_ack_burst(36000, PacedPacketInfo::kNotAProbe, 30);
++  extra_one_way_jitter_us = 0;
++  const DataRate min_after_idle_spike = current_target;
++  ok &= Expect(
++      min_after_idle_spike >= DataRate::KilobitsPerSec(5000),
++      "Transient jitter spike after idle desktop must NOT cliff-drop BWE into blurry sub-Mbps state");
++
++  // 4. Simulate a genuine temporary congestion dip (link drops to 1.2 Mbps for
++  // ~900 ms while scrolling at 30 fps, then restores to 15 Mbps while user
++  // keeps actively scrolling outside ALR).
++  link_bps = 1'200'000.0;
++  bottleneck_free_us = clock.TimeInMicroseconds();
++  int64_t next_send_base_us = clock.TimeInMicroseconds();
++  for (int i = 0; i < 24; ++i) {
++    // Bound in-flight queue to ~80 ms like desktop pacer frame admission while
++    // emitting frames on a real 33 ms cadence so bottleneck queueing is real.
++    const double effective_bps =
++        std::min<double>(current_target.bps(), 4'500'000.0);
++    const std::size_t frame_bytes = std::max<std::size_t>(
++        1200, static_cast<std::size_t>((effective_bps / 8.0) * 0.033));
++    const int pkt_count =
++        std::max(1, static_cast<int>((frame_bytes + 1199) / 1200));
++    std::vector<PacketResult> results;
++    int64_t last_recv_us = next_send_base_us;
++    for (int p = 0; p < pkt_count; ++p) {
++      const std::size_t sz = frame_bytes / pkt_count;
++      const Timestamp send_ts = Timestamp::Micros(next_send_base_us + p * 400);
++      PacedPacketInfo pinfo;
++      cc.OnSentPacket(sz, send_ts, PacedPacketInfo::kNotAProbe,
++                      /*is_video=*/true, DataSize::Bytes(sz));
++      const int64_t serialize_us = static_cast<int64_t>(
++          std::llround((static_cast<double>(sz) * 8.0 / link_bps) * 1e6));
++      const int64_t tx_start_us = std::max(send_ts.us(), bottleneck_free_us);
++      bottleneck_free_us = tx_start_us + serialize_us;
++      const int64_t recv_us = bottleneck_free_us + 12'000;
++      last_recv_us = std::max(last_recv_us, recv_us);
++      PacketResult pr;
++      pr.sent_packet.send_time = send_ts;
++      pr.sent_packet.size = DataSize::Bytes(sz);
++      pr.sent_packet.pacing_info = pinfo;
++      pr.sent_packet.sequence_number = seq++;
++      pr.receive_time = Timestamp::Micros(recv_us);
++      results.push_back(pr);
++    }
++    next_send_base_us += 33'000;
++    clock.SetTimeUs(std::max(next_send_base_us, last_recv_us + 12'000));
++    TransportPacketsFeedback fb;
++    fb.feedback_time = clock.CurrentTime();
++    fb.data_in_flight = DataSize::Zero();
++    fb.packet_feedbacks = std::move(results);
++    apply_update(cc.OnTransportPacketsFeedback(fb));
++    ProcessInterval tick;
++    tick.at_time = clock.CurrentTime();
++    apply_update(cc.OnProcessInterval(tick));
++    pending_probes.clear();
++  }
++  ok &= Expect(current_target <= DataRate::KilobitsPerSec(3500),
++               "Sustained 1.2 Mbps bottleneck must step down BWE cleanly");
++
++  // Restore link to 15 Mbps while active scrolling continues (filling 90% of
++  // current_target so ALR never triggers!). Verify recovery to >= 8 Mbps within
++  // ~1.8 seconds via settled non-ALR drop recovery probing.
++  link_bps = 15'000'000.0;
++  bottleneck_free_us = clock.TimeInMicroseconds();
++  for (int i = 0; i < 35; ++i) {
++    const std::size_t active_scroll_bytes = std::max<std::size_t>(
++        1200,
++        static_cast<std::size_t>((current_target.bps() * 0.90 / 8.0) * 0.033));
++    send_and_ack_burst(active_scroll_bytes, PacedPacketInfo::kNotAProbe);
++    clock.AdvanceUs(20'000);
++    ProcessInterval tick;
++    tick.at_time = clock.CurrentTime();
++    apply_update(cc.OnProcessInterval(tick));
++    drain_probes();
++  }
++  ok &= Expect(
++      current_target >= DataRate::KilobitsPerSec(8000),
++      "Non-ALR active desktop scrolling must rapidly recover BWE (>= 8 Mbps) once stable 15 Mbps link returns");
++
++  return ok;
++}
++
 +ScenarioMetrics RunWorkload(const std::string& name,
 +                            int fps,
 +                            int duration_ms,
@@ -1997,6 +2457,7 @@ index 0000000..0f3df08
 +
 +int main() {
 +  bool ok = TestRingBufferAndSpscSlab();
++  ok &= TestStableNetworkDesktopBweResilience();
 +
 +  std::vector<ScenarioMetrics> results;
 +
