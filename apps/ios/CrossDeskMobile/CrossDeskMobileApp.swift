@@ -826,6 +826,8 @@ final class PublicAccountManager: ObservableObject {
 
     @Published private(set) var cloudDevices: [CloudDevice] = []
     @Published private(set) var isFetchingDevices = false
+    @Published private(set) var lastDevicesError: String = ""
+    @Published private(set) var lastDevicesAuthExpired = false
 
     static func isCrossServerPassCode(_ raw: String) -> Bool {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -923,30 +925,65 @@ final class PublicAccountManager: ObservableObject {
     func fetchDevices() async {
         guard isSignedIn else {
             cloudDevices = []
+            lastDevicesError = ""
+            lastDevicesAuthExpired = false
             return
         }
         isFetchingDevices = true
         defer { isFetchingDevices = false }
-        guard let activeToken = await ensureFreshAccessToken(), !activeToken.isEmpty else {
+        guard var activeToken = await ensureFreshAccessToken(), !activeToken.isEmpty else {
+            lastDevicesAuthExpired = true
+            lastDevicesError = NSLocalizedString("云端账号登录已过期，请点击重新登录", comment: "")
             return
         }
-        var req = URLRequest(url: Self.publicNodeURL.appendingPathComponent("/api/auth/devices"))
-        req.httpMethod = "GET"
-        req.timeoutInterval = 10
-        req.setValue("Bearer \(activeToken)", forHTTPHeaderField: "Authorization")
-        if let email = signedInEmail, !email.isEmpty {
-            req.setValue(email, forHTTPHeaderField: "X-Account-Label")
+        func performDevicesFetch(_ bearer: String) async -> (Data, Int)? {
+            var req = URLRequest(url: Self.publicNodeURL.appendingPathComponent("/api/auth/devices"))
+            req.httpMethod = "GET"
+            req.timeoutInterval = 10
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+            req.setValue(Self.langHeader, forHTTPHeaderField: "X-Lang")
+            if let email = signedInEmail, !email.isEmpty {
+                req.setValue(email, forHTTPHeaderField: "X-Account-Label")
+            }
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse else {
+                return nil
+            }
+            return (data, http.statusCode)
         }
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
+        var result = await performDevicesFetch(activeToken)
+        if result?.1 == 401 {
+            if let refreshed = await ensureFreshAccessToken(force: true), !refreshed.isEmpty {
+                activeToken = refreshed
+                result = await performDevicesFetch(activeToken)
+            }
+        }
+        guard let (data, statusCode) = result else {
+            lastDevicesAuthExpired = false
+            lastDevicesError = NSLocalizedString("网络异常，已保留当前设备列表", comment: "")
+            return
+        }
+        if statusCode == 401 {
+            clearLocalSession()
+            lastDevicesAuthExpired = true
+            lastDevicesError = NSLocalizedString("云端账号登录已过期，请点击重新登录", comment: "")
+            return
+        }
+        guard statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let arr = json["devices"] as? [[String: Any]] else {
+            lastDevicesAuthExpired = false
+            lastDevicesError = NSLocalizedString("云端设备同步失败，请稍后重试", comment: "")
             return
         }
+        lastDevicesError = ""
+        lastDevicesAuthExpired = false
         var dedupOrder: [String] = []
         var dedupMap: [String: CloudDevice] = [:]
+        let nowSec = Int64(Date().timeIntervalSince1970)
         for item in arr {
-            let pid = (item["peer_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let pid = ((item["peer_id"] as? String) ?? "").filter(\.isNumber)
             guard pid.count == 9 else { continue }
             let canHost = (item["can_host"] as? Bool) ?? true
             guard canHost else { continue }
@@ -954,14 +991,19 @@ final class PublicAccountManager: ObservableObject {
             let port = (item["signal_port"] as? Int) ?? Self.officialPort
             let devKey = (item["device_key"] as? String) ?? pid
             let isSaved = devKey.hasPrefix("saved-")
+            let rawSeen = (item["last_seen_at"] as? NSNumber)?.int64Value ?? 0
+            let seenSec = rawSeen > 1_000_000_000_000 ? (rawSeen / 1000) : rawSeen
+            let freshOnline = !isSaved
+                && ((item["online"] as? Bool) ?? false)
+                && (seenSec <= 0 || (nowSec - seenSec <= 95))
             let cand = CloudDevice(
                 deviceKey: devKey,
                 peerId: pid,
-                signalHost: host,
-                signalPort: port,
+                signalHost: host.isEmpty ? Self.officialHost : host,
+                signalPort: (1...65535).contains(port) ? port : Self.officialPort,
                 deviceName: (item["device_name"] as? String) ?? "",
                 platform: (item["platform"] as? String) ?? "",
-                online: !isSaved && ((item["online"] as? Bool) ?? false),
+                online: freshOnline,
                 mutualToken: (item["mutual_token"] as? String) ?? ""
             )
             let epKey = "\(pid)@\(host.lowercased()):\(port)"

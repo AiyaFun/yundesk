@@ -1312,6 +1312,34 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         return UIImage(contentsOfFile: RecentConnectionStore.thumbnailURL(fileName: fileName).path)
     }
 
+    private var extraWatchedDeviceIDs: [String] = []
+
+    func setExtraWatchedDeviceIDs(_ ids: [String]) {
+        let cleaned = Array(Set(ids.map { $0.filter(\.isNumber) }.filter { $0.count == 9 })).sorted()
+        guard cleaned != extraWatchedDeviceIDs else { return }
+        extraWatchedDeviceIDs = cleaned
+        refreshRecentConnectionPresence()
+    }
+
+    func knownDeviceOnline(_ identifier: String) -> Bool? {
+        let digits = identifier.filter(\.isNumber)
+        guard hasNetworkConsent, signalConnected, presenceIsForeground, !awaitingPresenceSnapshot,
+              recentDeviceIDs.contains(digits) else { return nil }
+        guard let updatedAt = presenceUpdatedAt[digits],
+              updatedAt.duration(to: presenceClock.now) < Self.presenceMaxAge else { return false }
+        return recentConnectionPresence[digits] == true
+    }
+
+    func refreshPresenceNow() {
+        if hasNetworkConsent {
+            bridge.verifySignaling(afterBackground: true)
+        }
+        presenceIsForeground = true
+        invalidatePresence()
+        startPresenceMonitoring()
+        refreshRecentConnectionPresence()
+    }
+
     func isRecentConnectionOnline(_ connection: RecentConnection) -> Bool {
         isDeviceOnline(connection.remoteID)
     }
@@ -1324,7 +1352,14 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private var recentDeviceIDs: [String] {
-        recentConnections.map(\.remoteID).filter { !$0.contains(":") }
+        var seen = Set<String>()
+        var result: [String] = []
+        for id in recentConnections.map(\.remoteID) + extraWatchedDeviceIDs where !id.contains(":") && !id.isEmpty {
+            if seen.insert(id).inserted {
+                result.append(id)
+            }
+        }
+        return result
     }
 
     private func refreshRecentConnectionPresence() {

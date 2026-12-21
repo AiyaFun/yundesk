@@ -73,6 +73,11 @@ final class RecentConnectionPresence {
         if(!connected||watched.isEmpty())return;
         refresh(now);
     }
+    void forceRefresh(long now){
+        awaitingSnapshot=true;
+        if(!connected||watched.isEmpty())return;
+        refresh(now);
+    }
     void markOffline(String id,long now){
         if(id==null||id.isEmpty()||!watched.contains(id))return;
         Boolean prev=online.put(id,false);

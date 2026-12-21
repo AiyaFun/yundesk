@@ -221,6 +221,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private int sessionTargetPort = 0;
     private boolean sessionEphemeralPass = false;
     private LinearLayout cloudDevicesBox;
+    private boolean refreshingMyDevices = false;
+    private long myDevicesRefreshedUntil = 0L;
     private String effectiveSessionHost() { return (sessionTargetHost != null && !sessionTargetHost.isEmpty()) ? sessionTargetHost : host; }
     private int effectiveSessionPort() { return (sessionTargetHost != null && !sessionTargetHost.isEmpty() && sessionTargetPort > 0) ? sessionTargetPort : port; }
     private String effectiveSessionServerKey() { return effectiveSessionHost() + ":" + effectiveSessionPort(); }
@@ -1114,20 +1116,40 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             heading.addView(countPill, cpLp);
         }
         boolean signedIn = publicAccount != null && publicAccount.isSignedIn();
-        TextView actionBtn = text(signedIn ? L10n.tr("刷新") : L10n.tr("登录同步"), 12, true);
-        actionBtn.setTextColor(BLUE);
-        actionBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
-        actionBtn.setBackground(ui.background(0xFFEFF6FF, 10));
-        actionBtn.setOnClickListener(v -> {
-            if (signedIn) {
-                publicAccount.fetchDevices(ignored -> {
-                    if ("home".equals(page)) renderCloudDevices();
-                });
-            } else {
-                showAccountAndModeDialog(() -> home(""));
-            }
-        });
-        heading.addView(actionBtn);
+        long nowTick = android.os.SystemClock.elapsedRealtime();
+        boolean justRefreshed = !refreshingMyDevices && myDevicesRefreshedUntil > nowTick;
+        String refreshLabel = refreshingMyDevices
+                ? ("⟳ " + L10n.tr("刷新中…"))
+                : (justRefreshed ? ("✓ " + L10n.tr("已刷新")) : ("↻ " + L10n.tr("刷新")));
+        TextView refreshBtn = text(refreshLabel, 12, true);
+        refreshBtn.setTextColor(justRefreshed ? 0xFF059669 : (refreshingMyDevices ? SECONDARY : BLUE));
+        refreshBtn.setGravity(Gravity.CENTER);
+        refreshBtn.setMinHeight(dp(30));
+        refreshBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+        GradientDrawable rfBg = ui.background(justRefreshed ? 0xFFECFDF5 : 0xFFEFF6FF, 10);
+        rfBg.setStroke(Math.max(1, dp(0.75f)), justRefreshed ? 0xFFA7F3D0 : 0xFFBFDBFE);
+        refreshBtn.setBackground(rfBg);
+        refreshBtn.setClickable(!refreshingMyDevices);
+        refreshBtn.setFocusable(true);
+        refreshBtn.setEnabled(!refreshingMyDevices);
+        ui.attachSpringTouch(refreshBtn);
+        refreshBtn.setOnClickListener(v -> refreshMyDevicesManual());
+        heading.addView(refreshBtn);
+        if (!signedIn) {
+            TextView loginSyncBtn = text(L10n.tr("登录同步"), 12, true);
+            loginSyncBtn.setTextColor(BLUE);
+            loginSyncBtn.setGravity(Gravity.CENTER);
+            loginSyncBtn.setMinHeight(dp(30));
+            loginSyncBtn.setPadding(dp(11), dp(6), dp(11), dp(6));
+            GradientDrawable lsBg = ui.background(0xFFEFF6FF, 10);
+            lsBg.setStroke(Math.max(1, dp(0.75f)), 0xFFBFDBFE);
+            loginSyncBtn.setBackground(lsBg);
+            ui.attachSpringTouch(loginSyncBtn);
+            loginSyncBtn.setOnClickListener(v -> showAccountAndModeDialog(() -> home("")));
+            LinearLayout.LayoutParams lsLp = ui.size(-2, -2);
+            lsLp.leftMargin = dp(8);
+            heading.addView(loginSyncBtn, lsLp);
+        }
         cloudDevicesBox.addView(heading);
         String syncErr = publicAccount != null ? publicAccount.lastDevicesError() : "";
         if (!syncErr.isEmpty()) {
@@ -1151,9 +1173,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                     publicAccount.probeCrossAppSso();
                     showAccountAndModeDialog(() -> home(""));
                 } else {
-                    publicAccount.fetchDevices(ignored -> {
-                        if ("home".equals(page)) renderCloudDevices();
-                    });
+                    refreshMyDevicesManual();
                 }
             });
             LinearLayout.LayoutParams fLp = ui.size(-2, -2);
@@ -1199,6 +1219,52 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             grid.addView(gridRow, rp);
         }
         cloudDevicesBox.addView(grid, ui.size(-1, -2));
+    }
+
+    private void refreshMyDevicesManual() {
+        if (refreshingMyDevices) return;
+        refreshingMyDevices = true;
+        myDevicesRefreshedUntil = 0L;
+        if ("home".equals(page)) renderCloudDevices();
+        verifySignaling();
+        long now = android.os.SystemClock.elapsedRealtime();
+        updatePresenceWatchList(now);
+        recentPresence.forceRefresh(now);
+        if (publicAccount != null && publicAccount.isSignedIn()) {
+            publicAccount.fetchDevices(ignored -> {
+                long doneAt = android.os.SystemClock.elapsedRealtime();
+                refreshingMyDevices = false;
+                myDevicesRefreshedUntil = doneAt + 1600L;
+                updatePresenceWatchList(doneAt);
+                recentPresence.forceRefresh(doneAt);
+                syncHistoryToCloudDevices();
+                if ("home".equals(page)) renderCloudDevices();
+                String err = publicAccount.lastDevicesError();
+                toast((err == null || err.isEmpty()) ? L10n.tr("设备列表与在线状态已刷新") : err);
+                mainHandler.postDelayed(() -> {
+                    if (myDevicesRefreshedUntil > 0L && android.os.SystemClock.elapsedRealtime() >= myDevicesRefreshedUntil) {
+                        myDevicesRefreshedUntil = 0L;
+                        if ("home".equals(page)) renderCloudDevices();
+                    }
+                }, 1650L);
+            });
+        } else {
+            mainHandler.postDelayed(() -> {
+                long doneAt = android.os.SystemClock.elapsedRealtime();
+                refreshingMyDevices = false;
+                myDevicesRefreshedUntil = doneAt + 1600L;
+                updatePresenceWatchList(doneAt);
+                recentPresence.forceRefresh(doneAt);
+                if ("home".equals(page)) renderCloudDevices();
+                toast(L10n.tr("设备列表与在线状态已刷新"));
+                mainHandler.postDelayed(() -> {
+                    if (myDevicesRefreshedUntil > 0L && android.os.SystemClock.elapsedRealtime() >= myDevicesRefreshedUntil) {
+                        myDevicesRefreshedUntil = 0L;
+                        if ("home".equals(page)) renderCloudDevices();
+                    }
+                }, 1650L);
+            }, 320L);
+        }
     }
 
     private void showCrossServerConnectDialog() {

@@ -191,6 +191,11 @@ private struct KeyboardDismissTapView: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldReceive touch: UITouch) -> Bool {
             var touchedView = touch.view
             while let view = touchedView {
@@ -224,6 +229,8 @@ private struct ConnectionHomeView: View {
     @State private var groupToDelete: (name: String, history: ConnectionHistory)?
     @State private var serverQuickConfigVisible = false
     @State private var pairingSheetVisible = false
+    @State private var isManualRefreshingDevices = false
+    @State private var devicesJustRefreshed = false
 
     private let connectionAccent = Color(red: 0.145, green: 0.388, blue: 0.922)
     private let connectionAccentEnd = Color(red: 0.114, green: 0.306, blue: 0.847)
@@ -361,6 +368,9 @@ private struct ConnectionHomeView: View {
                     .padding(.bottom, 12)
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .refreshable {
+                    await triggerManualDevicesRefresh()
+                }
             }
 
             if session.isConnecting {
@@ -402,6 +412,7 @@ private struct ConnectionHomeView: View {
         .task(id: publicAccount.isSignedIn) {
             if publicAccount.isSignedIn {
                 await publicAccount.fetchDevices()
+                syncCloudPresenceWatch()
                 let activeSrv = session.customServer ?? .official
                 let recents = session.recentConnections
                 for (idx, item) in recents.enumerated() {
@@ -414,7 +425,16 @@ private struct ConnectionHomeView: View {
                         refreshAfter: idx == recents.count - 1
                     )
                 }
+                syncCloudPresenceWatch()
+            } else {
+                session.setExtraWatchedDeviceIDs([])
             }
+        }
+        .onValueChange(of: publicAccount.cloudDevices) { _ in
+            syncCloudPresenceWatch()
+        }
+        .onValueChange(of: session.customServer) { _ in
+            syncCloudPresenceWatch()
         }
         .sheet(isPresented: $passwordPromptVisible) {
             PasswordPromptView(remoteID: promptRemoteID,
@@ -755,28 +775,113 @@ private struct ConnectionHomeView: View {
         .accessibilityValue(Text(verbatim: selected))
     }
 
+    private func syncCloudPresenceWatch() {
+        let activeSrv = session.customServer ?? .official
+        let ids = publicAccount.cloudDevices.compactMap { dev -> String? in
+            let sameHost = dev.signalHost.caseInsensitiveCompare(activeSrv.host) == .orderedSame
+            return (sameHost && dev.signalPort == activeSrv.signalPort) ? dev.peerId : nil
+        }
+        session.setExtraWatchedDeviceIDs(ids)
+    }
+
+    private func effectiveCloudDeviceOnline(_ dev: PublicAccountManager.CloudDevice) -> Bool {
+        let activeSrv = session.customServer ?? .official
+        if dev.signalHost.caseInsensitiveCompare(activeSrv.host) == .orderedSame,
+           dev.signalPort == activeSrv.signalPort,
+           let live = session.knownDeviceOnline(dev.peerId) {
+            return live
+        }
+        return dev.online
+    }
+
+    @MainActor
+    private func triggerManualDevicesRefresh() async {
+        guard !isManualRefreshingDevices else { return }
+        isManualRefreshingDevices = true
+        devicesJustRefreshed = false
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        session.refreshPresenceNow()
+        if publicAccount.isSignedIn {
+            await publicAccount.fetchDevices()
+            syncCloudPresenceWatch()
+            session.refreshPresenceNow()
+        } else {
+            try? await Task.sleep(nanoseconds: 320_000_000)
+        }
+        isManualRefreshingDevices = false
+        if publicAccount.lastDevicesError.isEmpty {
+            devicesJustRefreshed = true
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                devicesJustRefreshed = false
+            }
+        }
+    }
+
+    private var devicesRefreshButton: some View {
+        let busy = isManualRefreshingDevices || publicAccount.isFetchingDevices
+        let tint: Color = devicesJustRefreshed ? Color(red: 0.02, green: 0.59, blue: 0.41) : connectionAccent
+        return Button {
+            Task { await triggerManualDevicesRefresh() }
+        } label: {
+            HStack(spacing: 5) {
+                if busy {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(connectionAccent)
+                } else {
+                    Image(systemName: devicesJustRefreshed ? "checkmark" : "arrow.clockwise")
+                        .font(.caption.weight(.bold))
+                }
+                Text(busy
+                     ? NSLocalizedString("刷新中…", comment: "")
+                     : (devicesJustRefreshed ? NSLocalizedString("已刷新", comment: "") : NSLocalizedString("刷新", comment: "")))
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(tint.opacity(0.12), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+    }
+
     private var cloudDevicesPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(NSLocalizedString("我的设备", comment: ""))
                     .font(.title3.bold())
-                Spacer()
-                Button {
-                    Task { await publicAccount.fetchDevices() }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.caption.weight(.semibold))
-                        Text(NSLocalizedString("刷新", comment: ""))
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(connectionAccent)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(connectionAccent.opacity(0.1), in: Capsule())
+                if !publicAccount.cloudDevices.isEmpty {
+                    Text(String(format: NSLocalizedString("%1$@ 台设备", comment: ""), String(publicAccount.cloudDevices.count)))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color(.tertiarySystemFill), in: Capsule())
                 }
-                .buttonStyle(.plain)
-                .disabled(publicAccount.isFetchingDevices)
+                Spacer()
+                devicesRefreshButton
+            }
+            if !publicAccount.lastDevicesError.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Text(publicAccount.lastDevicesError)
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button(NSLocalizedString("重试", comment: "")) {
+                        Task { await triggerManualDevicesRefresh() }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(connectionAccent)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             if publicAccount.cloudDevices.isEmpty {
                 Text(NSLocalizedString("在电脑端登录同一云磁账号后，设备会自动同步到这里，免输 ID 一键跨服直连。", comment: ""))
@@ -788,6 +893,7 @@ private struct ConnectionHomeView: View {
             } else {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     ForEach(publicAccount.cloudDevices) { dev in
+                        let isOnline = effectiveCloudDeviceOnline(dev)
                         let plat = dev.platform.lowercased()
                         let gradColors: [Color] = plat.contains("win")
                             ? [Color(red: 0.11, green: 0.31, blue: 0.85), Color(red: 0.23, green: 0.51, blue: 0.96)]
@@ -814,11 +920,11 @@ private struct ConnectionHomeView: View {
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                     HStack(spacing: 4) {
                                         Circle()
-                                            .fill(dev.online ? Color(red: 0.43, green: 0.91, blue: 0.72) : Color.white.opacity(0.6))
+                                            .fill(isOnline ? Color(red: 0.43, green: 0.91, blue: 0.72) : Color.white.opacity(0.6))
                                             .frame(width: 6, height: 6)
-                                        Text(dev.online ? NSLocalizedString("在线", comment: "") : NSLocalizedString("离线", comment: ""))
+                                        Text(isOnline ? NSLocalizedString("在线", comment: "") : NSLocalizedString("离线", comment: ""))
                                             .font(.caption2.weight(.bold))
-                                            .foregroundStyle(dev.online ? Color(red: 0.43, green: 0.91, blue: 0.72) : Color.white.opacity(0.85))
+                                            .foregroundStyle(isOnline ? Color(red: 0.43, green: 0.91, blue: 0.72) : Color.white.opacity(0.85))
                                         if !dev.mutualToken.isEmpty {
                                             Text("· " + NSLocalizedString("免密互通", comment: ""))
                                                 .font(.caption2.weight(.semibold))
@@ -843,7 +949,7 @@ private struct ConnectionHomeView: View {
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                         Spacer(minLength: 2)
-                                        if !dev.online && !plat.contains("android") && !plat.contains("ios") {
+                                        if !isOnline && !plat.contains("android") && !plat.contains("ios") {
                                             Button {
                                                 session.wakeRemoteDevice(peerId: dev.peerId)
                                             } label: {
@@ -895,23 +1001,29 @@ private struct ConnectionHomeView: View {
         let title = Text(NSLocalizedString("我的设备", comment: "")).font(.title3.bold())
         VStack(alignment: .leading, spacing: 14) {
             if session.recentConnections.isEmpty {
-                title
+                HStack {
+                    title
+                    Spacer()
+                    devicesRefreshButton
+                }
             } else {
                 let count = Text(String(format: NSLocalizedString("%1$@ 台设备", comment: ""), String(connections.count)))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline) {
+                    HStack(alignment: .center, spacing: 8) {
                         title
                         Spacer(minLength: 8)
                         count
                         recentGroupPicker
+                        devicesRefreshButton
                     }
                     VStack(alignment: .trailing, spacing: 4) {
-                        HStack(alignment: .firstTextBaseline) {
+                        HStack(alignment: .center, spacing: 8) {
                             title
                             Spacer(minLength: 8)
                             count
+                            devicesRefreshButton
                         }
                         recentGroupPicker
                     }
