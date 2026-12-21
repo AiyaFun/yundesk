@@ -149,6 +149,7 @@ API_AVAILABLE(macos(14.0))
 - (void)releaseCapturer;
 - (void)privacyCoversChanged:(NSNotification*)notification;
 - (void)scheduleHealthCheck:(uint64_t)session;
+- (void)scheduleSettleCheck:(uint64_t)session;
 - (void)configurationFinished:(SCStream*)stream generation:(uint64_t)generation
                      revision:(uint64_t)revision complete:(BOOL)complete
                 configuration:(SCStreamConfiguration*)configuration error:(NSError*)error;
@@ -215,6 +216,8 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
   // ARC holds one SCK surface for late viewers and receiver recovery.
   id __strong idle_image_ = nil;
   Clock::time_point last_delivery_{};
+  int post_motion_refreshes_remaining_ = 0;
+  bool settle_timer_armed_ = false;
   void SetCaptureDisplays(const std::vector<CGDirectDisplayID>& display_ids);
   bool invalid_stream_id_logged_ = false;
   bool native_output_logged_ = false;
@@ -240,6 +243,7 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
                              NSError* error);
   void RetryPrivacyFilter();
   bool CheckCaptureHealth(uint64_t session);
+  void CheckSettleRefresh(uint64_t session);
   void CaptureConfigurationChanged() { StartOrReconfigureCapturer(); }
   void ScreenParametersChanged() {
     {
@@ -1124,6 +1128,47 @@ void ScreenCapturerSckImpl::CaptureStopped(SCStream* source, NSError* error) {
                  ClassifyCaptureError(error), source);
 }
 
+void ScreenCapturerSckImpl::CheckSettleRefresh(uint64_t session) {
+  __attribute__((objc_precise_lifetime)) id image = nil;
+  cb_desktop_data callback;
+  std::string stream_id;
+  bool rearm = false;
+  SckHelper* __strong helper = nil;
+  {
+    std::lock_guard lock(lock_);
+    settle_timer_armed_ = false;
+    if (!capture_requested_ || session != capture_session_ ||
+        !stream_running_ || configuration_in_flight_ ||
+        awaiting_recovery_filter_ || !idle_image_ ||
+        post_motion_refreshes_remaining_ <= 0) {
+      return;
+    }
+    const auto now = Clock::now();
+    if (now - last_delivery_ < kFinalFrameRefreshDelay) {
+      rearm = true;
+      settle_timer_armed_ = true;
+      helper = helper_;
+    } else if (applied_filter_revision_ == GetMacPrivacyCaptureState().revision) {
+      image = idle_image_;
+      callback = _on_data;
+      stream_id = current_stream_id_;
+      last_delivery_ = now;
+      --post_motion_refreshes_remaining_;
+      if (post_motion_refreshes_remaining_ > 0) {
+        rearm = true;
+        settle_timer_armed_ = true;
+        helper = helper_;
+      }
+    }
+  }
+  if (image) {
+    DeliverPixelBuffer(callback, stream_id, (__bridge CVPixelBufferRef)image);
+  }
+  if (rearm && helper) {
+    [helper scheduleSettleCheck:session];
+  }
+}
+
 void ScreenCapturerSckImpl::CaptureSuspended(SCStream* source) {
   std::lock_guard lock(lock_);
   if (capture_requested_ && source == stream_ &&
@@ -1163,6 +1208,9 @@ void ScreenCapturerSckImpl::OnNewCVPixelBuffer(SCStream* source,
   std::string stream_id;
   bool log_native_output = false;
   bool restarted = false;
+  bool arm_settle = false;
+  uint64_t settle_session = 0;
+  SckHelper* __strong helper = nil;
   {
     std::lock_guard<std::mutex> lock(lock_);
     if (!_on_data || !capture_requested_ || source != stream_ || awaiting_recovery_filter_) {
@@ -1204,6 +1252,15 @@ void ScreenCapturerSckImpl::OnNewCVPixelBuffer(SCStream* source,
     if (!configuration_in_flight_ || !applied_configuration_ || idle_image_)
       idle_image_ = (__bridge id)pixelBuffer;
     last_delivery_ = Clock::now();
+    // Deliver 2 fast post-motion settle refreshes (~67ms & ~140ms after motion
+    // stops) so any scroll-burst motion QP snaps immediately to crisp text.
+    post_motion_refreshes_remaining_ = 2;
+    if (!settle_timer_armed_ && helper_) {
+      settle_timer_armed_ = true;
+      arm_settle = true;
+      settle_session = capture_session_;
+      helper = helper_;
+    }
     if (!native_output_logged_) {
       native_output_logged_ = true;
       log_native_output = true;
@@ -1215,6 +1272,9 @@ void ScreenCapturerSckImpl::OnNewCVPixelBuffer(SCStream* source,
   }
   if (restarted) callback(nullptr, kBackendReset, 0, 0, "", nullptr);
   DeliverPixelBuffer(callback, stream_id, pixelBuffer);
+  if (arm_settle && helper) {
+    [helper scheduleSettleCheck:settle_session];
+  }
 }
 
 void ScreenCapturerSckImpl::StartOrReconfigureCapturer() {
@@ -1303,6 +1363,13 @@ void ScreenCapturerSckImpl::StartOrReconfigureCapturer() {
     std::lock_guard<std::mutex> lock(self->_capturer_lock);
     if (self->_capturer && self->_capturer->CheckCaptureHealth(session))
       [self scheduleHealthCheck:session];
+  });
+}
+- (void)scheduleSettleCheck:(uint64_t)session {
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 72 * NSEC_PER_MSEC),
+                 _completion_queue, ^{
+    std::lock_guard<std::mutex> lock(self->_capturer_lock);
+    if (self->_capturer) self->_capturer->CheckSettleRefresh(session);
   });
 }
 - (void)screenParametersChanged:(NSNotification*)notification {

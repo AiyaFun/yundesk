@@ -763,10 +763,11 @@ MiniRtcParams Parameters(Session* s, bool controller) {
   p.video_content_type = MiniRtcVideoContentType::ScreenContent;
   const bool is_official =
       (s->host == "yundesk-pub.iyunci.cn" || s->host == "signal.iyunci.cn");
-  p.video_quality = !controller ? MiniRtcVideoQualityHigh
-                                : (is_official ? MiniRtcVideoQualityMedium : MiniRtcVideoQualityHigh);
-  p.video_frame_rate = controller ? 30 : 45;
-  p.video_degradation_preference = MiniRtcVideoDegradationPreference::Balanced;
+  p.video_quality = MiniRtcVideoQualityHigh;
+  p.video_frame_rate = controller ? 60 : 45;
+  p.video_degradation_preference =
+      controller ? MiniRtcVideoDegradationPreference::MaintainResolution
+                 : MiniRtcVideoDegradationPreference::Balanced;
   p.direct_start_bitrate_bps = 8000000;
   p.relay_start_bitrate_bps = is_official ? 2500000 : 4000000;
   p.on_signal_status = Signal; p.on_connection_status = Connection;
