@@ -398,6 +398,9 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     override func willMove(toWindow newWindow: UIWindow?) {
+        if newWindow == nil {
+            stopWheelMomentum()
+        }
         if let window {
             NotificationCenter.default.removeObserver(self, name: UIWindow.didBecomeKeyNotification, object: window)
             NotificationCenter.default.removeObserver(self, name: UIWindow.didResignKeyNotification, object: window)
@@ -944,13 +947,6 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
                                     height: viewportOffset.height + translation.y)
         viewportOffset = constrainedViewportOffset(proposedOffset, scale: viewportScale)
         publishViewport(keepingTip: tip)
-    }
-
-    override func willMove(toWindow newWindow: UIWindow?) {
-        super.willMove(toWindow: newWindow)
-        if newWindow == nil {
-            stopWheelMomentum()
-        }
     }
 
     private func stopWheelMomentum() {
