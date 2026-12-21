@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.8.1)</strong></p>
+  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.8.2)</strong></p>
   <p>macOS · Windows · Linux · iOS / iPadOS · Android (Controller + Rootless 1080p Host) · Web · Terminal CLI · AI Agent (MCP) · <strong>12 Native UI Languages</strong></p>
   <p>
     🌐 <a href="README.md">简体中文</a> ·
@@ -32,7 +32,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.8.1-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.8.2-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#reproducible-minirtc-120fps--impairment-benchmark)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#key-features--exclusives)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -151,10 +151,12 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="whats-new-in-v370"></a>
 
-## 🚀 What's New in `v3.8.1`
+## 🚀 What's New in `v3.8.2`
 
-- **`v3.8.1` — Razor-Sharp & Silky-Smooth 60FPS+ Scrolling, Full Privacy Screen ("Turn Off Physical Displays" Virtual Single-Screen Isolation) & Mobile Refresh Fix**:
-  - **Crisp & Zero-Lag Scrolling**: Bounded `ScreenContent` `EncoderBitrateAdjuster` utilization to `≤ 1.22x` (preventing `2.0x` bitrate-halving blur without VBR queue bloat), configured macOS VideoToolbox with dual-window `DataRateLimits` (`250 ms @ 1.25x` + `1 s @ 1.12x`) while keeping native macOS/Windows Spatial Adaptive QP active, tightened Pacer admission/queue limits to `55/75 ms` (`70/95 ms` on relay), defaulted sessions to `60 FPS + Balanced` adaptation (`1:1 1080p60` on isolated virtual displays), enabled macOS continuous pixel scrolling (`kCGScrollEventUnitPixel`), fixed iOS two-finger scroll multi-notch truncation with `60–120 Hz` inertial momentum scrolling across iOS & Android, and added `67 ms` post-scroll settle refresh on macOS `ScreenCaptureKit`;
+- **`v3.8.2` — Razor-Sharp & Zero-Lag 60FPS+ Scrolling, macOS Native Continuous Pixel Wheel & iOS/Android 60–120Hz Inertial Momentum Scrolling**:
+  - **Crisp & Ultra-Low-Latency Video**: Bounded `ScreenContent` `EncoderBitrateAdjuster` utilization to `≤ 1.22x` (preventing `2.0x` bitrate-halving blur without VBR queue bloat), configured macOS VideoToolbox with dual-window `DataRateLimits` (`250 ms @ 1.25x` + `1 s @ 1.12x`) while keeping native macOS/Windows Spatial Adaptive QP active, tightened Pacer admission/queue limits to `55/75 ms` (`70/95 ms` on relay), defaulted sessions across Desktop/iOS/Android to `60 FPS + Balanced` adaptation (`1:1 1080p60` on isolated virtual displays to avoid 4K pixel overload), and added `67 ms` post-scroll settle refresh on macOS `ScreenCaptureKit`;
+  - **Pixel-Smooth & Inertial Scrolling**: Enabled macOS native continuous pixel scrolling (`kCGScrollEventUnitPixel`), fixed iOS two-finger scroll multi-notch truncation and remainder loss, and added precise `wheel_delta` forwarding plus `60–120 Hz` post-lift inertial momentum scrolling across iOS & Android.
+- **`v3.8.1` — Full Privacy Screen ("Turn Off Physical Displays" Virtual Single-Screen Isolation) & Mobile Refresh Fix**:
   - **Multi-Monitor → Single Virtual Display on Connect & Auto-Restore on Disconnect**: Restored the complete `Privacy screen on connect` and `Privacy screen mode` (`Privacy cover` / `Pure black` / **`Turn off physical displays`**), autostart, clipboard, and security controls directly inside the Desktop sidebar `Settings` page with instant persistence;
   - **Mobile (Android & iOS) "My Devices → Refresh" Fix**: Force-invalidates stale 25s WebSocket presence cache on refresh, resolves iOS window tap gesture competition & HTTP `401` forced token refresh retry, and adds pull-to-refresh, signed-out Refresh button, and `Refreshing… → ✓ Refreshed` feedback.
 - **`v3.7.6` — 2ms Pacer Micro-Cadence for Silky-Smooth Motion, Seamless Relay→P2P Bitrate Handoff, Zero-IPC macOS CJK Typing & Cleaner UI**:

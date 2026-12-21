@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.8.1）</strong></p>
+  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.8.2）</strong></p>
   <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP) · <strong>全端原生 12 种语言</strong></p>
   <p>
     🌐 <strong>简体中文</strong> ·
@@ -33,7 +33,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.8.1-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.8.2-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#minirtc-确定性弱网与-120fps-延迟基准实测)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#主要功能与独家能力)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -229,10 +229,12 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="近期核心升级"></a>
 
-## 🚀 近期核心升级（v3.5.0 → v3.8.1）
+## 🚀 近期核心升级（v3.5.0 → v3.8.2）
 
-- **`v3.8.1`（最新 · 滑动既清晰锐利又 60FPS 零延迟丝滑跟手 · 左侧「设置」补齐「关闭实体显示器」多屏收拢虚拟单屏 · 修复移动端刷新）**：
-  - **滑动清晰锐利且跟手不卡顿**：桌面流 `EncoderBitrateAdjuster` 突发修正收敛至 `≤ 1.22x`（消除原 `2.0x` 码率折半糊屏且杜绝 VBR 积压），macOS VideoToolbox 配置 `250 ms (+25%) + 1 s (+12%)` 双窗口突发限流并保留 macOS / Windows 硬件空间自适应 QP（Spatial AQ）；收紧 Pacer 队列上限至 `55/75 ms`（中继 `70/95 ms`）、退出静止 ALR 即时探测带宽、全端默认 `60 FPS + Balanced` 智能适配并在「关闭实体显示器」虚拟单屏默认优选 `1:1 1080p60` 避免 4K 像素过载；同时开启 macOS 原生像素级连续平滑滚轮（`kCGScrollEventUnitPixel`），修复 iOS 双指滚动单格截断并新增 iOS / Android `60~120 Hz` 惯性顺滑滚动与 macOS 停滑 `67 ms` 极速收敛帧；
+- **`v3.8.2`（最新 · 彻底解决滑动模糊与迟滞卡顿 · macOS 原生像素级平滑滚轮 · iOS / Android `60~120 Hz` 惯性丝滑滚动）**：
+  - **滑动既清晰锐利又 60 FPS 零延迟跟手**：桌面流 `EncoderBitrateAdjuster` 突发修正收敛至 `≤ 1.22x`（消除原 `2.0x` 码率折半糊屏且杜绝 VBR 积压），macOS VideoToolbox 配置 `250 ms (+25%) + 1 s (+12%)` 双窗口突发硬上限并保留 macOS / Windows 硬件空间自适应 QP（Spatial AQ）；收紧 Pacer 队列上限至 `55/75 ms`（中继 `70/95 ms`）、退出静止 ALR 即时探测带宽、全端默认 `60 FPS + Balanced` 智能适配，并在「关闭实体显示器」虚拟单屏默认优选 `1:1 1080p60` 避免 4K 像素过载与停滑 `67 ms` 极速清晰收敛帧；
+  - **像素级连续滚轮与移动端惯性滚动**：开启 macOS 被控端原生 `kCGScrollEventUnitPixel` 连续像素级平滑滚轮（消除 `60 px` 起步死区与整行跳变），修复 iOS 双指快滑单格截断与丢余量问题，并为 iOS 与 Android 新增精细滚轮（`wheel_delta`）及 `60~120 Hz` 松手惯性顺滑减速滚动。
+- **`v3.8.1`（桌面端左侧「设置」补齐「关闭实体显示器」多屏收拢虚拟单屏 · 彻底修复移动端「我的设备」点击刷新无效）**：
   - **多屏被控一键收拢虚拟单屏 & 断开自动还原**：在桌面端主窗口左侧「设置」页完整恢复「被连接时开启隐私屏」与「隐私屏模式（隐私提示画面 / 纯黑画面 / **关闭实体显示器**）」等全量卡片并支持即时保存生效；多屏被控电脑远控期间自动收拢至 1 块独立虚拟单屏，断开后无损还原原有多屏拓扑与窗口位置；
   - **移动端（Android & iOS）「我的设备 → 刷新」修复**：点击刷新强制失效 25 秒旧 WebSocket 在线缓存并重探信令，修复 iOS 手势竞争与 `401` 续期重试，补齐未登录模式刷新按钮、下拉刷新与 `刷新中… → ✓ 已刷新` 状态反馈。
 - **`v3.7.6`（2ms 微突发丝滑稳帧消除微卡顿 · 中继升直连无缝码率承接 · 中文输入零 IPC 阻塞 · 精简移除 AI 诊断）**：
