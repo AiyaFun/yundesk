@@ -7,6 +7,7 @@ export component GallerySettings inherits Rectangle {
     in-out property <int> frame-rate-index: 0;
     in-out property <int> bandwidth-index: 3;
     in property <string> error;
+    callback changed();
     SettingsGroup {
         y: 0px; width: parent.width;
         title: GalleryStrings.texts[145]; rows: 3;
@@ -20,6 +21,7 @@ export component GallerySettings inherits Rectangle {
                 model: [GalleryStrings.texts[147],
                     "320 × 180", "640 × 360", "1280 × 720", "1920 × 1080", "2560 × 1440", "3840 × 2160",
                     GalleryStrings.texts[148]];
+                selected => { root.changed(); }
             }
         }
         SettingsRow {
@@ -30,6 +32,7 @@ export component GallerySettings inherits Rectangle {
                 x: 136px; y: 4px; width: parent.width - 150px;
                 current-index <=> root.frame-rate-index;
                 model: [GalleryStrings.texts[150], "15 FPS", "30 FPS", "60 FPS", "120 FPS", "144 FPS"];
+                selected => { root.changed(); }
             }
         }
         SettingsRow {
@@ -40,6 +43,7 @@ export component GallerySettings inherits Rectangle {
                 x: 136px; y: 4px; width: parent.width - 150px;
                 current-index <=> root.bandwidth-index;
                 model: ["2 Mbps", "5 Mbps", "10 Mbps", "20 Mbps", "50 Mbps", "100 Mbps"];
+                selected => { root.changed(); }
             }
         }
     }

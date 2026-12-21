@@ -2499,7 +2499,9 @@ void GuiApplication::InitializeSystemTray() {
       return;
     }
     show_window();
-    ui_->main->set_settings_open(true);
+    ui_->main->set_settings_open(false);
+    ui_->main->set_sidebar_tab(4);
+    ResetSettingsUi();
   };
   auto exit_app = [this] {
     exit_ = true;
@@ -3159,6 +3161,9 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
           main->set_receive_folder_pending(false);
           if (!exit_ && !folder.empty()) {
             main->set_file_save_path(UiText(folder));
+            if (!main->get_settings_open() && main->get_sidebar_tab() == 4) {
+              SaveSettingsFromUi(main->get_gallery_mode());
+            }
           }
         });
 #else
@@ -3169,6 +3174,9 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
                                         : nullptr);
     if (folder) {
       main->set_file_save_path(folder);
+      if (!main->get_settings_open() && main->get_sidebar_tab() == 4) {
+        SaveSettingsFromUi(main->get_gallery_mode());
+      }
     }
 #endif
   });
@@ -9873,7 +9881,7 @@ void GuiApplication::ApplySettingsFromConfig(bool reconnect) {
     ui_->localized_language = -1;
     for (const auto& window : {ui_->main, ui_->wall})
       window->set_ip_direct_enabled(config_center_->IsIpDirectEnabled());
-    if (!ui_->main->get_settings_open()) ResetSettingsUi();
+    if (!ui_->main->get_settings_open() && ui_->main->get_sidebar_tab() != 4) ResetSettingsUi();
     if (!ui_->wall->get_settings_open()) ResetSettingsUi(true);
   }
   ApplyLanSettings();
@@ -10635,8 +10643,11 @@ void GuiApplication::PollReceiveFolderDialog() {
   auto& window = ui_->Window(picker->gallery);
   try {
     const auto path = picker->result.get();
-    if (window->get_settings_open() && !path.empty()) {
+    if ((window->get_settings_open() || window->get_sidebar_tab() == 4) && !path.empty()) {
       window->set_file_save_path(UiText(path));
+      if (!window->get_settings_open() && window->get_sidebar_tab() == 4) {
+        SaveSettingsFromUi(picker->gallery);
+      }
     }
   } catch (const std::exception& error) {
     LOG_WARN("Windows folder selection failed: {}", error.what());

@@ -1207,6 +1207,28 @@ export component MainWindow inherits Window {
     in-out property <bool> account-allow-mutual-control: true;
     callback set-account-mutual-control(bool);
     in-out property <int> sidebar-tab: 0; // 0 = Remote Control, 1 = Embedded Desktop Wall, 2 = My Devices
+    private property <int> prev-sidebar-tab: 0;
+    private property <bool> inline-settings-saved: false;
+    Timer {
+        interval: 1600ms;
+        running: root.inline-settings-saved;
+        triggered => { root.inline-settings-saved = false; }
+    }
+    changed sidebar-tab => {
+        if root.prev-sidebar-tab == 4 && root.sidebar-tab != 4 {
+            root.save-settings();
+            root.autostart-guide-open = false;
+        }
+        if root.sidebar-tab == 4 && root.prev-sidebar-tab != 4 {
+            root.inline-settings-saved = false;
+            root.gallery-resolution-draft = root.gallery-resolution-index;
+            root.gallery-frame-rate-draft = root.gallery-frame-rate-index;
+            root.gallery-bandwidth-draft = root.gallery-bandwidth-index;
+            root.gallery-action("settings-open", "");
+            if root.autostart-system-managed { root.refresh-autostart-status(); }
+        }
+        root.prev-sidebar-tab = root.sidebar-tab;
+    }
     in property <[CloudDeviceItem]> cloud-devices: [];
     callback open-cloud-devices();
     callback refresh-cloud-devices();
@@ -2062,10 +2084,16 @@ export component MainWindow inherits Window {
                     y: 10px;
                     width: 96px; height: 32px;
                     primary: true;
-                    text: GalleryStrings.texts[34];
+                    text: root.inline-settings-saved
+                        ? ((GalleryStrings.language == 0 || GalleryStrings.language == 3) ? "✓ 已保存" : "✓ Saved")
+                        : GalleryStrings.texts[34];
                     text-size: 12px;
                     enabled: !root.receive-folder-pending;
-                    clicked => { root.save-settings(); }
+                    clicked => {
+                        if root.save-settings() {
+                            root.inline-settings-saved = true;
+                        }
+                    }
                 }
                 if root.sidebar-tab == 5: WorkbenchButton {
                     x: parent.width - self.width - 24px;
@@ -3888,16 +3916,142 @@ export component MainWindow inherits Window {
                         rows: 1 + (root.slint-backend-options.length > 0 ? 1 : 0) + (root.immersive-fullscreen-available ? 1 : 0);
                         SettingsRow {
                             label: UiStrings.language; divider: root.immersive-fullscreen-available || root.slint-backend-options.length > 0;
-                            SettingsSelect { x: parent.width - 196px; y: 5px; width: 182px; model: root.language-options; current-index <=> root.language-index; }
+                            SettingsSelect {
+                                x: parent.width - 196px; y: 5px; width: 182px;
+                                model: root.language-options;
+                                current-index <=> root.language-index;
+                                selected => { root.save-settings(); }
+                            }
                         }
                         if root.immersive-fullscreen-available: SettingsToggleRow {
                             label: UiStrings.immersive-fullscreen;
                             divider: root.slint-backend-options.length > 0;
                             checked <=> root.immersive-fullscreen;
+                            clicked => { root.save-settings(); }
                         }
                         if root.slint-backend-options.length > 0: SettingsRow {
                             label: UiStrings.slint-backend; divider: false;
-                            SettingsSelect { x: parent.width - 166px; y: 5px; width: 152px; model: root.slint-backend-options; current-index <=> root.slint-backend-index; }
+                            SettingsSelect {
+                                x: parent.width - 166px; y: 5px; width: 152px;
+                                model: root.slint-backend-options;
+                                current-index <=> root.slint-backend-index;
+                                selected => { root.save-settings(); }
+                            }
+                        }
+                    }
+                    SettingsGroup {
+                        title: GalleryStrings.texts[120];
+                        rows: 4 + (root.privacy-setting-available ? 1 : 0)
+                            + (root.mute-local-audio-available ? 1 : 0)
+                            + (root.vb-cable-setup-visible ? 1 : 0)
+                            + (root.mac-permission-settings-visible ? 1 : 0)
+                            + (root.portable-service-settings-visible ? 1 : 0);
+                        SettingsToggleRow {
+                            label: UiStrings.privacy-on-connect;
+                            checked <=> root.privacy-on-connect-enabled;
+                            enabled: root.privacy-setting-available;
+                            clicked => { root.save-settings(); }
+                        }
+                        if root.privacy-setting-available: SettingsRow {
+                            label: UiStrings.privacy-mode;
+                            label-reserve: inline-privacy-select.width + 28px;
+                            inline-privacy-select := SettingsSelect {
+                                x: parent.width - self.width - 14px; y: 5px; width: 220px;
+                                accessible-label: UiStrings.privacy-mode;
+                                model: root.privacy-mode-options;
+                                enabled-options: root.privacy-modes-enabled;
+                                current-index <=> root.privacy-mode-index;
+                                selected => { root.save-settings(); }
+                            }
+                        }
+                        SettingsToggleRow {
+                            label: UiStrings.privacy-local-unlock;
+                            checked <=> root.privacy-local-unlock-allowed;
+                            enabled: root.privacy-setting-available;
+                            clicked => { root.save-settings(); }
+                        }
+                        SettingsToggleRow {
+                            label: UiStrings.lock-on-disconnect;
+                            checked <=> root.lock-on-disconnect-enabled;
+                            enabled: root.lock-on-disconnect-available;
+                            clicked => { root.save-settings(); }
+                        }
+                        SettingsToggleRow {
+                            label: UiStrings.clipboard-sync;
+                            checked <=> root.clipboard-sync-enabled;
+                            divider: root.mute-local-audio-available || root.vb-cable-setup-visible
+                                || root.mac-permission-settings-visible || root.portable-service-settings-visible;
+                            clicked => { root.save-settings(); }
+                        }
+                        if root.mute-local-audio-available: SettingsToggleRow {
+                            label: UiStrings.mute-local-audio;
+                            checked <=> root.mute-local-audio;
+                            divider: root.vb-cable-setup-visible || root.mac-permission-settings-visible
+                                || root.portable-service-settings-visible;
+                            clicked => { root.save-settings(); }
+                        }
+                        if root.vb-cable-setup-visible: SettingsRow {
+                            label: UiStrings.receive-microphone;
+                            divider: root.mac-permission-settings-visible || root.portable-service-settings-visible;
+                            label-reserve: inline-cable-download.width + 28px;
+                            inline-cable-download := SettingsButton {
+                                x: parent.width - self.width - 14px; y: 5px;
+                                width: max(102px, self.label-width); height: 28px;
+                                text: UiStrings.download-vb-cable;
+                                clicked => { root.open-vb-cable-website(); }
+                            }
+                        }
+                        if root.mac-permission-settings-visible: SettingsRow {
+                            label: UiStrings.system-permissions;
+                            divider: root.portable-service-settings-visible;
+                            label-reserve: inline-permissions-button.width + 28px;
+                            inline-permissions-button := SettingsButton {
+                                x: parent.width - self.width - 14px; y: 5px;
+                                width: max(102px, self.label-width); height: 28px;
+                                text: UiStrings.manage-system-permissions;
+                                clicked => { root.open-permissions(); }
+                            }
+                        }
+                        if root.portable-service-settings-visible: SettingsRow {
+                            label: UiStrings.service-settings-label; divider: false;
+                            label-reserve: inline-service-button.width + 28px;
+                            inline-service-button := SettingsButton {
+                                x: parent.width - self.width - 14px; y: 5px;
+                                width: max(102px, self.label-width); height: 28px;
+                                text: root.portable-service-installed || root.portable-service-needs-repair
+                                    ? UiStrings.repair-service : UiStrings.install-service;
+                                enabled: !root.portable-service-installing;
+                                clicked => { root.open-portable-service(); }
+                            }
+                        }
+                    }
+                    SettingsGroup {
+                        title: "安全与设备信任";
+                        rows: 3;
+                        SettingsRow {
+                            label: "允许同账号设备相互控制（同步本机至「我的设备」）"; divider: true;
+                            ToggleSwitch {
+                                x: parent.width - 50px; y: 9px;
+                                checked <=> root.account-allow-mutual-control;
+                                toggled(v) => { root.set-account-mutual-control(v); }
+                            }
+                        }
+                        SettingsToggleRow {
+                            label: TrustStrings.only;
+                            checked <=> root.trusted-devices-only;
+                            divider: true;
+                            clicked => { root.save-settings(); }
+                        }
+                        SettingsRow {
+                            label: "受信任设备（免密互信与配对指纹管理）"; divider: false;
+                            SettingsButton {
+                                x: parent.width - 116px; y: 5px; width: 102px; height: 28px;
+                                text: "管理设备 ›";
+                                clicked => {
+                                    root.trusted-devices-open = true;
+                                    root.trust-action("open", "", "");
+                                }
+                            }
                         }
                     }
                     if !root.ip-only-draft: SettingsGroup {
@@ -3928,6 +4082,7 @@ export component MainWindow inherits Window {
                         SettingsToggleRow {
                             label: UiStrings.disable-relay; divider: true;
                             checked <=> root.disable-relay-enabled;
+                            clicked => { root.save-settings(); }
                         }
                         SettingsRow {
                             label: (GalleryStrings.language == 0 || GalleryStrings.language == 3) ? "网络协议 (IPv4 / IPv6)" : "IP Protocol (IPv4 / IPv6)";
@@ -3938,29 +4093,7 @@ export component MainWindow inherits Window {
                                     ? ["自动 (IPv4 + IPv6)", "仅 IPv4", "仅 IPv6"]
                                     : ["Auto (IPv4 + IPv6)", "IPv4 Only", "IPv6 Only"];
                                 current-index <=> root.ip-protocol-index;
-                            }
-                        }
-                    }
-                    SettingsGroup {
-                        title: "安全与设备信任";
-                        rows: 2;
-                        SettingsRow {
-                            label: "允许同账号设备相互控制（同步本机至「我的设备」）"; divider: true;
-                            ToggleSwitch {
-                                x: parent.width - 50px; y: 9px;
-                                checked <=> root.account-allow-mutual-control;
-                                toggled(v) => { root.set-account-mutual-control(v); }
-                            }
-                        }
-                        SettingsRow {
-                            label: "受信任设备（免密互信与配对指纹管理）"; divider: false;
-                            SettingsButton {
-                                x: parent.width - 116px; y: 5px; width: 102px; height: 28px;
-                                text: "管理设备 ›";
-                                clicked => {
-                                    root.trusted-devices-open = true;
-                                    root.trust-action("open", "", "");
-                                }
+                                selected => { root.save-settings(); }
                             }
                         }
                     }
@@ -3975,24 +4108,165 @@ export component MainWindow inherits Window {
                                 enabled: !root.settings-session-active;
                                 model: ["H.264", "H.265", "AV1"];
                                 current-index <=> root.codec-index;
+                                selected => { root.save-settings(); }
                             }
                         }
                         if root.show-advanced-settings: SettingsToggleRow {
                             label: UiStrings.desktop-rate-control;
                             checked <=> root.desktop-realtime-rate-control;
+                            clicked => { root.save-settings(); }
                         }
                         if root.show-advanced-settings: SettingsToggleRow {
                             label: UiStrings.pause-video-when-minimized;
                             checked <=> root.pause-video-when-minimized;
+                            clicked => { root.save-settings(); }
                         }
                         if root.show-advanced-settings: SettingsToggleRow {
                             label: UiStrings.use-remote-cursor;
                             checked <=> root.use-remote-cursor;
                             divider: root.auto-virtual-display-available;
+                            clicked => { root.save-settings(); }
                         }
                         if root.show-advanced-settings && root.auto-virtual-display-available: SettingsToggleRow {
                             label: UiStrings.auto-virtual-display; divider: false;
                             checked <=> root.auto-virtual-display;
+                            clicked => { root.save-settings(); }
+                        }
+                    }
+                    SettingsGroup {
+                        title: "语音与文本直传（点击录制任意不冲突快捷键）";
+                        rows: 1;
+                        SettingsRow {
+                            label: "唤出快捷键"; divider: false;
+                            inline-voice-recorder := FocusScope {
+                                x: parent.width - 266px; y: 5px; width: 184px; height: 28px;
+                                key-pressed(event) => {
+                                    if (!root.voice-shortcut-recording) { return reject; }
+                                    if (event.text == Key.Escape) {
+                                        root.voice-shortcut-recording = false;
+                                        return accept;
+                                    }
+                                    let mods = (event.modifiers.meta ? 1 : 0)
+                                        + (event.modifiers.control ? 2 : 0)
+                                        + (event.modifiers.alt ? 4 : 0)
+                                        + (event.modifiers.shift ? 8 : 0);
+                                    if (event.text != "") {
+                                        root.voice-shortcut-recording = false;
+                                        root.record-voice-shortcut(mods, event.text);
+                                    }
+                                    accept
+                                }
+                                Rectangle {
+                                    width: parent.width; height: parent.height;
+                                    border-radius: 6px;
+                                    border-width: 1px;
+                                    border-color: root.voice-shortcut-recording ? #1a73e8 : #d0d5dd;
+                                    background: root.voice-shortcut-recording ? #e8f0fe : white;
+                                    Text {
+                                        text: root.voice-shortcut-recording ? "请按下快捷键 (Esc 取消)" : root.voice-shortcut-label;
+                                        color: root.voice-shortcut-recording ? #1a73e8 : #1f2937;
+                                        font-size: 12px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.voice-shortcut-recording = true;
+                                            inline-voice-recorder.focus();
+                                            root.start-record-voice-shortcut();
+                                        }
+                                    }
+                                }
+                            }
+                            SettingsButton {
+                                x: parent.width - 76px; y: 5px; width: 62px; height: 28px;
+                                text: "恢复默认";
+                                clicked => {
+                                    root.voice-shortcut-recording = false;
+                                    root.reset-voice-shortcut();
+                                }
+                            }
+                        }
+                    }
+                    SettingsGroup {
+                        title: GalleryStrings.texts[123];
+                        rows: root.show-advanced-settings ? 2 : 1;
+                        if !root.autostart-system-managed: SettingsToggleRow {
+                            label: UiStrings.autostart;
+                            checked <=> root.autostart-enabled;
+                            enabled: root.autostart-available && !root.settings-session-active;
+                            divider: root.show-advanced-settings;
+                            clicked => { root.save-settings(); }
+                        }
+                        if root.autostart-system-managed: SettingsToggleRow {
+                            label: UiStrings.autostart;
+                            checked: root.autostart-status == AutostartStatus.enabled;
+                            toggle-on-click: false;
+                            divider: root.show-advanced-settings;
+                            clicked => { root.autostart-guide-open = true; }
+                        }
+                        if root.show-advanced-settings: SettingsToggleRow {
+                            label: UiStrings.daemon;
+                            checked <=> root.daemon-enabled;
+                            enabled: !root.settings-session-active;
+                            divider: false;
+                            clicked => { root.save-settings(); }
+                        }
+                    }
+                    if root.show-advanced-settings && root.service-autostart-platform: Text {
+                        text: root.service-autostart-hint; wrap: word-wrap;
+                        font-size: 11px; color: WorkbenchStyle.muted;
+                    }
+                    if root.show-advanced-settings && root.swap-macos-ctrl-cmd-available: SettingsGroup {
+                        title: UiStrings.keyboard-settings; rows: 1;
+                        SettingsToggleRow {
+                            label: UiStrings.swap-macos-ctrl-cmd;
+                            checked <=> root.swap-macos-ctrl-cmd; divider: false;
+                            clicked => { root.save-settings(); }
+                        }
+                    }
+                    if root.show-advanced-settings: SettingsGroup {
+                        title: GalleryStrings.texts[116];
+                        rows: 2;
+                        SettingsToggleRow {
+                            label: UiStrings.force-relay;
+                            checked <=> root.force-relay-enabled;
+                            enabled: !root.ip-only-draft;
+                            clicked => { root.save-settings(); }
+                        }
+                        SettingsRow {
+                            label: UiStrings.signaling-proxy-label;
+                            enabled: !root.settings-session-active && !root.ip-only-draft;
+                            divider: false;
+                            label-reserve: 256px;
+                            RoundedLineEdit {
+                                x: parent.width - self.width - 14px; y: 5px;
+                                width: 232px; height: 28px;
+                                tint-opacity: 0.25;
+                                text <=> root.signaling-proxy;
+                                enabled: !root.settings-session-active && !root.ip-only-draft;
+                                placeholder-text: UiStrings.signaling-proxy-hint;
+                                accepted => { root.save-settings(); }
+                            }
+                        }
+                    }
+                    if root.show-advanced-settings: SettingsGroup {
+                        title: GalleryStrings.texts[122]; rows: 2;
+                        SettingsToggleRow {
+                            label: UiStrings.save-remote-previews;
+                            checked <=> root.save-remote-previews;
+                            clicked => { root.save-settings(); }
+                        }
+                        SettingsRow {
+                            label: UiStrings.file-save-path;
+                            enabled: !root.settings-session-active; divider: false;
+                            SettingsButton {
+                                x: parent.width - 154px; y: 5px; width: 140px; height: 28px;
+                                text: root.file-save-path == "" ? UiStrings.default-desktop : root.file-save-path;
+                                enabled: !root.settings-session-active;
+                                clicked => { root.browse-save-path(); }
+                            }
                         }
                     }
                     HorizontalLayout {
@@ -4012,6 +4286,7 @@ export component MainWindow inherits Window {
                 frame-rate-index <=> root.gallery-frame-rate-draft;
                 bandwidth-index <=> root.gallery-bandwidth-draft;
                 error: root.gallery-settings-error;
+                changed => { root.save-settings(); }
             }
         }
 
@@ -5664,7 +5939,7 @@ export component MainWindow inherits Window {
         }
     }
 
-    if root.autostart-guide-open && root.settings-open: Rectangle {
+    if root.autostart-guide-open && (root.settings-open || root.sidebar-tab == 4): Rectangle {
         background: #15223835; z: 49;
         TouchArea { clicked => { focus-sink.focus(); } }
         DialogSurface {
