@@ -113,7 +113,7 @@ index 7908e78..9dcfa05 100644
    if (CheckIsCudaEncodeSupported(codec_type)) return true;
  #endif
 diff --git a/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm b/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm
-index 4cfd0aa..9b857d4 100644
+index 4cfd0aa..012b91d 100644
 --- a/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm
 +++ b/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm
 @@ -339,22 +339,11 @@ int VideoToolboxEncoder::Impl::TryCompressionSession(
@@ -143,7 +143,7 @@ index 4cfd0aa..9b857d4 100644
    status = VTCompressionSessionPrepareToEncodeFrames(new_session);
    if (status != noErr) {
      LOG_ERROR("Failed to prepare VideoToolbox encoder session [{}x{}]: {}", width, height, status);
-@@ -428,31 +417,18 @@ int VideoToolboxEncoder::Impl::ApplyBitrateProperties(VTCompressionSessionRef se
+@@ -428,43 +417,54 @@ int VideoToolboxEncoder::Impl::ApplyBitrateProperties(VTCompressionSessionRef se
      return -1;
    }
  
@@ -173,15 +173,60 @@ index 4cfd0aa..9b857d4 100644
    CFRelease(bit_rate_ref);
  
 -  int data_rate_limit[2] = {std::max(1, bitrate / 8), 1};
-+  // Provide 1.6x 1-second burst headroom (matching WebRTC VideoToolbox tuning)
-+  // so sudden full-screen scrolling does not force an immediate QP panic spike
-+  // on frame 1 while AverageBitRate and PacedSender bound sustained send rate.
-+  const int burst_bytes_per_sec = static_cast<int>(std::clamp<int64_t>(
-+      (static_cast<int64_t>(bitrate) * 16) / 80, 1, INT32_MAX));
-+  int data_rate_limit[2] = {burst_bytes_per_sec, 1};
-   CFNumberRef data_rate_limit_numbers[2] = {
-       CFNumberCreate(nullptr, kCFNumberIntType, &data_rate_limit[0]),
-       CFNumberCreate(nullptr, kCFNumberIntType, &data_rate_limit[1])};
+-  CFNumberRef data_rate_limit_numbers[2] = {
+-      CFNumberCreate(nullptr, kCFNumberIntType, &data_rate_limit[0]),
+-      CFNumberCreate(nullptr, kCFNumberIntType, &data_rate_limit[1])};
+-  const void* data_rate_limit_values[2] = {data_rate_limit_numbers[0], data_rate_limit_numbers[1]};
+-  CFArrayRef data_rate_limits =
+-      CFArrayCreate(nullptr, data_rate_limit_values, 2, &kCFTypeArrayCallBacks);
++  // Dual-window DataRateLimits: allow +25% short-term headroom over 250 ms so
++  // frame 1 of scrolling stays sharp, while capping both the 250 ms burst and
++  // the 1.0 s window (+12%) so VideoToolbox cannot dump a full second of idle
++  // credit in 2-3 frames and bloat the sender Pacer queue.
++  const int64_t bytes_per_sec = std::max<int64_t>(1, bitrate / 8);
++  const int short_burst_bytes = static_cast<int>(
++      std::clamp<int64_t>((bytes_per_sec * 125) / 400, 1, INT32_MAX));
++  const double short_window_sec = 0.25;
++  const int one_sec_bytes = static_cast<int>(
++      std::clamp<int64_t>((bytes_per_sec * 112) / 100, 1, INT32_MAX));
++  const int one_sec_window = 1;
++  CFNumberRef dual_limit_numbers[4] = {
++      CFNumberCreate(nullptr, kCFNumberIntType, &short_burst_bytes),
++      CFNumberCreate(nullptr, kCFNumberFloat64Type, &short_window_sec),
++      CFNumberCreate(nullptr, kCFNumberIntType, &one_sec_bytes),
++      CFNumberCreate(nullptr, kCFNumberIntType, &one_sec_window)};
++  const void* dual_limit_values[4] = {
++      dual_limit_numbers[0], dual_limit_numbers[1],
++      dual_limit_numbers[2], dual_limit_numbers[3]};
++  CFArrayRef dual_limits =
++      CFArrayCreate(nullptr, dual_limit_values, 4, &kCFTypeArrayCallBacks);
+   OSStatus limit_status =
+-      VTSessionSetProperty(session, kVTCompressionPropertyKey_DataRateLimits, data_rate_limits);
+-  for (CFNumberRef number : data_rate_limit_numbers) {
++      VTSessionSetProperty(session, kVTCompressionPropertyKey_DataRateLimits, dual_limits);
++  for (CFNumberRef number : dual_limit_numbers) {
+     CFRelease(number);
+   }
+-  CFRelease(data_rate_limits);
++  CFRelease(dual_limits);
++  if (limit_status != noErr) {
++    int fallback_limit[2] = {one_sec_bytes, 1};
++    CFNumberRef fallback_numbers[2] = {
++        CFNumberCreate(nullptr, kCFNumberIntType, &fallback_limit[0]),
++        CFNumberCreate(nullptr, kCFNumberIntType, &fallback_limit[1])};
++    const void* fallback_values[2] = {fallback_numbers[0], fallback_numbers[1]};
++    CFArrayRef fallback_array =
++        CFArrayCreate(nullptr, fallback_values, 2, &kCFTypeArrayCallBacks);
++    limit_status =
++        VTSessionSetProperty(session, kVTCompressionPropertyKey_DataRateLimits, fallback_array);
++    for (CFNumberRef number : fallback_numbers) {
++      CFRelease(number);
++    }
++    CFRelease(fallback_array);
++  }
+ 
+   if (average_status != noErr || limit_status != noErr) {
+     LOG_ERROR("Failed to set VideoToolbox bitrate [{}]: average={}, limit={}", bitrate,
 diff --git a/src/media/video/encode/wmf/wmf_video_encoder.cpp b/src/media/video/encode/wmf/wmf_video_encoder.cpp
 index d1f9aa6..f8d8537 100644
 --- a/src/media/video/encode/wmf/wmf_video_encoder.cpp
@@ -1191,7 +1236,7 @@ index 2970222..e21324d 100644
    static int KcpOutputCallback(const char* buf, int len, ikcpcb* kcp,
                                 void* user);
 diff --git a/src/transport/ice_transport_controller.cpp b/src/transport/ice_transport_controller.cpp
-index 18ce6f5..197fb81 100644
+index 18ce6f5..ad8a514 100644
 --- a/src/transport/ice_transport_controller.cpp
 +++ b/src/transport/ice_transport_controller.cpp
 @@ -33,8 +33,10 @@
@@ -1200,10 +1245,10 @@ index 18ce6f5..197fb81 100644
  
 -constexpr int64_t kDesktopPacerQueueLimitMs = 100;
 -constexpr int64_t kDesktopFrameAdmissionQueueMs = 80;
-+constexpr int64_t kDesktopPacerQueueLimitMs = 120;
-+constexpr int64_t kDesktopFrameAdmissionQueueMs = 90;
-+constexpr int64_t kDesktopRelayPacerQueueLimitMs = 180;
-+constexpr int64_t kDesktopRelayFrameAdmissionQueueMs = 135;
++constexpr int64_t kDesktopPacerQueueLimitMs = 75;
++constexpr int64_t kDesktopFrameAdmissionQueueMs = 55;
++constexpr int64_t kDesktopRelayPacerQueueLimitMs = 95;
++constexpr int64_t kDesktopRelayFrameAdmissionQueueMs = 70;
  // Rolling window shared by the encode queue delay and the encode stage timings
  // below. File scope so the capture-side copy, which is measured before the
  // frame reaches the encode queue, can use the same window.
@@ -1240,7 +1285,7 @@ index 18ce6f5..197fb81 100644
            : 2000));
    paced_sender_->SetAllowProbeWithoutMediaPacket(false);
    std::weak_ptr<IceTransportController> weak_this = shared_from_this();
-@@ -884,24 +894,68 @@ int IceTransportController::SendVideo(const MiniRtcVideoFrame* video_frame,
+@@ -884,24 +894,51 @@ int IceTransportController::SendVideo(const MiniRtcVideoFrame* video_frame,
          std::lock_guard<std::mutex> keyframe_lock(force_i_frame_streams_mutex_);
          keyframe_pending = force_i_frame_streams_.count(channel_name) != 0;
        }
@@ -1259,23 +1304,6 @@ index 18ce6f5..197fb81 100644
 +      int effective_fps = media_config_.max_frame_rate;
 +      if (is_screen && !true_lan_direct) {
 +        effective_fps = std::min(60, effective_fps);
-+        // Preserve readable text QP during scrolling when WAN/Relay BWE is still
-+        // ramping up from static-screen ALR: guarantee at least ~0.060 bits/pixel
-+        // per admitted motion frame (down to a smooth 24 fps floor) instead of
-+        // diluting low bandwidth across 60 starved blurry frames/sec.
-+        const int active_bps = context->desired_target_bitrate.value_or(
-+            media_config_.init_bitrate);
-+        const int enc_w = context->target_width.value_or(
-+            context->source_width > 0 ? context->source_width : 1920);
-+        const int enc_h = context->target_height.value_or(
-+            context->source_height > 0 ? context->source_height : 1080);
-+        const int64_t pixels =
-+            std::max<int64_t>(320 * 180, static_cast<int64_t>(enc_w) * enc_h);
-+        const int64_t min_bits_per_frame =
-+            std::max<int64_t>(20000, (pixels * 60) / 1000);  // 0.060 bpp
-+        const int bpp_fps_cap = static_cast<int>(std::clamp<int64_t>(
-+            active_bps / min_bits_per_frame, 24, effective_fps));
-+        effective_fps = std::min(effective_fps, bpp_fps_cap);
 +        const int64_t min_interval_us =
 +            std::max<int64_t>(15500, (1000000 / std::max(1, effective_fps)) - 800);
 +        if (!keyframe_pending && context->last_admitted_capture_us >= 0 &&
@@ -1314,7 +1342,7 @@ index 18ce6f5..197fb81 100644
        context->video_send_diagnostics.OnAdmission(
            clock_->CurrentTimeMs(), expected_queue_full || oldest_packet_expired,
            expected_queue.ms(), oldest_wait.ms());
-@@ -2611,7 +2665,14 @@ void IceTransportController::SetRelayPath(bool relay_path,
+@@ -2611,7 +2648,14 @@ void IceTransportController::SetRelayPath(bool relay_path,
          if (paced_sender_) {
            paced_sender_->PauseProbingUntil(now);
            paced_sender_->SetSendBurstInterval(TimeDelta::Millis(
@@ -1330,7 +1358,7 @@ index 18ce6f5..197fb81 100644
            paced_sender_->SetMaxBurstSize(PacingController::kMaxBurstSize);
            paced_sender_->SetMaxHoldBackWindow(
                PacedSender::kDefaultMaxHoldBackWindow);
-@@ -2691,13 +2752,15 @@ IceTransportController::CreateUnpacedSendFunction(StreamType type) {
+@@ -2691,13 +2735,15 @@ IceTransportController::CreateUnpacedSendFunction(StreamType type) {
      if (self->PrepareUnpacedPacket(data, size, protected_packet) < 0) return -1;
  
      const int result = self->ice_agent_->Send(data, size);
@@ -1353,7 +1381,7 @@ index 18ce6f5..197fb81 100644
        }
      }
      return result;
-@@ -4529,9 +4592,11 @@ void IceTransportController::UpdateVideoBitrateAllocation() {
+@@ -4529,9 +4575,11 @@ void IceTransportController::UpdateVideoBitrateAllocation() {
          continue;
        }
  
@@ -1462,7 +1490,7 @@ index 4fffe9a..a30e2e3 100644
    PacedSender(std::shared_ptr<IceAgent> ice_agent,
                std::shared_ptr<webrtc::Clock> clock,
 diff --git a/src/transport/video_encoder_rate_control.h b/src/transport/video_encoder_rate_control.h
-index 43879e1..b31089f 100644
+index 43879e1..658521b 100644
 --- a/src/transport/video_encoder_rate_control.h
 +++ b/src/transport/video_encoder_rate_control.h
 @@ -21,7 +21,8 @@ namespace minirtc {
@@ -1475,20 +1503,23 @@ index 43879e1..b31089f 100644
      target_bitrate_bps_ = std::max(0, media_bitrate_bps);
      cwnd_drop_interval_ = 0;
      const int min_bitrate = std::max(0, min_bitrate_bps);
-@@ -38,8 +39,11 @@ class VideoEncoderRateControl {
+@@ -38,8 +39,14 @@ class VideoEncoderRateControl {
        }
      }
      bitrate_adjuster_.SetFrameCadence(encoder_frame_rate_, cwnd_drop_interval_);
-+    // For ScreenContent, bounded Pacer frame admission already governs transient
-+    // motion bursts. Dividing the hardware CBR target by 2.0x during scrolling
-+    // after a static idle window starves per-frame bits and crushes text QP.
++    // For ScreenContent, cap transient overshoot correction to 1.22x instead of
++    // 2.0x: short scroll bursts (<500 ms) keep 100% target bitrate for crisp
++    // text, while sustained multi-second overshoot is gently trimmed (~18% max)
++    // so hardware VBR bursts never bloat the Pacer queue or stall frames.
++    const double raw_utilization =
++        now_ms >= 0 ? bitrate_adjuster_.Utilization(now_ms) : 1.0;
      encoder_utilization_ =
 -        now_ms >= 0 ? bitrate_adjuster_.Utilization(now_ms) : 1;
-+        (!screen_content && now_ms >= 0) ? bitrate_adjuster_.Utilization(now_ms) : 1.0;
++        screen_content ? std::clamp(raw_utilization, 1.0, 1.22) : raw_utilization;
      // The nominal minimum only limits CWND pushback. It is not a codec
      // floor: measured overshoot still needs correction below that bitrate.
      encoder_target_bps_ =
-@@ -60,7 +64,8 @@ class VideoEncoderRateControl {
+@@ -60,7 +67,8 @@ class VideoEncoderRateControl {
      bitrate_adjuster_.OnEncoderInput(now_ms);
    }
  
@@ -1498,7 +1529,7 @@ index 43879e1..b31089f 100644
      if (last_capture_us_ < 0 || now_us < last_capture_us_ ||
          now_us - last_capture_us_ > 1000000) {
        Reset();
-@@ -81,7 +86,8 @@ class VideoEncoderRateControl {
+@@ -81,7 +89,8 @@ class VideoEncoderRateControl {
      last_dropper_input_us_ = now_us;
      frame_dropper_.SetRates(target_bitrate_bps_ / 1000.0, input_fps);
      frame_dropper_.Leak(input_fps);
@@ -1508,42 +1539,6 @@ index 43879e1..b31089f 100644
        ++rate_dropped_frames_;
        bitrate_adjuster_.OnFrameOpportunity(now_us / 1000, true);
        return true;
-diff --git a/src/ws/ws_client.cpp b/src/ws/ws_client.cpp
-index 7c10a5a..620e379 100644
---- a/src/ws/ws_client.cpp
-+++ b/src/ws/ws_client.cpp
-@@ -410,6 +410,16 @@ void WsClient::RegisterHandlers() {
-   m_endpoint_->set_access_channels(websocketpp::log::alevel::none);
- 
-   std::weak_ptr<WsClient> weak_self = shared_from_this();
-+  m_endpoint_->set_tcp_post_init_handler(
-+      [endpoint = m_endpoint_.get()](websocketpp::connection_hdl hdl) {
-+        if (!endpoint) return;
-+        websocketpp::lib::error_code ec;
-+        if (auto con = endpoint->get_con_from_hdl(hdl, ec); !ec && con) {
-+          websocketpp::lib::asio::error_code sock_ec;
-+          con->get_raw_socket().set_option(
-+              websocketpp::lib::asio::ip::tcp::no_delay(true), sock_ec);
-+        }
-+      });
-   m_endpoint_->set_tls_init_handler(
-       [weak_self](websocketpp::connection_hdl hdl) {
-         if (auto self = weak_self.lock()) {
-@@ -893,6 +903,14 @@ void WsClient::OnOpen(client* c, websocketpp::connection_hdl hdl) {
-   if (shutdown_ || c != GetTransport().endpoint.get()) {
-     return;
-   }
-+  {
-+    websocketpp::lib::error_code ec;
-+    if (auto con = c->get_con_from_hdl(hdl, ec); !ec && con) {
-+      websocketpp::lib::asio::error_code sock_ec;
-+      con->get_raw_socket().set_option(
-+          websocketpp::lib::asio::ip::tcp::no_delay(true), sock_ec);
-+    }
-+  }
-   LOG_INFO("WebSocket connection opened");
- #ifndef NDEBUG
-   TraceSignal("websocket_open");
 diff --git a/tests/network_impairment_benchmark_test.cpp b/tests/network_impairment_benchmark_test.cpp
 new file mode 100644
 index 0000000..0f3df08

@@ -90,7 +90,7 @@ enum VideoAdaptationPolicy: String, CaseIterable, Identifiable, Codable {
     static var saved: VideoAdaptationPolicy {
         guard let rawValue = UserDefaults.standard.string(forKey: defaultsKey),
               let policy = VideoAdaptationPolicy(rawValue: rawValue) else {
-            return .qualityPriority
+            return .balanced
         }
         return policy
     }
@@ -156,9 +156,9 @@ struct MobileSessionPreferences: Codable {
     var fixedPicture = false
     var gameMode = false
     var nativeTouch = false
-    var videoAdaptationPolicy = VideoAdaptationPolicy.qualityPriority
+    var videoAdaptationPolicy = VideoAdaptationPolicy.balanced
     var savedVideoQuality = -1
-    var savedVideoRate = 30
+    var savedVideoRate = 60
 
     static var global: Self {
         let defaults = UserDefaults.standard
@@ -174,7 +174,7 @@ struct MobileSessionPreferences: Codable {
                     nativeTouch: defaults.bool(forKey: "crossdesk.mobile.native-touch"),
                     videoAdaptationPolicy: .saved,
                     savedVideoQuality: defaults.object(forKey: "crossdesk.mobile.video-quality") as? Int ?? -1,
-                    savedVideoRate: RemoteVideoSettings.frameRates.contains(rate) ? rate : 30)
+                    savedVideoRate: RemoteVideoSettings.frameRates.contains(rate) ? rate : 60)
     }
 
     func saveGlobal() {

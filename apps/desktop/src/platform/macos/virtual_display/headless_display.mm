@@ -96,7 +96,13 @@ CDVirtualDisplay* CreateDisplay(uint32_t serial = kHeadlessSerial) {
     if (supports_portrait) {
       add_modes(portrait_modes, standard_portrait_modes, true);
     }
-    for (BOOL hidpi : {YES, NO}) {
+    // For privacy display-off isolation (kPrivacySerial), prefer 1:1 native
+    // 1080p60 first so collapsing multi-monitor onto a single virtual screen
+    // avoids a 3840x2160 (4x pixel) Retina backing buffer overload by default.
+    const std::initializer_list<BOOL> hidpi_order =
+        (serial == kPrivacySerial) ? std::initializer_list<BOOL>{NO, YES}
+                                   : std::initializer_list<BOOL>{YES, NO};
+    for (BOOL hidpi : hidpi_order) {
       settings.hiDPI = hidpi;
       if (supports_portrait) {
         @try {

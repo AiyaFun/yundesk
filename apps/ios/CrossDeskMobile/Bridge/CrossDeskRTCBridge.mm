@@ -125,7 +125,7 @@ struct RTCState {
   std::string signaling_proxy;
   int signal_port = 0;
   MiniRtcVideoDegradationPreference video_adaptation_policy =
-      MiniRtcVideoDegradationPreference::MaintainResolution;
+      MiniRtcVideoDegradationPreference::Balanced;
   bool identity_ready = false;
   std::deque<PresenceRequest> presence_requests;
   bool identity_recovery_attempted = false;
@@ -314,11 +314,11 @@ std::string BaseIdentity(const std::string &identity) {
                                         : identity.substr(0, separator);
 }
 
-std::string MouseJSON(float x, float y, int wheel, int flag) {
+std::string MouseJSON(float x, float y, int wheel, int flag, int wheel_delta = 0) {
   RemoteAction action{};
   action.type = ControlType::mouse;
   action.m = {std::clamp(x, 0.0f, 1.0f), std::clamp(y, 0.0f, 1.0f),
-              wheel, static_cast<MouseFlag>(flag)};
+              wheel, static_cast<MouseFlag>(flag), false, 0, 0, wheel_delta};
   return action.to_json();
 }
 
@@ -593,6 +593,10 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   std::atomic<uint64_t> _signalGeneration;
   std::atomic<uint64_t> _presenceGeneration;
   std::atomic<uint64_t> _networkingGeneration;
+  std::atomic<bool> _supportsPreciseWheel;
+  std::mutex _scrollRemainderMutex;
+  double _scrollRemainderX;
+  double _scrollRemainderY;
 }
 
 + (NSString *)gameLayout:(NSString *)request {
@@ -1118,6 +1122,60 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   [self sendMessage:message reliable:YES stream:kMouseStream];
 }
 
+- (void)sendPreciseScrollX:(float)x
+                         y:(float)y
+               pointDeltaX:(CGFloat)pointDeltaX
+               pointDeltaY:(CGFloat)pointDeltaY {
+  if (self.viewOnly) return;
+  if (!std::isfinite(pointDeltaX) || !std::isfinite(pointDeltaY)) return;
+  if (pointDeltaX == 0 && pointDeltaY == 0) return;
+  const bool precise = _supportsPreciseWheel.load(std::memory_order_acquire);
+  int send_vertical_wheel = 0, send_vertical_delta = 0;
+  int send_horizontal_wheel = 0, send_horizontal_delta = 0;
+  {
+    std::lock_guard<std::mutex> lock(_scrollRemainderMutex);
+    // 12 UIKit points = 1 wheel notch = 120 precise wheel units (10 units/pt).
+    if (precise) {
+      if (_scrollRemainderY * pointDeltaY < 0) _scrollRemainderY = 0;
+      if (_scrollRemainderX * pointDeltaX < 0) _scrollRemainderX = 0;
+      _scrollRemainderY += static_cast<double>(pointDeltaY) * 10.0;
+      _scrollRemainderX += static_cast<double>(pointDeltaX) * 10.0;
+      if (std::abs(_scrollRemainderY) >= std::abs(_scrollRemainderX)) {
+        send_vertical_delta = static_cast<int>(
+            std::clamp(_scrollRemainderY, -3600.0, 3600.0));
+        _scrollRemainderY -= send_vertical_delta;
+      } else {
+        send_horizontal_delta = static_cast<int>(
+            std::clamp(_scrollRemainderX, -3600.0, 3600.0));
+        _scrollRemainderX -= send_horizontal_delta;
+      }
+    } else {
+      if (_scrollRemainderY * pointDeltaY < 0) _scrollRemainderY = 0;
+      if (_scrollRemainderX * pointDeltaX < 0) _scrollRemainderX = 0;
+      _scrollRemainderY += static_cast<double>(pointDeltaY) / 12.0;
+      _scrollRemainderX += static_cast<double>(pointDeltaX) / 12.0;
+      if (std::abs(_scrollRemainderY) >= std::abs(_scrollRemainderX)) {
+        send_vertical_wheel = static_cast<int>(
+            std::clamp(_scrollRemainderY, -32.0, 32.0));
+        _scrollRemainderY -= send_vertical_wheel;
+      } else {
+        send_horizontal_wheel = static_cast<int>(
+            std::clamp(_scrollRemainderX, -32.0, 32.0));
+        _scrollRemainderX -= send_horizontal_wheel;
+      }
+    }
+  }
+  if (send_vertical_delta != 0 || send_vertical_wheel != 0) {
+    const std::string message =
+        MouseJSON(x, y, send_vertical_wheel, 7, send_vertical_delta);
+    [self sendMessage:message reliable:YES stream:kMouseStream];
+  } else if (send_horizontal_delta != 0 || send_horizontal_wheel != 0) {
+    const std::string message =
+        MouseJSON(x, y, send_horizontal_wheel, 8, send_horizontal_delta);
+    [self sendMessage:message reliable:YES stream:kMouseStream];
+  }
+}
+
 - (void)sendWindowsKeyCode:(NSUInteger)keyCode isDown:(BOOL)isDown {
   [self sendMessage:KeyJSON(keyCode, isDown)
            reliable:YES
@@ -1582,6 +1640,12 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 - (void)destroyControllerPeer {
   _state->GameEvent(crossdesk::mobile_controller::GameControl::reset);
   _state->game_pointer = {};
+  _supportsPreciseWheel.store(false, std::memory_order_release);
+  {
+    std::lock_guard<std::mutex> lock(_scrollRemainderMutex);
+    _scrollRemainderX = 0;
+    _scrollRemainderY = 0;
+  }
   _activeControllerGeneration.store(0);
   if (_state->controller_peer) {
     _state->direct.Stop();
@@ -2329,7 +2393,9 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     const BOOL supports_pen = action.i.supports_native_pen;
     const BOOL supports_touch = action.i.supports_native_touch;
     const BOOL supports_relative_mouse = action.i.supports_relative_mouse;
+    const BOOL supports_precise_wheel = action.i.supports_precise_wheel;
     const auto host_platform = action.i.platform;
+    _supportsPreciseWheel.store(supports_precise_wheel, std::memory_order_release);
     dispatch_async(_rtcQueue, ^{
       if (![self isControllerGenerationActive:generation]) return;
       self->_state->game_pointer.relative = supports_relative_mouse;

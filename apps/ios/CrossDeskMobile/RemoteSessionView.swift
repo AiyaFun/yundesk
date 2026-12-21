@@ -226,6 +226,13 @@ struct RemoteSessionView: View {
                             cursorPosition = CGPoint(x: CGFloat(x), y: CGFloat(y))
                             session.bridge.sendScrollX(x, y: y,
                                                        deltaX: dx, deltaY: dy)
+                        },
+                        preciseScroll: { x, y, dxPt, dyPt in
+                            mouseInput.position(x: x, y: y)
+                            cursorPosition = CGPoint(x: CGFloat(x), y: CGFloat(y))
+                            session.bridge.sendPreciseScrollX(x, y: y,
+                                                              pointDeltaX: dxPt,
+                                                              pointDeltaY: dyPt)
                         }
                     )
                     .frame(width: proxy.size.width, height: proxy.size.height)

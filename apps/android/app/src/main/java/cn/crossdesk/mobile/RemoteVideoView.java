@@ -39,6 +39,8 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
         boolean supportsRelativeMouse();
         default RemoteMouseInput.WheelBackend wheelBackend() { return RemoteMouseInput.WheelBackend.DEFAULT; }
         void pointer(float x, float y, int flag, int wheel);
+        default void pointerWheelDelta(float x, float y, int flag, int wheelDelta) {}
+        default boolean supportsPreciseWheel() { return false; }
         void surface(Surface surface);
         void touch(float[] points);
         // dev 分支的查看模式由真实会话提供；测试替身未实现时按可控制处理。
@@ -77,6 +79,74 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
     private float pinchSpan;
     private long touchRevision;
     private boolean suppressPointerGesture;
+    private float lastScrollVelX, lastScrollVelY;
+    private long lastScrollSampleNs;
+    private float flingVelX, flingVelY, flingAnchorX, flingAnchorY;
+    private long flingLastFrameNs;
+    private boolean flingActive;
+    private final Runnable flingRunnable = new Runnable() {
+        @Override public void run() {
+            if (!flingActive || session.isViewOnly() || !session.supportsPreciseWheel() || mouseInput.hasVirtualButton()) {
+                stopScrollFling();
+                return;
+            }
+            long nowNs = System.nanoTime();
+            float dt = flingLastFrameNs == 0 ? (1f / 60f)
+                    : Math.min(0.05f, Math.max(1f / 240f, (nowNs - flingLastFrameNs) * 1e-9f));
+            flingLastFrameNs = nowNs;
+            float stepX = flingVelX * dt;
+            float stepY = flingVelY * dt;
+            float decay = (float) Math.exp(-4.2 * dt);
+            flingVelX *= decay;
+            flingVelY *= decay;
+            int unitsPerNotch = 120;
+            int deltaX = Math.round(stepX * (unitsPerNotch / scrollStepPx));
+            int deltaY = Math.round(stepY * (unitsPerNotch / scrollStepPx));
+            if (Math.abs(deltaY) >= Math.abs(deltaX) && deltaY != 0) {
+                session.pointerWheelDelta(flingAnchorX, flingAnchorY, 7, deltaY);
+            } else if (deltaX != 0) {
+                session.pointerWheelDelta(flingAnchorX, flingAnchorY, 8, deltaX);
+            }
+            if (Math.hypot(flingVelX, flingVelY) < scrollStepPx * 2.5f) {
+                stopScrollFling();
+            } else {
+                postOnAnimation(this);
+            }
+        }
+    };
+    private void stopScrollFling() {
+        if (flingActive) {
+            flingActive = false;
+            removeCallbacks(flingRunnable);
+        }
+        flingVelX = flingVelY = 0;
+        lastScrollVelX = lastScrollVelY = 0;
+        lastScrollSampleNs = flingLastFrameNs = 0;
+    }
+    private void startScrollFlingIfEligible() {
+        if (!session.supportsPreciseWheel() || session.isViewOnly() || mouseInput.hasVirtualButton()) {
+            lastScrollVelX = lastScrollVelY = 0;
+            lastScrollSampleNs = 0;
+            return;
+        }
+        long ageMs = lastScrollSampleNs == 0 ? 999 : (System.nanoTime() - lastScrollSampleNs) / 1_000_000L;
+        double speed = Math.hypot(lastScrollVelX, lastScrollVelY);
+        if (ageMs <= 80 && speed >= scrollStepPx * 8f) {
+            double maxSpeed = scrollStepPx * 180f;
+            float scale = speed > maxSpeed ? (float) (maxSpeed / speed) : 1f;
+            flingVelX = lastScrollVelX * scale;
+            flingVelY = lastScrollVelY * scale;
+            boolean useBar = virtualMouse != null && !Float.isNaN(virtualX);
+            flingAnchorX = useBar ? virtualX : x;
+            flingAnchorY = useBar ? virtualY : y;
+            flingLastFrameNs = System.nanoTime();
+            flingActive = true;
+            removeCallbacks(flingRunnable);
+            postOnAnimation(flingRunnable);
+        }
+        lastScrollVelX = lastScrollVelY = 0;
+        lastScrollSampleNs = 0;
+    }
     private static final int NO_MOUSE = Integer.MIN_VALUE;
     private int hardwarePointerDevice = NO_MOUSE;
     private int hardwareDragDevice = NO_MOUSE;
@@ -273,6 +343,8 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
             @Override public boolean supportsRelativeMouse() { return session.supportsRelativeMouse(); }
             @Override public RemoteMouseInput.WheelBackend wheelBackend() { return session.wheelBackend(); }
             @Override public void pointer(float x, float y, int flag, int wheel) { session.pointer(x, y, flag, wheel); }
+            @Override public void pointerWheelDelta(float x, float y, int flag, int wheelDelta) { session.pointerWheelDelta(x, y, flag, wheelDelta); }
+            @Override public boolean supportsPreciseWheel() { return session.supportsPreciseWheel(); }
             @Override public void surface(Surface surface) { session.surface(surface); }
             @Override public void touch(float[] points) { session.touch(points, false); }
             @Override public boolean isViewOnly() { return session.isViewOnly(); }
@@ -889,6 +961,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
             return true;
         }
         if (action == MotionEvent.ACTION_DOWN) {
+            stopScrollFling();
             mouseStrokeActive = true;
             multiFinger = viewportPanActive = false;
             scroll.reset();
@@ -925,6 +998,11 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
             if (dragging) {
                 mouseInput.gestureLeft(false);
                 selectDragMode = false;
+            }
+            if (action == MotionEvent.ACTION_UP && multiFinger) {
+                startScrollFlingIfEligible();
+            } else {
+                stopScrollFling();
             }
             dragging = mouseStrokeActive = multiFinger = viewportPanActive = false;
             scroll.reset();
@@ -1054,12 +1132,32 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
         if (mode == TwoFingerGesture.Mode.SCROLL) {
             if (inside) {
                 scroll.add(-moveX, moveY);
-                int dx = scroll.takeHorizontal();
-                int dy = scroll.takeVertical();
-                // Local panning remaps the visible pointer in both mouse modes.
                 boolean useBar = virtualMouse != null && !Float.isNaN(virtualX);
-                mouseInput.wheelAt(useBar ? virtualX : x, useBar ? virtualY : y,
-                        dx, dy, session.wheelBackend());
+                float targetX = useBar ? virtualX : x;
+                float targetY = useBar ? virtualY : y;
+                if (session.supportsPreciseWheel()) {
+                    long nowNs = System.nanoTime();
+                    if (lastScrollSampleNs != 0) {
+                        float dt = Math.max(1f / 240f, Math.min(0.1f, (nowNs - lastScrollSampleNs) * 1e-9f));
+                        float vx = -moveX / dt, vy = moveY / dt;
+                        lastScrollVelX = lastScrollVelX == 0 ? vx : (lastScrollVelX * 0.45f + vx * 0.55f);
+                        lastScrollVelY = lastScrollVelY == 0 ? vy : (lastScrollVelY * 0.45f + vy * 0.55f);
+                    }
+                    lastScrollSampleNs = nowNs;
+                    int dxUnits = scroll.takeHorizontalPrecise();
+                    int dyUnits = scroll.takeVerticalPrecise();
+                    if (dxUnits != 0 || dyUnits != 0) {
+                        this.x = targetX;
+                        this.y = targetY;
+                        if (dyUnits != 0) session.pointerWheelDelta(targetX, targetY, 7, dyUnits);
+                        if (dxUnits != 0) session.pointerWheelDelta(targetX, targetY, 8, dxUnits);
+                    }
+                } else {
+                    int dx = scroll.takeHorizontal();
+                    int dy = scroll.takeVertical();
+                    // Local panning remaps the visible pointer in both mouse modes.
+                    mouseInput.wheelAt(targetX, targetY, dx, dy, session.wheelBackend());
+                }
             }
             return;
         }

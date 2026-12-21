@@ -765,9 +765,7 @@ MiniRtcParams Parameters(Session* s, bool controller) {
       (s->host == "yundesk-pub.iyunci.cn" || s->host == "signal.iyunci.cn");
   p.video_quality = MiniRtcVideoQualityHigh;
   p.video_frame_rate = controller ? 60 : 45;
-  p.video_degradation_preference =
-      controller ? MiniRtcVideoDegradationPreference::MaintainResolution
-                 : MiniRtcVideoDegradationPreference::Balanced;
+  p.video_degradation_preference = MiniRtcVideoDegradationPreference::Balanced;
   p.direct_start_bitrate_bps = 8000000;
   p.relay_start_bitrate_bps = is_official ? 2500000 : 4000000;
   p.on_signal_status = Signal; p.on_connection_status = Connection;
@@ -974,6 +972,17 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nPointer)(
   s->game_pointer.x = action.m.x; s->game_pointer.y = action.m.y;
   s->NotePointerInput();
   s->TrackMouseButton(flag, Session::ButtonState::absolute_down);
+  s->Send(kMouseStream, action.to_json());
+}
+extern "C" JNIEXPORT void JNICALL JNI_METHOD(nPointerWheelDelta)(
+    JNIEnv*, jclass, jlong handle, jfloat x, jfloat y, jint flag, jint wheel_delta) {
+  auto* s = From(handle); if (!s || (flag != 7 && flag != 8) || wheel_delta == 0) return;
+  RemoteAction action{}; action.type = mouse;
+  action.m = {std::clamp(x, 0.f, 1.f), std::clamp(y, 0.f, 1.f), 0,
+              static_cast<MouseFlag>(flag), false, 0, 0,
+              std::clamp<int>(wheel_delta, -3600, 3600)};
+  s->game_pointer.x = action.m.x; s->game_pointer.y = action.m.y;
+  s->NotePointerInput();
   s->Send(kMouseStream, action.to_json());
 }
 extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(gameLayout)(JNIEnv* env, jclass, jbyteArray request) {

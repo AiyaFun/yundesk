@@ -249,8 +249,23 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       // Inherit the marker so scroll smoothers can retag copies of this event.
       CGEventSourceSetUserData(source, kCrossDeskInjectedEvent);
       const bool vertical = mouse.flag == MouseFlag::wheel_vertical;
-      mouse_event = CGEventCreateScrollWheelEvent(source, kCGScrollEventUnitLine, 2,
-                                                  vertical ? mouse.s : 0, vertical ? 0 : mouse.s);
+      if (mouse.wheel_delta != 0) {
+        // 120 precise wheel units = 1 notch = 60 macOS logical pixels.
+        int32_t px = static_cast<int32_t>(
+            std::lround(static_cast<double>(mouse.wheel_delta) * 0.5));
+        if (px == 0) px = mouse.wheel_delta > 0 ? 1 : -1;
+        mouse_event = CGEventCreateScrollWheelEvent(
+            source, kCGScrollEventUnitPixel, 2,
+            vertical ? px : 0, vertical ? 0 : px);
+        if (mouse_event) {
+          CGEventSetIntegerValueField(
+              mouse_event, kCGScrollWheelEventIsContinuous, 1);
+        }
+      } else {
+        mouse_event = CGEventCreateScrollWheelEvent(
+            source, kCGScrollEventUnitLine, 2,
+            vertical ? mouse.s : 0, vertical ? 0 : mouse.s);
+      }
       CFRelease(source);
       break;
     }

@@ -51,9 +51,10 @@ class ScrollAccumulator {
     // Slint's winit backend represents a wheel notch as 60 logical pixels.
 #if defined(_WIN32) || defined(__APPLE__)
     const bool whole_notch = std::abs(delta) >= kPixelsPerNotch;
-    delta = std::clamp(delta, -kPixelsPerNotch, kPixelsPerNotch);
+    delta = std::clamp(delta, -kPixelsPerNotch * 12.0f, kPixelsPerNotch * 12.0f);
 #if defined(__APPLE__)
-    if (new_gesture) delta = std::copysign(kPixelsPerNotch, delta);
+    if (new_gesture && std::abs(delta) < kPixelsPerNotch)
+      delta = std::copysign(kPixelsPerNotch, delta);
 #endif
 #else
     // These controllers historically send one notch per scroll event.

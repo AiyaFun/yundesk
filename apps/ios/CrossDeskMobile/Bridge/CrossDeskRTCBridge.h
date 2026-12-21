@@ -242,6 +242,8 @@ typedef struct {
     NS_SWIFT_NAME(sendPointer(x:y:action:));
 - (void)sendScrollX:(float)x y:(float)y deltaX:(NSInteger)deltaX
               deltaY:(NSInteger)deltaY;
+- (void)sendPreciseScrollX:(float)x y:(float)y pointDeltaX:(CGFloat)pointDeltaX
+               pointDeltaY:(CGFloat)pointDeltaY;
 - (void)sendWindowsKeyCode:(NSUInteger)keyCode isDown:(BOOL)isDown;
 - (void)sendKeyChord:(NSUInteger)keyCode modifiers:(NSArray<NSNumber *> *)modifiers;
 - (void)sendText:(NSString *)text;

@@ -953,14 +953,14 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
           props->params_.signal_server_port = props->signal_port_override_;
           props->params_.turn_mode = MiniRtcTurnAutoUdpTcp;
           props->params_.video_degradation_preference =
-              MiniRtcVideoDegradationPreference::MaintainResolution;
+              MiniRtcVideoDegradationPreference::Balanced;
           if (is_official_target) {
             props->params_.relay_start_bitrate_bps = 2500000;
           }
         } else if (is_official_target) {
           props->params_.turn_mode = MiniRtcTurnAutoUdpTcp;
           props->params_.video_degradation_preference =
-              MiniRtcVideoDegradationPreference::MaintainResolution;
+              MiniRtcVideoDegradationPreference::Balanced;
           props->params_.relay_start_bitrate_bps = 2500000;
         }
         // On the same signaling server, preserve PeerEventHandler::OnSignalExchange

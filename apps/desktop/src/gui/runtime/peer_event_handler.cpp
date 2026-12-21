@@ -820,7 +820,9 @@ std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
   action.i.wayland_share_ended = !advertise_trust && devices_.WaylandShareEnded();
   action.i.supports_display_windows = devices_.SupportsDisplayWindows();
   action.i.supports_relative_mouse = HostSupportsRelativeMouse();
-  action.i.supports_precise_wheel = kClientPlatform == HostPlatform::Windows;
+  action.i.supports_precise_wheel =
+      kClientPlatform == HostPlatform::Windows ||
+      kClientPlatform == HostPlatform::MacOS;
   action.i.supports_deskhub_preview = true;
   action.i.supports_deskhub_resolution = true;
   action.i.supports_deskhub_fps15 = true;

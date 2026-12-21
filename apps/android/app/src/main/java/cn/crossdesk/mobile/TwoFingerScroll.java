@@ -60,10 +60,24 @@ final class TwoFingerScroll {
     /** 取走已攒够的纵向整格；未锁定纵向时返回 0。 */
     int takeVertical() { return take(Axis.VERTICAL); }
 
+    /** 取走像素级精细滚轮增量（1 整格 = 120 精细单位），保留亚单位余量。 */
+    int takeHorizontalPrecise() { return takePrecise(Axis.HORIZONTAL); }
+    int takeVerticalPrecise() { return takePrecise(Axis.VERTICAL); }
+
     private int take(Axis requested) {
         if (axis != requested) return 0;
         int steps = (int) (activeDistance / notch);
         activeDistance -= steps * notch;
         return steps;
+    }
+
+    private int takePrecise(Axis requested) {
+        if (axis != requested) return 0;
+        float unitsPerPx = 120f / notch;
+        int units = (int) (activeDistance * unitsPerPx);
+        if (units != 0) {
+            activeDistance -= units / unitsPerPx;
+        }
+        return units;
     }
 }

@@ -97,7 +97,7 @@ final class NativeSession implements AutoCloseable {
         execute(() -> { if (handle != 0) nVerifySignaling(handle, afterBackground); });
     }
     private boolean signalReady, joining, started;
-    private volatile boolean connected, supportsTextInput, supportsRelativeMouse, supportsNativeTouch, supportsNativePen;
+    private volatile boolean connected, supportsTextInput, supportsRelativeMouse, supportsNativeTouch, supportsNativePen, supportsPreciseWheel;
     private volatile RemoteMouseInput.WheelBackend wheelBackend = RemoteMouseInput.WheelBackend.DEFAULT;
     RemoteMouseInput.WheelBackend wheelBackend() { return wheelBackend; }
     // Checked on submission so releases queued before switching retain their RTC order.
@@ -454,6 +454,7 @@ final class NativeSession implements AutoCloseable {
                         supportsNativePen = info.optBoolean("supports_native_pen", false);
                         supportsNativeTouch = info.optBoolean("supports_native_touch", false);
                         supportsRelativeMouse = info.optBoolean("supports_relative_mouse", false);
+                        supportsPreciseWheel = info.optBoolean("supports_precise_wheel", false);
                         if ("linux".equals(info.optString("platform"))) {
                             // Linux hosts predating the backend hint use the X11 wheel convention here.
                             wheelBackend = info.optBoolean("uses_wayland_pointer")
@@ -611,6 +612,11 @@ final class NativeSession implements AutoCloseable {
         if (viewOnly) return;
         execute(() -> { if (connected) nPointer(handle, x, y, flag, wheel); });
     }
+    void pointerWheelDelta(float x, float y, int flag, int wheelDelta) {
+        if (viewOnly || wheelDelta == 0) return;
+        execute(() -> { if (connected && supportsPreciseWheel) nPointerWheelDelta(handle, x, y, flag, wheelDelta); });
+    }
+    boolean supportsPreciseWheel() { return supportsPreciseWheel; }
     void pointerRelative(int flag, float dx, float dy, int wheel) {
         if (viewOnly) return;
         execute(() -> {
@@ -882,6 +888,7 @@ final class NativeSession implements AutoCloseable {
     private static native void nReady(long handle,byte[] displayResolutions);
     private static native void nTouch(long handle, int display, float[] points, boolean pen);
     private static native void nPointer(long handle, float x, float y, int flag, int wheel);
+    private static native void nPointerWheelDelta(long handle, float x, float y, int flag, int wheelDelta);
     private static native void nGameInput(long handle, int control, float x, float y, int binding, boolean relative);
     private static native void nPointerRelative(long handle,int flag,float dx,float dy,int wheel);
     private static native void nKey(long handle, int code, boolean down);

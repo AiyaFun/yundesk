@@ -143,6 +143,7 @@ struct RemoteTouchInputView: UIViewRepresentable {
     let leftUp: (Float, Float) -> Void
     let rightClick: (Float, Float) -> Void
     let scroll: (Float, Float, Int, Int) -> Void
+    var preciseScroll: ((Float, Float, CGFloat, CGFloat) -> Void)? = nil
 
     func makeUIView(context: Context) -> RemoteTouchSurface {
         RemoteTouchSurface()
@@ -174,6 +175,7 @@ struct RemoteTouchInputView: UIViewRepresentable {
         view.onLeftUp = leftUp
         view.onRightClick = rightClick
         view.onScroll = scroll
+        view.onPreciseScroll = preciseScroll
         view.synchronizeRemoteCursor(remoteCursorPosition,
                                      revision: remoteCursorPositionRevision)
     }
@@ -181,7 +183,7 @@ struct RemoteTouchInputView: UIViewRepresentable {
 
 /// Classify the first two contacts before a direct pinch or scroll starts.
 private final class FingerPinchGestureRecognizer: UIGestureRecognizer {
-    private let scrollTolerance: CGFloat = 12
+    private let scrollTolerance: CGFloat = 7
     private let spanTolerance: CGFloat = 14
     private let fingerMotionTolerance: CGFloat = 2.4
     private let anchoredPinchDelay: TimeInterval = 0.06
@@ -530,7 +532,10 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         onMove?(point.0, point.1)
     }
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { handleTouches(touches, event: event, phase: 0) }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        stopWheelMomentum()
+        handleTouches(touches, event: event, phase: 0)
+    }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { handleTouches(touches, event: event, phase: 1) }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { handleTouches(touches, event: event, phase: 2) }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { handleTouches(touches, event: event, phase: 3) }
@@ -560,7 +565,12 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
     var onLeftUp: ((Float, Float) -> Void)?
     var onRightClick: ((Float, Float) -> Void)?
     var onScroll: ((Float, Float, Int, Int) -> Void)?
+    var onPreciseScroll: ((Float, Float, CGFloat, CGFloat) -> Void)?
     var onViewportChanged: ((CGFloat, CGSize) -> Void)?
+    private var wheelMomentumLink: CADisplayLink?
+    private var wheelMomentumLastTimestamp: CFTimeInterval = 0
+    private var wheelMomentumVelocity: CGPoint = .zero
+    private var wheelMomentumAnchor: (Float, Float) = (0.5, 0.5)
 
     private var fallbackCursorPoint: (Float, Float) = (0.5, 0.5)
     private var relativeCursorPoint: (Float, Float) {
@@ -936,24 +946,103 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         publishViewport(keepingTip: tip)
     }
 
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil {
+            stopWheelMomentum()
+        }
+    }
+
+    private func stopWheelMomentum() {
+        wheelMomentumLink?.invalidate()
+        wheelMomentumLink = nil
+        wheelMomentumLastTimestamp = 0
+        wheelMomentumVelocity = .zero
+    }
+
+    private func startWheelMomentum(velocity: CGPoint, anchor: (Float, Float)) {
+        stopWheelMomentum()
+        let speed = hypot(velocity.x, velocity.y)
+        guard speed >= 180, !viewOnly, mouseInput?.hasVirtualButton != true else { return }
+        let maxSpeed: CGFloat = 4200
+        let scale = speed > maxSpeed ? (maxSpeed / speed) : 1
+        wheelMomentumVelocity = CGPoint(x: -velocity.x * scale, y: -velocity.y * scale)
+        wheelMomentumAnchor = anchor
+        let link = CADisplayLink(target: self, selector: #selector(stepWheelMomentum(_:)))
+        if #available(iOS 15.0, *) {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        }
+        link.add(to: .main, forMode: .common)
+        wheelMomentumLink = link
+    }
+
+    @objc private func stepWheelMomentum(_ link: CADisplayLink) {
+        if viewOnly || window == nil || mouseInput?.hasVirtualButton == true {
+            stopWheelMomentum()
+            return
+        }
+        if wheelMomentumLastTimestamp == 0 {
+            wheelMomentumLastTimestamp = link.timestamp
+            return
+        }
+        let dt = min(max(link.timestamp - wheelMomentumLastTimestamp, 1.0 / 240.0), 0.05)
+        wheelMomentumLastTimestamp = link.timestamp
+        let dx = wheelMomentumVelocity.x * dt
+        let dy = wheelMomentumVelocity.y * dt
+        let decay = CGFloat(exp(-4.2 * dt))
+        wheelMomentumVelocity.x *= decay
+        wheelMomentumVelocity.y *= decay
+        if let onPreciseScroll {
+            onPreciseScroll(wheelMomentumAnchor.0, wheelMomentumAnchor.1, dx, dy)
+        }
+        if hypot(wheelMomentumVelocity.x, wheelMomentumVelocity.y) < 35 {
+            stopWheelMomentum()
+        }
+    }
+
     @objc private func handleWheel(_ recognizer: UIPanGestureRecognizer) {
         if viewOnly {
+            stopWheelMomentum()
             handleViewportPan(recognizer)
             return
         }
-        guard mouseInput?.hasVirtualButton != true,
-              recognizer.state == .began || recognizer.state == .changed,
-              let point = pointerPoint(for: recognizer.location(in: self)) else { return }
-        let translation = recognizer.translation(in: self)
-        let deltaX = Int(-translation.x / 12)
-        let deltaY = Int(-translation.y / 12)
-        if deltaX != 0 || deltaY != 0 {
-            if abs(deltaY) >= abs(deltaX) {
-                onScroll?(point.0, point.1, 0, deltaY.signum())
+        guard mouseInput?.hasVirtualButton != true else {
+            stopWheelMomentum()
+            return
+        }
+        switch recognizer.state {
+        case .began:
+            stopWheelMomentum()
+            fallthrough
+        case .changed:
+            guard let point = pointerPoint(for: recognizer.location(in: self)) else { return }
+            let translation = recognizer.translation(in: self)
+            if let onPreciseScroll {
+                if translation != .zero {
+                    onPreciseScroll(point.0, point.1, -translation.x, -translation.y)
+                    recognizer.setTranslation(.zero, in: self)
+                }
             } else {
-                onScroll?(point.0, point.1, deltaX.signum(), 0)
+                let deltaX = Int(-translation.x / 12)
+                let deltaY = Int(-translation.y / 12)
+                if deltaX != 0 || deltaY != 0 {
+                    if abs(deltaY) >= abs(deltaX) {
+                        onScroll?(point.0, point.1, 0, deltaY)
+                    } else {
+                        onScroll?(point.0, point.1, deltaX, 0)
+                    }
+                    let remX = translation.x + CGFloat(deltaX) * 12
+                    let remY = translation.y + CGFloat(deltaY) * 12
+                    recognizer.setTranslation(CGPoint(x: remX, y: remY), in: self)
+                }
             }
-            recognizer.setTranslation(.zero, in: self)
+        case .ended:
+            if onPreciseScroll != nil,
+               let point = pointerPoint(for: recognizer.location(in: self)) {
+                startWheelMomentum(velocity: recognizer.velocity(in: self), anchor: point)
+            }
+        default:
+            stopWheelMomentum()
         }
     }
 

@@ -439,7 +439,7 @@ int GuiRuntime::CreateConnectionPeer() {
     params_.video_quality = MiniRtcVideoQuality::MiniRtcVideoQualityHigh;
     params_.video_frame_rate = 60;
     params_.video_degradation_preference =
-        MiniRtcVideoDegradationPreference::MaintainResolution;
+        MiniRtcVideoDegradationPreference::Balanced;
     params_.relay_start_bitrate_bps = 2500000;
   }
   params_.on_receive_video_buffer = nullptr;

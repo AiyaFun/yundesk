@@ -41,8 +41,8 @@ final class RemoteVideoSettings {
     private SharedPreferences defaults;
 
     RemoteVideoSettings(SharedPreferences defaults, int displayLongEdge) {
-        this(defaults.getInt("videoPreference", 1), displayLongEdge,
-                defaults.getInt(DEFAULT_QUALITY, UNSET_QUALITY), defaults.getInt(DEFAULT_FRAME_RATE, 30));
+        this(defaults.getInt("videoPreference", 2), displayLongEdge,
+                defaults.getInt(DEFAULT_QUALITY, UNSET_QUALITY), defaults.getInt(DEFAULT_FRAME_RATE, 60));
         this.defaults = defaults;
     }
     RemoteVideoSettings(int preference){this(preference,1920);}
@@ -50,9 +50,13 @@ final class RemoteVideoSettings {
         this(preference, displayLongEdge, UNSET_QUALITY, 30);
     }
     RemoteVideoSettings(int preference, int displayLongEdge, int quality, int frameRate) {
-        // Modern phones and tablets frequently zoom/pan into 1080p/2K/4K desktops;
-        // default to High quality so scrolling never caps remote text at 720p/1080p.
-        recommendedQuality = (displayLongEdge > 0 && displayLongEdge < 1280) ? 1 : 2;
+        // Match the 720p and 1080p encoder tiers to the physical display edge.
+        // Higher-density displays can benefit from the high tier's extra detail.
+        if (displayLongEdge > 1920) {
+            recommendedQuality = 2;
+        } else {
+            recommendedQuality = displayLongEdge > 0 && displayLongEdge <= 1280 ? 0 : 1;
+        }
         int policy = preference >= 0 && preference <= 2 ? preference : 1;
         applied = new Values(recommendedQuality, 30, policy);
         initial = new Values(quality >= 0 && quality <= 2 ? quality : recommendedQuality,
