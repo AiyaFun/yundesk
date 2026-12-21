@@ -25,7 +25,7 @@ struct AiDiagnosticsSnapshot {
 #ifdef CROSSDESK_VERSION
   std::string app_version = CROSSDESK_VERSION;
 #else
-  std::string app_version = "3.7.6";
+  std::string app_version = "3.8.1";
 #endif
   std::string local_platform;
   std::string remote_platform;

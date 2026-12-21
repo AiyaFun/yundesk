@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.7.6）</strong></p>
+  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.8.1）</strong></p>
   <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP) · <strong>全端原生 12 种语言</strong></p>
   <p>
     🌐 <strong>简体中文</strong> ·
@@ -33,7 +33,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.7.6-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.8.1-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#minirtc-确定性弱网与-120fps-延迟基准实测)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#主要功能与独家能力)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -229,9 +229,12 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="近期核心升级"></a>
 
-## 🚀 近期核心升级（v3.5.0 → v3.7.6）
+## 🚀 近期核心升级（v3.5.0 → v3.8.1）
 
-- **`v3.7.6`（最新 · 2ms 微突发丝滑稳帧消除微卡顿 · 中继升直连无缝码率承接 · 中文输入零 IPC 阻塞 · 精简移除 AI 诊断）**：
+- **`v3.8.1`（最新 · 桌面端左侧「设置」补齐隐私屏与「关闭实体显示器」多屏收拢虚拟单屏 · 全选项即时保存生效 · 托盘入口统一）**：
+  - **多屏被控一键收拢虚拟单屏 & 断开自动还原**：在桌面端主窗口左侧「设置」页完整恢复「被连接时开启隐私屏」与「隐私屏模式（隐私提示画面 / 纯黑画面 / **关闭实体显示器**）」卡片；多屏被控电脑开启「关闭实体显示器」后，远控连接期间自动合并收拢至 1 块独立虚拟单屏，断开控制后自动无损恢复原有多显示器拓扑、分辨率与最大化窗口位置；
+  - **全量设置卡片补齐与即时落盘**：在左侧「设置」页同步补齐「允许被控时解锁隐私屏」「断开时自动锁定」「双向剪贴板同步」「被控本机静音」「仅允许受信任设备连接」「开机自动启动 / 后台守护」「语音与文本直传快捷键」及高级代理与接收目录配置，切换开关或下拉项立即自动保存生效，并统一系统托盘「设置」入口。
+- **`v3.7.6`（2ms 微突发丝滑稳帧消除微卡顿 · 中继升直连无缝码率承接 · 中文输入零 IPC 阻塞 · 精简移除 AI 诊断）**：
   - **`2 ms` 极速发包消除刷新率拍频与误丢帧**：将 Pacer 发包突发间隔从 `15 ms`（`66.7 Hz` 拍频）缩短至 **`2 ms`**（中继 `3 ms`）、Hold-back 降至 **`1 ms`（1 包）**（`1440p120` 局域网 Pacer `p99 = 2.59 ms`）；关闭桌面共享的旧版摄像头 `FrameDropper` 误丢帧，并在跨网/中继链路上将超 `60 FPS` 请求智能均匀稳帧至 `60 FPS`（真局域网保持 `120/144 FPS` 满帧）；
   - **中继升直连零切流顿挫 & 后台回读限流**：跨网 P2P 初始码率提升至 `4.0 Mbps`，TURN 中继打洞升级为直连时自动继承已收敛码率；流窗口前台渲染期间禁止误落入 `640p` 预览档位，并将后台桌面墙 GPU→CPU 缩略图回读限频至 `≤15 FPS`；
   - **macOS 中文输入零同步 IPC 阻塞 & 界面精简**：远端中文词组上屏跳过每次 4 轮 WindowServer / 辅助功能同步 IPC 查询并采用 `320 ms` 代次防抖恢复剪贴板；全端（Desktop / Web 直连 / iOS / Android）干净移除无用的 AI 诊断入口。

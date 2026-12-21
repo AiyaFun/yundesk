@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.7.6)</strong></p>
+  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.8.1)</strong></p>
   <p>macOS · Windows · Linux · iOS / iPadOS · Android (Controller + Rootless 1080p Host) · Web · Terminal CLI · AI Agent (MCP) · <strong>12 Native UI Languages</strong></p>
   <p>
     🌐 <a href="README.md">简体中文</a> ·
@@ -32,7 +32,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.7.6-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.8.1-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#reproducible-minirtc-120fps--impairment-benchmark)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#key-features--exclusives)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -151,8 +151,11 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="whats-new-in-v370"></a>
 
-## 🚀 What's New in `v3.7.6`
+## 🚀 What's New in `v3.8.1`
 
+- **`v3.8.1` — Full Privacy Screen ("Turn Off Physical Displays" Virtual Single-Screen Isolation & Auto Multi-Monitor Restore), Instant Settings Save & Unified Sidebar Settings**:
+  - **Multi-Monitor → Single Virtual Display on Connect & Auto-Restore on Disconnect**: Restored the complete `Privacy screen on connect` and `Privacy screen mode` (`Privacy cover` / `Pure black` / **`Turn off physical displays`**) controls directly inside the Desktop sidebar `Settings` page—multi-monitor hosts automatically collapse onto one isolated virtual display while controlled and seamlessly restore their original multi-monitor layout, resolutions, and maximized windows upon disconnect;
+  - **Complete Sidebar Settings & Instant Persistence**: Restored local privacy unlock, lock-on-disconnect, clipboard sync, mute local audio, trusted-devices-only policy, autostart/daemon toggles, voice/text shortcut recorder, signaling proxy, and file receive folder controls in the sidebar Settings tab with instant persistence and unified system-tray Settings navigation.
 - **`v3.7.6` — 2ms Pacer Micro-Cadence for Silky-Smooth Motion, Seamless Relay→P2P Bitrate Handoff, Zero-IPC macOS CJK Typing & Cleaner UI**:
   - **`2 ms` Pacer Cadence & Smart WAN 60FPS Pacing**: Reduced non-relay Pacer burst interval from `15 ms` (`66.7 Hz` phase beating) to **`2 ms`** (`3 ms` on relay) and hold-back window to **`1 ms` (`1` packet)** (`2.59 ms` Pacer p99 at `1440p120` LAN); disabled legacy webcam `FrameDropper` false drops on `ScreenContent` and evenly paced `>60 FPS` requests to `60 FPS` over WAN/Relay while keeping full `120/144 FPS` on true LAN;
   - **Seamless Relay→P2P Bitrate Handoff & Background Readback Throttling**: Raised fresh WAN P2P start bitrate to `4.0 Mbps` and preserved converged mid-session BWE across live TURN→P2P upgrades; prevented active stream windows from dropping to `640p` preview bounds and throttled background DeskHub GPU→CPU readback to `≤ 15 FPS`;
