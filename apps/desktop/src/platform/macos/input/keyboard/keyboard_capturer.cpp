@@ -1903,19 +1903,43 @@ int PlatformKeyboardCapturer::SendTextCommand(const std::string& text) {
     return 0;
   }
 
-  // On macOS lock/login screen (where Cmd+V pasteboard is disabled by the OS),
-  // or for single printable ASCII keystrokes (e.g. phone keyboard password entry),
-  // post native hardware keycodes directly so lock screens & password fields work.
-  if ((IsMacScreenLockedOrSecureField() || text.size() == 1) && TryTypePrintableAscii(text)) {
+  const bool all_printable_ascii = std::all_of(
+      text.begin(), text.end(),
+      [](unsigned char uc) { return uc >= 0x20 && uc <= 0x7e; });
+
+  // Check pure-CPU printable ASCII first before any WindowServer/Accessibility
+  // IPC so CJK/Unicode text input never incurs wasted cross-process queries.
+  if (all_printable_ascii &&
+      (text.size() == 1 || IsMacScreenLockedOrSecureField()) &&
+      TryTypePrintableAscii(text)) {
     return 0;
   }
 
   // Electron/Chromium/WeChat/Terminal apps on macOS frequently ignore
   // CGEventKeyboardSetUnicodeString with keyCode=0. Writing UTF-8 to the
   // pasteboard and posting a clean Cmd+V works reliably across 100% of apps.
-  // Snapshot and restore the user's previous pasteboard items (screenshots/files)
-  // after Cmd+V completes so typing Chinese never wipes out a copied screenshot!
-  SavedPasteboard saved_pb = SnapshotMacPasteboard();
+  // Debounce pasteboard snapshot/restore across fast typing bursts so back-to-back
+  // Chinese words neither stall on repeated binary pasteboard reads nor race
+  // each other's 160ms restore timers.
+  static std::mutex pb_restore_mutex;
+  static SavedPasteboard pending_saved_pb;
+  static std::string latest_injected_text;
+  static uint64_t pb_restore_generation = 0;
+  static bool pb_snapshot_captured = false;
+
+  uint64_t my_gen = 0;
+  bool should_spawn_restore = false;
+  {
+    std::lock_guard<std::mutex> lock(pb_restore_mutex);
+    if (!pb_snapshot_captured) {
+      pending_saved_pb = SnapshotMacPasteboard();
+      pb_snapshot_captured = true;
+    }
+    latest_injected_text = text;
+    my_gen = ++pb_restore_generation;
+    should_spawn_restore = !pending_saved_pb.empty();
+  }
+
   if (WriteMacClipboardUtf8(text)) {
     CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
     CGEventRef down = CGEventCreateKeyboardEvent(source, kVK_ANSI_V, true);
@@ -1929,11 +1953,28 @@ int PlatformKeyboardCapturer::SendTextCommand(const std::string& text) {
         CGEventPost(kCGHIDEventTap, ev);
         CFRelease(ev);
       }
-      if (!saved_pb.empty()) {
-        std::thread([pb = std::move(saved_pb), injected = text]() mutable {
-          std::this_thread::sleep_for(std::chrono::milliseconds(160));
-          RestoreMacPasteboardIfUnchanged(std::move(pb), std::move(injected));
+      if (should_spawn_restore) {
+        std::thread([my_gen]() {
+          std::this_thread::sleep_for(std::chrono::milliseconds(320));
+          SavedPasteboard to_restore;
+          std::string expected_text;
+          {
+            std::lock_guard<std::mutex> lock(pb_restore_mutex);
+            if (pb_restore_generation != my_gen) return;
+            to_restore = std::move(pending_saved_pb);
+            expected_text = std::move(latest_injected_text);
+            pb_snapshot_captured = false;
+          }
+          if (!to_restore.empty()) {
+            RestoreMacPasteboardIfUnchanged(std::move(to_restore),
+                                            std::move(expected_text));
+          }
         }).detach();
+      } else {
+        std::lock_guard<std::mutex> lock(pb_restore_mutex);
+        if (pb_restore_generation == my_gen) {
+          pb_snapshot_captured = false;
+        }
       }
       LOG_INFO("Injected remote text ({} bytes) via macOS pasteboard Cmd+V", text.size());
       return 0;

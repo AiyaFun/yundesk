@@ -55,8 +55,6 @@ int main() {
                "Embedded HTML viewer must target /api/web/offer");
   ok &= Expect(kYunDeskWebViewerHtml.find("web_qos_hello") != std::string_view::npos,
                "Embedded HTML viewer must speak MiniRTC web_qos_hello protocol");
-  ok &= Expect(kYunDeskWebViewerHtml.find("Copy for AI") != std::string_view::npos,
-               "Embedded HTML viewer must include zero-PII Copy for AI diagnostics");
 
   // 4. China PC virtual TUN / Clash / Sing-box IP filtering & physical NIC selection
   ok &= Expect(IsLikelyVirtualTunIpv4("172.19.0.1", 30, false),

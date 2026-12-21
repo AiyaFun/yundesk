@@ -67,7 +67,21 @@ void PeerEventHandler::OnReceiveVideoBuffer(
     // For wall-managed sessions, never drop the initial frame before the first
     // SyncGallery() tick sets gallery_preview_width_.
     int preview_width = props->gallery_preview_width_.load();
-    if (preview_width <= 0 && props->wall_managed_) preview_width = 640;
+    if (preview_width <= 0 && props->wall_managed_ &&
+        !props->stream_window_open_) {
+      preview_width = 640;
+    }
+    if (preview_width > 0 && props->stream_window_open_) {
+      // While the interactive stream window is open, cap background gallery
+      // thumbnail GPU->CPU readback to ~15 fps so hardware decode stays 100%
+      // dedicated to smooth full-rate stream presentation.
+      std::lock_guard lock(props->gallery_frame_mutex_);
+      if (props->gallery_rgba_ &&
+          (timing_now - props->gallery_frame_at_) <
+              std::chrono::milliseconds(66)) {
+        preview_width = 0;
+      }
+    }
     // Multiple video streams may decode concurrently for the same session.
     // Serialize access to the shared conversion buffers. Visible previews
     // consume incoming frames at the negotiated interactive cadence.

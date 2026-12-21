@@ -412,10 +412,6 @@ inline int ApplyStreamWindowStrings(
       Text(localization::transport_encryption_enabled[language]));
   strings.set_stats_encryption_disabled(
       Text(localization::transport_encryption_disabled[language]));
-  strings.set_stats_copy_ai(
-      Text(localization::copy_ai_diagnostics[language]));
-  strings.set_stats_copy_ai_copied(
-      Text(localization::copied_ai_diagnostics[language]));
   return language;
 }
 

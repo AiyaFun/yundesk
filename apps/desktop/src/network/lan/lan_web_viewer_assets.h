@@ -162,7 +162,6 @@ inline constexpr std::string_view kWebViewerHtmlChunk1 = R"HTML(<!doctype html>
   <button class="hud-btn" id="btn-ime" type="button">输入法</button>
   <button class="hud-btn" id="btn-text" type="button">文字注入</button>
   <button class="hud-btn active" id="btn-mode" type="button">Maxxing</button>
-  <button class="hud-btn" id="btn-copy-ai" type="button">Copy for AI</button>
   <button class="hud-btn" id="btn-fs" type="button">全屏</button>
   <button class="hud-btn danger" id="btn-disc" type="button">断开</button>
 </div>
@@ -606,20 +605,6 @@ inline constexpr std::string_view kWebViewerHtmlChunk4 = R"HTML(  video.addEvent
     e.currentTarget.textContent = dataSaver ? 'Data Saver' : 'Maxxing';
     e.currentTarget.classList.toggle('active', !dataSaver);
     updateTelemetry();
-  };
-  document.getElementById('btn-copy-ai').onclick = async () => {
-    const res = video.videoWidth ? `${video.videoWidth}x${video.videoHeight}` : 'unknown';
-    const report = [
-      'YunDesk Diagnostics: v1 (browser-webrtc zero-pii)',
-      `Transport: p2p-browser-webrtc (srtp=on, mode=${dataSaver ? 'data-saver' : 'maxxing'})`,
-      `Video: ${res} | fps=${lastStatsReport.fps} | codec=${lastStatsReport.codec}`,
-      `Latency: rtt=${lastStatsReport.rttMs >= 0 ? lastStatsReport.rttMs + 'ms' : 'n/a'}`,
-      `RxStats: bytes=${lastStatsReport.rxBytes}, lost_pkts=${lastStatsReport.packetsLost}`
-    ].join('\n');
-    try {
-      await navigator.clipboard.writeText(report);
-      showToast(isZh ? '已复制脱敏 AI 诊断' : 'Copied redacted AI diagnostics');
-    } catch {}
   };
   document.getElementById('btn-fs').onclick = () => {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});

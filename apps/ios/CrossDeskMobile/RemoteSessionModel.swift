@@ -2349,46 +2349,6 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
     }
 
-    func copyZeroPiiAiDiagnostics() {
-        let snap = networkSnapshot
-        let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.7.5"
-        let res = (frameSize.width > 0 && frameSize.height > 0)
-            ? "\(Int(frameSize.width))x\(Int(frameSize.height))"
-            : "0x0"
-        let rttStr = snap.rttMilliseconds.map { String(format: "%.1f ms", $0) } ?? "n/a"
-        let latStr = snap.videoLatencyMilliseconds.map { String(format: "%.1f ms", $0) } ?? "n/a"
-        let transport: String
-        if let report = snap.report {
-            transport = report.hasDirectEndpoints ? "p2p-direct" : "turn-relay"
-        } else {
-            transport = isConnected ? "negotiating" : "disconnected"
-        }
-        let srtp = (snap.report?.srtpActive == true) ? "srtp-aes-gcm" : "inactive"
-        let vIn = RemoteNetworkSnapshot.bitrate(snap.report?.video.inboundBitrate)
-        let vLoss = RemoteNetworkSnapshot.lossRate(snap.report?.video.lossRate)
-        let enc = snap.remoteVideoEncoder.isEmpty ? "unknown" : snap.remoteVideoEncoder
-        let dec = snap.localVideoDecoder.isEmpty ? "unknown" : snap.localVideoDecoder
-        let lines: [String] = [
-            "YunDesk AI Diagnostics: v1 (ios zero-pii)",
-            "client_version: \(appVer) (iOS)",
-            "remote_platform: \(remotePlatform.rawValue) (v\(remoteAppVersion.isEmpty ? "unknown" : remoteAppVersion))",
-            "session_state: \(isConnected ? "connected" : "disconnected")",
-            "transport_path: \(transport) (endpoints redacted)",
-            "media_encryption: \(srtp)",
-            "video_resolution: \(res) @ \(snap.framesPerSecond) fps",
-            "video_policy: \(preferences.videoAdaptationPolicy.rawValue)",
-            "rtt: \(rttStr), frame_latency: \(latStr)",
-            "video_rx_bitrate: \(vIn), packet_loss: \(vLoss)",
-            "codecs: encoder=\(enc), decoder=\(dec)"
-        ]
-        let reportText = lines.joined(separator: "\n")
-        UIPasteboard.general.string = reportText
-        lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
-        let msg = NSLocalizedString("已复制 AI 诊断报告（零隐私）", comment: "")
-        controlStatus = msg
-        showImeToast(msg)
-    }
-
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveControlJSON json: [String: Any]) {
         guard hasNetworkConsent, isConnected else { return }
         guard let type = json["type"] as? String else { return }

@@ -1749,7 +1749,6 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             public void reshareLastFile(){MainActivity.this.reshareLastReceivedFile();}
             public void switchRemoteIme(){MainActivity.this.switchRemoteIme();}
             public void bootSettings(){MainActivity.this.openRemoteBootSettings();}
-            public void copyAiDiagnostics(){MainActivity.this.copyAiDiagnostics();}
             public void pickFiles(){pickLocalFilesToUpload();}
             public void sendFile(){chooseFile();}public void saveFile(){saveReceivedFile();}public void secureAttention(){MainActivity.this.secureAttention();}
             public void releasePhysicalKeys(){ releaseKeys(); }
@@ -3528,60 +3527,6 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             } catch (Exception ignored) {}
         }, "yundesk-wol").start();
         toast(L10n.tr("已发送远程唤醒指令") + " (" + mac + ")");
-    }
-
-    private void copyAiDiagnostics() {
-        String appVer = "3.7.2";
-        try {
-            String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            if (vn != null && !vn.isEmpty()) appVer = vn;
-        } catch (Exception ignored) {}
-        RemoteNetworkStatistics.Snapshot snap = latestNetSnapshot;
-        String transport = "disconnected";
-        String srtp = "inactive";
-        String vIn = "—";
-        String vLoss = "—";
-        int fps = 0;
-        String res = "0x0";
-        String rtt = "n/a";
-        String lat = "n/a";
-        String enc = "unknown";
-        String dec = "unknown";
-        if (snap != null) {
-            fps = snap.fps;
-            res = snap.resolution();
-            rtt = RemoteNetworkStatistics.latency(snap.rtt);
-            lat = RemoteNetworkStatistics.latency(snap.latency);
-            if (snap.remoteEncoder != null && !snap.remoteEncoder.isEmpty()) enc = snap.remoteEncoder;
-            if (snap.localDecoder != null && !snap.localDecoder.isEmpty()) dec = snap.localDecoder;
-            if (snap.report != null) {
-                transport = (snap.report.mode == 0) ? "p2p-direct" : "turn-relay";
-                srtp = snap.report.srtp ? "srtp-aes-gcm" : "inactive";
-                if (snap.report.traffic != null && snap.report.traffic.length > 0 && snap.report.traffic[0] != null) {
-                    vIn = RemoteNetworkStatistics.bitrate(snap.report.traffic[0].inbound);
-                    vLoss = RemoteNetworkStatistics.loss(snap.report.traffic[0].loss);
-                }
-            } else if (ready) {
-                transport = "negotiating";
-            }
-        }
-        String reportText = "YunDesk AI Diagnostics: v1 (android zero-pii)\n"
-                + "client_version: " + appVer + " (Android)\n"
-                + "remote_platform: " + (hostPlatform == null || hostPlatform.isEmpty() ? "unknown" : hostPlatform)
-                + " (v" + (remoteHostAppVersion == null || remoteHostAppVersion.isEmpty() ? "unknown" : remoteHostAppVersion) + ")\n"
-                + "session_state: " + (ready ? "connected" : "disconnected") + "\n"
-                + "transport_path: " + transport + " (endpoints redacted)\n"
-                + "media_encryption: " + srtp + "\n"
-                + "video_resolution: " + res + " @ " + fps + " fps\n"
-                + "rtt: " + rtt + ", frame_latency: " + lat + "\n"
-                + "video_rx_bitrate: " + vIn + ", packet_loss: " + vLoss + "\n"
-                + "codecs: encoder=" + enc + ", decoder=" + dec;
-        ClipboardManager cm = getSystemService(ClipboardManager.class);
-        if (cm != null) {
-            lastAutoSyncedLocalClip = reportText;
-            try { cm.setPrimaryClip(ClipData.newPlainText("YunDesk Diagnostics", reportText)); } catch (Exception ignored) {}
-        }
-        toast(L10n.tr("已复制 AI 诊断报告（零隐私）"));
     }
 
     private void openRemoteBootSettings() {

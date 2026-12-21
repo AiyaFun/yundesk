@@ -1,5 +1,5 @@
 diff --git a/src/qos/congestion_control.cpp b/src/qos/congestion_control.cpp
-index 38d7076..c6496ae 100644
+index 38d7076..92066df 100644
 --- a/src/qos/congestion_control.cpp
 +++ b/src/qos/congestion_control.cpp
 @@ -62,7 +62,9 @@ CongestionControl::CongestionControl(StartingBitrates starting_bitrates,
@@ -13,18 +13,33 @@ index 38d7076..c6496ae 100644
    constraints.max_data_rate =
        DataRate::BitsPerSec(kDefaultMaxNetworkBitrateBps);
    constraints.starting_rate =
-@@ -89,9 +91,12 @@ NetworkControlUpdate CongestionControl::SetRelayPath(bool relay_path,
+@@ -83,15 +85,27 @@ NetworkControlUpdate CongestionControl::SetRelayPath(bool relay_path,
+       host_direct_path_ == normalized_host_direct && !route_changed) {
+     return update;
+   }
++  const bool was_relay = relay_path_;
+   relay_path_ = relay_path;
+   host_direct_path_ = normalized_host_direct;
+   last_lan_feedback_time_ = Timestamp::MinusInfinity();
    last_lan_wire_rtt_ = TimeDelta::PlusInfinity();
    lan_low_latency_policy_.Reset();
    probe_controller_->SetRelayPath(relay_path);
 -  const DataRate start =
 -      DataRate::BitsPerSec(relay_path ? starting_bitrates_.relay_bps
 -                                      : starting_bitrates_.direct_bps);
-+  const int64_t start_bps =
++  int64_t start_bps =
 +      relay_path ? starting_bitrates_.relay_bps
 +      : normalized_host_direct
 +          ? starting_bitrates_.direct_bps
-+          : std::min<int64_t>(starting_bitrates_.direct_bps, 2'500'000);
++          : std::min<int64_t>(starting_bitrates_.direct_bps, 4'000'000);
++  if (was_relay && !relay_path &&
++      last_loss_based_target_rate_ > DataRate::Zero()) {
++    // Upgrading live from TURN relay to direct P2P must never crush an already
++    // converged mid-session estimate down below what the relay was sustaining.
++    start_bps = std::clamp<int64_t>(
++        last_loss_based_target_rate_.bps(), start_bps,
++        std::max<int64_t>(start_bps, starting_bitrates_.direct_bps));
++  }
 +  const DataRate start = DataRate::BitsPerSec(start_bps);
    bandwidth_estimation_->OnRouteChange(
        relay_path ? relay_config_.loss_recovery_max_increase : 1.3);

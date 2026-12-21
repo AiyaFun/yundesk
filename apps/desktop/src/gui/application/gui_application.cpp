@@ -72,7 +72,6 @@ bool IsMacSleepingOrClamshellClosed();
 #include "fa_solid_900.h"
 #include "features/about/about_catalog.h"
 #include "features/feedback/diagnostic_export.h"
-#include "runtime/ai_diagnostics_report.h"
 #include "features/file_transfer/transfer_notification_layout.h"
 #include "features/file_transfer/transfer_notification_state.h"
 #include "features/file_transfer/file_browser_window.h"
@@ -4493,65 +4492,6 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   stream->on_toggle_stats([&view] {
     view.session->net_traffic_stats_button_pressed_ =
         !view.session->net_traffic_stats_button_pressed_;
-  });
-  stream->on_copy_ai_diagnostics([this, &view] {
-    const auto& props = view.session;
-    if (!props) return;
-    gui_detail::AiDiagnosticsSnapshot snap;
-#ifdef CROSSDESK_VERSION
-    snap.app_version = CROSSDESK_VERSION;
-#endif
-#if defined(__APPLE__)
-    snap.local_platform = "macOS";
-#elif defined(_WIN32)
-    snap.local_platform = "Windows";
-#elif defined(__linux__)
-    snap.local_platform = "Linux";
-#else
-    snap.local_platform = "Desktop";
-#endif
-    {
-      std::lock_guard lock(props->remote_version_mutex_);
-      const auto plat = props->remote_platform_ != HostPlatform::Unknown
-                            ? props->remote_platform_
-                            : props->recent_platform_;
-      snap.remote_platform = HostPlatformName(plat);
-    }
-    const auto status = props->connection_status_.load();
-    snap.connected = (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected);
-    snap.lan_session = (props->lan_session_ != nullptr);
-    const auto mode =
-        props->lan_session_ ? MiniRtcTraversalP2P : props->traversal_mode_.load();
-    snap.relay = snap.connected && (mode == MiniRtcTraversalRelay);
-    snap.force_relay = config_center_ && config_center_->IsForceRelay();
-    snap.net_stats = props->net_traffic_stats_.Load();
-    snap.srtp_active = snap.connected && snap.net_stats.srtp_active;
-    const auto codecs = props->net_traffic_stats_.LoadVideoCodecs();
-    snap.remote_encoder = codecs.remote_encoder;
-    snap.local_decoder = codecs.local_decoder;
-    snap.hevc_timeout_stream = codecs.hevc_timeout_stream;
-    {
-      std::lock_guard lock(props->video_frame_mutex_);
-      snap.video_width = props->video_width_ > 0
-                             ? static_cast<uint32_t>(props->video_width_)
-                             : 0;
-      snap.video_height = props->video_height_ > 0
-                              ? static_cast<uint32_t>(props->video_height_)
-                              : 0;
-    }
-    snap.display_fps = props->fps_;
-    const auto decoded = props->received_video_stats_.Get();
-    snap.decode_fps = decoded.fps;
-    snap.target_fps = view.confirmed_frame_rate;
-    const auto now = std::chrono::steady_clock::now();
-    snap.smoothed_rtt_ms = props->net_traffic_stats_.SmoothedRttMs(now);
-    snap.raw_rtt_ms = snap.net_stats.rtt_ms;
-    if (const auto lat = props->video_latency_->Get(now)) {
-      snap.video_latency_ms = lat->average_ms;
-    }
-    clipboard_.SetLocalTextWithoutSync(gui_detail::BuildAiDiagnosticsReport(snap));
-    view.window->invoke_show_ime_toast(
-        UiText(localization::copied_ai_diagnostics[localization_language_index_]));
   });
   stream->on_send_android_nav([this, &view](slint::SharedString action) {
     if (!view.session || !view.session->peer_) return;

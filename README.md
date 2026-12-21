@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.7.5）</strong></p>
+  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.7.6）</strong></p>
   <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP) · <strong>全端原生 12 种语言</strong></p>
   <p>
     🌐 <strong>简体中文</strong> ·
@@ -33,7 +33,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.7.5-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.7.6-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#minirtc-确定性弱网与-120fps-延迟基准实测)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#主要功能与独家能力)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -229,9 +229,13 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="近期核心升级"></a>
 
-## 🚀 近期核心升级（v3.5.0 → v3.7.5）
+## 🚀 近期核心升级（v3.5.0 → v3.7.6）
 
-- **`v3.7.5`（最新 · 精简冗余代码提速全端连接 · 彻底消除断续卡顿与键鼠延迟 · 网页直连 `https://IP:52889` SAN 证书与 mDNS 穿透）**：
+- **`v3.7.6`（最新 · 2ms 微突发丝滑稳帧消除微卡顿 · 中继升直连无缝码率承接 · 中文输入零 IPC 阻塞 · 精简移除 AI 诊断）**：
+  - **`2 ms` 极速发包消除刷新率拍频与误丢帧**：将 Pacer 发包突发间隔从 `15 ms`（`66.7 Hz` 拍频）缩短至 **`2 ms`**（中继 `3 ms`）、Hold-back 降至 **`1 ms`（1 包）**（`1440p120` 局域网 Pacer `p99 = 2.59 ms`）；关闭桌面共享的旧版摄像头 `FrameDropper` 误丢帧，并在跨网/中继链路上将超 `60 FPS` 请求智能均匀稳帧至 `60 FPS`（真局域网保持 `120/144 FPS` 满帧）；
+  - **中继升直连零切流顿挫 & 后台回读限流**：跨网 P2P 初始码率提升至 `4.0 Mbps`，TURN 中继打洞升级为直连时自动继承已收敛码率；流窗口前台渲染期间禁止误落入 `640p` 预览档位，并将后台桌面墙 GPU→CPU 缩略图回读限频至 `≤15 FPS`；
+  - **macOS 中文输入零同步 IPC 阻塞 & 界面精简**：远端中文词组上屏跳过每次 4 轮 WindowServer / 辅助功能同步 IPC 查询并采用 `320 ms` 代次防抖恢复剪贴板；全端（Desktop / Web 直连 / iOS / Android）干净移除无用的 AI 诊断入口。
+- **`v3.7.5`（精简冗余代码提速全端连接 · 彻底消除断续卡顿与键鼠延迟 · 网页直连 `https://IP:52889` SAN 证书与 mDNS 穿透）**：
   - **跨端连接全面提速（桌面 ↔ 桌面 / 移动 ↔ 桌面）**：删除桌面端 ICE `3000 ms` UPnP 多播等待，发出 Offer 瞬间立即并行启动 STUN/TURN 候选收集（省去完整信令 RTT），并收敛桌面端与 iOS 预探测超时实现零阻塞直进握手；
   - **彻底消除断续卡顿与高延迟**：删除 Pacer 微切片限流与控制包扣减视频预算逻辑、恢复大队列自动排空并区分真局域网（`8 Mbps`）与跨网打洞（`2.5 Mbps` 防冲爆上行/TUN 缓冲）；键鼠与控制通道永久锁定 KCP `5ms + nc=1` 零慢启动阻塞，彻底移除 UI 主线程周期性锁屏 IPC 与网卡同步调用；
   - **网页直连 `https://IP:52889` 浏览器 SAN 证书与 `.local` 穿透**：自动签发 `≤365 天` 且涵盖 `localhost`、`127.0.0.1` 与全部局域网/Tailscale 网卡 IP 的 X.509v3 SAN 证书（不影响 `52888` 配对指纹），服务端自动解开浏览器 `.local` mDNS 候选地址，Clash TUN / Tailscale / AP 隔离下秒通 WebRTC。

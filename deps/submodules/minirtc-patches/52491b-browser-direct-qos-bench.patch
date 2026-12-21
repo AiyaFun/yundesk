@@ -443,7 +443,7 @@ index a18683d..82ef704 100644
    bool direct_started_ = false;
    bool direct_remote_sdp_ = false;
 diff --git a/src/qos/congestion_control.cpp b/src/qos/congestion_control.cpp
-index 38d7076..c6496ae 100644
+index 38d7076..92066df 100644
 --- a/src/qos/congestion_control.cpp
 +++ b/src/qos/congestion_control.cpp
 @@ -62,7 +62,9 @@ CongestionControl::CongestionControl(StartingBitrates starting_bitrates,
@@ -457,22 +457,50 @@ index 38d7076..c6496ae 100644
    constraints.max_data_rate =
        DataRate::BitsPerSec(kDefaultMaxNetworkBitrateBps);
    constraints.starting_rate =
-@@ -89,9 +91,12 @@ NetworkControlUpdate CongestionControl::SetRelayPath(bool relay_path,
+@@ -83,15 +85,27 @@ NetworkControlUpdate CongestionControl::SetRelayPath(bool relay_path,
+       host_direct_path_ == normalized_host_direct && !route_changed) {
+     return update;
+   }
++  const bool was_relay = relay_path_;
+   relay_path_ = relay_path;
+   host_direct_path_ = normalized_host_direct;
+   last_lan_feedback_time_ = Timestamp::MinusInfinity();
    last_lan_wire_rtt_ = TimeDelta::PlusInfinity();
    lan_low_latency_policy_.Reset();
    probe_controller_->SetRelayPath(relay_path);
 -  const DataRate start =
 -      DataRate::BitsPerSec(relay_path ? starting_bitrates_.relay_bps
 -                                      : starting_bitrates_.direct_bps);
-+  const int64_t start_bps =
++  int64_t start_bps =
 +      relay_path ? starting_bitrates_.relay_bps
 +      : normalized_host_direct
 +          ? starting_bitrates_.direct_bps
-+          : std::min<int64_t>(starting_bitrates_.direct_bps, 2'500'000);
++          : std::min<int64_t>(starting_bitrates_.direct_bps, 4'000'000);
++  if (was_relay && !relay_path &&
++      last_loss_based_target_rate_ > DataRate::Zero()) {
++    // Upgrading live from TURN relay to direct P2P must never crush an already
++    // converged mid-session estimate down below what the relay was sustaining.
++    start_bps = std::clamp<int64_t>(
++        last_loss_based_target_rate_.bps(), start_bps,
++        std::max<int64_t>(start_bps, starting_bitrates_.direct_bps));
++  }
 +  const DataRate start = DataRate::BitsPerSec(start_bps);
    bandwidth_estimation_->OnRouteChange(
        relay_path ? relay_config_.loss_recovery_max_increase : 1.3);
    if (relay_path) {
+diff --git a/src/qos/lan_low_latency_policy.h b/src/qos/lan_low_latency_policy.h
+index e828ee7..e430daa 100644
+--- a/src/qos/lan_low_latency_policy.h
++++ b/src/qos/lan_low_latency_policy.h
+@@ -36,7 +36,7 @@ class LanLowLatencyPolicy {
+   static constexpr webrtc::TimeDelta kMaxHoldBackWindow =
+       webrtc::TimeDelta::Millis(1);
+   static constexpr webrtc::TimeDelta kDefaultMaxHoldBackWindow =
+-      webrtc::TimeDelta::Millis(5);
++      webrtc::TimeDelta::Millis(1);
+   static constexpr double kMinEncodingRateRatio = 0.99;
+ 
+   struct Input {
 diff --git a/src/qos/pacing_controller.cc b/src/qos/pacing_controller.cc
 index 3b7f5fa..b9fdfe3 100644
 --- a/src/qos/pacing_controller.cc
@@ -742,6 +770,462 @@ index ac3b63e..bb477ca 100644
 -#endif
 \ No newline at end of file
 +#endif
+diff --git a/src/rtc/minirtc_inner.cpp b/src/rtc/minirtc_inner.cpp
+index abdfbf7..cfbcfb9 100644
+--- a/src/rtc/minirtc_inner.cpp
++++ b/src/rtc/minirtc_inner.cpp
+@@ -162,6 +162,37 @@ int MiniRtcCloseDirectSession(MiniRtcPeerPtr* peer) {
+                                        : -1;
+ }
+ 
++int MiniRtcInitDirectBrowserPeer(MiniRtcPeerPtr* peer,
++                                 const MiniRtcDirectOptions* options) {
++  if (!peer || !peer->peer_connection || !options) return -1;
++  try {
++    return peer->peer_connection->InitDirectBrowser(peer->pc_params, *options);
++  } catch (...) {
++    return -1;
++  }
++}
++
++int MiniRtcStartDirectBrowserSession(MiniRtcPeerPtr* peer) {
++  if (!peer || !peer->peer_connection) return -1;
++  try {
++    return peer->peer_connection->StartDirectBrowser();
++  } catch (...) {
++    return -1;
++  }
++}
++
++int MiniRtcReceiveDirectBrowserSignal(MiniRtcPeerPtr* peer,
++                                      const char* message,
++                                      size_t message_size) {
++  if (!peer || !peer->peer_connection) return -1;
++  try {
++    return peer->peer_connection->ReceiveDirectBrowser(message, message_size);
++  } catch (...) {
++    peer->peer_connection->ReportDirectError(MiniRtcDirectInvalidSignal);
++    return -1;
++  }
++}
++
+ int MiniRtcJoinConnection(MiniRtcPeerPtr* peer_ptr,
+                           const char* transmission_id) {
+   int ret = -1;
+diff --git a/src/transport/channel/data_channel_send.cpp b/src/transport/channel/data_channel_send.cpp
+index e95475e..efc1d25 100644
+--- a/src/transport/channel/data_channel_send.cpp
++++ b/src/transport/channel/data_channel_send.cpp
+@@ -75,6 +75,16 @@ int DataChannelSend::SendReliableData(const char* data, size_t size) {
+       size > static_cast<size_t>(std::numeric_limits<int>::max()))
+     return -1;
+ 
++  // KCP's snd_wnd + cwnd already pace wire emission, so reliable callers
++  // (such as file_transfer_core's 1 MiB flight window) must not be rejected
++  // at a tiny segment threshold. Only apply backpressure as an OOM guard.
++  constexpr int kMaxKcpQueuedSegments = 16384;
++  if (ikcp_waitsnd(kcp_) > kMaxKcpQueuedSegments) {
++    LOG_WARN("KCP queue backpressure active, waitsnd={}, channel={}",
++             ikcp_waitsnd(kcp_), channel_name_);
++    return -2;
++  }
++
+   int ret = ikcp_send(kcp_, data, static_cast<int>(size));
+   if (ret < 0) {
+     LOG_ERROR("ikcp_send failed, ret={}", ret);
+@@ -105,8 +115,15 @@ bool DataChannelSend::InitKcpLocked() {
+     return false;
+   }
+ 
+-  ikcp_nodelay(kcp_, 1, 10, 2, 1);
++  const bool bulk_channel =
++      channel_name_.rfind("file", 0) == 0 ||
++      channel_name_.rfind("clipboard", 0) == 0;
++  ikcp_nodelay(kcp_, 1, bulk_channel ? 10 : 5, 2, 1);
+   ikcp_wndsize(kcp_, 256, 256);
++  kcp_->rx_minrto = bulk_channel ? 50 : 25;
++  kcp_->dead_link = 50;
++  weak_network_mode_ = false;
++  last_mode_switch_ms_ = GetCurrentTimeMs();
+   if (ikcp_setmtu(kcp_, kReliableDataKcpMtu) != 0) {
+     LOG_ERROR("Failed to set KCP MTU for data channel [{}], mtu={}",
+               channel_name_, kReliableDataKcpMtu);
+@@ -171,12 +188,43 @@ int DataChannelSend::OnReceiveRtpPacket(const char* data, size_t size) {
+     return -1;
+   }
+ 
++  AdaptKcpProfileLocked(now);
+   ikcp_update(kcp_, now);
+   if (kcp_->nsnd_que || kcp_->ackcount || kcp_->probe) ikcp_flush(kcp_);
+   ScheduleUpdateLocked(now);
+   return 0;
+ }
+ 
++void DataChannelSend::AdaptKcpProfileLocked(uint32_t now) {
++  if (!kcp_) return;
++  // Interactive channels (mouse, keyboard, control_data, cursor) must never
++  // enter slow-start congestion window throttling (nc=0) or 20 ms tick delay.
++  const bool bulk_channel =
++      channel_name_.rfind("file", 0) == 0 ||
++      channel_name_.rfind("clipboard", 0) == 0;
++  if (!bulk_channel) return;
++  const int32_t srtt = kcp_->rx_srtt;
++  if (srtt <= 0) return;
++  if (static_cast<int32_t>(now - last_mode_switch_ms_) < 5000) return;
++  if (!weak_network_mode_ && srtt > 180) {
++    // Enable KCP congestion control (nc=0) and narrow snd_wnd on high-RTT links
++    // so bulk clipboard/file transfers never starve ICE STUN consent checks.
++    ikcp_nodelay(kcp_, 1, 20, 2, 0);
++    ikcp_wndsize(kcp_, 64, 256);
++    weak_network_mode_ = true;
++    last_mode_switch_ms_ = now;
++    LOG_INFO("KCP switched to WEAK profile (srtt={}ms, nc=0, snd_wnd=64) for [{}]",
++             srtt, channel_name_);
++  } else if (weak_network_mode_ && srtt < 100) {
++    ikcp_nodelay(kcp_, 1, 10, 2, 1);
++    ikcp_wndsize(kcp_, 256, 256);
++    weak_network_mode_ = false;
++    last_mode_switch_ms_ = now;
++    LOG_INFO("KCP switched to LAN profile (srtt={}ms, nc=1, snd_wnd=256) for [{}]",
++             srtt, channel_name_);
++  }
++}
++
+ void DataChannelSend::ScheduleUpdateLocked(uint32_t now) {
+   if (update_scheduled_ || ikcp_waitsnd(kcp_) == 0) return;
+   // KCP time is modulo 2^32. Subtract before converting to a signed delay.
+diff --git a/src/transport/channel/data_channel_send.h b/src/transport/channel/data_channel_send.h
+index 2970222..e21324d 100644
+--- a/src/transport/channel/data_channel_send.h
++++ b/src/transport/channel/data_channel_send.h
+@@ -61,8 +61,11 @@ class DataChannelSend : public MediaChannel,
+ 
+  private:
+   bool InitKcpLocked();
++  void AdaptKcpProfileLocked(uint32_t now);
+   void ScheduleUpdateLocked(uint32_t now);
+   bool update_scheduled_ = false;
++  bool weak_network_mode_ = false;
++  uint32_t last_mode_switch_ms_ = 0;
+   int OnKcpOutput(const char* data, int len);
+   static int KcpOutputCallback(const char* buf, int len, ikcpcb* kcp,
+                                void* user);
+diff --git a/src/transport/ice_transport_controller.cpp b/src/transport/ice_transport_controller.cpp
+index 18ce6f5..39ff4bc 100644
+--- a/src/transport/ice_transport_controller.cpp
++++ b/src/transport/ice_transport_controller.cpp
+@@ -33,8 +33,10 @@
+ namespace minirtc {
+ namespace {
+ 
+-constexpr int64_t kDesktopPacerQueueLimitMs = 100;
+-constexpr int64_t kDesktopFrameAdmissionQueueMs = 80;
++constexpr int64_t kDesktopPacerQueueLimitMs = 120;
++constexpr int64_t kDesktopFrameAdmissionQueueMs = 90;
++constexpr int64_t kDesktopRelayPacerQueueLimitMs = 180;
++constexpr int64_t kDesktopRelayFrameAdmissionQueueMs = 135;
+ // Rolling window shared by the encode queue delay and the encode stage timings
+ // below. File scope so the capture-side copy, which is measured before the
+ // frame reaches the encode queue, can use the same window.
+@@ -44,7 +46,8 @@ constexpr int64_t kQueueDelayWindowMs = 1000;
+ // while still absorbing normal arrival jitter.
+ constexpr int kMaxDecodeBacklog = 2;
+ constexpr int64_t kVideoCodecRetryIntervalMs = 1000;
+-constexpr int64_t kRelayPacerBurstIntervalMs = 5;
++constexpr int64_t kDesktopPacerBurstIntervalMs = 2;
++constexpr int64_t kRelayPacerBurstIntervalMs = 3;
+ // Limit regular keyframe bytes independently of the pacer's queue draining.
+ constexpr int64_t kDesktopKeyFrameBudgetMs = 180;
+ // Startup and minimum-resolution recovery may borrow queue time. Admission pauses
+@@ -201,12 +204,19 @@ void IceTransportController::Create(bool offer_peer, std::string remote_user_id,
+       // to meet the 100 ms admission limit at the expense of path capacity.
+       media_config_.video_content_type == MiniRtcVideoContentType::ScreenContent,
+       disable_receiver_padding_probing_);
+-  paced_sender_->SetPacingRates(DataRate::BitsPerSec(300000), DataRate::Zero());
++  const int64_t initial_pacing_bps =
++      (host_direct_path_state == 1) ? 8000000
++      : (relay_path_state == 1)      ? 3000000
++                                     : 4500000;
++  paced_sender_->SetPacingRates(DataRate::BitsPerSec(initial_pacing_bps),
++                                DataRate::Zero());
+   paced_sender_->SetSendBurstInterval(TimeDelta::Millis(
+-      relay_path_state == 1 ? kRelayPacerBurstIntervalMs : 40));
++      relay_path_state == 1 ? kRelayPacerBurstIntervalMs
++                            : kDesktopPacerBurstIntervalMs));
+   paced_sender_->SetQueueTimeLimit(TimeDelta::Millis(
+       media_config_.video_content_type == MiniRtcVideoContentType::ScreenContent
+-          ? kDesktopPacerQueueLimitMs
++          ? (relay_path_state == 1 ? kDesktopRelayPacerQueueLimitMs
++                                   : kDesktopPacerQueueLimitMs)
+           : 2000));
+   paced_sender_->SetAllowProbeWithoutMediaPacket(false);
+   std::weak_ptr<IceTransportController> weak_this = shared_from_this();
+@@ -888,20 +898,49 @@ int IceTransportController::SendVideo(const MiniRtcVideoFrame* video_frame,
+         context->video_rate_control.SetRates(media_config_.init_bitrate,
+                                             media_config_.min_bitrate, 0);
+       }
++      const int64_t now_us = clock_->CurrentTimeUs();
++      const bool is_screen =
++          media_config_.video_content_type == MiniRtcVideoContentType::ScreenContent;
++      const bool true_lan_direct =
++          host_direct_path_state_.load(std::memory_order_acquire) == 1 &&
++          relay_path_state_.load(std::memory_order_acquire) != 1;
++      // On cross-network WAN / relay paths, evenly pace 120/144 Hz desktop
++      // captures to 60 fps (~16 ms cadence) so bitrate is not fragmented into
++      // tiny bursts; true LAN host-direct paths retain full 120/144 fps.
++      if (is_screen && !true_lan_direct && !keyframe_pending &&
++          media_config_.max_frame_rate > 60 &&
++          context->last_admitted_capture_us >= 0 &&
++          now_us > context->last_admitted_capture_us &&
++          (now_us - context->last_admitted_capture_us) < 15500) {
++        return 0;
++      }
++      const int effective_fps =
++          (is_screen && !true_lan_direct)
++              ? std::min(60, media_config_.max_frame_rate)
++              : media_config_.max_frame_rate;
+       if (context->video_rate_control.DropFrame(
+-              clock_->CurrentTimeUs(), media_config_.max_frame_rate,
+-              keyframe_pending)) {
++              now_us, effective_fps, keyframe_pending,
++              /*allow_overshoot_dropper=*/!is_screen)) {
+         return 0;
+       }
++      context->last_admitted_capture_us = now_us;
+     }
+     if (media_config_.video_content_type == MiniRtcVideoContentType::ScreenContent &&
+         paced_sender_) {
++      const bool relay_path =
++          relay_path_state_.load(std::memory_order_acquire) == 1;
++      const int64_t admission_limit_ms =
++          relay_path ? kDesktopRelayFrameAdmissionQueueMs
++                     : kDesktopFrameAdmissionQueueMs;
++      const int64_t pacer_limit_ms =
++          relay_path ? kDesktopRelayPacerQueueLimitMs
++                     : kDesktopPacerQueueLimitMs;
+       const auto expected_queue = paced_sender_->ExpectedQueueTime();
+       const auto oldest_wait = paced_sender_->OldestPacketWaitTime();
+       const bool expected_queue_full =
+-          expected_queue >= TimeDelta::Millis(kDesktopFrameAdmissionQueueMs);
++          expected_queue >= TimeDelta::Millis(admission_limit_ms);
+       const bool oldest_packet_expired =
+-          oldest_wait >= TimeDelta::Millis(kDesktopPacerQueueLimitMs);
++          oldest_wait >= TimeDelta::Millis(pacer_limit_ms);
+       context->video_send_diagnostics.OnAdmission(
+           clock_->CurrentTimeMs(), expected_queue_full || oldest_packet_expired,
+           expected_queue.ms(), oldest_wait.ms());
+@@ -2611,7 +2650,14 @@ void IceTransportController::SetRelayPath(bool relay_path,
+         if (paced_sender_) {
+           paced_sender_->PauseProbingUntil(now);
+           paced_sender_->SetSendBurstInterval(TimeDelta::Millis(
+-              relay_path ? kRelayPacerBurstIntervalMs : 40));
++              relay_path ? kRelayPacerBurstIntervalMs
++                         : kDesktopPacerBurstIntervalMs));
++          if (media_config_.video_content_type ==
++              MiniRtcVideoContentType::ScreenContent) {
++            paced_sender_->SetQueueTimeLimit(TimeDelta::Millis(
++                relay_path ? kDesktopRelayPacerQueueLimitMs
++                           : kDesktopPacerQueueLimitMs));
++          }
+           paced_sender_->SetMaxBurstSize(PacingController::kMaxBurstSize);
+           paced_sender_->SetMaxHoldBackWindow(
+               PacedSender::kDefaultMaxHoldBackWindow);
+@@ -2691,13 +2737,15 @@ IceTransportController::CreateUnpacedSendFunction(StreamType type) {
+     if (self->PrepareUnpacedPacket(data, size, protected_packet) < 0) return -1;
+ 
+     const int result = self->ice_agent_->Send(data, size);
+-    if (result >= 0 && self->ice_io_statistics_) {
+-      if (type == StreamType::kAudio) {
+-        self->ice_io_statistics_->UpdateAudioOutboundBytes(
+-            static_cast<uint32_t>(size));
+-      } else {
+-        self->ice_io_statistics_->UpdateDataOutboundBytes(
+-            static_cast<uint32_t>(size));
++    if (result >= 0) {
++      if (self->ice_io_statistics_) {
++        if (type == StreamType::kAudio) {
++          self->ice_io_statistics_->UpdateAudioOutboundBytes(
++              static_cast<uint32_t>(size));
++        } else {
++          self->ice_io_statistics_->UpdateDataOutboundBytes(
++              static_cast<uint32_t>(size));
++        }
+       }
+     }
+     return result;
+diff --git a/src/transport/ice_transport_controller.h b/src/transport/ice_transport_controller.h
+index 88d2f08..f6c3ca8 100644
+--- a/src/transport/ice_transport_controller.h
++++ b/src/transport/ice_transport_controller.h
+@@ -353,6 +353,7 @@ class IceTransportController
+     std::atomic<uint64_t> pacer_rejected_oldest_wait_only_total{0};
+     std::atomic<uint64_t> pacer_rejected_both_total{0};
+     bool encode_frame_queued = false;  // Protected by stream_senders_mutex_.
++    int64_t last_admitted_capture_us = -1;
+     std::atomic<uint64_t> encode_queue_dropped_frame_total{0};
+     int64_t frame_admission_window_started_ms = 0;
+     uint64_t frame_admission_window_capture_start = 0;
+diff --git a/src/transport/paced_sender/paced_sender.cpp b/src/transport/paced_sender/paced_sender.cpp
+index 523b3ba..070dbde 100644
+--- a/src/transport/paced_sender/paced_sender.cpp
++++ b/src/transport/paced_sender/paced_sender.cpp
+@@ -11,15 +11,17 @@ namespace {
+ 
+ webrtc::PacingController::Configuration LowLatencyPacingConfiguration(
+     bool bounded_video_queue) {
++  (void)bounded_video_queue;
+   auto configuration =
+       webrtc::PacingController::DefaultConfiguration();
+   // A fresh key frame supersedes queued desktop deltas. Flushing those older
+   // packets prevents a recovery frame from sitting behind content that can no
+   // longer be decoded usefully.
+   configuration.keyframe_flushing = true;
+-  // Desktop senders pause frame admission while the queue drains at the GCC
+-  // pacing rate. The short admission deadline must not accelerate large frames.
+-  configuration.drain_large_queues = !bounded_video_queue;
++  // Smoothly drain transient keyframe or motion spikes within queue_time_limit
++  // instead of allowing multi-second bufferbloat stalls.
++  configuration.drain_large_queues = true;
++  configuration.max_packets_per_burst = 64;
+   return configuration;
+ }
+ 
+@@ -37,7 +39,7 @@ PacedSender::PacedSender(std::shared_ptr<IceAgent> ice_agent,
+                          LowLatencyPacingConfiguration(bounded_video_queue)),
+       clock_(clock),
+       max_hold_back_window_(kDefaultMaxHoldBackWindow),
+-      max_hold_back_window_in_packets_(3),
++      max_hold_back_window_in_packets_(1),
+       next_process_time_(webrtc::Timestamp::MinusInfinity()),
+       is_started_(false),
+       transport_ready_(false),
+@@ -709,7 +711,6 @@ void PacedSender::MaybeProcessPackets(
+           ? webrtc::PacingController::kMaxEarlyProbeProcessing
+           : webrtc::TimeDelta::Zero();
+ 
+-  // Process packets and update stats.
+   while (!is_shutdown_.load() &&
+          next_send_time <= now + early_execute_margin) {
+     pacing_controller_.ProcessPackets();
+@@ -728,9 +729,10 @@ void PacedSender::MaybeProcessPackets(
+ 
+   UpdateStats();
+ 
++  const webrtc::Timestamp after_now = clock_->CurrentTime();
+   if (!deferred_rtx_.empty())
+     next_send_time =
+-        std::min(next_send_time, now + webrtc::TimeDelta::Millis(10));
++        std::min(next_send_time, after_now + webrtc::TimeDelta::Millis(10));
+ 
+   // Do not hold back in probing.
+   webrtc::TimeDelta hold_back_window = webrtc::TimeDelta::Zero();
+@@ -748,10 +750,12 @@ void PacedSender::MaybeProcessPackets(
+     }
+   }
+ 
+-  // Calculate next process time.
++  // Calculate next process time relative to current post-send clock so
++  // next_process_time_ is never set in the past.
+   webrtc::TimeDelta time_to_next_process =
+-      std::max(hold_back_window, next_send_time - now - early_execute_margin);
+-  next_send_time = now + time_to_next_process;
++      std::max(hold_back_window,
++               next_send_time - after_now - early_execute_margin);
++  next_send_time = after_now + time_to_next_process;
+ 
+   // If no in flight task or in flight task is later than `next_send_time`,
+   // schedule a new one. Previous in flight task will be retired.
+diff --git a/src/transport/paced_sender/paced_sender.h b/src/transport/paced_sender/paced_sender.h
+index 4fffe9a..a30e2e3 100644
+--- a/src/transport/paced_sender/paced_sender.h
++++ b/src/transport/paced_sender/paced_sender.h
+@@ -34,7 +34,7 @@ class PacedSender : public webrtc::RtpPacketPacer,
+  public:
+   static const int kNoPacketHoldback;
+   static constexpr webrtc::TimeDelta kDefaultMaxHoldBackWindow =
+-      webrtc::TimeDelta::Millis(5);
++      webrtc::TimeDelta::Millis(1);
+ 
+   PacedSender(std::shared_ptr<IceAgent> ice_agent,
+               std::shared_ptr<webrtc::Clock> clock,
+diff --git a/src/transport/video_encoder_rate_control.h b/src/transport/video_encoder_rate_control.h
+index 43879e1..da9a11e 100644
+--- a/src/transport/video_encoder_rate_control.h
++++ b/src/transport/video_encoder_rate_control.h
+@@ -60,7 +60,8 @@ class VideoEncoderRateControl {
+     bitrate_adjuster_.OnEncoderInput(now_ms);
+   }
+ 
+-  bool DropFrame(int64_t now_us, int max_frame_rate, bool keyframe_pending) {
++  bool DropFrame(int64_t now_us, int max_frame_rate, bool keyframe_pending,
++                 bool allow_overshoot_dropper = true) {
+     if (last_capture_us_ < 0 || now_us < last_capture_us_ ||
+         now_us - last_capture_us_ > 1000000) {
+       Reset();
+@@ -81,7 +82,8 @@ class VideoEncoderRateControl {
+     last_dropper_input_us_ = now_us;
+     frame_dropper_.SetRates(target_bitrate_bps_ / 1000.0, input_fps);
+     frame_dropper_.Leak(input_fps);
+-    if (frame_dropper_.DropFrame() && !keyframe_pending) {
++    if (allow_overshoot_dropper && frame_dropper_.DropFrame() &&
++        !keyframe_pending) {
+       ++rate_dropped_frames_;
+       bitrate_adjuster_.OnFrameOpportunity(now_us / 1000, true);
+       return true;
+diff --git a/src/ws/ws_client.cpp b/src/ws/ws_client.cpp
+index 7c10a5a..620e379 100644
+--- a/src/ws/ws_client.cpp
++++ b/src/ws/ws_client.cpp
+@@ -410,6 +410,16 @@ void WsClient::RegisterHandlers() {
+   m_endpoint_->set_access_channels(websocketpp::log::alevel::none);
+ 
+   std::weak_ptr<WsClient> weak_self = shared_from_this();
++  m_endpoint_->set_tcp_post_init_handler(
++      [endpoint = m_endpoint_.get()](websocketpp::connection_hdl hdl) {
++        if (!endpoint) return;
++        websocketpp::lib::error_code ec;
++        if (auto con = endpoint->get_con_from_hdl(hdl, ec); !ec && con) {
++          websocketpp::lib::asio::error_code sock_ec;
++          con->get_raw_socket().set_option(
++              websocketpp::lib::asio::ip::tcp::no_delay(true), sock_ec);
++        }
++      });
+   m_endpoint_->set_tls_init_handler(
+       [weak_self](websocketpp::connection_hdl hdl) {
+         if (auto self = weak_self.lock()) {
+@@ -893,6 +903,14 @@ void WsClient::OnOpen(client* c, websocketpp::connection_hdl hdl) {
+   if (shutdown_ || c != GetTransport().endpoint.get()) {
+     return;
+   }
++  {
++    websocketpp::lib::error_code ec;
++    if (auto con = c->get_con_from_hdl(hdl, ec); !ec && con) {
++      websocketpp::lib::asio::error_code sock_ec;
++      con->get_raw_socket().set_option(
++          websocketpp::lib::asio::ip::tcp::no_delay(true), sock_ec);
++    }
++  }
+   LOG_INFO("WebSocket connection opened");
+ #ifndef NDEBUG
+   TraceSignal("websocket_open");
+diff --git a/xmake.lua b/xmake.lua
+index b7ccd3d..e80d547 100644
+--- a/xmake.lua
++++ b/xmake.lua
+@@ -460,3 +460,13 @@ target("turn_relay_probe")
+     add_files("tests/ice/turn_relay_probe.cpp")
+     add_includedirs("src/api")
+     add_packages("libnice")
++
++target("network_impairment_benchmark_test")
++    set_kind("binary")
++    set_default(false)
++    add_deps("minirtc")
++    add_files("tests/network_impairment_benchmark_test.cpp")
++    add_includedirs("src/common", "src/common/api/clock", "src/qos",
++                    "src/rtp/rtp_packet", "src/ringbuffer", "src/rtcp",
++                    "src/log")
++    add_packages("spdlog")
 diff --git a/src/ringbuffer/spsc_slab_ring.h b/src/ringbuffer/spsc_slab_ring.h
 new file mode 100644
 index 0000000..836cb62
@@ -855,48 +1339,6 @@ index 0000000..836cb62
 +}  // namespace minirtc
 +
 +#endif
-diff --git a/src/rtc/minirtc_inner.cpp b/src/rtc/minirtc_inner.cpp
-index abdfbf7..cfbcfb9 100644
---- a/src/rtc/minirtc_inner.cpp
-+++ b/src/rtc/minirtc_inner.cpp
-@@ -162,6 +162,37 @@ int MiniRtcCloseDirectSession(MiniRtcPeerPtr* peer) {
-                                        : -1;
- }
- 
-+int MiniRtcInitDirectBrowserPeer(MiniRtcPeerPtr* peer,
-+                                 const MiniRtcDirectOptions* options) {
-+  if (!peer || !peer->peer_connection || !options) return -1;
-+  try {
-+    return peer->peer_connection->InitDirectBrowser(peer->pc_params, *options);
-+  } catch (...) {
-+    return -1;
-+  }
-+}
-+
-+int MiniRtcStartDirectBrowserSession(MiniRtcPeerPtr* peer) {
-+  if (!peer || !peer->peer_connection) return -1;
-+  try {
-+    return peer->peer_connection->StartDirectBrowser();
-+  } catch (...) {
-+    return -1;
-+  }
-+}
-+
-+int MiniRtcReceiveDirectBrowserSignal(MiniRtcPeerPtr* peer,
-+                                      const char* message,
-+                                      size_t message_size) {
-+  if (!peer || !peer->peer_connection) return -1;
-+  try {
-+    return peer->peer_connection->ReceiveDirectBrowser(message, message_size);
-+  } catch (...) {
-+    peer->peer_connection->ReportDirectError(MiniRtcDirectInvalidSignal);
-+    return -1;
-+  }
-+}
-+
- int MiniRtcJoinConnection(MiniRtcPeerPtr* peer_ptr,
-                           const char* transmission_id) {
-   int ret = -1;
 diff --git a/src/shared/windows_gpu_adapter_policy.h b/src/shared/windows_gpu_adapter_policy.h
 new file mode 100644
 index 0000000..fb4927e
@@ -950,195 +1392,9 @@ index 0000000..fb4927e
 +}  // namespace minirtc
 +
 +#endif
-diff --git a/src/transport/channel/data_channel_send.cpp b/src/transport/channel/data_channel_send.cpp
-index e95475e..efc1d25 100644
---- a/src/transport/channel/data_channel_send.cpp
-+++ b/src/transport/channel/data_channel_send.cpp
-@@ -75,6 +75,16 @@ int DataChannelSend::SendReliableData(const char* data, size_t size) {
-       size > static_cast<size_t>(std::numeric_limits<int>::max()))
-     return -1;
- 
-+  // KCP's snd_wnd + cwnd already pace wire emission, so reliable callers
-+  // (such as file_transfer_core's 1 MiB flight window) must not be rejected
-+  // at a tiny segment threshold. Only apply backpressure as an OOM guard.
-+  constexpr int kMaxKcpQueuedSegments = 16384;
-+  if (ikcp_waitsnd(kcp_) > kMaxKcpQueuedSegments) {
-+    LOG_WARN("KCP queue backpressure active, waitsnd={}, channel={}",
-+             ikcp_waitsnd(kcp_), channel_name_);
-+    return -2;
-+  }
-+
-   int ret = ikcp_send(kcp_, data, static_cast<int>(size));
-   if (ret < 0) {
-     LOG_ERROR("ikcp_send failed, ret={}", ret);
-@@ -105,8 +115,15 @@ bool DataChannelSend::InitKcpLocked() {
-     return false;
-   }
- 
--  ikcp_nodelay(kcp_, 1, 10, 2, 1);
-+  const bool bulk_channel =
-+      channel_name_.rfind("file", 0) == 0 ||
-+      channel_name_.rfind("clipboard", 0) == 0;
-+  ikcp_nodelay(kcp_, 1, bulk_channel ? 10 : 5, 2, 1);
-   ikcp_wndsize(kcp_, 256, 256);
-+  kcp_->rx_minrto = bulk_channel ? 50 : 25;
-+  kcp_->dead_link = 50;
-+  weak_network_mode_ = false;
-+  last_mode_switch_ms_ = GetCurrentTimeMs();
-   if (ikcp_setmtu(kcp_, kReliableDataKcpMtu) != 0) {
-     LOG_ERROR("Failed to set KCP MTU for data channel [{}], mtu={}",
-               channel_name_, kReliableDataKcpMtu);
-@@ -171,12 +188,43 @@ int DataChannelSend::OnReceiveRtpPacket(const char* data, size_t size) {
-     return -1;
-   }
- 
-+  AdaptKcpProfileLocked(now);
-   ikcp_update(kcp_, now);
-   if (kcp_->nsnd_que || kcp_->ackcount || kcp_->probe) ikcp_flush(kcp_);
-   ScheduleUpdateLocked(now);
-   return 0;
- }
- 
-+void DataChannelSend::AdaptKcpProfileLocked(uint32_t now) {
-+  if (!kcp_) return;
-+  // Interactive channels (mouse, keyboard, control_data, cursor) must never
-+  // enter slow-start congestion window throttling (nc=0) or 20 ms tick delay.
-+  const bool bulk_channel =
-+      channel_name_.rfind("file", 0) == 0 ||
-+      channel_name_.rfind("clipboard", 0) == 0;
-+  if (!bulk_channel) return;
-+  const int32_t srtt = kcp_->rx_srtt;
-+  if (srtt <= 0) return;
-+  if (static_cast<int32_t>(now - last_mode_switch_ms_) < 5000) return;
-+  if (!weak_network_mode_ && srtt > 180) {
-+    // Enable KCP congestion control (nc=0) and narrow snd_wnd on high-RTT links
-+    // so bulk clipboard/file transfers never starve ICE STUN consent checks.
-+    ikcp_nodelay(kcp_, 1, 20, 2, 0);
-+    ikcp_wndsize(kcp_, 64, 256);
-+    weak_network_mode_ = true;
-+    last_mode_switch_ms_ = now;
-+    LOG_INFO("KCP switched to WEAK profile (srtt={}ms, nc=0, snd_wnd=64) for [{}]",
-+             srtt, channel_name_);
-+  } else if (weak_network_mode_ && srtt < 100) {
-+    ikcp_nodelay(kcp_, 1, 10, 2, 1);
-+    ikcp_wndsize(kcp_, 256, 256);
-+    weak_network_mode_ = false;
-+    last_mode_switch_ms_ = now;
-+    LOG_INFO("KCP switched to LAN profile (srtt={}ms, nc=1, snd_wnd=256) for [{}]",
-+             srtt, channel_name_);
-+  }
-+}
-+
- void DataChannelSend::ScheduleUpdateLocked(uint32_t now) {
-   if (update_scheduled_ || ikcp_waitsnd(kcp_) == 0) return;
-   // KCP time is modulo 2^32. Subtract before converting to a signed delay.
-diff --git a/src/transport/channel/data_channel_send.h b/src/transport/channel/data_channel_send.h
-index 2970222..e21324d 100644
---- a/src/transport/channel/data_channel_send.h
-+++ b/src/transport/channel/data_channel_send.h
-@@ -61,8 +61,11 @@ class DataChannelSend : public MediaChannel,
- 
-  private:
-   bool InitKcpLocked();
-+  void AdaptKcpProfileLocked(uint32_t now);
-   void ScheduleUpdateLocked(uint32_t now);
-   bool update_scheduled_ = false;
-+  bool weak_network_mode_ = false;
-+  uint32_t last_mode_switch_ms_ = 0;
-   int OnKcpOutput(const char* data, int len);
-   static int KcpOutputCallback(const char* buf, int len, ikcpcb* kcp,
-                                void* user);
-diff --git a/src/transport/ice_transport_controller.cpp b/src/transport/ice_transport_controller.cpp
-index 18ce6f5..b1d6bfd 100644
---- a/src/transport/ice_transport_controller.cpp
-+++ b/src/transport/ice_transport_controller.cpp
-@@ -2691,13 +2691,15 @@ IceTransportController::CreateUnpacedSendFunction(StreamType type) {
-     if (self->PrepareUnpacedPacket(data, size, protected_packet) < 0) return -1;
- 
-     const int result = self->ice_agent_->Send(data, size);
--    if (result >= 0 && self->ice_io_statistics_) {
--      if (type == StreamType::kAudio) {
--        self->ice_io_statistics_->UpdateAudioOutboundBytes(
--            static_cast<uint32_t>(size));
--      } else {
--        self->ice_io_statistics_->UpdateDataOutboundBytes(
--            static_cast<uint32_t>(size));
-+    if (result >= 0) {
-+      if (self->ice_io_statistics_) {
-+        if (type == StreamType::kAudio) {
-+          self->ice_io_statistics_->UpdateAudioOutboundBytes(
-+              static_cast<uint32_t>(size));
-+        } else {
-+          self->ice_io_statistics_->UpdateDataOutboundBytes(
-+              static_cast<uint32_t>(size));
-+        }
-       }
-     }
-     return result;
-diff --git a/src/transport/paced_sender/paced_sender.cpp b/src/transport/paced_sender/paced_sender.cpp
-index 523b3ba..f30fd48 100644
---- a/src/transport/paced_sender/paced_sender.cpp
-+++ b/src/transport/paced_sender/paced_sender.cpp
-@@ -11,15 +11,17 @@ namespace {
- 
- webrtc::PacingController::Configuration LowLatencyPacingConfiguration(
-     bool bounded_video_queue) {
-+  (void)bounded_video_queue;
-   auto configuration =
-       webrtc::PacingController::DefaultConfiguration();
-   // A fresh key frame supersedes queued desktop deltas. Flushing those older
-   // packets prevents a recovery frame from sitting behind content that can no
-   // longer be decoded usefully.
-   configuration.keyframe_flushing = true;
--  // Desktop senders pause frame admission while the queue drains at the GCC
--  // pacing rate. The short admission deadline must not accelerate large frames.
--  configuration.drain_large_queues = !bounded_video_queue;
-+  // Smoothly drain transient keyframe or motion spikes within queue_time_limit
-+  // instead of allowing multi-second bufferbloat stalls.
-+  configuration.drain_large_queues = true;
-+  configuration.max_packets_per_burst = 64;
-   return configuration;
- }
- 
-@@ -709,7 +711,6 @@ void PacedSender::MaybeProcessPackets(
-           ? webrtc::PacingController::kMaxEarlyProbeProcessing
-           : webrtc::TimeDelta::Zero();
- 
--  // Process packets and update stats.
-   while (!is_shutdown_.load() &&
-          next_send_time <= now + early_execute_margin) {
-     pacing_controller_.ProcessPackets();
-@@ -728,9 +729,10 @@ void PacedSender::MaybeProcessPackets(
- 
-   UpdateStats();
- 
-+  const webrtc::Timestamp after_now = clock_->CurrentTime();
-   if (!deferred_rtx_.empty())
-     next_send_time =
--        std::min(next_send_time, now + webrtc::TimeDelta::Millis(10));
-+        std::min(next_send_time, after_now + webrtc::TimeDelta::Millis(10));
- 
-   // Do not hold back in probing.
-   webrtc::TimeDelta hold_back_window = webrtc::TimeDelta::Zero();
-@@ -748,10 +750,12 @@ void PacedSender::MaybeProcessPackets(
-     }
-   }
- 
--  // Calculate next process time.
-+  // Calculate next process time relative to current post-send clock so
-+  // next_process_time_ is never set in the past.
-   webrtc::TimeDelta time_to_next_process =
--      std::max(hold_back_window, next_send_time - now - early_execute_margin);
--  next_send_time = now + time_to_next_process;
-+      std::max(hold_back_window,
-+               next_send_time - after_now - early_execute_margin);
-+  next_send_time = after_now + time_to_next_process;
- 
-   // If no in flight task or in flight task is later than `next_send_time`,
-   // schedule a new one. Previous in flight task will be retired.
 diff --git a/tests/network_impairment_benchmark_test.cpp b/tests/network_impairment_benchmark_test.cpp
 new file mode 100644
-index 0000000..05f1912
+index 0000000..0f3df08
 --- /dev/null
 +++ b/tests/network_impairment_benchmark_test.cpp
 @@ -0,0 +1,566 @@
@@ -1444,7 +1700,7 @@ index 0000000..05f1912
 +  PacingController::Configuration cfg = PacingController::DefaultConfiguration();
 +  cfg.keyframe_flushing = true;
 +  cfg.drain_large_queues = true;
-+  cfg.send_burst_interval = TimeDelta::Millis(lan_low_latency ? 5 : 15);
++  cfg.send_burst_interval = TimeDelta::Millis(2);
 +  cfg.max_packets_per_burst = 64;
 +
 +  PacingController pacer(&clock, &sender, cfg);
@@ -1708,21 +1964,3 @@ index 0000000..05f1912
 +  std::cout << "network_impairment_benchmark_test passed\n";
 +  return 0;
 +}
-diff --git a/xmake.lua b/xmake.lua
-index b7ccd3d..e80d547 100644
---- a/xmake.lua
-+++ b/xmake.lua
-@@ -460,3 +460,13 @@ target("turn_relay_probe")
-     add_files("tests/ice/turn_relay_probe.cpp")
-     add_includedirs("src/api")
-     add_packages("libnice")
-+
-+target("network_impairment_benchmark_test")
-+    set_kind("binary")
-+    set_default(false)
-+    add_deps("minirtc")
-+    add_files("tests/network_impairment_benchmark_test.cpp")
-+    add_includedirs("src/common", "src/common/api/clock", "src/qos",
-+                    "src/rtp/rtp_packet", "src/ringbuffer", "src/rtcp",
-+                    "src/log")
-+    add_packages("spdlog")
