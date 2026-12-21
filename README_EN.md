@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.8.2)</strong></p>
+  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.8.3)</strong></p>
   <p>macOS · Windows · Linux · iOS / iPadOS · Android (Controller + Rootless 1080p Host) · Web · Terminal CLI · AI Agent (MCP) · <strong>12 Native UI Languages</strong></p>
   <p>
     🌐 <a href="README.md">简体中文</a> ·
@@ -32,7 +32,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.8.2-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.8.3-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#reproducible-minirtc-120fps--impairment-benchmark)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#key-features--exclusives)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -151,8 +151,11 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="whats-new-in-v370"></a>
 
-## 🚀 What's New in `v3.8.2`
+## 🚀 What's New in `v3.8.3`
 
+- **`v3.8.3` — Eliminate Random Bitrate Cliff-Drops & Blurry Lock-In on Stable Networks**:
+  - **Idle-Throughput Cliff-Drop Guard**: Fixed `AimdRateControl` collapsing target bitrate by 95%+ down to idle desktop send rate (e.g. `15 Mbps → 200 kbps`) and poisoning `link_capacity_` on an isolated Wi-Fi packet-aggregation jitter spike during or right after static/low-motion desktop viewing, while retaining immediate throughput-based backoff on sustained multi-RTT congestion;
+  - **Sub-Second Non-ALR Drop Probe Recovery & 1:1 Native Sharpness Restore**: Resolved the low-bitrate blurry deadlock where active scrolling filled a depressed sub-Mbps budget (preventing ALR entry) and `ProbeController::RequestProbe` ignored non-ALR drops or self-cancelled via conflicting 5s timeout/cooldown windows; added settled `500 ms` zero-loss non-ALR drop recovery probing (`< 1 s` recovery to `85%` pre-drop capacity), shortened ALR probing interval to `3 s`, raised the sub-`2.5 Mbps` additive recovery floor to `160 kbps/s`, unclamped `LossBasedBweV2` from idle acked throughput on `≤ 0.5%` loss links, and reset `native_resolution_probe_attempted` on bandwidth resolution downgrades for `500 ms` direct restoration to `1:1` native sharpness.
 - **`v3.8.2` — Razor-Sharp & Zero-Lag 60FPS+ Scrolling, macOS Native Continuous Pixel Wheel & iOS/Android 60–120Hz Inertial Momentum Scrolling**:
   - **Crisp & Ultra-Low-Latency Video**: Bounded `ScreenContent` `EncoderBitrateAdjuster` utilization to `≤ 1.22x` (preventing `2.0x` bitrate-halving blur without VBR queue bloat), configured macOS VideoToolbox with dual-window `DataRateLimits` (`250 ms @ 1.25x` + `1 s @ 1.12x`) while keeping native macOS/Windows Spatial Adaptive QP active, tightened Pacer admission/queue limits to `55/75 ms` (`70/95 ms` on relay), defaulted sessions across Desktop/iOS/Android to `60 FPS + Balanced` adaptation (`1:1 1080p60` on isolated virtual displays to avoid 4K pixel overload), and added `67 ms` post-scroll settle refresh on macOS `ScreenCaptureKit`;
   - **Pixel-Smooth & Inertial Scrolling**: Enabled macOS native continuous pixel scrolling (`kCGScrollEventUnitPixel`), fixed iOS two-finger scroll multi-notch truncation and remainder loss, and added precise `wheel_delta` forwarding plus `60–120 Hz` post-lift inertial momentum scrolling across iOS & Android.
