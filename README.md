@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.8.3）</strong></p>
+  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.8.4）</strong></p>
   <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP) · <strong>全端原生 12 种语言</strong></p>
   <p>
     🌐 <strong>简体中文</strong> ·
@@ -33,7 +33,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.8.3-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.8.4-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#minirtc-确定性弱网与-120fps-延迟基准实测)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#主要功能与独家能力)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -229,9 +229,12 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="近期核心升级"></a>
 
-## 🚀 近期核心升级（v3.5.0 → v3.8.3）
+## 🚀 近期核心升级（v3.5.0 → v3.8.4）
 
-- **`v3.8.3`（最新 · 彻底修复稳定网络下码率偶发跳水与卡在模糊状态 · 非 ALR 秒级带宽回探与原生清晰度快恢复）**：
+- **`v3.8.4`（最新 · 移动端原生 Retina 高清恢复与多屏 Mac 自动单屏镜像 · 零额外 RTT 极速锁屏秒解 · 后台信令预热与 `150 ms` 毫秒级建连/重连）**：
+  - **移动端原生 Retina 锐利画质 & 多屏 Mac 自动单屏镜像收拢**：全端恢复 `MaintainResolution`（画质优先）高清默认策略与 macOS 虚拟屏 HiDPI Retina 优选，移除 VideoToolbox `250 ms` 破坏性子窗口码率钳制（改为 `1.0 s @ 1.35x` 关键帧锐度余量）；多屏 Mac 在手机/平板连入时自动通过 `kCGConfigureForAppOnly` 镜像合并至主屏单画面（保持主屏 Retina 原生清晰度，断开即无损还原多屏扩展布局），切屏与静态界面即时直推静帧与 IDR 关键帧；
+  - **零额外 RTT 极速自动解锁 & 全链路毫秒级建连/重连**：被控端建连瞬间（`t = 0 ms`）即唤醒屏幕、预聚焦密码框并主动下发防重放 X25519 HPKE 解锁挑战，修复异步锁屏探测 `3~6 s` 滞后并将按键注入压缩至 `<80 ms`；MiniRTC 升级 12 小时缓存 **ECDSA P-256** 证书（`0.000 ms` 免分片单包握手）、`120 ms` DTLS 快重传、5 分钟 TURN/STUN DNS 缓存、`2 ms / 15 ms` KCP 控制通道与 `150 ms` 信令/会话快重连，同时为 iOS & Android 新增后台 `C-<ID>` 控制信令预热池（点击 `0 ms` 直发 `Join`）并消除 `2 s` 首帧分辨率门控等待。
+- **`v3.8.3`（彻底修复稳定网络下码率偶发跳水与卡在模糊状态 · 非 ALR 秒级带宽回探与原生清晰度快恢复）**：
   - **消除静止桌面微抖动断崖掉码率**：修复 `AimdRateControl` 在远程桌面静止/轻微移动（吞吐仅 `150~400 kbps`）时遇单次 Wi-Fi 包聚合微抖动就按空闲吞吐断崖砍码率（如 `15 Mbps → 200 kbps`）并污染 `link_capacity_` 的根因，在 ALR 与静止后孤立抖动窗口内改为按当前带宽温和退避，而真实持续拥塞仍立即快速退避；
   - **打破非 ALR 低码率死锁与秒级回清**：新增非 ALR 延迟恢复 `500 ms` 无丢包单次快速回探（`<1 s` 直探回掉码率前 `85%` 带宽），将 ALR 探测周期缩短至 `3 s`、提升低码率加性恢复下限至 `160 kbps/s`、解除近零丢包下空闲吞吐对 `LossBasedBweV2` 的上限钳制，并在带宽降分辨率时重置原生分辨率快速探测门限以在 `500 ms` 内直回 `1:1` 原生清晰度。
 - **`v3.8.2`（彻底解决滑动模糊与迟滞卡顿 · macOS 原生像素级平滑滚轮 · iOS / Android `60~120 Hz` 惯性丝滑滚动）**：
