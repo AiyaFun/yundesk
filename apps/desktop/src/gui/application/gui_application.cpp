@@ -107,6 +107,7 @@ bool IsMacSleepingOrClamshellClosed();
 #include "platform/windows/gui/window_fullscreen_shortcut.h"
 #include "platform/windows/gui/window_icons.h"
 #include "platform/windows/gui/window_taskbar.h"
+#include "platform/windows/host_power.h"
 #include "platform/windows/runtime_daemon.h"
 #include "platform/windows/service/autostart_control.h"
 #include "platform/windows/service/interactive_desktop.h"
@@ -1481,6 +1482,8 @@ struct GuiApplication::StreamView {
 struct GuiApplication::SlintUi {
 #if _WIN32
   SessionEndObserver session_end;
+  WinHostPowerGuard host_power_guard;
+  std::optional<std::chrono::steady_clock::time_point> wake_reconnect_at;
 #elif defined(__APPLE__)
   MacHostPowerGuard host_power_guard;
   std::optional<std::chrono::steady_clock::time_point> wake_reconnect_at;
@@ -2079,6 +2082,19 @@ void GuiApplication::InitializeUi() {
                           ConfigCenter::CONNECTION_MODE::DIRECT_IP);
 #if _WIN32
   ui_->session_end.Start();
+  ui_->host_power_guard.SetPowerChangeCallback([this](bool sleeping) {
+    if (!public_account_ || !public_account_->IsSignedIn()) return;
+    if (sleeping) {
+      last_reported_device_sig_.clear();
+      const std::string key = public_account_->LocalDeviceKey();
+      if (!key.empty()) {
+        public_account_->ReportDeviceOfflineSync(key);
+      }
+    } else {
+      next_device_report_at_ = std::chrono::steady_clock::time_point{};
+      WakeRuntime();
+    }
+  });
   ui_->window_shortcut.SetDeskHubCapsLockHandler(
       [this](HWND target, bool down, bool repeat) {
         if (!ui_ || exit_ || ui_->gallery_control_id.empty() ||
@@ -5231,7 +5247,33 @@ void GuiApplication::Tick() {
   }
   SyncClipboardNotification();
   SyncFileTransferNotifications();
-#if defined(__APPLE__)
+#if defined(_WIN32)
+  bool any_ui_window_visible =
+      ui_->main->window().is_visible() || ui_->wall->window().is_visible();
+  if (!any_ui_window_visible) {
+    for (const auto& [_, view] : ui_->streams) {
+      if (view.Visible()) {
+        any_ui_window_visible = true;
+        break;
+      }
+    }
+  }
+  ui_->host_power_guard.Refresh(any_ui_window_visible);
+  if (ui_->host_power_guard.TakeWakeEvent()) {
+    LOG_INFO("Windows woke from sleep; scheduling signaling reconnect");
+    ui_->wake_reconnect_at =
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  }
+  if (ui_->wake_reconnect_at &&
+      std::chrono::steady_clock::now() >= *ui_->wake_reconnect_at) {
+    ui_->wake_reconnect_at.reset();
+    next_device_report_at_ = std::chrono::steady_clock::time_point{};
+    if ((managed_host_frontend_ || IdConnectionsAllowed()) && peer_) {
+      LOG_INFO("Reconnecting signaling server after Windows wake");
+      ForceSignalReconnect(false);
+    }
+  }
+#elif defined(__APPLE__)
   if (ui_->host_power_guard.TakeWakeEvent()) {
     LOG_INFO("macOS woke from sleep; scheduling signaling reconnect");
     ui_->wake_reconnect_at = std::chrono::steady_clock::now() + std::chrono::seconds(2);
@@ -5484,8 +5526,17 @@ void GuiApplication::SyncCloudDevicesModel() {
 void GuiApplication::ReportLocalDeviceToCloud(bool force) {
   if (!public_account_ || !public_account_->IsSignedIn() || !config_center_) return;
   if (!account_allow_mutual_control_) return;
-#ifdef __APPLE__
+#if defined(__APPLE__)
   if (IsMacSleepingOrClamshellClosed()) {
+    if (!last_reported_device_sig_.empty()) {
+      last_reported_device_sig_.clear();
+      const std::string key = public_account_->LocalDeviceKey();
+      if (!key.empty()) public_account_->ReportDeviceOfflineAsync(key);
+    }
+    return;
+  }
+#elif defined(_WIN32)
+  if (ui_ && ui_->host_power_guard.IsSleeping()) {
     if (!last_reported_device_sig_.empty()) {
       last_reported_device_sig_.clear();
       const std::string key = public_account_->LocalDeviceKey();
@@ -12561,6 +12612,7 @@ void GuiApplication::Cleanup() {
   }
   ui_->file_dialog_lifetime.reset();
 #if _WIN32
+  ui_->host_power_guard.Stop();
   CancelReceiveFolderDialog();
 #endif
 #if defined(__APPLE__)

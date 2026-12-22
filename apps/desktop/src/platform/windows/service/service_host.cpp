@@ -31,6 +31,7 @@
 #include "unattended_config.h"
 #include "shared_identity.h"
 #include "rdp_session_handoff.h"
+#include "platform/windows/host_power.h"
 
 namespace crossdesk {
 
@@ -42,6 +43,7 @@ constexpr char kSecureDesktopKeyboardIpcCommandPrefix[] = "secure-input-key:";
 constexpr char kSecureDesktopMouseIpcCommandPrefix[] = "secure-input-mouse:";
 constexpr char kRelativeMouseIpcCommandPrefix[] = "secure-input-relative-mouse:";
 constexpr wchar_t kCrossDeskClientProcessName[] = L"crossdesk.exe";
+constexpr wchar_t kYunDeskClientProcessName[] = L"YunDesk.exe";
 constexpr DWORD kCrossDeskClientMonitorIntervalMs = 1000;
 constexpr ULONGLONG kCrossDeskClientMonitorStartupGraceMs = 5000;
 constexpr ULONGLONG kSasSecureDesktopGraceMs = 15000;
@@ -223,7 +225,8 @@ bool HasRunningCrossDeskClientProcess() {
   }
 
   do {
-    if (_wcsicmp(entry.szExeFile, kCrossDeskClientProcessName) == 0) {
+    if (_wcsicmp(entry.szExeFile, kYunDeskClientProcessName) == 0 ||
+        _wcsicmp(entry.szExeFile, kCrossDeskClientProcessName) == 0) {
       CloseHandle(snapshot);
       return true;
     }
@@ -1149,8 +1152,10 @@ void CrossDeskServiceHost::RequestStop() {
 void CrossDeskServiceHost::ClientProcessMonitorLoop() {
   const ULONGLONG monitor_started_at = GetTickCount64();
   uint64_t logoff_generation = unattended_logoff_generation_.load();
+  WinHostPowerGuard host_power_guard;
 
   while (stop_event_ != nullptr) {
+    host_power_guard.Refresh(false);
     DWORD wait_result =
         WaitForSingleObject(stop_event_, kCrossDeskClientMonitorIntervalMs);
     if (wait_result == WAIT_OBJECT_0) {

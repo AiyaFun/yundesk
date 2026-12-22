@@ -129,6 +129,7 @@ struct ScreenSharingPower::Impl {
   HANDLE request = INVALID_HANDLE_VALUE;
   bool display = false;
   bool system = false;
+  bool execution = false;
 
   void Start() {
     // Reset the display idle timer once, including in the unattended host's
@@ -150,6 +151,11 @@ struct ScreenSharingPower::Impl {
     system = PowerSetRequest(request, PowerRequestSystemRequired) != 0;
     if (!system)
       LOG_WARN("Cannot prevent system idle sleep: {}", GetLastError());
+    execution =
+        PowerSetRequest(request, static_cast<POWER_REQUEST_TYPE>(3)) != 0;
+    if (!execution)
+      LOG_WARN("Cannot prevent Modern Standby execution suspension: {}",
+               GetLastError());
     display = PowerSetRequest(request, PowerRequestDisplayRequired) != 0;
     if (!display)
       LOG_WARN("Cannot prevent display idle sleep: {}", GetLastError());
@@ -158,10 +164,12 @@ struct ScreenSharingPower::Impl {
   void Stop() {
     if (request == INVALID_HANDLE_VALUE) return;
     if (display) PowerClearRequest(request, PowerRequestDisplayRequired);
+    if (execution)
+      PowerClearRequest(request, static_cast<POWER_REQUEST_TYPE>(3));
     if (system) PowerClearRequest(request, PowerRequestSystemRequired);
     CloseHandle(request);
     request = INVALID_HANDLE_VALUE;
-    display = system = false;
+    display = system = execution = false;
   }
 #elif defined(__APPLE__)
   IOPMAssertionID display = kIOPMNullAssertionID;

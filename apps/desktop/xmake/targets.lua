@@ -788,6 +788,7 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/gui/native_cursor_win.cpp",
                 "apps/desktop/src/platform/windows/gui/session_end_observer.cpp",
                 "apps/desktop/src/platform/windows/gui/slint_renderer_probe.cpp",
+                "apps/desktop/src/platform/windows/host_power.cpp",
                 "apps/desktop/src/platform/common/gui/opengl_video_renderer.cpp",
                 "apps/desktop/src/platform/common/gui/cuda_driver.cpp",
                 "apps/desktop/src/platform/common/gui/cuda_opengl_interop.cpp",
@@ -874,10 +875,12 @@ function setup_targets()
             add_links("Advapi32", "Wtsapi32", "Ole32", "Userenv")
             add_files("apps/desktop/src/platform/windows/service/main.cpp",
                 "apps/desktop/src/platform/windows/service/service_host.cpp",
-                "apps/desktop/src/platform/windows/service/rdp_session_handoff.cpp")
+                "apps/desktop/src/platform/windows/service/rdp_session_handoff.cpp",
+                "apps/desktop/src/platform/windows/host_power.cpp")
             add_files("apps/desktop/resources/windows/crossdesk_service.rc",
                 {defines = windows_resource_defines})
-            add_includedirs("apps/desktop/src/platform/windows/service",
+            add_includedirs("apps/desktop/src",
+                "apps/desktop/src/platform/windows/service",
                 "apps/desktop/src/platform/windows/screen_capturer")
 
         target("crossdesk_session_helper")

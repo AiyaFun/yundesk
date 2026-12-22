@@ -6,6 +6,7 @@
 #include "rd_log.h"
 #include "unattended_config.h"
 #include "shared_identity.h"
+#include "platform/windows/host_power.h"
 #include "platform/windows/winrt_apartment.h"
 
 namespace crossdesk {
@@ -48,6 +49,7 @@ int GuiApplication::RunUnattended(void* stop_event, void* heartbeat) {
   // The transport and device controllers do not need a Slint window, an SDL
   // video driver, a tray icon, or a logged-in user's audio/clipboard session.
   if (!SDL_Init(SDL_INIT_EVENTS)) return 1;
+  WinHostPowerGuard host_power_guard;
   devices_.Initialize();
   local_host_ = std::make_shared<LocalHostChannel>(true);
   ULONGLONG next_heartbeat = 0;
@@ -56,7 +58,21 @@ int GuiApplication::RunUnattended(void* stop_event, void* heartbeat) {
   bool published_online = false;
   std::string published_identity;
   ULONGLONG next_peer_attempt = 0;
+  ULONGLONG wake_reconnect_at = 0;
   while (WaitForSingleObject(stop_event, 16) == WAIT_TIMEOUT) {
+    host_power_guard.Refresh(false);
+    const auto loop_now = GetTickCount64();
+    if (host_power_guard.TakeWakeEvent()) {
+      LOG_INFO("Unattended Windows host woke from sleep; scheduling signaling reconnect");
+      wake_reconnect_at = loop_now + 2000;
+    }
+    if (wake_reconnect_at != 0 && loop_now >= wake_reconnect_at) {
+      wake_reconnect_at = 0;
+      if (IdConnectionsAllowed() && peer_) {
+        LOG_INFO("Reconnecting unattended signaling server after Windows wake");
+        ForceSignalReconnect(false);
+      }
+    }
     HandleSessionCleanup();
     HandlePasswordChangeResult();
     HandleCredentialRecovery();
