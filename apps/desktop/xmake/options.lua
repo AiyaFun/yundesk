@@ -6,7 +6,7 @@ function setup_options_and_dependencies(enable_dependencies)
     option_end()
 
     option("CROSSDESK_VERSION")
-        set_default("3.8.4")
+        set_default("3.8.5")
         set_showmenu(true)
         set_description("Set CROSSDESK_VERSION for build")
     option_end()
