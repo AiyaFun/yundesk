@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.8.5)</strong></p>
+  <p><strong>Lightweight, Open-Source, 100% Self-Hostable High-FPS Cross-Platform Remote Desktop (v3.8.6)</strong></p>
   <p>macOS · Windows · Linux · iOS / iPadOS · Android (Controller + Rootless 1080p Host) · Web · Terminal CLI · AI Agent (MCP) · <strong>12 Native UI Languages</strong></p>
   <p>
     🌐 <a href="README.md">简体中文</a> ·
@@ -32,7 +32,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.8.5-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.8.6-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#reproducible-minirtc-120fps--impairment-benchmark)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#key-features--exclusives)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -151,9 +151,12 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="whats-new-in-v370"></a>
 
-## 🚀 What's New in `v3.8.5`
+## 🚀 What's New in `v3.8.6`
 
-- **`v3.8.5` — Mobile Retina HD Sharpness, Multi-Display macOS Auto-Mirror, Zero-RTT Instant Auto-Unlock & Sub-150ms Connection/Reconnect**:
+- **`v3.8.6` — Full-Stack Sub-Second Instant Connection Acceleration, `5ms/100ms` ICE Pacing, Parallel Codec Prewarm & Desktop Standby `C-<ID>` Signaling**:
+  - **MiniRTC Fast ICE & Parallel Codec Prewarm**: Tightened ICE STUN pacing (`Ta = 5 ms`) and initial RTO (`100 ms`), while asynchronously pre-warming cached ECDSA DTLS certificates, STUN/TURN DNS, receiver hardware video decoders, and macOS `VideoToolbox` hardware encoder XPC sessions in parallel with ICE/DTLS;
+  - **Host ICE-Gathering Pre-Capture, Zero-Delay Slint Wakeup & Full-Client Signaling Prewarm**: Added atomic Slint event-loop wakeups (eliminating `250 ms` background/tray polling delays), pre-started screen capture during inbound ICE `Gathering` for `0 ms` cached Frame #0 IDR delivery upon DTLS readiness, video-settings sync, and mobile multi-display mirror consolidation, added pre-warmed `C-<ID>` standby controller signaling peers on Desktop (`550–800 ms` saved per connect), and retained early `MediaCodec` hardware keyframes on Android.
+- **`v3.8.5` — Windows & macOS Multi-Display Auto-Mirror, Mobile Retina HD Sharpness & Zero-RTT Instant Auto-Unlock**:
   - **Mobile Retina HD & Multi-Monitor Auto-Mirror**: Restored `MaintainResolution` (Quality Priority) + High quality defaults with automatic config migration, macOS virtual display HiDPI Retina priority, and VideoToolbox `1.0 s @ 1.35x` IDR sharpness headroom; multi-display Macs automatically mirror onto the primary Retina screen via `kCGConfigureForAppOnly` during mobile sessions (restoring exact extended topology on disconnect) with instant `ScreenCaptureKit` static-frame delivery;
   - **Zero-RTT Auto-Unlock & Ultra-Fast Handshake/Reconnect**: Host proactively wakes displays, pre-focuses `LockScreenUI`, and pushes a single-use X25519 HPKE unlock challenge at `t = 0 ms` of `Connected` (`< 80 ms` injection, fixing the `3–6 s` stale async lock poll); MiniRTC upgrades to a 12h cached **ECDSA P-256** DTLS certificate (`0.000 ms`, single-MTU flight), `120 ms` DTLS initial retransmit, 5m TURN/STUN DNS cache, `2 ms / 15 ms` interactive KCP, `150 ms` WebSocket/session reconnect, pre-warmed `C-<ID>` mobile controller signaling (`0 ms` tap-to-Join), and zero-wait first-frame delivery.
 - **`v3.8.3` — Eliminate Random Bitrate Cliff-Drops & Blurry Lock-In on Stable Networks**:

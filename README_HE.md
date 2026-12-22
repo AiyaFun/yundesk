@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>שולחן עבודה מרוחק חוצה-פלטפורמות, קל, בקוד פתוח וניתן לאירוח עצמי מלא (100%) בקצב פריימים גבוה (v3.8.5)</strong></p>
+  <p><strong>שולחן עבודה מרוחק חוצה-פלטפורמות, קל, בקוד פתוח וניתן לאירוח עצמי מלא (100%) בקצב פריימים גבוה (v3.8.6)</strong></p>
   <p>macOS · Windows · Linux · iOS / iPadOS · Android (שליטה + אירוח 1080p ללא Root) · Web · CLI · AI Agent (MCP) · <strong>תמיכה מובנית ב-12 שפות כולל עברית (RTL)</strong></p>
   <p>
     🌐 <a href="README.md">简体中文</a> ·
@@ -19,7 +19,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.8.5-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.8.6-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![App Store](https://img.shields.io/badge/App%20Store-iOS%20%2F%20iPadOS-0D96F6?style=flat-square&logo=apple&logoColor=white)](https://apps.apple.com/app/yundesk/id6848494889)
   [![Languages](https://img.shields.io/badge/i18n-12%20Languages-0ea5e9?style=flat-square)](README_EN.md)
   [![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](LICENSE)
