@@ -15,6 +15,7 @@
 #include <string>
 
 #include "platform/clipboard_backend.h"
+#include "platform/macos/input/mac_pasteboard_types.h"
 #include "rd_log.h"
 
 namespace crossdesk {
@@ -66,7 +67,16 @@ bool Clipboard::HasImage() {
 bool Clipboard::IsRemoteWrite() {
   @autoreleasepool {
     NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
-    return [[pasteboard types] containsObject:kYunDeskRemoteType] == YES;
+    NSArray* types = [pasteboard types];
+    return [types containsObject:kYunDeskRemoteType] ||
+           [types containsObject:@(kMacPasteboardTypedTextType)];
+  }
+}
+
+bool Clipboard::IsRestored() {
+  @autoreleasepool {
+    return [[[NSPasteboard generalPasteboard] types]
+               containsObject:@(kMacPasteboardRestoredType)] == YES;
   }
 }
 

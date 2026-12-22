@@ -383,5 +383,6 @@ bool Clipboard::HasImage() {
 }
 
 bool Clipboard::IsRemoteWrite() { return false; }
+bool Clipboard::IsRestored() { return false; }
 
 }  // namespace crossdesk

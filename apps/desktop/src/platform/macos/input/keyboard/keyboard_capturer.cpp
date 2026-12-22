@@ -26,6 +26,8 @@
 #include <vector>
 
 #include "keyboard_converter.h"
+#include "paste_text_injector.h"
+#include "../mac_pasteboard_types.h"
 #include "../mac_injected_event.h"
 #include "../macos_modifier_keys.h"
 #include "rd_log.h"
@@ -1531,6 +1533,168 @@ static bool ToggleMacCapsLockState(bool& caps_locked) {
   return kr == KERN_SUCCESS;
 }
 
+struct SavedFlavor {
+  std::string type;
+  std::vector<UInt8> bytes;
+};
+struct SavedPasteboard {
+  std::vector<std::vector<SavedFlavor>> items;
+  // Contents existed but were too large to keep.
+  bool unavailable = false;
+};
+
+static SavedPasteboard SnapshotMacPasteboard() {
+  SavedPasteboard saved;
+  PasteboardRef pb = nullptr;
+  if (PasteboardCreate(kPasteboardClipboard, &pb) != noErr || !pb) return saved;
+  PasteboardSynchronize(pb);
+  ItemCount count = 0;
+  const bool counted = PasteboardGetItemCount(pb, &count) == noErr;
+  if (counted && count > 0 && count <= 32) {
+    for (UInt32 idx = 1; idx <= count; ++idx) {
+      PasteboardItemID item_id = nullptr;
+      if (PasteboardGetItemIdentifier(pb, idx, &item_id) != noErr) continue;
+      CFArrayRef flavors = nullptr;
+      if (PasteboardCopyItemFlavors(pb, item_id, &flavors) != noErr || !flavors) continue;
+      std::vector<SavedFlavor> item_flavors;
+      const CFIndex fcount = CFArrayGetCount(flavors);
+      size_t total_item_bytes = 0;
+      for (CFIndex fi = 0; fi < fcount && fi < 16; ++fi) {
+        CFStringRef flavor = static_cast<CFStringRef>(CFArrayGetValueAtIndex(flavors, fi));
+        if (!flavor) continue;
+        char type_buf[256]{};
+        if (!CFStringGetCString(flavor, type_buf, sizeof(type_buf), kCFStringEncodingUTF8))
+          continue;
+        if (std::strcmp(type_buf, kMacPasteboardRestoredType) == 0) continue;
+        CFDataRef data = nullptr;
+        if (PasteboardCopyItemFlavorData(pb, item_id, flavor, &data) == noErr && data) {
+          const CFIndex len = CFDataGetLength(data);
+          if (len > 0 && len <= 32 * 1024 * 1024 &&
+              total_item_bytes + static_cast<size_t>(len) <= 48 * 1024 * 1024) {
+            SavedFlavor sf;
+            sf.type = type_buf;
+            sf.bytes.resize(static_cast<size_t>(len));
+            std::memcpy(sf.bytes.data(), CFDataGetBytePtr(data), static_cast<size_t>(len));
+            total_item_bytes += sf.bytes.size();
+            item_flavors.push_back(std::move(sf));
+          }
+          CFRelease(data);
+        }
+      }
+      CFRelease(flavors);
+      if (!item_flavors.empty()) saved.items.push_back(std::move(item_flavors));
+    }
+  }
+  saved.unavailable = !counted || (count > 0 && saved.items.empty());
+  CFRelease(pb);
+  return saved;
+}
+
+static bool PutMacPasteboardFlavor(PasteboardRef pb, uintptr_t item, const char* type,
+                                   const UInt8* bytes, size_t size) {
+  CFStringRef flavor =
+      CFStringCreateWithCString(kCFAllocatorDefault, type, kCFStringEncodingUTF8);
+  CFDataRef data =
+      CFDataCreate(kCFAllocatorDefault, bytes, static_cast<CFIndex>(size));
+  const bool ok = flavor && data &&
+      PasteboardPutItemFlavor(pb, reinterpret_cast<PasteboardItemID>(item), flavor,
+                              data, 0) == noErr;
+  if (flavor) CFRelease(flavor);
+  if (data) CFRelease(data);
+  return ok;
+}
+
+struct MacPasteBackend {
+  using Saved = SavedPasteboard;
+  using TimePoint = std::chrono::steady_clock::time_point;
+
+  TimePoint Now() { return std::chrono::steady_clock::now(); }
+  void SleepUntil(TimePoint time) { std::this_thread::sleep_until(time); }
+  Saved Snapshot() { return SnapshotMacPasteboard(); }
+
+  // The marker disappears as soon as anyone else copies something.
+  bool OwnsPasteboard() {
+    PasteboardRef pb = nullptr;
+    if (PasteboardCreate(kPasteboardClipboard, &pb) != noErr || !pb) return false;
+    PasteboardSynchronize(pb);
+    bool owned = false;
+    ItemCount count = 0;
+    PasteboardItemID item = nullptr;
+    if (PasteboardGetItemCount(pb, &count) == noErr && count == 1 &&
+        PasteboardGetItemIdentifier(pb, 1, &item) == noErr) {
+      CFStringRef type = CFStringCreateWithCString(
+          kCFAllocatorDefault, kMacPasteboardTypedTextType, kCFStringEncodingUTF8);
+      PasteboardFlavorFlags flags = 0;
+      owned = type && PasteboardGetItemFlavorFlags(pb, item, type, &flags) == noErr;
+      if (type) CFRelease(type);
+    }
+    CFRelease(pb);
+    return owned;
+  }
+
+  bool Write(const std::string& utf8) {
+    PasteboardRef pb = nullptr;
+    if (PasteboardCreate(kPasteboardClipboard, &pb) != noErr || !pb) return false;
+    static constexpr UInt8 kOn = '1';
+    PasteboardClear(pb);
+    PasteboardSynchronize(pb);
+    const bool ok =
+        PutMacPasteboardFlavor(pb, 1, "public.utf8-plain-text",
+                               reinterpret_cast<const UInt8*>(utf8.data()),
+                               utf8.size()) &&
+        PutMacPasteboardFlavor(pb, 1, kMacPasteboardTypedTextType, &kOn, 1);
+    // Keep typed text out of clipboard history tools.
+    PutMacPasteboardFlavor(pb, 1, "org.nspasteboard.TransientType", &kOn, 1);
+    CFRelease(pb);
+    return ok;
+  }
+
+  void Restore(const Saved& saved) {
+    if (saved.unavailable) return;
+    PasteboardRef pb = nullptr;
+    if (PasteboardCreate(kPasteboardClipboard, &pb) != noErr || !pb) return;
+    static constexpr UInt8 kOn = '1';
+    PasteboardClear(pb);
+    PasteboardSynchronize(pb);
+    uintptr_t id = 1;
+    for (const auto& item : saved.items) {
+      for (const auto& flavor : item)
+        PutMacPasteboardFlavor(pb, id, flavor.type.c_str(), flavor.bytes.data(),
+                               flavor.bytes.size());
+      ++id;
+    }
+    if (!saved.items.empty())
+      PutMacPasteboardFlavor(pb, 1, kMacPasteboardRestoredType, &kOn, 1);
+    CFRelease(pb);
+  }
+
+  bool PostPaste() {
+    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    CGEventRef down = CGEventCreateKeyboardEvent(source, kVK_ANSI_V, true);
+    CGEventRef up = CGEventCreateKeyboardEvent(source, kVK_ANSI_V, false);
+    if (source) CFRelease(source);
+    const bool ok = down && up;
+    for (CGEventRef event : {down, up}) {
+      if (!event) continue;
+      if (ok) {
+        CGEventSetFlags(event, kCGEventFlagMaskCommand | NX_DEVICELCMDKEYMASK);
+        CGEventSetIntegerValueField(event, kCGEventSourceUserData,
+                                    kCrossDeskInjectedEvent);
+        CGEventPost(kCGHIDEventTap, event);
+      }
+      CFRelease(event);
+    }
+    return ok;
+  }
+};
+
+// Never destroyed: the restore thread may outlive static destruction.
+static PasteTextInjector<MacPasteBackend>& TextInjector() {
+  static auto* backend = new MacPasteBackend;
+  static auto* injector = new PasteTextInjector<MacPasteBackend>(*backend);
+  return *injector;
+}
+
 int PlatformKeyboardCapturer::SendKeyboardCommand(int key_code, bool is_down,
                                                  uint32_t scan_code,
                                                  bool extended) {
@@ -1598,6 +1762,11 @@ int PlatformKeyboardCapturer::SendKeyboardCommand(int key_code, bool is_down,
     CGEventSetFlags(event, flags);
     CGEventSetIntegerValueField(event, kCGEventSourceUserData,
                                kCrossDeskInjectedEvent);
+    if (is_down) {
+      TextInjector().WaitBeforeKey();
+      if (cg_key_code == kVK_ANSI_V && (flags & kCGEventFlagMaskCommand))
+        TextInjector().RestoreBeforeUserPaste();
+    }
     CGEventPost(kCGHIDEventTap, event);
     CFRelease(event);
 
@@ -1619,118 +1788,6 @@ int PlatformKeyboardCapturer::SendKeyboardCommand(int key_code, bool is_down,
 
   return 0;
 }
-struct SavedFlavor {
-  std::string type;
-  std::vector<UInt8> bytes;
-};
-using SavedPasteboard = std::vector<std::vector<SavedFlavor>>;
-
-static SavedPasteboard SnapshotMacPasteboard() {
-  SavedPasteboard saved;
-  PasteboardRef pb = nullptr;
-  if (PasteboardCreate(kPasteboardClipboard, &pb) != noErr || !pb) return saved;
-  PasteboardSynchronize(pb);
-  ItemCount count = 0;
-  if (PasteboardGetItemCount(pb, &count) == noErr && count > 0 && count <= 32) {
-    for (UInt32 idx = 1; idx <= count; ++idx) {
-      PasteboardItemID item_id = nullptr;
-      if (PasteboardGetItemIdentifier(pb, idx, &item_id) != noErr) continue;
-      CFArrayRef flavors = nullptr;
-      if (PasteboardCopyItemFlavors(pb, item_id, &flavors) != noErr || !flavors) continue;
-      std::vector<SavedFlavor> item_flavors;
-      const CFIndex fcount = CFArrayGetCount(flavors);
-      size_t total_item_bytes = 0;
-      for (CFIndex fi = 0; fi < fcount && fi < 16; ++fi) {
-        CFStringRef flavor = static_cast<CFStringRef>(CFArrayGetValueAtIndex(flavors, fi));
-        if (!flavor) continue;
-        char type_buf[256]{};
-        if (!CFStringGetCString(flavor, type_buf, sizeof(type_buf), kCFStringEncodingUTF8))
-          continue;
-        CFDataRef data = nullptr;
-        if (PasteboardCopyItemFlavorData(pb, item_id, flavor, &data) == noErr && data) {
-          const CFIndex len = CFDataGetLength(data);
-          if (len > 0 && len <= 32 * 1024 * 1024 &&
-              total_item_bytes + static_cast<size_t>(len) <= 48 * 1024 * 1024) {
-            SavedFlavor sf;
-            sf.type = type_buf;
-            sf.bytes.resize(static_cast<size_t>(len));
-            std::memcpy(sf.bytes.data(), CFDataGetBytePtr(data), static_cast<size_t>(len));
-            total_item_bytes += sf.bytes.size();
-            item_flavors.push_back(std::move(sf));
-          }
-          CFRelease(data);
-        }
-      }
-      CFRelease(flavors);
-      if (!item_flavors.empty()) saved.push_back(std::move(item_flavors));
-    }
-  }
-  CFRelease(pb);
-  return saved;
-}
-
-static void RestoreMacPasteboardIfUnchanged(SavedPasteboard saved, std::string injected_utf8) {
-  if (saved.empty()) return;
-  PasteboardRef pb = nullptr;
-  if (PasteboardCreate(kPasteboardClipboard, &pb) != noErr || !pb) return;
-  PasteboardSynchronize(pb);
-  bool still_injected = false;
-  ItemCount count = 0;
-  if (PasteboardGetItemCount(pb, &count) == noErr && count == 1) {
-    PasteboardItemID item_id = nullptr;
-    if (PasteboardGetItemIdentifier(pb, 1, &item_id) == noErr) {
-      CFDataRef cur = nullptr;
-      if (PasteboardCopyItemFlavorData(pb, item_id, CFSTR("public.utf8-plain-text"), &cur) == noErr && cur) {
-        const CFIndex len = CFDataGetLength(cur);
-        if (static_cast<size_t>(len) == injected_utf8.size() &&
-            std::memcmp(CFDataGetBytePtr(cur), injected_utf8.data(), injected_utf8.size()) == 0) {
-          still_injected = true;
-        }
-        CFRelease(cur);
-      }
-    }
-  }
-  if (still_injected) {
-    PasteboardClear(pb);
-    PasteboardSynchronize(pb);
-    uintptr_t next_id = 1;
-    for (const auto& item : saved) {
-      for (const auto& sf : item) {
-        CFStringRef flavor = CFStringCreateWithCString(
-            kCFAllocatorDefault, sf.type.c_str(), kCFStringEncodingUTF8);
-        CFDataRef data = CFDataCreate(kCFAllocatorDefault, sf.bytes.data(),
-                                      static_cast<CFIndex>(sf.bytes.size()));
-        if (flavor && data) {
-          PasteboardPutItemFlavor(pb, reinterpret_cast<PasteboardItemID>(next_id),
-                                  flavor, data, 0);
-        }
-        if (flavor) CFRelease(flavor);
-        if (data) CFRelease(data);
-      }
-      ++next_id;
-    }
-  }
-  CFRelease(pb);
-}
-
-static bool WriteMacClipboardUtf8(const std::string& utf8) {
-  PasteboardRef pb = nullptr;
-  if (PasteboardCreate(kPasteboardClipboard, &pb) != noErr || !pb) return false;
-  PasteboardClear(pb);
-  PasteboardSynchronize(pb);
-  CFDataRef data = CFDataCreate(kCFAllocatorDefault,
-                                reinterpret_cast<const UInt8*>(utf8.data()),
-                                static_cast<CFIndex>(utf8.size()));
-  bool ok = false;
-  if (data) {
-    ok = (PasteboardPutItemFlavor(pb, reinterpret_cast<PasteboardItemID>(1),
-                                  CFSTR("public.utf8-plain-text"), data, 0) == noErr);
-    CFRelease(data);
-  }
-  CFRelease(pb);
-  return ok;
-}
-
 bool IsMacOSLockScreenActive() {
   CFDictionaryRef session = CGSessionCopyCurrentDictionary();
   if (!session) return true;
@@ -1861,6 +1918,7 @@ static bool TryTypePrintableAscii(const std::string& text) {
     if (!MapAsciiToMacKey(static_cast<char>(uc), kc, sh)) return false;
     keys.emplace_back(kc, sh);
   }
+  TextInjector().WaitBeforeKey();
   const bool pace_for_lock_screen =
       text.size() > 1 && IsMacOSLockScreenActive();
   CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
@@ -1918,69 +1976,13 @@ int PlatformKeyboardCapturer::SendTextCommand(const std::string& text) {
   // Electron/Chromium/WeChat/Terminal apps on macOS frequently ignore
   // CGEventKeyboardSetUnicodeString with keyCode=0. Writing UTF-8 to the
   // pasteboard and posting a clean Cmd+V works reliably across 100% of apps.
-  // Debounce pasteboard snapshot/restore across fast typing bursts so back-to-back
-  // Chinese words neither stall on repeated binary pasteboard reads nor race
-  // each other's 160ms restore timers.
-  static std::mutex pb_restore_mutex;
-  static SavedPasteboard pending_saved_pb;
-  static std::string latest_injected_text;
-  static uint64_t pb_restore_generation = 0;
-  static bool pb_snapshot_captured = false;
-
-  uint64_t my_gen = 0;
-  bool should_spawn_restore = false;
-  {
-    std::lock_guard<std::mutex> lock(pb_restore_mutex);
-    if (!pb_snapshot_captured) {
-      pending_saved_pb = SnapshotMacPasteboard();
-      pb_snapshot_captured = true;
-    }
-    latest_injected_text = text;
-    my_gen = ++pb_restore_generation;
-    should_spawn_restore = !pending_saved_pb.empty();
-  }
-
-  if (WriteMacClipboardUtf8(text)) {
-    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
-    CGEventRef down = CGEventCreateKeyboardEvent(source, kVK_ANSI_V, true);
-    CGEventRef up = CGEventCreateKeyboardEvent(source, kVK_ANSI_V, false);
-    if (source) CFRelease(source);
-    if (down && up) {
-      const CGEventFlags cmd_flags = kCGEventFlagMaskCommand | NX_DEVICELCMDKEYMASK;
-      for (CGEventRef ev : {down, up}) {
-        CGEventSetFlags(ev, cmd_flags);
-        CGEventSetIntegerValueField(ev, kCGEventSourceUserData, kCrossDeskInjectedEvent);
-        CGEventPost(kCGHIDEventTap, ev);
-        CFRelease(ev);
-      }
-      if (should_spawn_restore) {
-        std::thread([my_gen]() {
-          std::this_thread::sleep_for(std::chrono::milliseconds(320));
-          SavedPasteboard to_restore;
-          std::string expected_text;
-          {
-            std::lock_guard<std::mutex> lock(pb_restore_mutex);
-            if (pb_restore_generation != my_gen) return;
-            to_restore = std::move(pending_saved_pb);
-            expected_text = std::move(latest_injected_text);
-            pb_snapshot_captured = false;
-          }
-          if (!to_restore.empty()) {
-            RestoreMacPasteboardIfUnchanged(std::move(to_restore),
-                                            std::move(expected_text));
-          }
-        }).detach();
-      } else {
-        std::lock_guard<std::mutex> lock(pb_restore_mutex);
-        if (pb_restore_generation == my_gen) {
-          pb_snapshot_captured = false;
-        }
-      }
-      LOG_INFO("Injected remote text ({} bytes) via macOS pasteboard Cmd+V", text.size());
-      return 0;
-    }
-    if (down) CFRelease(down);
-    if (up) CFRelease(up);
+  bool start_restore = false;
+  const bool pasted = TextInjector().Inject(text, start_restore);
+  if (start_restore)
+    std::thread([] { TextInjector().RestoreWhenIdle(); }).detach();
+  if (pasted) {
+    LOG_INFO("Injected remote text ({} bytes) via macOS pasteboard Cmd+V", text.size());
+    return 0;
   }
 
   CFStringRef string = CFStringCreateWithBytes(

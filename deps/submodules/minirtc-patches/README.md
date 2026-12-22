@@ -24,3 +24,9 @@ git -C deps/submodules/minirtc apply ../minirtc-patches/52491b-macos-signaling-c
 git -C deps/submodules/minirtc apply --check --ignore-whitespace ../minirtc-patches/52491b-browser-direct-qos-bench.patch
 git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-browser-direct-qos-bench.patch
 ```
+
+稳定画面码率：过滤带宽估计的小幅抖动，避免频繁重配编码器。明显下降立即生效，上升按 1 秒节奏放行。需在上一个补丁之后应用：
+
+```sh
+git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-stable-video-bitrate.patch
+```

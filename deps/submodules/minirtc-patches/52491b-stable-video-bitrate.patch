@@ -1,0 +1,84 @@
+diff --git a/src/transport/ice_transport_controller.cpp b/src/transport/ice_transport_controller.cpp
+index aef885c..7e6cd89 100644
+--- a/src/transport/ice_transport_controller.cpp
++++ b/src/transport/ice_transport_controller.cpp
+@@ -4631,9 +4631,11 @@ void IceTransportController::UpdateVideoBitrateAllocation() {
+ 
+       const bool is_screen =
+           media_config_.video_content_type == MiniRtcVideoContentType::ScreenContent;
+-      const int per_video_bitrate = context->video_rate_control.SetRates(
++      const int raw_bitrate = context->video_rate_control.SetRates(
+           static_cast<int>(context->fec_protection.media_bitrate_bps),
+           media_config_.min_bitrate, cwnd_reduce_ratio_, now_ms, is_screen);
++      const int per_video_bitrate =
++          context->video_bitrate_stabilizer.Update(raw_bitrate, now_ms);
+       context->desired_target_bitrate = per_video_bitrate;
+       // Admission pauses at zero; avoid passing unsupported zero to codecs.
+       if (per_video_bitrate <= 0 || !context->codec) continue;
+diff --git a/src/transport/ice_transport_controller.h b/src/transport/ice_transport_controller.h
+index f6c3ca8..fa9c81d 100644
+--- a/src/transport/ice_transport_controller.h
++++ b/src/transport/ice_transport_controller.h
+@@ -43,6 +43,7 @@
+ #include "video_channel_send.h"
+ #include "video_decoder_factory.h"
+ #include "video_encoder_factory.h"
++#include "video_bitrate_stabilizer.h"
+ #include "video_encoder_rate_control.h"
+ #include "video_frame_cadence.h"
+ #include "video_send_diagnostics.h"
+@@ -260,6 +261,7 @@ class IceTransportController
+     int source_height = 0;  // aspect-ratio anchor for further adaptation
+     std::optional<int64_t> last_active_time;
+     std::optional<int64_t> last_capture_time;
++    VideoBitrateStabilizer video_bitrate_stabilizer;
+     std::optional<int> desired_target_bitrate;
+     std::optional<int> applied_target_bitrate;
+     bool bitrate_update_queued = false;
+diff --git a/src/transport/video_bitrate_stabilizer.h b/src/transport/video_bitrate_stabilizer.h
+new file mode 100644
+index 0000000..ecb3a95
+--- /dev/null
++++ b/src/transport/video_bitrate_stabilizer.h
+@@ -0,0 +1,41 @@
++#ifndef _VIDEO_BITRATE_STABILIZER_H_
++#define _VIDEO_BITRATE_STABILIZER_H_
++
++#include <cstdint>
++
++namespace minirtc {
++
++// Filters estimator noise out of the encoder target. Reconfiguring hardware
++// encoders for every small change makes quality pulse. Real decreases still
++// pass at once so the pacer queue cannot grow; increases are paced.
++class VideoBitrateStabilizer {
++ public:
++  static constexpr int64_t kIncreaseIntervalMs = 1000;
++
++  int Update(int target_bps, int64_t now_ms) {
++    if (target_bps <= 0 || current_bps_ <= 0) return Set(target_bps, now_ms);
++    const int64_t target = target_bps, current = current_bps_;
++    if (target < current) {
++      // Tolerate up to 4% below the published rate.
++      return target * 100 < current * 96 ? Set(target_bps, now_ms) : current_bps_;
++    }
++    const bool large = target * 100 >= current * 115;
++    const bool due = now_ms - changed_ms_ >= kIncreaseIntervalMs &&
++                     target * 100 >= current * 103;
++    return large || due ? Set(target_bps, now_ms) : current_bps_;
++  }
++
++ private:
++  int Set(int bps, int64_t now_ms) {
++    current_bps_ = bps;
++    changed_ms_ = now_ms;
++    return bps;
++  }
++
++  int current_bps_ = 0;
++  int64_t changed_ms_ = 0;
++};
++
++}  // namespace minirtc
++
++#endif

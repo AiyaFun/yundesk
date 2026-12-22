@@ -5543,6 +5543,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         else if (backAction != null) navigateBack();
         else finish();
     }
+    // One clip is offered to each computer once. Otherwise an old phone clip
+    // replaces newer computer contents on every reconnect or focus change.
+    private static final java.util.Map<String, Long> syncedLocalClipTimes = new java.util.HashMap<>();
     private void autoSyncLocalClipboardOnFocus() {
         final NativeSession target = session;
         if (!foreground || !resumed || !ready || target == null || target.isClosed() ||
@@ -5553,8 +5556,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             ClipboardManager cm = getSystemService(ClipboardManager.class);
             ClipData clip = cm != null ? cm.getPrimaryClip() : null;
             if (clip == null) return;
+            long copiedAt = clip.getDescription() == null ? 0 : clip.getDescription().getTimestamp();
+            Long syncedAt = syncedLocalClipTimes.get(connectedRemote);
+            if (copiedAt > 0 && syncedAt != null && copiedAt <= syncedAt) return;
             java.util.List<Uri> uris = extractClipboardUris(clip);
             String str = extractPreferredClipboardText(clip, uris);
+            if (copiedAt > 0) syncedLocalClipTimes.put(connectedRemote, copiedAt);
             if (str.isEmpty() || str.equals(lastAutoSyncedLocalClip) || str.equals(remoteClipboard) || str.indexOf('\0') >= 0) {
                 return;
             }

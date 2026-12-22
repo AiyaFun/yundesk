@@ -78,6 +78,21 @@ RemoteInputDispatcher::Result RemoteInputDispatcher::Push(
       return Result::coalesced;
     }
   }
+  // Join text commits that queue up behind a slow injector (fast typing and
+  // dictation). Line breaks and tabs act as keys and must stay separate.
+  if (!completion && action.type == ControlType::text_input && !pending_.empty()) {
+    auto& tail = pending_.back();
+    const auto plain = [](const std::string& text) {
+      return !text.empty() && text.find_first_of("\r\n\t") == std::string::npos;
+    };
+    if (tail.IsInput() && !tail.completion && tail.id == id &&
+        tail.action->type == ControlType::text_input && plain(tail.action->text) &&
+        plain(action.text) &&
+        tail.action->text.size() + action.text.size() <= kMaxTextInputBytes) {
+      tail.action->text += action.text;
+      return Result::coalesced;
+    }
+  }
   if (pending_counts_[id] >= kMaxPendingPerController) {
     QueueReleaseLocked(id);
     return Result::overflow;

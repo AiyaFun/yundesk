@@ -338,6 +338,12 @@ bool KeyboardController::InjectRemoteKey(int key_code, bool is_down,
 
 InputOutcome KeyboardController::ApplyRemoteEvent(const std::string& remote_id,
                                           const RemoteAction& action) {
+  // Clipboard and keyboard use separate streams and threads. Let a value that
+  // already arrived reach the OS before the paste that follows it.
+  constexpr size_t kVkV = 0x56, kVkInsert = 0x2D;
+  if (action.k.flag == KeyFlag::key_down &&
+      (action.k.key_value == kVkV || action.k.key_value == kVkInsert))
+    owner_.clipboard_.WaitForPendingRemoteText(std::chrono::milliseconds(200));
   std::lock_guard input_lock(remote_input_mutex_);
   const KeyboardKey key{static_cast<int>(action.k.key_value), action.k.scan_code,
                         action.k.extended};
@@ -407,12 +413,12 @@ InputOutcome KeyboardController::ApplyRemoteText(const std::string& remote_id,
       });
   return injected ? InputOutcome::applied : InputOutcome::failed;
 #else
-  owner_.clipboard_.SuppressLocalSyncFor(std::chrono::milliseconds(1500));
+  // Contents borrowed for typing are marked, so clipboard sync skips them
+  // without a time window that would also drop the user's own copies.
   if (!owner_.devices_.SendTextCommand(text)) {
     LOG_WARN("Failed to inject committed remote text");
     return InputOutcome::failed;
   }
-  owner_.clipboard_.SuppressLocalSyncFor(std::chrono::milliseconds(1500));
   return InputOutcome::applied;
 #endif
 }

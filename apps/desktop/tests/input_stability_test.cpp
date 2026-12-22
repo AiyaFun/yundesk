@@ -1,0 +1,130 @@
+#include <chrono>
+#include <condition_variable>
+#include <iostream>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "paste_text_injector.h"
+#include "remote_input_dispatcher.h"
+#include "video_bitrate_stabilizer.h"
+
+namespace {
+using namespace crossdesk;
+using namespace std::chrono_literals;
+
+int failures = 0;
+void Expect(bool ok, const char* name) {
+  if (!ok) { std::cerr << "FAIL: " << name << '\n'; ++failures; }
+}
+
+// An application that reads the pasteboard some time after Cmd+V.
+struct FakeDesktop {
+  using Saved = std::string;
+  using TimePoint = std::chrono::steady_clock::time_point;
+  TimePoint now{1s};
+  std::string board = "user copy", document;
+  bool owned = false;
+  std::chrono::milliseconds app_delay{60};
+  std::vector<TimePoint> reads;
+
+  TimePoint Now() { return now; }
+  void SleepUntil(TimePoint time) {
+    while (!reads.empty() && reads.front() <= time) {
+      document += board;
+      reads.erase(reads.begin());
+    }
+    if (time > now) now = time;
+  }
+  bool OwnsPasteboard() { return owned; }
+  Saved Snapshot() { return board; }
+  bool Write(const std::string& text) { board = text; owned = true; return true; }
+  void Restore(const Saved& saved) { board = saved; owned = false; }
+  bool PostPaste() { reads.push_back(now + app_delay); return true; }
+  void UserCopies(const std::string& text) { board = text; owned = false; }
+};
+
+void TestInjector() {
+  bool start = false;
+  {
+    FakeDesktop desktop;
+    PasteTextInjector injector(desktop);
+    injector.Inject("你好", start);
+    Expect(start, "first paste starts restore");
+    injector.Inject("世界", start);
+    Expect(!start, "one restore thread");
+    injector.RestoreWhenIdle();
+    Expect(desktop.document == "你好世界", "each paste inserts its own text");
+    Expect(desktop.board == "user copy", "user contents restored");
+  }
+  {
+    FakeDesktop desktop;
+    PasteTextInjector injector(desktop);
+    injector.Inject("一", start);
+    desktop.SleepUntil(desktop.now + 100ms);
+    desktop.UserCopies("new copy");
+    injector.Inject("二", start);
+    injector.RestoreWhenIdle();
+    Expect(desktop.board == "new copy", "a copy made while typing survives");
+    injector.Inject("三", start);
+    desktop.SleepUntil(desktop.now + 100ms);
+    desktop.UserCopies("latest");
+    injector.RestoreWhenIdle();
+    Expect(desktop.board == "latest", "a later copy is not overwritten");
+  }
+  {
+    FakeDesktop desktop;
+    PasteTextInjector injector(desktop);
+    injector.Inject("字", start);
+    injector.RestoreBeforeUserPaste();
+    Expect(desktop.document == "字" && desktop.board == "user copy",
+           "explicit paste sees the user's contents");
+  }
+}
+
+void TestTextCoalescing() {
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool entered = false, release = false;
+  std::vector<std::string> applied;
+  RemoteInputDispatcher dispatcher(
+      [&](const std::string&, const RemoteAction& action) {
+        std::unique_lock lock(mutex);
+        entered = true; cv.notify_all();
+        cv.wait(lock, [&] { return release; });
+        applied.push_back(action.type == ControlType::text_input ? action.text : "<key>");
+        return InputOutcome::applied;
+      },
+      [](const std::string&) { return InputOutcome::applied; });
+  dispatcher.Connect("a");
+  RemoteAction text{}; text.type = ControlType::text_input;
+  RemoteAction key{}; key.type = ControlType::keyboard;
+  const auto push = [&](const char* value) { text.text = value; dispatcher.Push("a", text); };
+  push("0");
+  { std::unique_lock lock(mutex); cv.wait(lock, [&] { return entered; }); }
+  push("你"); push("好"); push("\n"); push("a"); dispatcher.Push("a", key); push("b"); push("c");
+  { std::lock_guard lock(mutex); release = true; } cv.notify_all();
+  dispatcher.WaitIdle();
+  Expect(applied == std::vector<std::string>{"0", "你好", "\n", "a", "<key>", "bc"},
+         "queued text merges without crossing keys or newlines");
+}
+
+void TestBitrate() {
+  minirtc::VideoBitrateStabilizer rate;
+  Expect(rate.Update(10'000'000, 0) == 10'000'000, "initial rate");
+  Expect(rate.Update(9'700'000, 25) == 10'000'000, "small dip ignored");
+  Expect(rate.Update(9'000'000, 50) == 9'000'000, "real drop immediate");
+  Expect(rate.Update(9'500'000, 75) == 9'000'000, "small rise waits");
+  Expect(rate.Update(9'500'000, 1100) == 9'500'000, "small rise after hold");
+  Expect(rate.Update(12'000'000, 1125) == 12'000'000, "large recovery immediate");
+  Expect(rate.Update(0, 1150) == 0 && rate.Update(100, 1175) == 100, "pause and resume");
+}
+}  // namespace
+
+int main() {
+  TestInjector();
+  TestTextCoalescing();
+  TestBitrate();
+  if (!failures) std::cout << "input stability: PASS\n";
+  return failures;
+}

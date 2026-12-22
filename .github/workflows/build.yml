@@ -289,6 +289,7 @@ jobs:
           git submodule update --init --recursive
           git -C deps/submodules/minirtc apply ../minirtc-patches/52491b-macos-signaling-ca.patch 2>/dev/null || true
           git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-browser-direct-qos-bench.patch
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-stable-video-bitrate.patch
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
@@ -443,6 +444,7 @@ jobs:
         run: |
           git submodule update --init --recursive
           git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-browser-direct-qos-bench.patch
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-stable-video-bitrate.patch
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake

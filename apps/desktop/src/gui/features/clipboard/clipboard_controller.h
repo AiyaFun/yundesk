@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -51,6 +52,8 @@ public:
                          PeerEventHandler& source,
                          const std::shared_ptr<gui_detail::RemoteSession>& viewer);
   void ApplyPendingRemoteText();
+  // Any thread but the UI thread, which performs the write. Bounded wait.
+  void WaitForPendingRemoteText(std::chrono::milliseconds timeout);
   // UI thread only. Write to the OS clipboard without broadcasting to peers.
   bool SetLocalTextWithoutSync(std::string text);
   bool SetLocalFilesWithoutSync(const std::vector<std::string>& paths);
@@ -93,6 +96,7 @@ private:
   void ClearFileOffer();
   void RevokeFileOffers();
   void ApplyPendingWrite();
+  bool RetryClipboardRead(uint64_t change);
   bool TryQueueRemoteText(uint64_t generation, std::string text,
                           const std::string& remote_id, std::function<void(bool)> complete,
                           std::function<bool()> allowed);
@@ -118,6 +122,9 @@ private:
   std::atomic<int64_t> suppress_local_sync_until_ms_{0};
   uint64_t next_sync_generation_ = 0;  // UI thread only
   std::mutex pending_mutex_;
+  std::condition_variable pending_applied_;
+  bool applying_remote_text_ = false;  // Guarded by pending_mutex_.
+  int remote_write_failures_ = 0;      // Guarded by pending_mutex_.
   std::deque<std::function<void(std::optional<std::string>)>> pending_reads_;
   std::optional<std::string> pending_remote_text_;
   std::string pending_remote_id_;
@@ -126,9 +133,16 @@ private:
   std::function<void(bool)> pending_complete_;
   std::function<bool()> pending_allowed_;
   std::string last_text_;
+  // Whether last_text_ was written here by a peer rather than copied locally.
+  bool last_text_from_remote_ = false;
+  std::chrono::steady_clock::time_point last_text_sent_at_{};
+  bool baseline_during_typing_ = false;
+  uint64_t failed_read_change_ = 0;
+  int failed_reads_ = 0;
   struct PendingTextRetry {
     std::string payload;
     std::chrono::steady_clock::time_point created_at;
+    uint64_t change = 0;
   };
   std::optional<PendingTextRetry> pending_text_retry_;
   bool pending_files_retry_ = false;

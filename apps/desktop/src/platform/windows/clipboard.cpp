@@ -26,6 +26,24 @@ namespace {
 HWND g_clipboard_window = nullptr;
 constexpr const char* kClipboardWindowClass = "CrossDeskClipboardMonitor";
 
+// Clipboard history, office suites and browsers open the clipboard for a few
+// milliseconds after every copy. Failing at once would lose the value.
+bool OpenClipboardWithRetry(HWND owner) {
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    if (attempt) Sleep(5);
+    if (OpenClipboard(owner)) return true;
+  }
+  return false;
+}
+
+// SetClipboardData fails after EmptyClipboard() without an owner window.
+HWND ClipboardOwner() {
+  static HWND owner = CreateWindowExW(
+      0, L"STATIC", L"CrossDesk file clipboard",
+      0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+  return owner;
+}
+
 LRESULT CALLBACK ClipboardWindowProc(HWND window, UINT message, WPARAM wparam,
                                      LPARAM lparam) {
   if (message == WM_CLIPBOARDUPDATE) {
@@ -38,7 +56,7 @@ LRESULT CALLBACK ClipboardWindowProc(HWND window, UINT message, WPARAM wparam,
 }  // namespace
 
 std::string Clipboard::GetText() {
-  if (!OpenClipboard(nullptr)) {
+  if (!OpenClipboardWithRetry(nullptr)) {
     LOG_ERROR("Clipboard::GetText: failed to open clipboard");
     return {};
   }
@@ -64,7 +82,7 @@ std::string Clipboard::GetText() {
 }
 
 bool Clipboard::SetText(const std::string& text) {
-  if (!OpenClipboard(nullptr)) {
+  if (!OpenClipboardWithRetry(ClipboardOwner())) {
     LOG_ERROR("Clipboard::SetText: failed to open clipboard");
     return false;
   }
@@ -102,11 +120,8 @@ bool Clipboard::SetText(const std::string& text) {
 }
 
 bool Clipboard::HasText() {
-  if (!OpenClipboard(nullptr)) return false;
-  const bool result = IsClipboardFormatAvailable(CF_UNICODETEXT) ||
-                      IsClipboardFormatAvailable(CF_TEXT);
-  CloseClipboard();
-  return result;
+  return IsClipboardFormatAvailable(CF_UNICODETEXT) ||
+         IsClipboardFormatAvailable(CF_TEXT);
 }
 
 namespace {
@@ -285,13 +300,6 @@ bool DibToRgba(const uint8_t* dib, size_t dib_size,
   return true;
 }
 
-HWND FileClipboardOwner() {
-  static HWND owner = CreateWindowExW(
-      0, L"STATIC", L"CrossDesk file clipboard",
-      0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
-  return owner;
-}
-
 std::string TrimAsciiWhitespace(std::string s) {
   const auto is_ws = [](unsigned char c) {
     return c == ' ' || c == '\t' || c == '\r' || c == '\n';
@@ -367,7 +375,7 @@ std::string Clipboard::GetImagePngBase64(size_t max_raw_bytes) {
   const UINT rtf_fmt = RegisterClipboardFormatW(L"Rich Text Format");
   const UINT csv_fmt = RegisterClipboardFormatW(L"CSV");
 
-  if (!OpenClipboard(nullptr)) return "";
+  if (!OpenClipboardWithRetry(nullptr)) return "";
 
   // Prefer text when rich-text apps (Excel, WPS, Word, Feishu, browsers) place
   // real text before a preview bitmap or alongside HTML/RTF/CSV, while still
@@ -525,8 +533,8 @@ bool Clipboard::SetImagePngBase64(const std::string& base64) {
   GlobalUnlock(dib_mem);
   stbi_image_free(rgba);
 
-  HWND owner = FileClipboardOwner();
-  if (!owner || !OpenClipboard(owner)) {
+  HWND owner = ClipboardOwner();
+  if (!owner || !OpenClipboardWithRetry(owner)) {
     GlobalFree(dib_mem);
     return false;
   }
@@ -647,8 +655,8 @@ bool Clipboard::SetImageFile(const std::string& path) {
     }
   }
 
-  HWND owner = FileClipboardOwner();
-  if (!owner || !OpenClipboard(owner)) {
+  HWND owner = ClipboardOwner();
+  if (!owner || !OpenClipboardWithRetry(owner)) {
     GlobalFree(drop_mem);
     if (dib_mem) GlobalFree(dib_mem);
     if (png_mem) GlobalFree(png_mem);
@@ -695,7 +703,7 @@ bool Clipboard::SetImageFile(const std::string& path) {
 std::optional<std::vector<std::string>> Clipboard::GetFiles() {
   if (!IsClipboardFormatAvailable(CF_HDROP)) return std::vector<std::string>{};
   // Preserve file precedence when another process briefly holds the clipboard.
-  if (!OpenClipboard(nullptr)) return std::nullopt;
+  if (!OpenClipboardWithRetry(nullptr)) return std::nullopt;
   const auto drop = static_cast<HDROP>(GetClipboardData(CF_HDROP));
   std::vector<std::string> paths;
   const UINT count = drop ? DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0) : 0;
@@ -733,9 +741,8 @@ bool Clipboard::SetFiles(const std::vector<std::string>& paths) {
          list.size() * sizeof(wchar_t));
   GlobalUnlock(memory);
   // OpenClipboard(NULL) cannot own a clipboard after EmptyClipboard().
-  static HWND owner = CreateWindowExW(0, L"STATIC", L"CrossDesk file clipboard",
-      0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
-  if (!owner || !OpenClipboard(owner)) { GlobalFree(memory); return false; }
+  const HWND owner = ClipboardOwner();
+  if (!owner || !OpenClipboardWithRetry(owner)) { GlobalFree(memory); return false; }
   const bool ok = EmptyClipboard() && SetClipboardData(CF_HDROP, memory);
   if (!ok) GlobalFree(memory);
   if (ok) {
@@ -771,6 +778,8 @@ bool Clipboard::HasImage() {
          IsClipboardFormatAvailable(CF_DIBV5) ||
          (png_fmt != 0 && IsClipboardFormatAvailable(png_fmt));
 }
+
+bool Clipboard::IsRestored() { return false; }
 
 bool Clipboard::IsRemoteWrite() {
   const UINT remote_fmt = RegisterClipboardFormatA("YunDesk.RemoteWrite");

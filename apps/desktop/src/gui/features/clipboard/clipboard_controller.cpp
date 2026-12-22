@@ -37,6 +37,31 @@ ClipboardController::LocalUpdate PendingLocalUpdate() {
   return ClipboardController::LocalUpdate::Check;
 }
 
+uint64_t CurrentChange() {
+#ifdef __OHOS__
+  return 0;
+#else
+  return Clipboard::ChangeCount();
+#endif
+}
+
+// Windows rewrites line endings; that alone is not a different value.
+bool SameText(std::string_view a, std::string_view b) {
+  size_t i = 0, j = 0;
+  const auto skip = [](std::string_view text, size_t& at) {
+    if (at + 1 < text.size() && text[at] == '\r' && text[at + 1] == '\n') ++at;
+  };
+  while (true) {
+    skip(a, i); skip(b, j);
+    if (i == a.size() || j == b.size()) return i == a.size() && j == b.size();
+    if (a[i++] != b[j++]) return false;
+  }
+}
+
+constexpr int kMaxRemoteWriteFailures = 20;
+constexpr int kMaxClipboardReadFailures = 10;
+constexpr auto kDuplicateCopyWindow = std::chrono::milliseconds(400);
+
 } // namespace
 
 struct ClipboardController::WebSession {
@@ -93,6 +118,7 @@ void ClipboardController::SetSyncEnabled(bool enabled) {
   {
     std::lock_guard lock(pending_mutex_);
     pending_remote_text_.reset();
+    pending_applied_.notify_all();
     pending_allowed_ = {};
     write.swap(pending_complete_);
     reads.swap(pending_reads_);
@@ -156,6 +182,7 @@ void ClipboardController::Shutdown() {
   pending_complete_ = {};
   pending_allowed_ = {};
   pending_reads_.clear();
+  pending_applied_.notify_all();
 }
 
 bool ClipboardController::WebSessionActive(
@@ -327,6 +354,7 @@ bool ClipboardController::TryQueueRemoteText(uint64_t generation, std::string te
     // Only the newest clipboard value matters. Replacing it also bounds the
     // amount of memory a busy or malicious peer can queue.
     pending_remote_text_ = std::move(text);
+    remote_write_failures_ = 0;
     pending_remote_id_ = remote_id;
     pending_session_ = session;
     pending_generation_ = input_generation;
@@ -378,6 +406,15 @@ void ClipboardController::ApplyPendingRemoteText() {
   }
 }
 
+void ClipboardController::WaitForPendingRemoteText(std::chrono::milliseconds timeout) {
+  std::unique_lock lock(pending_mutex_);
+  const auto applied = [this] {
+    return !events_enabled_.load() || !sync_generation_.load() ||
+           (!pending_remote_text_ && !applying_remote_text_);
+  };
+  if (!applied()) pending_applied_.wait_for(lock, timeout, applied);
+}
+
 void ClipboardController::ApplyPendingWrite() {
   std::optional<std::string> pending_text;
   std::string source_id;
@@ -393,7 +430,18 @@ void ClipboardController::ApplyPendingWrite() {
     generation = pending_generation_;
     complete.swap(pending_complete_);
     allowed.swap(pending_allowed_);
+    applying_remote_text_ = pending_text.has_value();
   }
+  struct Applied {
+    ClipboardController& self;
+    ~Applied() {
+      {
+        std::lock_guard lock(self.pending_mutex_);
+        self.applying_remote_text_ = false;
+      }
+      self.pending_applied_.notify_all();
+    }
+  } applied{*this};
   if (!source_id.empty()) {
     auto props = owner_.FindRemoteSession(source_id);
     if (!props || props != source_session.lock() ||
@@ -411,7 +459,26 @@ void ClipboardController::ApplyPendingWrite() {
 
   // Always apply remote writes: the local OS clipboard may have changed since
   // the last poll, even when the received text still matches last_text_.
-  const bool written = SetLocalTextWithoutSync(std::move(*pending_text));
+  const bool written = SetLocalTextWithoutSync(*pending_text);
+  if (!written) {
+    // Another application may briefly hold the clipboard. Losing this value
+    // would leave the previous one to be pasted, so try again on later ticks.
+    std::lock_guard lock(pending_mutex_);
+    if (pending_remote_text_ || !sync_generation_.load()) {
+      // A newer value already superseded this one.
+    } else if (++remote_write_failures_ < kMaxRemoteWriteFailures) {
+      pending_remote_text_ = std::move(pending_text);
+      pending_remote_id_ = std::move(source_id);
+      pending_session_ = source_session;
+      pending_generation_ = generation;
+      pending_complete_ = std::move(complete);
+      pending_allowed_ = std::move(allowed);
+      return;
+    } else {
+      LOG_ERROR("Giving up on a remote clipboard value after {} attempts",
+                remote_write_failures_);
+    }
+  }
   if (complete) complete(written);
 }
 
@@ -454,6 +521,8 @@ bool ClipboardController::SetLocalTextWithoutSync(std::string text) {
     sampled_change_ = Clipboard::ChangeCount();
 #endif
     last_text_ = std::move(text);
+    last_text_from_remote_ = true;
+    pending_text_retry_.reset();
     ++clipboard_revision_;
     last_files_.clear(); local_files_ = false;
     deferred_file_session_.reset();
@@ -481,6 +550,9 @@ bool ClipboardController::SetLocalTextWithoutSync(std::string text) {
   sampled_change_ = Clipboard::ChangeCount();
 #endif
   last_text_ = std::move(text);
+  last_text_from_remote_ = true;
+  // A value we failed to send earlier is older than this one.
+  pending_text_retry_.reset();
   ++clipboard_revision_;
   last_files_.clear(); local_files_ = false;
   deferred_file_session_.reset();
@@ -585,15 +657,22 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
     else SendDeferredLocalText();
     return;
   }
-  const bool baseline = !sampled_change_;
+  bool baseline = !sampled_change_;
+  bool restored = false;
 #ifndef __OHOS__
   // Ignore pasteboard states written by our own remote-clipboard receiver
   // (e.g. SetImageFile's FileURL + PNG + TIFF) so changeCount bumps from IME
   // or clipboard managers never echo remote images back as local file copies.
   if (Clipboard::IsRemoteWrite()) {
+    if (baseline) baseline_during_typing_ = true;
     sampled_change_ = change;
     return;
   }
+  // The user's earlier contents returned after typing remote text. They are
+  // the baseline if sampling started while the clipboard was borrowed.
+  restored = Clipboard::IsRestored();
+  if (restored && baseline_during_typing_) baseline = true;
+  baseline_during_typing_ = false;
   if (file_offer_) {
     if (file_offer_eager_) {
       // Eager background download has not written to the local pasteboard yet;
@@ -619,7 +698,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
       return;
     }
     if (!baseline && local_files_ && files == last_files_ &&
-        (now - last_files_copy_at_) < std::chrono::seconds(5)) {
+        (restored || (now - last_files_copy_at_) < std::chrono::seconds(5))) {
       sampled_change_ = change;
       SendLocalFiles(false);
       return;
@@ -658,6 +737,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
       //   through and sync the text instead of reporting a bogus image error.
       // - Only report an image-size error when there is no text to fall back to.
       if (Clipboard::HasImage() && !Clipboard::HasText()) {
+        if (RetryClipboardRead(change)) return true;
         sampled_change_ = change;
         if (!baseline) {
           ++clipboard_revision_;
@@ -675,6 +755,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
     oversized_text_bytes_ = 0;
     if (payload != last_text_) {
       last_text_ = std::move(payload);
+      last_text_from_remote_ = false;
       deferred_local_session_.reset();
       if (!baseline) {
         ++clipboard_revision_;
@@ -755,6 +836,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   const size_t bytes = std::strlen(clipboard_text);
   if (bytes == 0) {
     SDL_free(clipboard_text);
+    if (RetryClipboardRead(change)) return;
     oversized_text_bytes_ = 0;
     sampled_change_ = change;
     if (!last_text_.empty()) ++clipboard_revision_;
@@ -779,7 +861,12 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   std::string text(clipboard_text, bytes);
   SDL_free(clipboard_text);
   const bool retry = new_copy && text_notice_revision_ == clipboard_revision_.load();
-  if (text == last_text_ && !retry) {
+  const bool same = SameText(text, last_text_);
+  // Copying the same text again must refresh a peer whose clipboard moved on.
+  // Never echo a peer's own value, and ignore repeated writes of one copy.
+  const bool copied_again = same && change && new_copy && !baseline && !restored &&
+      !last_text_from_remote_ && now - last_text_sent_at_ >= kDuplicateCopyWindow;
+  if (same && !retry && !copied_again) {
     SendDeferredLocalText();
     return;
   }
@@ -787,12 +874,25 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   // Record the value before sending. Duplicate SDL notifications and a
   // remote write of the same value must not create a clipboard feedback loop.
   last_text_ = std::move(text);
+  last_text_from_remote_ = false;
+  last_text_sent_at_ = now;
   deferred_local_session_.reset();
   if (baseline) return;
   ++clipboard_revision_;
   if (last_text_.empty()) return;
 
   SendToPeers(last_text_);
+}
+
+// Leave this change unsampled for a few polls when the content cannot be read.
+// Another process often holds the Windows clipboard right after a copy.
+bool ClipboardController::RetryClipboardRead(uint64_t change) {
+  if (!change) return false;
+  if (failed_read_change_ != change) {
+    failed_read_change_ = change;
+    failed_reads_ = 0;
+  }
+  return ++failed_reads_ <= kMaxClipboardReadFailures;
 }
 
 void ClipboardController::SendDeferredLocalText() {
@@ -847,8 +947,9 @@ void ClipboardController::OnSessionConnected(const std::string& remote_id) {
   if (pending_text_retry_) {
     auto pending = std::move(*pending_text_retry_);
     pending_text_retry_.reset();
+    // Never replay a value the user has since replaced.
     if (now - pending.created_at <= std::chrono::minutes(5) &&
-        !pending.payload.empty()) {
+        pending.change == CurrentChange() && !pending.payload.empty()) {
       LOG_INFO("Replaying pending clipboard payload ({} bytes) after reconnect to {}",
                pending.payload.size(), remote_id);
       SendToPeers(pending.payload);
@@ -921,7 +1022,7 @@ void ClipboardController::SendToPeers(
   }
 
   if (any_failed || !any_attempted) {
-    pending_text_retry_ = PendingTextRetry{text, std::chrono::steady_clock::now()};
+    pending_text_retry_ = PendingTextRetry{text, std::chrono::steady_clock::now(), CurrentChange()};
   } else {
     pending_text_retry_.reset();
   }
