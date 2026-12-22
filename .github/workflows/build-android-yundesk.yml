@@ -1,0 +1,104 @@
+name: Build YunDesk Android (ARM64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number (leave blank to read gradle.properties)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Apply MiniRTC patch stack
+        run: |
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-relay-upgrade-window.patch 2>/dev/null || true
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-fast-dtls-ready.patch 2>/dev/null || true
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-secondary-stun-fallback.patch 2>/dev/null || true
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-browser-direct-qos-bench.patch
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Ensure minimum Xmake version
+        uses: ./.github/actions/ensure-xmake
+        with:
+          minimum-version: '3.1.1'
+
+      - name: Install Android NDK 28.2.13676358
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "build-tools;35.0.0" >/dev/null
+
+      - name: Build Android ARM64 Release APK
+        id: build
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VER="${INPUT_VERSION#v}"
+          if [[ -z "${VER}" ]]; then
+            VER="$(python3 scripts/version.py show android --field version)"
+          fi
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          (
+            cd apps/android
+            ./gradlew assembleRelease --no-daemon -PcrossdeskVersionName="${VER}"
+          )
+          mkdir -p android-out
+          UNSIGNED_APK="apps/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [[ -n "${KEYSTORE_B64}" && -n "${KEYSTORE_PASS}" ]]; then
+            KS_FILE="${RUNNER_TEMP}/release.jks"
+            printf '%s' "${KEYSTORE_B64}" | base64 --decode > "${KS_FILE}"
+            ZIPALIGN="${ANDROID_HOME}/build-tools/35.0.0/zipalign"
+            APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+            "${ZIPALIGN}" -f -p 4 "${UNSIGNED_APK}" "${RUNNER_TEMP}/aligned.apk"
+            ALIAS_ARGS=()
+            if [[ -n "${KEY_ALIAS}" ]]; then
+              ALIAS_ARGS+=(--ks-key-alias "${KEY_ALIAS}")
+            fi
+            export KS_PW="${KEYSTORE_PASS}"
+            export KEY_PW="${KEY_PASS:-${KEYSTORE_PASS}}"
+            "${APKSIGNER}" sign --ks "${KS_FILE}" --ks-pass env:KS_PW --key-pass env:KEY_PW "${ALIAS_ARGS[@]}" \
+              --out "android-out/yundesk-android-arm64-v${VER}.apk" "${RUNNER_TEMP}/aligned.apk"
+            rm -f "${KS_FILE}" "${RUNNER_TEMP}/aligned.apk"
+            echo "signed=true" >> "${GITHUB_OUTPUT}"
+          else
+            cp "${UNSIGNED_APK}" "android-out/yundesk-android-arm64-v${VER}-unsigned.apk"
+            echo "signed=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: yundesk-android-arm64-${{ steps.build.outputs.version }}
+          path: android-out/*.apk
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Attach signed APK to GitHub Release if tag exists
+        if: ${{ steps.build.outputs.signed == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ steps.build.outputs.version }}
+        run: |
+          if gh release view "v${VER}" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "v${VER}" -R "${{ github.repository }}" --clobber "android-out/yundesk-android-arm64-v${VER}.apk"
+          fi

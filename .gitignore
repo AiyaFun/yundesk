@@ -5,14 +5,39 @@ build/
 apps/ios/Vendor/
 apps/ios/DerivedData*/
 apps/ios/.xmake/
+apps/android/.gradle/
+apps/android/.native/
+apps/android/build/
+apps/android/app/build/
+apps/android/local.properties
 xcuserdata/
 *.xcuserstate
 
-# MacOS Cache
+# Signing keys & credentials (NEVER commit)
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+*.pem.key
+key.properties
+keystore.properties
+
+# Packaged installers & temporary workspaces
+*.apk
+*.apk.idsig
+*.aab
+*.ipa
+*.pkg
+*.dmg
+*.exe
+.tmp/
+promo/
+短视频项目/
+
+# Python / OS / Editor caches
+__pycache__/
+*.py[cod]
 .DS_Store
-
-# VSCode cache
 .vscode
-
-# CLI npm dependencies
 node_modules/

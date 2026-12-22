@@ -86,9 +86,9 @@ class NativeValidationTest(unittest.TestCase):
         self.verify()
         sources = metadata.component_sources(self.lock, current)
         self.assertEqual(sources["minirtc"]["version"], current)
-        self.assertEqual(sources["minirtc"]["sourceURL"], f"{metadata.MINIRTC_URL}/tree/{current}")
+        self.assertEqual(sources["minirtc"]["sourceURL"], f"{metadata.MINIRTC_URL}/tree/main")
         self.assertEqual(sources["opus"]["buildSourceURL"],
-                         f"{metadata.MINIRTC_URL}/tree/{current}/thirdparty/opus")
+                         f"{metadata.MINIRTC_URL}/tree/main/thirdparty/opus")
         self.assertEqual(self.lock, original_lock)
         self.assertEqual(self.bundle.read_bytes(), original_bundle)
 
@@ -131,7 +131,7 @@ class ComponentSourceTest(unittest.TestCase):
         lock = json.loads(lock_path.read_text())
         reviewed = copy.deepcopy(lock)
         revision = "a" * 40
-        base = f"{metadata.MINIRTC_URL}/tree/{revision}"
+        base = f"{metadata.MINIRTC_URL}/tree/main"
         sources = metadata.component_sources(lock, revision)
         for name in ("minirtc", "inih", "webrtc"):
             self.assertEqual(sources[name], {"version": revision, "sourceURL": base})

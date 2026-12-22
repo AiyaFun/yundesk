@@ -28,14 +28,17 @@ std::mutex native_display_resolution_mutex;
 #ifdef __APPLE__
 std::map<CGDirectDisplayID, int> original_mac_display_orientations;
 MacMobileDisplayMirror mac_mobile_display_mirror;
+#elif defined(_WIN32)
+std::map<std::wstring, int> original_windows_display_orientations;
+WindowsMobileDisplayMirror win_mobile_display_mirror;
+#endif
 
+#if defined(__APPLE__) || defined(_WIN32)
 bool IsMobileControllerPlatform(HostPlatform platform) {
   return platform == HostPlatform::IOS ||
          platform == HostPlatform::Android ||
          platform == HostPlatform::HarmonyOS;
 }
-#elif defined(_WIN32)
-std::map<std::wstring, int> original_windows_display_orientations;
 #endif
 
 // Picks the rotation for a portrait/landscape/toggle request, keeping the
@@ -57,7 +60,11 @@ std::map<std::wstring, int> original_windows_display_orientations;
 std::vector<DisplayResolutionInfo> GuiRuntime::QueryHostDisplayResolutions() {
 #ifdef _WIN32
   std::lock_guard lock(native_display_resolution_mutex);
-  return QueryWindowsDisplayResolutions(devices_.display_info_list());
+  auto resolutions = QueryWindowsDisplayResolutions(devices_.display_info_list());
+  if (IsWindowsMobileSingleDisplayActive() && resolutions.size() > 1) {
+    resolutions.resize(1);
+  }
+  return resolutions;
 #elif defined(__APPLE__)
   std::lock_guard lock(native_display_resolution_mutex);
   auto resolutions = QueryMacDisplayResolutions(devices_.display_info_list());
@@ -358,18 +365,22 @@ void GuiRuntime::RestoreHostDisplayResolutions(bool force) {
   handled_display_resolution_epoch_ = epoch;
   // Preserve the user's chosen portrait/landscape orientation across disconnect
   // so logging out or ending a session never forcibly flips the display back.
-  bool need_mac_mirror_restore = false;
+  bool need_mobile_mirror_restore = false;
 #ifdef __APPLE__
-  need_mac_mirror_restore =
+  need_mobile_mirror_restore =
       IsMacMobileSingleDisplayActive() &&
       (disconnected || force || ConnectedControllers().empty());
+#elif defined(_WIN32)
+  need_mobile_mirror_restore =
+      IsWindowsMobileSingleDisplayActive() &&
+      (disconnected || force || ConnectedControllers().empty());
 #endif
-  if (display_resolution_restoration_.Empty() && !need_mac_mirror_restore)
+  if (display_resolution_restoration_.Empty() && !need_mobile_mirror_restore)
     return;
   const auto now = SDL_GetTicks();
   // A disconnect boundary must survive a rapid reconnect. Otherwise retry
   // failed restoration only while idle, without disrupting an active session.
-  if (!disconnected && !force && !need_mac_mirror_restore &&
+  if (!disconnected && !force && !need_mobile_mirror_restore &&
       (now < next_display_resolution_restore_ ||
        !ConnectedControllers().empty()))
     return;
@@ -386,10 +397,16 @@ void GuiRuntime::RestoreHostDisplayResolutions(bool force) {
       LOG_WARN("Could not restore every display mode; will retry while idle");
   }
 #ifdef __APPLE__
-  if (need_mac_mirror_restore && mac_mobile_display_mirror.Engaged()) {
+  if (need_mobile_mirror_restore && mac_mobile_display_mirror.Engaged()) {
     mac_mobile_display_mirror.Restore();
     mac_mobile_single_display_active_.store(false, std::memory_order_release);
     LOG_INFO("Restored multi-display macOS layout after mobile session");
+  }
+#elif defined(_WIN32)
+  if (need_mobile_mirror_restore && win_mobile_display_mirror.Engaged()) {
+    win_mobile_display_mirror.Restore();
+    win_mobile_single_display_active_.store(false, std::memory_order_release);
+    LOG_INFO("Restored multi-display Windows layout after mobile session");
   }
 #endif
   next_display_resolution_poll_ = 0;
@@ -397,7 +414,7 @@ void GuiRuntime::RestoreHostDisplayResolutions(bool force) {
 
 void GuiRuntime::HandleDisplayResolutionChanges() {
   RestoreHostDisplayResolutions();
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
   {
     bool has_mobile_controller = false;
     bool has_non_mobile_controller = false;
@@ -423,35 +440,66 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
     }
     const bool want_mobile_mirror =
         !stopping_ && has_mobile_controller && !has_non_mobile_controller;
-    if (want_mobile_mirror && !IsMacMobileSingleDisplayActive() &&
-        !privacy_.Engaged()) {
-      bool engaged = false;
+#ifdef __APPLE__
+    const bool mirror_active = IsMacMobileSingleDisplayActive();
+#else
+    const bool mirror_active = IsWindowsMobileSingleDisplayActive() &&
+                               IsCurrentSessionUserDesktopActive();
+#endif
+    if (want_mobile_mirror && !mirror_active && !privacy_.Engaged()) {
+#ifdef _WIN32
+      if (IsCurrentSessionUserDesktopActive() &&
+          !IsWindowsMobileSingleDisplayActive())
+#endif
       {
-        std::lock_guard lock(native_display_resolution_mutex);
-        engaged = mac_mobile_display_mirror.Engage();
+        bool engaged = false;
+        {
+          std::lock_guard lock(native_display_resolution_mutex);
+#ifdef __APPLE__
+          engaged = mac_mobile_display_mirror.Engage();
+          if (engaged) {
+            mac_mobile_single_display_active_.store(true,
+                                                    std::memory_order_release);
+          }
+#else
+          engaged = win_mobile_display_mirror.Engage();
+          if (engaged) {
+            win_mobile_single_display_active_.store(true,
+                                                    std::memory_order_release);
+          }
+#endif
+        }
         if (engaged) {
-          mac_mobile_single_display_active_.store(true,
-                                                  std::memory_order_release);
+          LOG_INFO("Consolidated multi-display host onto primary display for mobile controller");
+          if (selected_display_.load() != 0) {
+            devices_.SwitchDisplay(0);
+            selected_display_ = 0;
+          }
+          devices_.SyncDisplayInfo();
+          last_display_resolutions_.clear();
+          next_display_resolution_poll_ = 0;
         }
       }
-      if (engaged) {
-        LOG_INFO("Consolidated multi-display macOS onto primary display for mobile controller");
-        if (selected_display_.load() != 0) {
-          devices_.SwitchDisplay(0);
-          selected_display_ = 0;
-        }
-        devices_.SyncDisplayInfo();
-        last_display_resolutions_.clear();
-        next_display_resolution_poll_ = 0;
-      }
-    } else if (!want_mobile_mirror && IsMacMobileSingleDisplayActive()) {
+    } else if (!want_mobile_mirror &&
+#ifdef __APPLE__
+               IsMacMobileSingleDisplayActive()
+#else
+               IsWindowsMobileSingleDisplayActive()
+#endif
+    ) {
       {
         std::lock_guard lock(native_display_resolution_mutex);
+#ifdef __APPLE__
         mac_mobile_display_mirror.Restore();
         mac_mobile_single_display_active_.store(false,
                                                 std::memory_order_release);
+#else
+        win_mobile_display_mirror.Restore();
+        win_mobile_single_display_active_.store(false,
+                                                std::memory_order_release);
+#endif
       }
-      LOG_INFO("Restored multi-display macOS layout (non-mobile controller or session ended)");
+      LOG_INFO("Restored multi-display host layout (non-mobile controller or session ended)");
       devices_.SyncDisplayInfo();
       last_display_resolutions_.clear();
       next_display_resolution_poll_ = 0;

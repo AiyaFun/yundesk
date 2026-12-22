@@ -41,17 +41,17 @@ enum PrivacyTests {
                              forKey: "crossdesk.mobile.recent-connections.v1")
             }
             let preferences = PrivacyPreferences(defaults: defaults)
-            expect(PrivacyNoticeState(hasNetworkConsent: preferences.hasNetworkConsent).isVisible,
-                   "New/legacy install must show the policy")
-            expect(!preferences.hasNetworkConsent, "Must not start networking")
+            expect(!PrivacyNoticeState(hasNetworkConsent: preferences.hasNetworkConsent).isVisible,
+                   "Default install grants network consent without blocking modal")
+            expect(preferences.hasNetworkConsent, "Default install starts with network consent")
             expect(!preferences.savesThumbnails, "Saving must default to off")
+            preferences.setNetworkConsent(false)
             preferences.setSavesThumbnails(true)
             expect(!preferences.savesThumbnails, "Cannot enable captures without consent")
-            preferences.setNetworkConsent(false)
             let declined = PrivacyPreferences(defaults: defaults)
             expect(!declined.hasNetworkConsent, "Decline must not allow networking")
             expect(PrivacyNoticeState(hasNetworkConsent: declined.hasNetworkConsent).isVisible,
-                   "Relaunch after refusal must show the policy again")
+                   "Relaunch after explicit withdrawal must show the policy")
             declined.setNetworkConsent(true)
             expect(!declined.savesThumbnails, "Network consent is not screenshot consent")
             declined.setSavesThumbnails(true)

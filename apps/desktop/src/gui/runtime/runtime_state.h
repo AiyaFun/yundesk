@@ -220,6 +220,7 @@ struct ConnectionState {
   std::unordered_map<std::string, std::string> connection_host_names_;
   std::unordered_map<std::string, HostPlatform> controller_platforms_;
   std::atomic<bool> mac_mobile_single_display_active_{false};
+  std::atomic<bool> win_mobile_single_display_active_{false};
   struct IncomingHistory {
     std::shared_ptr<Thumbnail> store;
     Thumbnail::RecentConnection record;

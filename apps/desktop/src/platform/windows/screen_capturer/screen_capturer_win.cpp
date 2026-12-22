@@ -584,6 +584,7 @@ int ScreenCapturerWin::Init(const int fps, cb_desktop_data cb) {
               const MiniRtcNativeVideoFrame* native_frame) {
     if (!running_.load()) return;
     if (size == ScreenCapturer::kDisplayTopologyChanged) {
+      ClearCachedImmediateFrame();
       SharedCapturedCursorState().Reset();
       RebuildAliasesFromImpl(true);
       display_probe_requested_.store(true, std::memory_order_relaxed);
@@ -591,6 +592,7 @@ int ScreenCapturerWin::Init(const int fps, cb_desktop_data cb) {
       return;
     }
     if (size == ScreenCapturer::kBackendReset) {
+      ClearCachedImmediateFrame();
       SharedCapturedCursorState().Reset();
       backend_reset_pending_.store(true, std::memory_order_relaxed);
       // Backend recovery is not a user request to disable local privacy.
@@ -838,6 +840,8 @@ void ScreenCapturerWin::EmitCapturedFrame(
       LOG_INFO("Windows capturer native frame output enabled (type={})",
                static_cast<uint32_t>(native_frame->type));
     }
+    CacheImmediateFrame(native_frame, size, width, height, stream_id,
+                        from_secure_desktop);
     cb_orig_(data, size, width, height, stream_id, native_frame);
     return;
   }
@@ -863,9 +867,90 @@ void ScreenCapturerWin::EmitCapturedFrame(
   if (!native_output_logged_.exchange(true, std::memory_order_relaxed)) {
     LOG_INFO("Windows capturer native NV12 output enabled");
   }
+  CacheImmediateFrame(owned_frame->Descriptor(),
+                      static_cast<int>(owned_frame->Size()), width, height,
+                      stream_id, from_secure_desktop);
   cb_orig_(nullptr, static_cast<int>(owned_frame->Size()), width, height,
            stream_id, owned_frame->Descriptor());
   owned_frame->Release();
+}
+
+void ScreenCapturerWin::CacheImmediateFrame(
+    const MiniRtcNativeVideoFrame* native_frame, int size, int width,
+    int height, const char* stream_id, bool from_secure_desktop) {
+  if (!native_frame || !native_frame->owner || !native_frame->retain ||
+      !native_frame->release || width <= 0 || height <= 0 || size <= 0) {
+    return;
+  }
+  native_frame->retain(native_frame->owner);
+  MiniRtcNativeVideoFrame old_frame{};
+  bool had_old = false;
+  {
+    std::lock_guard<std::mutex> lock(immediate_frame_mutex_);
+    if (cached_immediate_valid_) {
+      old_frame = cached_immediate_frame_;
+      had_old = true;
+    }
+    cached_immediate_frame_ = *native_frame;
+    cached_immediate_size_ = size;
+    cached_immediate_width_ = width;
+    cached_immediate_height_ = height;
+    cached_immediate_stream_id_ = stream_id ? stream_id : "";
+    cached_immediate_secure_ = from_secure_desktop;
+    cached_immediate_valid_ = true;
+  }
+  if (had_old && old_frame.release && old_frame.owner) {
+    old_frame.release(old_frame.owner);
+  }
+}
+
+void ScreenCapturerWin::ClearCachedImmediateFrame() {
+  MiniRtcNativeVideoFrame old_frame{};
+  bool had_old = false;
+  {
+    std::lock_guard<std::mutex> lock(immediate_frame_mutex_);
+    if (cached_immediate_valid_) {
+      old_frame = cached_immediate_frame_;
+      had_old = true;
+      cached_immediate_frame_ = {};
+      cached_immediate_valid_ = false;
+      cached_immediate_stream_id_.clear();
+    }
+  }
+  if (had_old && old_frame.release && old_frame.owner) {
+    old_frame.release(old_frame.owner);
+  }
+}
+
+void ScreenCapturerWin::RequestImmediateFrame() {
+  if (!running_.load(std::memory_order_acquire) || !cb_orig_) return;
+  MiniRtcNativeVideoFrame local_frame{};
+  int size = 0;
+  int width = 0;
+  int height = 0;
+  std::string stream_id;
+  bool from_secure = false;
+  {
+    std::lock_guard<std::mutex> lock(immediate_frame_mutex_);
+    if (!cached_immediate_valid_ || !cached_immediate_frame_.owner ||
+        !cached_immediate_frame_.retain || !cached_immediate_frame_.release) {
+      return;
+    }
+    local_frame = cached_immediate_frame_;
+    local_frame.retain(local_frame.owner);
+    size = cached_immediate_size_;
+    width = cached_immediate_width_;
+    height = cached_immediate_height_;
+    stream_id = cached_immediate_stream_id_;
+    from_secure = cached_immediate_secure_;
+  }
+  struct RestoreFrameSource {
+    bool previous;
+    ~RestoreFrameSource() { current_frame_from_secure_desktop = previous; }
+  } restore_source{
+      std::exchange(current_frame_from_secure_desktop, from_secure)};
+  cb_orig_(nullptr, size, width, height, stream_id.c_str(), &local_frame);
+  local_frame.release(local_frame.owner);
 }
 
 void ScreenCapturerWin::RestoreMonitor(int monitor_index) {
@@ -1098,6 +1183,7 @@ int ScreenCapturerWin::Stop() {
 int ScreenCapturerWin::FinishStop() {
   // Management and backend teardown share the capture thread and its WinRT
   // apartment. Publish completion only after the final callback has drained.
+  ClearCachedImmediateFrame();
   last_capture_progress_tick_.store(0, std::memory_order_relaxed);
   NotifyPrivacyCapture(false);
   JoinVirtualDisplayThread();
@@ -1233,6 +1319,7 @@ int ScreenCapturerWin::SwitchTo(int monitor_index) {
   if (backend_index < 0) return -1;
   const int ret = impl_->SwitchTo(backend_index);
   if (ret == 0) {
+    ClearCachedImmediateFrame();
     monitor_index_.store(monitor_index, std::memory_order_relaxed);
   }
   return ret;

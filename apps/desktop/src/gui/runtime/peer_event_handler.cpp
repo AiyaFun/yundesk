@@ -816,6 +816,10 @@ std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
           static_cast<int>(main_bounds.origin.y + main_bounds.size.height);
     }
   }
+#elif defined(_WIN32)
+  if (IsWindowsMobileSingleDisplayActive() && host_displays.size() > 1) {
+    host_displays.resize(1);
+  }
 #endif
   auto action = MakeHostInformation(GetHostName(), std::move(host_displays),
       UserSessionFeaturesAvailable(), CROSSDESK_VERSION, kClientPlatform);

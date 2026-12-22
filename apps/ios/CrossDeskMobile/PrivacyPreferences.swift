@@ -11,7 +11,9 @@ struct PrivacyPreferences {
         self.defaults = defaults
     }
 
-    var hasNetworkConsent: Bool { true }
+    var hasNetworkConsent: Bool {
+        defaults.object(forKey: networkKey) as? Bool ?? true
+    }
     var savesThumbnails: Bool {
         hasNetworkConsent && defaults.bool(forKey: thumbnailsKey)
     }

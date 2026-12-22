@@ -67,6 +67,7 @@ class ScreenCapturerWin : public ScreenCapturer {
   std::vector<DisplayInfo> GetDisplayInfoList() override;
   int GetCurrentMonitorIndex() const override;
   bool RefreshIdleDisplays(const std::function<bool(size_t)>& accept) override;
+  void RequestImmediateFrame() override;
   bool OwnsNativeCursor() const { return native_cursor_owned_.load(); }
   void SetNativeCursorPolicy(bool default_enabled, bool current_enabled) {
     native_cursor_default_.store(default_enabled);
@@ -166,6 +167,18 @@ class ScreenCapturerWin : public ScreenCapturer {
   bool secure_shared_start_pending_ = false;
   ULONGLONG secure_shared_last_keepalive_ = 0;
   std::shared_ptr<CapturedNv12FramePool> native_frame_pool_;
+  std::mutex immediate_frame_mutex_;
+  bool cached_immediate_valid_ = false;
+  MiniRtcNativeVideoFrame cached_immediate_frame_{};
+  int cached_immediate_size_ = 0;
+  int cached_immediate_width_ = 0;
+  int cached_immediate_height_ = 0;
+  std::string cached_immediate_stream_id_;
+  bool cached_immediate_secure_ = false;
+  void CacheImmediateFrame(const MiniRtcNativeVideoFrame* native_frame,
+                           int size, int width, int height,
+                           const char* stream_id, bool from_secure_desktop);
+  void ClearCachedImmediateFrame();
 
   void BuildCanonicalFromImpl(std::vector<DisplayInfo> displays);
   void RebuildAliasesFromImpl(bool preserve_backend_slots = false);

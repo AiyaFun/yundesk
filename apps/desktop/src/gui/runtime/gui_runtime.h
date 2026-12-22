@@ -251,6 +251,9 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool IsMacMobileSingleDisplayActive() const {
     return mac_mobile_single_display_active_.load(std::memory_order_acquire);
   }
+  bool IsWindowsMobileSingleDisplayActive() const {
+    return win_mobile_single_display_active_.load(std::memory_order_acquire);
+  }
   bool ApplyHostDisplayResolution(const DisplayResolutionChange& change,
                                   std::optional<DisplayResolution> pixel_size = std::nullopt);
   void BeginDisplayResolutionStartup(const std::string& id, PeerEventHandler* source);

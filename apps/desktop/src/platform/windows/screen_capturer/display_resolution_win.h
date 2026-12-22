@@ -13,7 +13,9 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "display_info.h"
@@ -291,6 +293,120 @@ inline bool SetWindowsDisplayOrientation(const wchar_t *device, int degrees) {
   return ChangeDisplaySettingsExW(device, &mode, nullptr, CDS_UPDATEREGISTRY,
                                   nullptr) == DISP_CHANGE_SUCCESSFUL;
 }
+
+class WindowsMobileDisplayMirror {
+ public:
+  bool Engaged() const { return engaged_; }
+
+  bool Engage() {
+    if (engaged_) return true;
+    UINT32 path_count = 0;
+    UINT32 mode_count = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count,
+                                    &mode_count) != ERROR_SUCCESS ||
+        path_count < 2) {
+      return false;
+    }
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(path_count);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes(mode_count);
+    DISPLAYCONFIG_TOPOLOGY_ID current_topology = DISPLAYCONFIG_TOPOLOGY_INTERNAL;
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths.data(),
+                           &mode_count, modes.data(),
+                           &current_topology) != ERROR_SUCCESS) {
+      return false;
+    }
+    paths.resize(path_count);
+    modes.resize(mode_count);
+    if (current_topology == DISPLAYCONFIG_TOPOLOGY_CLONE) {
+      return false;
+    }
+    std::set<std::tuple<LONG, DWORD, UINT32>> distinct_sources;
+    for (const auto &p : paths) {
+      distinct_sources.emplace(p.sourceInfo.adapterId.HighPart,
+                               p.sourceInfo.adapterId.LowPart,
+                               p.sourceInfo.id);
+    }
+    if (distinct_sources.size() < 2) {
+      return false;
+    }
+
+    std::wstring primary_device;
+    DEVMODEW primary_mode{};
+    primary_mode.dmSize = sizeof(primary_mode);
+    bool have_primary_mode = false;
+    for (DWORD idx = 0; idx < 256; ++idx) {
+      DISPLAY_DEVICEW adapter{};
+      adapter.cb = sizeof(adapter);
+      if (!EnumDisplayDevicesW(nullptr, idx, &adapter, 0)) break;
+      if ((adapter.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) &&
+          (adapter.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)) {
+        primary_device = adapter.DeviceName;
+        have_primary_mode =
+            EnumDisplaySettingsW(primary_device.c_str(), ENUM_CURRENT_SETTINGS,
+                                 &primary_mode) != FALSE;
+        break;
+      }
+    }
+
+    // Session-only clone (no SDC_SAVE_TO_DATABASE) so Windows never persists
+    // temporary mobile mirroring into the user's permanent display database.
+    if (SetDisplayConfig(0, nullptr, 0, nullptr,
+                         SDC_TOPOLOGY_CLONE | SDC_APPLY |
+                             SDC_ALLOW_CHANGES) != ERROR_SUCCESS) {
+      return false;
+    }
+
+    if (have_primary_mode && !primary_device.empty()) {
+      ApplyWindowsResolutionMode(
+          primary_device.c_str(),
+          {int(primary_mode.dmPelsWidth), int(primary_mode.dmPelsHeight)});
+    }
+
+    saved_paths_ = std::move(paths);
+    saved_modes_ = std::move(modes);
+    saved_primary_device_ = std::move(primary_device);
+    saved_primary_mode_ = primary_mode;
+    have_saved_primary_mode_ = have_primary_mode;
+    engaged_ = true;
+    return true;
+  }
+
+  bool Restore() {
+    if (!engaged_) return true;
+    LONG rc = SetDisplayConfig(
+        static_cast<UINT32>(saved_paths_.size()), saved_paths_.data(),
+        static_cast<UINT32>(saved_modes_.size()), saved_modes_.data(),
+        SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES);
+    if (rc != ERROR_SUCCESS) {
+      rc = SetDisplayConfig(0, nullptr, 0, nullptr,
+                            SDC_TOPOLOGY_EXTEND | SDC_APPLY |
+                                SDC_ALLOW_CHANGES);
+    }
+    if (have_saved_primary_mode_ && !saved_primary_device_.empty()) {
+      DEVMODEW mode = saved_primary_mode_;
+      if (ChangeDisplaySettingsExW(saved_primary_device_.c_str(), &mode,
+                                   nullptr, CDS_TEST,
+                                   nullptr) == DISP_CHANGE_SUCCESSFUL) {
+        ChangeDisplaySettingsExW(saved_primary_device_.c_str(), &mode, nullptr,
+                                 0, nullptr);
+      }
+    }
+    saved_paths_.clear();
+    saved_modes_.clear();
+    saved_primary_device_.clear();
+    have_saved_primary_mode_ = false;
+    engaged_ = false;
+    return rc == ERROR_SUCCESS;
+  }
+
+ private:
+  bool engaged_ = false;
+  std::vector<DISPLAYCONFIG_PATH_INFO> saved_paths_;
+  std::vector<DISPLAYCONFIG_MODE_INFO> saved_modes_;
+  std::wstring saved_primary_device_;
+  DEVMODEW saved_primary_mode_{};
+  bool have_saved_primary_mode_ = false;
+};
 
 } // namespace crossdesk
 

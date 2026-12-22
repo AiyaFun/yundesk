@@ -1587,7 +1587,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
             remote_id, remote_action.i.supports_privacy_screen);
         runtime->ReceiveDisplayResolutionStartup(remote_id, handler,
             std::move(remote_action.preferred_display_resolutions));
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
         if (controller_platform == HostPlatform::IOS ||
             controller_platform == HostPlatform::Android ||
             controller_platform == HostPlatform::HarmonyOS) {

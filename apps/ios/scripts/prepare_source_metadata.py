@@ -12,6 +12,7 @@ from urllib.parse import quote
 REPO = Path(__file__).resolve().parents[3]
 REPOSITORY_URL = "https://github.com/AiyaFun/yundesk"
 MINIRTC_URL = "https://github.com/AiyaFun/minirtc"
+MINIRTC_SOURCE_URLS = {MINIRTC_URL, "https://github.com/kunkundi/minirtc"}
 
 
 def git(*args, root=REPO):
@@ -25,7 +26,7 @@ def component_sources(lock, mini_revision):
     for component in lock["components"]:
         source = component["source"]
         entry = {}
-        if source["kind"] == "repository" and source["url"] == MINIRTC_URL:
+        if source["kind"] == "repository" and source["url"].rstrip("/") in MINIRTC_SOURCE_URLS:
             entry.update(version=mini_revision, sourceURL=mini_url)
         recipe = component.get("recipe_path", "")
         if recipe.startswith("deps/submodules/minirtc/"):
