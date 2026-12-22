@@ -283,9 +283,13 @@ void GuiRuntime::TickControllerTrust() {
     static bool was_host_locked = false;
 
     const auto now_tp = std::chrono::steady_clock::now();
-    if (last_lock_poll.time_since_epoch().count() == 0 ||
-        (now_tp - last_lock_poll) >= std::chrono::seconds(3)) {
-      last_lock_poll = now_tp;
+    const bool should_poll =
+        last_lock_poll.time_since_epoch().count() == 0 ||
+        (now_tp - last_lock_poll) >= std::chrono::milliseconds(800);
+    if (should_poll || async_host_locked.load(std::memory_order_acquire) != was_host_locked) {
+      if (should_poll) {
+        last_lock_poll = now_tp;
+      }
       std::vector<std::string> active_controllers;
       {
         std::shared_lock c_lock(connection_status_mutex_);
@@ -305,7 +309,8 @@ void GuiRuntime::TickControllerTrust() {
         async_host_locked.store(false, std::memory_order_relaxed);
         was_host_locked = false;
       } else {
-        if (!probe_in_flight.exchange(true, std::memory_order_acq_rel)) {
+        if (should_poll &&
+            !probe_in_flight.exchange(true, std::memory_order_acq_rel)) {
 #ifdef _WIN32
           const bool unattended = unattended_host_;
 #endif
@@ -333,7 +338,7 @@ void GuiRuntime::TickControllerTrust() {
 #endif
         if (now_locked && !was_host_locked &&
             (last_lock_broadcast.time_since_epoch().count() == 0 ||
-             (now_tp - last_lock_broadcast) >= std::chrono::seconds(3))) {
+             (now_tp - last_lock_broadcast) >= std::chrono::milliseconds(1500))) {
           last_lock_broadcast = now_tp;
           const auto lock_msg = nlohmann::json{
               {"type", "yundesk_lock_state"},

@@ -19,9 +19,11 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 #include "controller_protocol.h"
 #include <mobile_game_input.h>
@@ -85,14 +87,28 @@ bool FromHexBytes(const std::string& hex, std::vector<unsigned char>& out) {
 struct Session;
 using android_controller::VideoPicture;
 void RenderVideo(Session* s, VideoPicture picture);
-struct CallbackContext { Session* owner; bool controller; };
+struct CallbackContext {
+  std::atomic<Session*> owner{nullptr};
+  bool controller = false;
+  std::atomic<int> last_signal_status{-1};
+  CallbackContext(Session* s = nullptr, bool c = false)
+      : owner(s), controller(c) {}
+};
+
+void ClearStandbyControllerForServer(const std::string& host, int port);
+void SchedulePrewarmController(const std::string& host, int port,
+                               const std::string& proxy,
+                               const std::string& log_path,
+                               const std::string& identity_login);
+
 struct Session {
   jobject owner = nullptr;
   jmethodID event_method, audio_method, frame_method, cursor_method;
   mobile_controller::DirectConnection direct;
   MiniRtcPeerPtr* identity = nullptr;
   MiniRtcPeerPtr* controller = nullptr;
-  CallbackContext identity_context{this, false}, controller_context{this, true};
+  CallbackContext identity_context{this, false};
+  std::unique_ptr<CallbackContext> controller_ctx;
   std::string host, proxy, log_path, identity_login, controller_login, remote;
   std::unique_ptr<mobile_controller::DeviceTrustIdentity> trust;
   int port;
@@ -156,8 +172,60 @@ struct Session {
                                        kControlStream, target_peer.data(), target_peer.size());
   }
   std::optional<VideoPicture> early_picture;
+  struct CachedUnlockChallenge {
+    std::string pub_hex;
+    std::string nonce_hex;
+    bool lock_verified = false;
+    std::chrono::steady_clock::time_point expires{};
+  };
   std::string pending_unlock_secret;
   bool pending_unlock_require_verified = false;
+  std::optional<CachedUnlockChallenge> cached_unlock_challenge;
+  std::chrono::steady_clock::time_point last_auto_unlock_sent{};
+
+  bool SealAndSendAutoUnlock(const std::string& secret,
+                             const std::string& pub_hex,
+                             const std::string& nonce_hex,
+                             bool is_auto) {
+    if (!controller || stopping || secret.empty()) return false;
+    std::vector<unsigned char> pub_bytes;
+    if (nonce_hex.size() != 32 || !FromHexBytes(pub_hex, pub_bytes) ||
+        pub_bytes.size() != 32) {
+      return false;
+    }
+    constexpr OSSL_HPKE_SUITE kSuite{
+        OSSL_HPKE_KEM_ID_X25519, OSSL_HPKE_KDF_ID_HKDF_SHA256,
+        OSSL_HPKE_AEAD_ID_AES_GCM_128};
+    std::unique_ptr<OSSL_HPKE_CTX, decltype(&OSSL_HPKE_CTX_free)> hpke(
+        OSSL_HPKE_CTX_new(OSSL_HPKE_MODE_BASE, kSuite, OSSL_HPKE_ROLE_SENDER,
+                          nullptr, nullptr),
+        OSSL_HPKE_CTX_free);
+    std::array<unsigned char, 32> enc{};
+    size_t enc_len = enc.size();
+    size_t ct_len = OSSL_HPKE_get_ciphertext_size(kSuite, secret.size());
+    std::vector<unsigned char> ct(ct_len);
+    const std::string info = "yundesk.auto-unlock.v2:" + nonce_hex;
+    if (!hpke ||
+        OSSL_HPKE_encap(hpke.get(), enc.data(), &enc_len, pub_bytes.data(),
+                        pub_bytes.size(),
+                        reinterpret_cast<const unsigned char*>(info.data()),
+                        info.size()) != 1 ||
+        OSSL_HPKE_seal(hpke.get(), ct.data(), &ct_len, nullptr, 0,
+                       reinterpret_cast<const unsigned char*>(secret.data()),
+                       secret.size()) != 1) {
+      return false;
+    }
+    ct.resize(ct_len);
+    const std::string sealed = json{
+        {"type", "yundesk_auto_unlock"},
+        {"v", 2},
+        {"auto", is_auto},
+        {"nonce", nonce_hex},
+        {"enc", ToHexBytes(enc.data(), enc_len)},
+        {"ciphertext", ToHexBytes(ct.data(), ct.size())}}.dump();
+    return MiniRtcSendReliableDataFrame(controller, sealed.data(),
+                                        sealed.size(), kControlStream) == 0;
+  }
   mobile_controller::MobileCursorPresentation cursor;
   RemoteCursorShape published_shape = RemoteCursorShape::default_cursor;
 
@@ -331,6 +399,7 @@ struct Session {
         OPENSSL_cleanse(pending_unlock_secret.data(), pending_unlock_secret.size());
         pending_unlock_secret.clear();
       }
+      cached_unlock_challenge.reset();
     }
     {
       std::lock_guard lock(host_mutex);
@@ -343,11 +412,19 @@ struct Session {
     }
     renderer.Stop();
     if (controller) {
+      if (controller_ctx) {
+        controller_ctx->owner.store(nullptr, std::memory_order_release);
+      }
       if (remote.find(':') != std::string::npos) direct.Stop();
       else MiniRtcLeaveConnection(controller, remote.c_str());
       MiniRtcDestroyPeer(&controller);
+      controller_ctx.reset();
     }
-    if (identity) MiniRtcDestroyPeer(&identity);
+    if (identity) {
+      identity_context.owner.store(nullptr, std::memory_order_release);
+      ClearStandbyControllerForServer(host, port);
+      MiniRtcDestroyPeer(&identity);
+    }
     Environment scope;
     Surface(scope.env, nullptr);
     if (scope.env) scope.env->DeleteGlobalRef(owner);
@@ -355,7 +432,16 @@ struct Session {
 };
 
 void Signal(MiniRtcSignalStatus status, const char*, size_t, void* user) {
-  auto* ctx = static_cast<CallbackContext*>(user);
+  auto* raw_ctx = static_cast<CallbackContext*>(user);
+  if (!raw_ctx) return;
+  if (raw_ctx->controller) {
+    raw_ctx->last_signal_status.store(static_cast<int>(status),
+                                      std::memory_order_release);
+  }
+  Session* owner = raw_ctx->owner.load(std::memory_order_acquire);
+  if (!owner || owner->stopping) return;
+  struct { Session* owner; bool controller; } stack_ctx{owner, raw_ctx->controller};
+  auto* ctx = &stack_ctx;
   if (!ctx->controller && status == MiniRtcSignalStatus::MiniRtcSignalConnected &&
       !ctx->owner->stopping && ctx->owner->identity) {
     // Report after every identity login, including reconnects. The server
@@ -363,6 +449,9 @@ void Signal(MiniRtcSignalStatus status, const char*, size_t, void* user) {
     constexpr char info[] =
         R"({"type":"client_info","version":"android-native","platform":"android"})";
     MiniRtcSendSignalMessage(ctx->owner->identity, info, sizeof(info) - 1);
+    SchedulePrewarmController(ctx->owner->host, ctx->owner->port,
+                              ctx->owner->proxy, ctx->owner->log_path,
+                              ctx->owner->identity_login);
   }
   if (!ctx->controller && ctx->owner->signal_status.exchange(status) != status)
     ++ctx->owner->signal_generation;
@@ -370,8 +459,11 @@ void Signal(MiniRtcSignalStatus status, const char*, size_t, void* user) {
   ctx->owner->Event(1, {{"controller", ctx->controller}, {"status", status}, {"generation", generation}});
 }
 void SignalMessage(const char* data, size_t size, void* user) {
-  auto* ctx = static_cast<CallbackContext*>(user);
-  if (!data || !size || size > 1024 * 1024) return;
+  auto* raw_ctx = static_cast<CallbackContext*>(user);
+  Session* owner = raw_ctx ? raw_ctx->owner.load(std::memory_order_acquire) : nullptr;
+  if (!owner || owner->stopping || !data || !size || size > 1024 * 1024) return;
+  struct { Session* owner; bool controller; } stack_ctx{owner, raw_ctx->controller};
+  auto* ctx = &stack_ctx;
   const auto generation = ctx->owner->signal_generation.load();
   auto message = json::parse(data, data + size, nullptr, false);
   if (!message.is_object() || !message.contains("type") || !message["type"].is_string()) return;
@@ -388,7 +480,11 @@ void SignalMessage(const char* data, size_t size, void* user) {
   }
 }
 void Connection(MiniRtcConnectionStatus status, const char* remote_id, size_t remote_id_size, void* user) {
-  auto* ctx = static_cast<CallbackContext*>(user);
+  auto* raw_ctx = static_cast<CallbackContext*>(user);
+  Session* owner = raw_ctx ? raw_ctx->owner.load(std::memory_order_acquire) : nullptr;
+  if (!owner || owner->stopping) return;
+  struct { Session* owner; bool controller; } stack_ctx{owner, raw_ctx->controller};
+  auto* ctx = &stack_ctx;
   if (ctx->controller) {
     if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
       ctx->owner->connected = true;
@@ -424,17 +520,31 @@ void Connection(MiniRtcConnectionStatus status, const char* remote_id, size_t re
 }
 void Network(const char* id, size_t size, MiniRtcTraversalMode mode,
              const MiniRtcNetTrafficStats* stats, const char*, size_t, void* user) {
-  auto* ctx = static_cast<CallbackContext*>(user);
+  auto* raw_ctx = static_cast<CallbackContext*>(user);
+  Session* owner = raw_ctx ? raw_ctx->owner.load(std::memory_order_acquire) : nullptr;
+  if (!owner || owner->stopping) return;
+  struct { Session* owner; bool controller; } stack_ctx{owner, raw_ctx->controller};
+  auto* ctx = &stack_ctx;
   if (!ctx->controller && mode == MiniRtcTraversalUnknown && id && size) {
+    const std::string provisioned(id, size);
     ctx->owner->Event(3, id, size);
+    if (ctx->owner->signal_status.load() ==
+        static_cast<int>(MiniRtcSignalStatus::MiniRtcSignalConnected)) {
+      SchedulePrewarmController(ctx->owner->host, ctx->owner->port,
+                                ctx->owner->proxy, ctx->owner->log_path,
+                                provisioned);
+    }
   } else if (ctx->controller && stats) {
     ctx->owner->Event(7, android_controller::NetworkReport(*stats, mode));
   }
 }
 void Data(const char* data, size_t size, const char* remote_id, size_t remote_id_size,
           const char* stream, size_t stream_size, void* user) {
-  auto* ctx = static_cast<CallbackContext*>(user);
-  if (!data || !stream || size > kMaxClipboardBytes) return;
+  auto* raw_ctx = static_cast<CallbackContext*>(user);
+  Session* owner = raw_ctx ? raw_ctx->owner.load(std::memory_order_acquire) : nullptr;
+  if (!owner || owner->stopping || !data || !stream || size > kMaxClipboardBytes) return;
+  struct { Session* owner; bool controller; } stack_ctx{owner, raw_ctx->controller};
+  auto* ctx = &stack_ctx;
   const std::string name(stream, stream_size);
   if (!ctx->controller) {
     if (!ctx->owner->host_enabled) return;
@@ -579,13 +689,35 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
       return;
     }
     if (fb.is_object() && fb.value("type", json{}) == "yundesk_auto_unlock_challenge") {
+      const std::string pub_hex = fb.value("pub", std::string{});
+      const std::string nonce_hex = fb.value("nonce", std::string{});
+      const bool lock_verified = fb.value("lock_verified", false);
       std::string secret;
       bool require_verified = false;
+      bool skip_duplicate_auto = false;
       {
         std::lock_guard lock(ctx->owner->unlock_mutex);
+        const auto now = std::chrono::steady_clock::now();
+        if (ctx->owner->pending_unlock_secret.empty()) {
+          if (nonce_hex.size() == 32 && pub_hex.size() == 64) {
+            ctx->owner->cached_unlock_challenge = Session::CachedUnlockChallenge{
+                pub_hex, nonce_hex, lock_verified,
+                now + std::chrono::seconds(15)};
+          }
+          return;
+        }
         secret.swap(ctx->owner->pending_unlock_secret);
         require_verified = ctx->owner->pending_unlock_require_verified;
         ctx->owner->pending_unlock_require_verified = false;
+        ctx->owner->cached_unlock_challenge.reset();
+        if (require_verified &&
+            ctx->owner->last_auto_unlock_sent.time_since_epoch().count() != 0 &&
+            (now - ctx->owner->last_auto_unlock_sent) <
+                std::chrono::milliseconds(1500)) {
+          skip_duplicate_auto = true;
+        } else if (require_verified && lock_verified) {
+          ctx->owner->last_auto_unlock_sent = now;
+        }
       }
       struct CleanSecret {
         std::string& s;
@@ -593,41 +725,12 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
           if (!s.empty()) OPENSSL_cleanse(s.data(), s.size());
         }
       } clean_secret{secret};
-      if (secret.empty()) return;
-      if (require_verified && !fb.value("lock_verified", false)) {
+      if (secret.empty() || skip_duplicate_auto) return;
+      if (require_verified && !lock_verified) {
         return;
       }
-      const std::string pub_hex = fb.value("pub", std::string{});
-      const std::string nonce_hex = fb.value("nonce", std::string{});
-      std::vector<unsigned char> pub_bytes;
-      if (nonce_hex.size() != 32 || !FromHexBytes(pub_hex, pub_bytes) || pub_bytes.size() != 32) {
-        return;
-      }
-      constexpr OSSL_HPKE_SUITE kSuite{
-          OSSL_HPKE_KEM_ID_X25519, OSSL_HPKE_KDF_ID_HKDF_SHA256,
-          OSSL_HPKE_AEAD_ID_AES_GCM_128};
-      std::unique_ptr<OSSL_HPKE_CTX, decltype(&OSSL_HPKE_CTX_free)> hpke(
-          OSSL_HPKE_CTX_new(OSSL_HPKE_MODE_BASE, kSuite, OSSL_HPKE_ROLE_SENDER, nullptr, nullptr),
-          OSSL_HPKE_CTX_free);
-      std::array<unsigned char, 32> enc{};
-      size_t enc_len = enc.size();
-      size_t ct_len = OSSL_HPKE_get_ciphertext_size(kSuite, secret.size());
-      std::vector<unsigned char> ct(ct_len);
-      const std::string info = "yundesk.auto-unlock.v2:" + nonce_hex;
-      if (!hpke ||
-          OSSL_HPKE_encap(hpke.get(), enc.data(), &enc_len, pub_bytes.data(), pub_bytes.size(),
-                          reinterpret_cast<const unsigned char*>(info.data()), info.size()) != 1 ||
-          OSSL_HPKE_seal(hpke.get(), ct.data(), &ct_len, nullptr, 0,
-                         reinterpret_cast<const unsigned char*>(secret.data()), secret.size()) != 1) {
-        return;
-      }
-      const std::string sealed = json{
-          {"type", "yundesk_auto_unlock"},
-          {"v", 2},
-          {"nonce", nonce_hex},
-          {"enc", ToHexBytes(enc.data(), enc_len)},
-          {"ciphertext", ToHexBytes(ct.data(), ct_len)}}.dump();
-      ctx->owner->Send(kControlStream, sealed);
+      ctx->owner->SealAndSendAutoUnlock(secret, pub_hex, nonce_hex,
+                                        require_verified);
       return;
     }
     RemoteAction action{};
@@ -679,9 +782,9 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
 }
 void Audio(const char* data, size_t size, const char*, size_t,
            const char*, size_t, void* user) {
-  auto* ctx = static_cast<CallbackContext*>(user);
-  auto* s = ctx->owner;
-  if (!ctx->controller || s->stopping || !data || !size || size > 23040) return;
+  auto* raw_ctx = static_cast<CallbackContext*>(user);
+  auto* s = raw_ctx ? raw_ctx->owner.load(std::memory_order_acquire) : nullptr;
+  if (!raw_ctx || !raw_ctx->controller || !s || s->stopping || !data || !size || size > 23040) return;
   Environment scope;
   if (!scope.env) return;
   auto bytes = scope.env->NewByteArray(size);
@@ -693,10 +796,11 @@ void Audio(const char* data, size_t size, const char*, size_t,
 }
 void Video(const MiniRtcVideoFrame* frame, const char*, size_t,
            const char* stream, size_t stream_size, void* user) {
-  auto* ctx = static_cast<CallbackContext*>(user);
-  auto* s = ctx->owner;
+  auto* raw_ctx = static_cast<CallbackContext*>(user);
+  auto* s = raw_ctx ? raw_ctx->owner.load(std::memory_order_acquire) : nullptr;
+  if (!raw_ctx || !raw_ctx->controller || !s || s->stopping) return;
   const auto generation = s->video_generation.load();
-  if (!ctx->controller || s->stopping || !frame || !stream ||
+  if (!frame || !stream ||
       std::string(stream, stream_size) != MakeDisplayStreamId(s->display.load())) return;
   auto picture = VideoPicture::RetainOrCopy(*frame, generation);
   if (!picture) return;
@@ -765,7 +869,9 @@ MiniRtcParams Parameters(Session* s, bool controller) {
       (s->host == "yundesk-pub.iyunci.cn" || s->host == "signal.iyunci.cn");
   p.video_quality = MiniRtcVideoQualityHigh;
   p.video_frame_rate = controller ? 60 : 45;
-  p.video_degradation_preference = MiniRtcVideoDegradationPreference::Balanced;
+  p.video_degradation_preference =
+      controller ? MiniRtcVideoDegradationPreference::MaintainResolution
+                 : MiniRtcVideoDegradationPreference::Balanced;
   p.direct_start_bitrate_bps = 8000000;
   p.relay_start_bitrate_bps = is_official ? 2500000 : 4000000;
   p.on_signal_status = Signal; p.on_connection_status = Connection;
@@ -773,9 +879,174 @@ MiniRtcParams Parameters(Session* s, bool controller) {
   p.on_net_status_report = Network; p.on_receive_data_buffer = Data;
   p.on_receive_video_frame = Video; p.on_receive_audio_buffer = Audio;
   p.user_id = (controller ? s->controller_login : s->identity_login).c_str();
-  p.user_data = controller ? &s->controller_context : &s->identity_context;
+  p.user_data = controller ? s->controller_ctx.get() : &s->identity_context;
   return p;
 }
+
+struct StandbyControllerSlot {
+  std::mutex mutex;
+  MiniRtcPeerPtr* peer = nullptr;
+  std::unique_ptr<CallbackContext> ctx;
+  std::string host;
+  int port = 0;
+  std::string proxy;
+  std::string login;
+  std::string log_path;
+  bool building = false;
+  uint64_t epoch = 0;
+
+  ~StandbyControllerSlot() {
+    if (ctx) ctx->owner.store(nullptr, std::memory_order_release);
+    if (peer) MiniRtcDestroyPeer(&peer);
+  }
+};
+
+StandbyControllerSlot& GlobalStandbyController() {
+  static StandbyControllerSlot slot;
+  return slot;
+}
+
+void RegisterControllerStreams(MiniRtcPeerPtr* peer) {
+  MiniRtcAddAudioStream(peer, kAudioStream);
+  MiniRtcAddDataStream(peer, kDataStream, false);
+  for (const char* name : {kMouseStream, kKeyboardStream, kControlStream,
+                           kCursorImageStream, kClipboardStream, kFileStream,
+                           kFileFeedbackStream}) {
+    MiniRtcAddDataStream(peer, name, true);
+  }
+}
+
+void ClearStandbyControllerForServer(const std::string& host, int port) {
+  MiniRtcPeerPtr* old_peer = nullptr;
+  std::unique_ptr<CallbackContext> old_ctx;
+  {
+    auto& slot = GlobalStandbyController();
+    std::lock_guard lock(slot.mutex);
+    if (!host.empty() && (slot.host != host || slot.port != port) &&
+        !slot.building && !slot.peer) {
+      return;
+    }
+    ++slot.epoch;
+    old_peer = slot.peer;
+    slot.peer = nullptr;
+    old_ctx = std::move(slot.ctx);
+    slot.host.clear();
+    slot.port = 0;
+    slot.proxy.clear();
+    slot.login.clear();
+  }
+  if (old_ctx) old_ctx->owner.store(nullptr, std::memory_order_release);
+  if (old_peer) MiniRtcDestroyPeer(&old_peer);
+}
+
+void SchedulePrewarmController(const std::string& host, int port,
+                               const std::string& proxy,
+                               const std::string& log_path,
+                               const std::string& identity_login) {
+  const auto at = identity_login.find('@');
+  const std::string base =
+      at == std::string::npos ? identity_login : identity_login.substr(0, at);
+  if (host.empty() || port <= 0 || base.empty()) return;
+  const std::string desired_login = "C-" + base;
+  uint64_t build_epoch = 0;
+  {
+    auto& slot = GlobalStandbyController();
+    std::lock_guard lock(slot.mutex);
+    if (slot.building) return;
+    if (slot.peer && slot.ctx &&
+        slot.host == host && slot.port == port &&
+        slot.proxy == proxy && slot.login == desired_login) {
+      const int st = slot.ctx->last_signal_status.load(std::memory_order_acquire);
+      if (st != static_cast<int>(MiniRtcSignalStatus::MiniRtcSignalFailed) &&
+          st != static_cast<int>(MiniRtcSignalStatus::MiniRtcSignalTlsCertError)) {
+        return;
+      }
+    }
+    slot.building = true;
+    build_epoch = ++slot.epoch;
+  }
+
+  std::thread([host, port, proxy, log_path, desired_login, build_epoch]() {
+    MiniRtcPeerPtr* stale_peer = nullptr;
+    std::unique_ptr<CallbackContext> stale_ctx;
+    {
+      auto& slot = GlobalStandbyController();
+      std::lock_guard lock(slot.mutex);
+      stale_peer = slot.peer;
+      slot.peer = nullptr;
+      stale_ctx = std::move(slot.ctx);
+    }
+    if (stale_ctx) stale_ctx->owner.store(nullptr, std::memory_order_release);
+    if (stale_peer) MiniRtcDestroyPeer(&stale_peer);
+
+    auto ctx = std::make_unique<CallbackContext>(nullptr, true);
+    MiniRtcParams p{};
+    std::snprintf(p.signal_server_ip, sizeof(p.signal_server_ip), "%s",
+                  host.c_str());
+    std::snprintf(p.log_path, sizeof(p.log_path), "%s", log_path.c_str());
+    p.signal_server_port = port;
+    p.hardware_acceleration = true;
+    p.native_video_output = true;
+    p.turn_mode = MiniRtcTurnAutoUdpTcp;
+    p.enable_srtp = true;
+    p.video_content_type = MiniRtcVideoContentType::ScreenContent;
+    const bool is_official =
+        (host == "yundesk-pub.iyunci.cn" || host == "signal.iyunci.cn");
+    p.video_quality = MiniRtcVideoQualityHigh;
+    p.video_frame_rate = 60;
+    p.video_degradation_preference =
+        MiniRtcVideoDegradationPreference::MaintainResolution;
+    p.direct_start_bitrate_bps = 8000000;
+    p.relay_start_bitrate_bps = is_official ? 2500000 : 4000000;
+    p.on_signal_status = Signal;
+    p.on_connection_status = Connection;
+    p.on_signal_message = SignalMessage;
+    p.on_net_status_report = Network;
+    p.on_receive_data_buffer = Data;
+    p.on_receive_video_frame = Video;
+    p.on_receive_audio_buffer = Audio;
+    p.user_id = desired_login.c_str();
+    p.user_data = ctx.get();
+
+    MiniRtcPeerPtr* peer = MiniRtcCreatePeerWithSignalingProxy(
+        &p, nullptr, MiniRtcVideoCodec::H264, proxy.c_str());
+    bool ok = false;
+    if (peer) {
+      RegisterControllerStreams(peer);
+      ok = (MiniRtcInit(peer) == 0);
+    }
+    if (!ok) {
+      if (peer) MiniRtcDestroyPeer(&peer);
+      auto& slot = GlobalStandbyController();
+      std::lock_guard lock(slot.mutex);
+      slot.building = false;
+      return;
+    }
+
+    bool discard = false;
+    {
+      auto& slot = GlobalStandbyController();
+      std::lock_guard lock(slot.mutex);
+      slot.building = false;
+      if (slot.epoch != build_epoch || slot.peer != nullptr) {
+        discard = true;
+      } else {
+        slot.peer = peer;
+        slot.ctx = std::move(ctx);
+        slot.host = host;
+        slot.port = port;
+        slot.proxy = proxy;
+        slot.login = desired_login;
+        slot.log_path = log_path;
+      }
+    }
+    if (discard) {
+      ctx->owner.store(nullptr, std::memory_order_release);
+      MiniRtcDestroyPeer(&peer);
+    }
+  }).detach();
+}
+
 Session* From(jlong handle) { return reinterpret_cast<Session*>(handle); }
 } // namespace
 
@@ -909,16 +1180,54 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nConnect)(
     JNIEnv* env, jclass, jlong handle, jstring identity, jstring remote, jstring password, jstring expectedKey, jboolean saved) {
   auto* s = From(handle);
   if (!s || s->controller) return false;
-  s->controller_login = "C-" + String(env, identity);
+  const std::string base_identity = String(env, identity);
+  s->controller_login = "C-" + base_identity;
   s->remote = String(env, remote);
+  const bool is_direct = s->remote.find(':') != std::string::npos;
+
+  if (!is_direct) {
+    MiniRtcPeerPtr* warm_peer = nullptr;
+    std::unique_ptr<CallbackContext> warm_ctx;
+    {
+      auto& slot = GlobalStandbyController();
+      std::lock_guard lock(slot.mutex);
+      if (slot.peer && slot.ctx &&
+          slot.host == s->host && slot.port == s->port &&
+          slot.proxy == s->proxy && slot.login == s->controller_login) {
+        const int st =
+            slot.ctx->last_signal_status.load(std::memory_order_acquire);
+        if (st != static_cast<int>(MiniRtcSignalStatus::MiniRtcSignalFailed) &&
+            st != static_cast<int>(MiniRtcSignalStatus::MiniRtcSignalTlsCertError)) {
+          warm_peer = slot.peer;
+          slot.peer = nullptr;
+          warm_ctx = std::move(slot.ctx);
+          ++slot.epoch;
+        }
+      }
+    }
+    if (warm_peer && warm_ctx) {
+      s->controller_ctx = std::move(warm_ctx);
+      s->controller_ctx->owner.store(s, std::memory_order_release);
+      s->controller = warm_peer;
+      MiniRtcVerifySignal(s->controller);
+      auto join = s->remote + "@" + String(env, password);
+      const bool joined = MiniRtcJoinConnection(s->controller, join.c_str()) == 0;
+      if (!join.empty()) OPENSSL_cleanse(join.data(), join.size());
+      SchedulePrewarmController(s->host, s->port, s->proxy, s->log_path,
+                                base_identity);
+      return joined;
+    }
+  }
+
+  s->controller_ctx = std::make_unique<CallbackContext>(s, true);
   auto params = Parameters(s, true);
   s->controller = MiniRtcCreatePeerWithSignalingProxy(&params, nullptr, MiniRtcVideoCodec::H264, s->proxy.c_str());
-  if (!s->controller) return false;
-  MiniRtcAddAudioStream(s->controller, kAudioStream);
-  MiniRtcAddDataStream(s->controller, kDataStream, false);
-  for (const char* name : {kMouseStream, kKeyboardStream, kControlStream,
-                          kCursorImageStream, kClipboardStream, kFileStream, kFileFeedbackStream}) MiniRtcAddDataStream(s->controller, name, true);
-  if (s->remote.find(':') != std::string::npos) {
+  if (!s->controller) {
+    s->controller_ctx.reset();
+    return false;
+  }
+  RegisterControllerStreams(s->controller);
+  if (is_direct) {
     return s->direct.Start(s->controller, s->remote, String(env, password),
         String(env, expectedKey), saved, [s](MiniRtcConnectionStatus status, const std::string& detail) {
           s->Event(2, {{"status", status}, {"detail", detail}});
@@ -928,6 +1237,8 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nConnect)(
   auto join = s->remote + "@" + String(env, password);
   const bool joined = MiniRtcJoinConnection(s->controller, join.c_str()) == 0;
   if (!join.empty()) OPENSSL_cleanse(join.data(), join.size());
+  SchedulePrewarmController(s->host, s->port, s->proxy, s->log_path,
+                            base_identity);
   return joined;
 }
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nReady)(JNIEnv* env, jclass, jlong handle, jbyteArray preferences) {
@@ -1044,10 +1355,24 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nControl)(
   auto* s = From(handle); if (!s) return;
   RemoteAction action{};
   if (type == display_id && value >= 0 && value < 8) {
-    { std::lock_guard<std::mutex> lock(s->render_mutex); s->display = value; ++s->video_generation; s->renderer.Clear(); s->DetachDecoderSurface(); s->width = s->height = 0; }
+    bool changed = false;
+    bool need_kf = false;
+    {
+      std::lock_guard<std::mutex> lock(s->render_mutex);
+      changed = (s->display.load() != value);
+      if (changed) {
+        s->display = value;
+        ++s->video_generation;
+        s->renderer.Clear();
+        s->DetachDecoderSurface();
+        s->width = s->height = 0;
+        s->last_kf_req_ms.store(0, std::memory_order_relaxed);
+      }
+      need_kf = changed || s->width == 0;
+    }
     action.type = display_id; action.d = value;
     s->Send(kControlStream, action.to_json());
-    if (s->controller && !s->stopping) {
+    if (need_kf && s->controller && !s->stopping) {
       MiniRtcRequestVideoKeyFrame(s->controller, MakeDisplayStreamId(value).c_str());
     }
     return;
@@ -1100,13 +1425,37 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nAutoUnlock)(
   } clean_pwd{pwd};
   env->GetByteArrayRegion(password, 0, size, reinterpret_cast<jbyte*>(pwd.data()));
   if (env->ExceptionCheck() || pwd.find('\0') != std::string::npos) return false;
+  const bool is_auto = (require_verified == JNI_TRUE);
+  std::optional<Session::CachedUnlockChallenge> immediate_challenge;
   {
     std::lock_guard lock(s->unlock_mutex);
-    if (!s->pending_unlock_secret.empty()) {
-      OPENSSL_cleanse(s->pending_unlock_secret.data(), s->pending_unlock_secret.size());
+    const auto now = std::chrono::steady_clock::now();
+    if (is_auto &&
+        s->last_auto_unlock_sent.time_since_epoch().count() != 0 &&
+        (now - s->last_auto_unlock_sent) < std::chrono::milliseconds(1500)) {
+      return true;
     }
-    s->pending_unlock_secret = pwd;
-    s->pending_unlock_require_verified = (require_verified == JNI_TRUE);
+    if (s->cached_unlock_challenge &&
+        s->cached_unlock_challenge->expires > now &&
+        (!is_auto || s->cached_unlock_challenge->lock_verified)) {
+      immediate_challenge = std::move(s->cached_unlock_challenge);
+      s->cached_unlock_challenge.reset();
+      if (is_auto) {
+        s->last_auto_unlock_sent = now;
+      }
+    } else {
+      s->cached_unlock_challenge.reset();
+      if (!s->pending_unlock_secret.empty()) {
+        OPENSSL_cleanse(s->pending_unlock_secret.data(),
+                        s->pending_unlock_secret.size());
+      }
+      s->pending_unlock_secret = pwd;
+      s->pending_unlock_require_verified = is_auto;
+    }
+  }
+  if (immediate_challenge) {
+    return s->SealAndSendAutoUnlock(pwd, immediate_challenge->pub_hex,
+                                    immediate_challenge->nonce_hex, is_auto);
   }
   const std::string req = json{{"type", "yundesk_auto_unlock_req"}}.dump();
   return MiniRtcSendReliableDataFrame(

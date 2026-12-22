@@ -66,6 +66,7 @@ public:
   int EnsureCaptureReady();
   int StartScreenCapturer();
   int StopScreenCapturer();
+  void RequestImmediateFrame();
   bool ReleaseRemoteMouseButtons();
   bool ReleaseRemoteMouseButtons(const std::string& remote_id,
                                  unsigned mask = 7);
@@ -139,6 +140,7 @@ public:
   std::vector<DisplayInfo> display_info_list() const;
   // The same snapshot in the wire's host information form.
   std::vector<HostDisplay> host_display_list() const;
+  bool SyncDisplayInfo();
 
 private:
 #if defined(__linux__) && !defined(__OHOS__)
@@ -150,7 +152,6 @@ private:
   bool ShouldSendCapturedFrame(std::chrono::steady_clock::time_point now,
                                int fps);
   bool ShouldCaptureCursor() const;
-  bool SyncDisplayInfo();
   void RefreshIdleDisplays();
   void UpdateDisplayCaptures(const std::vector<std::string>& controllers);
   std::unique_ptr<ScreenCapturer> StartDisplayWindowCapture(int slot, const DisplayInfo& display);

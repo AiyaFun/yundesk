@@ -243,10 +243,14 @@ class GuiRuntime : protected gui_detail::GuiState {
   void QueueHostImeSwitch(const std::string& id, PeerEventHandler* source);
   void QueueHostShowDesktop(const std::string& id, PeerEventHandler* source);
   void ProbeHostTextFocusAfterClick(const std::string& id);
+  void IssueProactiveAutoUnlockChallenge(const std::string& remote_id);
   bool ApplyHostDisplayOrientation(int display_id, const std::string& mode,
                                    int& resulting_orientation);
   void HandleDisplayResolutionChanges();
   void RestoreHostDisplayResolutions(bool force = false);
+  bool IsMacMobileSingleDisplayActive() const {
+    return mac_mobile_single_display_active_.load(std::memory_order_acquire);
+  }
   bool ApplyHostDisplayResolution(const DisplayResolutionChange& change,
                                   std::optional<DisplayResolution> pixel_size = std::nullopt);
   void BeginDisplayResolutionStartup(const std::string& id, PeerEventHandler* source);

@@ -680,6 +680,7 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
 
       runtime->is_server_mode_ = true;
       runtime->devices_.StartSpeakerCapturer();
+      runtime->devices_.RequestImmediateFrame();
       runtime->remote_client_id_ = remote_id;
       if (!runtime->managed_host_frontend_ || handler->IsDirect())
         runtime->start_mouse_controller_ = true;
@@ -801,7 +802,22 @@ void PeerEventHandler::OnNetStatusReport(
 }
 std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
     const std::vector<DisplayResolutionPreference>& preferences) {
-  auto action = MakeHostInformation(GetHostName(), devices_.host_display_list(),
+  auto host_displays = devices_.host_display_list();
+#ifdef __APPLE__
+  if (IsMacMobileSingleDisplayActive() && host_displays.size() > 1) {
+    host_displays.resize(1);
+    const CGRect main_bounds = CGDisplayBounds(CGMainDisplayID());
+    if (!CGRectIsEmpty(main_bounds)) {
+      host_displays[0].left = static_cast<int>(main_bounds.origin.x);
+      host_displays[0].top = static_cast<int>(main_bounds.origin.y);
+      host_displays[0].right =
+          static_cast<int>(main_bounds.origin.x + main_bounds.size.width);
+      host_displays[0].bottom =
+          static_cast<int>(main_bounds.origin.y + main_bounds.size.height);
+    }
+  }
+#endif
+  auto action = MakeHostInformation(GetHostName(), std::move(host_displays),
       UserSessionFeaturesAvailable(), CROSSDESK_VERSION, kClientPlatform);
   action.display_resolutions = QueryHostDisplayResolutions();
   action.preferred_display_resolutions = preferences;
@@ -868,30 +884,8 @@ void GuiRuntime::AnnounceHostCapabilities(const std::string& id) {
 #endif
   const int ret = SendControllerData(id, message.data(), message.size(), control_data_label_.c_str());
   if (ret != 0) LOG_WARN("Host information send failed, ret={}", ret);
-#ifdef __APPLE__
-  if (IsAuthorizedController(id)) {
-    if (CGDisplayIsAsleep(CGMainDisplayID())) {
-      WakeMacDisplayForUnlock();
-    }
-    if (IsMacOSLockScreenActive() || RecentlyWokeMacDisplay(1800)) {
-      const auto lock_msg = nlohmann::json{
-          {"type", "yundesk_lock_state"},
-          {"locked", true},
-          {"platform", "macos"}}.dump();
-      SendControllerData(id, lock_msg.data(), lock_msg.size(),
-                         control_data_label_.c_str());
-    }
-  }
-#elif defined(_WIN32)
-  if (IsAuthorizedController(id) &&
-      (unattended_host_ || windows_unlock::ConsoleLocked())) {
-    const auto lock_msg = nlohmann::json{
-        {"type", "yundesk_lock_state"},
-        {"locked", true},
-        {"platform", "windows"}}.dump();
-    SendControllerData(id, lock_msg.data(), lock_msg.size(),
-                       control_data_label_.c_str());
-  }
+#if defined(__APPLE__) || defined(_WIN32)
+  IssueProactiveAutoUnlockChallenge(id);
 #endif
 }
 

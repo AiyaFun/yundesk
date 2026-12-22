@@ -1876,11 +1876,11 @@ static bool TryTypePrintableAscii(const std::string& text) {
       CGEventSetIntegerValueField(up, kCGEventSourceUserData, kCrossDeskInjectedEvent);
       CGEventPost(kCGHIDEventTap, down);
       if (pace_for_lock_screen) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
       CGEventPost(kCGHIDEventTap, up);
       if (pace_for_lock_screen && i + 1 < keys.size()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
       }
     }
     if (down) CFRelease(down);

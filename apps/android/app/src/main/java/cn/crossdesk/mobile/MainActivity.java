@@ -1605,7 +1605,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private boolean inPlaceReconnecting = false;
     private boolean waitingForNetworkReconnect = false;
     private int reconnectAttempts = 0;
-    private static final long[] RECONNECT_BACKOFF_MS = {1000L, 2000L, 4000L, 8000L, 12000L, 15000L};
+    private static final long[] RECONNECT_BACKOFF_MS = {150L, 400L, 900L, 1800L, 3500L, 6000L};
     private Runnable pendingReconnectTask;
     private Runnable reconnectStallWatchdog;
 
@@ -5114,14 +5114,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(!canUsePictureInPicture())prepareBackgroundSession(true);
         if(videoSettings.supported&&videoSettings.requestId==0)updateVideoSettings(videoSettings.selection, 0);
         if(foreground&&preferences.getBoolean("networkConsent",false))remoteVersionCheck.connected();
-        if (!wasInPlaceReconnect) {
-            mainHandler.postDelayed(()->{
-                if(!ready||session==null||session.isViewOnly()||connectedRemote.isEmpty()||inPlaceReconnecting)return;
-                try{
-                    String saved=new SecretStore(this).get(unlockKey());
-                    if(saved!=null&&!saved.isEmpty())session.autoUnlock(saved, true);
-                }catch(Exception ignored){}
-            },120);
+        if (!wasInPlaceReconnect && !session.isViewOnly() && !connectedRemote.isEmpty()) {
+            try {
+                String saved = new SecretStore(this).get(unlockKey());
+                if (saved != null && !saved.isEmpty()) {
+                    session.autoUnlock(saved, true);
+                }
+            } catch (Exception ignored) {}
         }
     }
     @Override public void connectionLost(int status, String reason) {
@@ -5159,7 +5158,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             reconnectAttempts = 0;
             mainHandler.postDelayed(() -> {
                 if (inPlaceReconnecting && foreground && signalState != 1) ensureSignaling();
-            }, 3000);
+            }, 250);
             return;
         }
         if(session!=null&&!ready&&!connectedRemote.contains(":"))end(reason);
@@ -5262,6 +5261,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }
         if ("yundesk_lock_state".equals(message.opt("type"))) {
             if (message.optBoolean("locked", false)
+                    && !message.optBoolean("proactive_challenge", false)
                     && ready && session != null && !session.isViewOnly()
                     && !connectedRemote.isEmpty() && !inPlaceReconnecting) {
                 try {

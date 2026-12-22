@@ -10,6 +10,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -18,8 +20,10 @@
 #include <mutex>
 #include <shared_mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "device_controller.h"
 #include "file_transfer.h"
@@ -105,7 +109,183 @@ void LogSecureDesktopInputBlocked(uint32_t *last_tick, const char *side,
 
 #endif
 
+#if defined(__APPLE__) || defined(_WIN32)
+constexpr OSSL_HPKE_SUITE kAutoUnlockSuite{
+    OSSL_HPKE_KEM_ID_X25519, OSSL_HPKE_KDF_ID_HKDF_SHA256,
+    OSSL_HPKE_AEAD_ID_AES_GCM_128};
+
+struct EphemeralAutoUnlockChallenge {
+  std::shared_ptr<EVP_PKEY> key;
+  std::string nonce;
+  std::chrono::steady_clock::time_point expires;
+};
+
+std::mutex g_auto_unlock_challenge_mutex;
+std::unordered_map<std::string, std::vector<EphemeralAutoUnlockChallenge>>
+    g_auto_unlock_challenges;
+std::atomic<bool> g_auto_unlock_injecting{false};
+std::atomic<int64_t> g_last_auto_unlock_done_ms{0};
+
+int64_t AutoUnlockSteadyMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+std::string AutoUnlockToHex(const unsigned char* buf, size_t n) {
+  constexpr char kHex[] = "0123456789abcdef";
+  std::string s(n * 2, '0');
+  for (size_t i = 0; i < n; ++i) {
+    s[2 * i] = kHex[buf[i] >> 4];
+    s[2 * i + 1] = kHex[buf[i] & 15];
+  }
+  return s;
+}
+
+bool AutoUnlockFromHex(const std::string& hex,
+                       std::vector<unsigned char>& out) {
+  if (hex.empty() || (hex.size() % 2) != 0) return false;
+  out.resize(hex.size() / 2);
+  auto nib = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  for (size_t i = 0; i < out.size(); ++i) {
+    const int hi = nib(hex[2 * i]);
+    const int lo = nib(hex[2 * i + 1]);
+    if (hi < 0 || lo < 0) return false;
+    out[i] = static_cast<unsigned char>((hi << 4) | lo);
+  }
+  return true;
+}
+
+bool MintAutoUnlockChallenge(const std::string& remote_id,
+                             std::string& pub_hex_out,
+                             std::string& nonce_hex_out) {
+  std::array<unsigned char, 32> pub{};
+  size_t pub_len = pub.size();
+  EVP_PKEY* raw_key = nullptr;
+  std::array<unsigned char, 16> nonce_raw{};
+  if (RAND_bytes(nonce_raw.data(), static_cast<int>(nonce_raw.size())) != 1 ||
+      OSSL_HPKE_keygen(kAutoUnlockSuite, pub.data(), &pub_len, &raw_key,
+                       nullptr, 0, nullptr, nullptr) != 1 ||
+      !raw_key) {
+    if (raw_key) EVP_PKEY_free(raw_key);
+    return false;
+  }
+  pub_hex_out = AutoUnlockToHex(pub.data(), pub_len);
+  nonce_hex_out = AutoUnlockToHex(nonce_raw.data(), nonce_raw.size());
+  const auto now = std::chrono::steady_clock::now();
+  std::lock_guard lock(g_auto_unlock_challenge_mutex);
+  for (auto it = g_auto_unlock_challenges.begin();
+       it != g_auto_unlock_challenges.end();) {
+    auto& vec = it->second;
+    vec.erase(std::remove_if(vec.begin(), vec.end(),
+                             [&](const EphemeralAutoUnlockChallenge& c) {
+                               return c.expires <= now;
+                             }),
+              vec.end());
+    if (vec.empty()) {
+      it = g_auto_unlock_challenges.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  auto& slot = g_auto_unlock_challenges[remote_id];
+  if (slot.size() >= 4) {
+    slot.erase(slot.begin());
+  }
+  slot.push_back(EphemeralAutoUnlockChallenge{
+      std::shared_ptr<EVP_PKEY>(raw_key, EVP_PKEY_free),
+      nonce_hex_out,
+      now + std::chrono::seconds(15)});
+  return true;
+}
+
+bool ConsumeAutoUnlockChallenge(const std::string& remote_id,
+                                const std::string& nonce,
+                                EphemeralAutoUnlockChallenge& out) {
+  const auto now = std::chrono::steady_clock::now();
+  std::lock_guard lock(g_auto_unlock_challenge_mutex);
+  auto it = g_auto_unlock_challenges.find(remote_id);
+  if (it == g_auto_unlock_challenges.end()) return false;
+  bool found = false;
+  for (auto& candidate : it->second) {
+    if (candidate.nonce == nonce && candidate.expires > now) {
+      out = std::move(candidate);
+      found = true;
+      break;
+    }
+  }
+  if (found) {
+    // Single-use anti-replay: clear any concurrent challenge for this peer so
+    // an automatic req + proactive challenge pair never injects twice.
+    g_auto_unlock_challenges.erase(it);
+  }
+  return found;
+}
+#endif
+
+std::mutex g_controller_unlock_cooldown_mutex;
+std::unordered_map<std::string, int64_t> g_controller_last_auto_unlock_ms;
+
+int64_t ControllerSteadyMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
 } // namespace
+
+void GuiRuntime::IssueProactiveAutoUnlockChallenge(
+    const std::string& remote_id) {
+#if defined(__APPLE__) || defined(_WIN32)
+  if (!IsAuthorizedController(remote_id)) return;
+#ifdef __APPLE__
+  const bool display_asleep = CGDisplayIsAsleep(CGMainDisplayID());
+  if (display_asleep) {
+    WakeMacDisplayForUnlock();
+  } else if (IsMacOSLockScreenActive()) {
+    // Pre-focus LockScreenUI password field while the HPKE challenge is in
+    // flight over the network so zero local settle delay is wasted later.
+    FocusMacLockScreenPasswordField();
+  }
+  const bool locked =
+      display_asleep || IsMacOSLockScreenActive() || RecentlyWokeMacDisplay(1800);
+  constexpr const char* kPlatform = "macos";
+#elif defined(_WIN32)
+  const bool locked = unattended_host_ || windows_unlock::ConsoleLocked();
+  constexpr const char* kPlatform = "windows";
+#endif
+  if (!locked) return;
+
+  std::string pub_hex;
+  std::string nonce_hex;
+  const bool minted = MintAutoUnlockChallenge(remote_id, pub_hex, nonce_hex);
+  const auto lock_msg = nlohmann::json{
+      {"type", "yundesk_lock_state"},
+      {"locked", true},
+      {"proactive_challenge", minted},
+      {"platform", kPlatform}}.dump();
+  SendControllerData(remote_id, lock_msg.data(), lock_msg.size(),
+                     control_data_label_.c_str());
+  if (minted) {
+    const auto challenge_msg = nlohmann::json{
+        {"type", "yundesk_auto_unlock_challenge"},
+        {"pub", pub_hex},
+        {"nonce", nonce_hex},
+        {"lock_verified", true},
+        {"proactive", true},
+        {"platform", kPlatform}}.dump();
+    SendControllerData(remote_id, challenge_msg.data(), challenge_msg.size(),
+                       control_data_label_.c_str());
+  }
+#else
+  (void)remote_id;
+#endif
+}
 
 bool PeerEventHandler::QueueEarlyData(const char* data, size_t size,
                                       const char* label, size_t label_size) {
@@ -236,41 +416,6 @@ void PeerEventHandler::OnReceiveDataBuffer(
     const auto ptype = preview_json.value("type", std::string{});
     if (ptype == "yundesk_auto_unlock_req" || ptype == "yundesk_auto_unlock") {
 #if defined(__APPLE__) || defined(_WIN32)
-      static constexpr OSSL_HPKE_SUITE kAutoUnlockSuite{
-          OSSL_HPKE_KEM_ID_X25519, OSSL_HPKE_KDF_ID_HKDF_SHA256,
-          OSSL_HPKE_AEAD_ID_AES_GCM_128};
-      struct EphemeralChallenge {
-        std::shared_ptr<EVP_PKEY> key;
-        std::string nonce;
-        std::chrono::steady_clock::time_point expires;
-      };
-      static std::mutex challenge_mutex;
-      static std::unordered_map<std::string, EphemeralChallenge> challenges;
-      auto to_hex = [](const unsigned char* buf, size_t n) {
-        constexpr char kHex[] = "0123456789abcdef";
-        std::string s(n * 2, '0');
-        for (size_t i = 0; i < n; ++i) {
-          s[2 * i] = kHex[buf[i] >> 4];
-          s[2 * i + 1] = kHex[buf[i] & 15];
-        }
-        return s;
-      };
-      auto from_hex = [](const std::string& hex, std::vector<unsigned char>& out) -> bool {
-        if (hex.empty() || (hex.size() % 2) != 0) return false;
-        out.resize(hex.size() / 2);
-        auto nib = [](char c) -> int {
-          if (c >= '0' && c <= '9') return c - '0';
-          if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-          if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-          return -1;
-        };
-        for (size_t i = 0; i < out.size(); ++i) {
-          int hi = nib(hex[2 * i]), lo = nib(hex[2 * i + 1]);
-          if (hi < 0 || lo < 0) return false;
-          out[i] = static_cast<unsigned char>((hi << 4) | lo);
-        }
-        return true;
-      };
       if (source_id != runtime->control_data_label_ ||
           !runtime->IsAuthorizedController(remote_id)) {
         return;
@@ -288,7 +433,10 @@ void PeerEventHandler::OnReceiveDataBuffer(
                                           runtime->control_data_label_.c_str(),
                                           wire_id.data(), wire_id.size());
           return;
+        } else {
+          FocusMacLockScreenPasswordField();
         }
+        constexpr const char* kPlatform = "macos";
 #elif defined(_WIN32)
         if (!runtime->unattended_host_ && !windows_unlock::ConsoleLocked()) {
           const auto skip_msg = nlohmann::json{
@@ -299,33 +447,19 @@ void PeerEventHandler::OnReceiveDataBuffer(
                                           wire_id.data(), wire_id.size());
           return;
         }
+        constexpr const char* kPlatform = "windows";
 #endif
-        std::array<unsigned char, 32> pub{};
-        size_t pub_len = pub.size();
-        EVP_PKEY* raw_key = nullptr;
-        std::array<unsigned char, 16> nonce_raw{};
-        if (RAND_bytes(nonce_raw.data(), static_cast<int>(nonce_raw.size())) != 1 ||
-            OSSL_HPKE_keygen(kAutoUnlockSuite, pub.data(), &pub_len, &raw_key,
-                             nullptr, 0, nullptr, nullptr) != 1 || !raw_key) {
-          if (raw_key) EVP_PKEY_free(raw_key);
+        std::string pub_hex;
+        std::string nonce_hex;
+        if (!MintAutoUnlockChallenge(remote_id, pub_hex, nonce_hex)) {
           return;
-        }
-        const std::string pub_hex = to_hex(pub.data(), pub_len);
-        const std::string nonce_hex = to_hex(nonce_raw.data(), nonce_raw.size());
-        const auto now = std::chrono::steady_clock::now();
-        {
-          std::lock_guard lock(challenge_mutex);
-          std::erase_if(challenges, [&](const auto& kv) { return kv.second.expires <= now; });
-          challenges[remote_id] = {
-              std::shared_ptr<EVP_PKEY>(raw_key, EVP_PKEY_free),
-              nonce_hex,
-              now + std::chrono::seconds(15)};
         }
         const auto challenge_msg = nlohmann::json{
             {"type", "yundesk_auto_unlock_challenge"},
             {"pub", pub_hex},
             {"nonce", nonce_hex},
-            {"lock_verified", true}}.dump();
+            {"lock_verified", true},
+            {"platform", kPlatform}}.dump();
         PeerSendReliableDataFrameToPeer(bound_peer, challenge_msg.data(), challenge_msg.size(),
                                         runtime->control_data_label_.c_str(),
                                         wire_id.data(), wire_id.size());
@@ -341,21 +475,16 @@ void PeerEventHandler::OnReceiveDataBuffer(
       } clean_pwd{pwd};
 
       if (preview_json.value("v", 1) >= 2) {
-        EphemeralChallenge ch;
-        {
-          std::lock_guard lock(challenge_mutex);
-          auto it = challenges.find(remote_id);
-          if (it == challenges.end()) return;
-          ch = std::move(it->second);
-          challenges.erase(it);  // Single-use anti-replay
-        }
-        if (std::chrono::steady_clock::now() > ch.expires ||
-            preview_json.value("nonce", std::string{}) != ch.nonce) {
+        EphemeralAutoUnlockChallenge ch;
+        const std::string nonce = preview_json.value("nonce", std::string{});
+        if (nonce.empty() ||
+            !ConsumeAutoUnlockChallenge(remote_id, nonce, ch)) {
           return;
         }
         std::vector<unsigned char> enc, ct;
-        if (!from_hex(preview_json.value("enc", std::string{}), enc) || enc.size() != 32 ||
-            !from_hex(preview_json.value("ciphertext", std::string{}), ct) ||
+        if (!AutoUnlockFromHex(preview_json.value("enc", std::string{}), enc) ||
+            enc.size() != 32 ||
+            !AutoUnlockFromHex(preview_json.value("ciphertext", std::string{}), ct) ||
             ct.size() < 17 || ct.size() > 512) {
           return;
         }
@@ -380,28 +509,41 @@ void PeerEventHandler::OnReceiveDataBuffer(
       }
 
       if (!pwd.empty() && pwd.size() <= 256 && pwd.find('\0') == std::string::npos) {
+        const bool is_auto = preview_json.value("auto", false);
+        if (is_auto &&
+            (AutoUnlockSteadyMs() -
+             g_last_auto_unlock_done_ms.load(std::memory_order_acquire)) < 900) {
+          return;
+        }
+        if (g_auto_unlock_injecting.exchange(true, std::memory_order_acq_rel)) {
+          return;
+        }
 #ifdef __APPLE__
         const bool was_asleep = CGDisplayIsAsleep(CGMainDisplayID());
-        const bool recent_wake = RecentlyWokeMacDisplay(1800);
+        const bool recent_wake = RecentlyWokeMacDisplay(450);
         if (was_asleep) {
           WakeMacDisplayForUnlock();
-        } else if (!IsMacOSLockScreenActive() && !recent_wake) {
+        } else if (!IsMacOSLockScreenActive() && !RecentlyWokeMacDisplay(1800)) {
+          g_auto_unlock_injecting.store(false, std::memory_order_release);
           LOG_INFO("Skip auto-unlock: macOS session is already unlocked");
           return;
         }
         std::string pwd_copy = pwd;
         auto alive = runtime->runtime_alive_;
         std::thread([runtime, alive, remote_id, pwd_copy, was_asleep, recent_wake]() mutable {
-          struct CleanCopy {
+          struct InjectGuard {
             std::string& s;
-            ~CleanCopy() {
+            ~InjectGuard() {
               if (!s.empty()) OPENSSL_cleanse(s.data(), s.size());
+              g_last_auto_unlock_done_ms.store(AutoUnlockSteadyMs(),
+                                               std::memory_order_release);
+              g_auto_unlock_injecting.store(false, std::memory_order_release);
             }
-          } clean_copy{pwd_copy};
+          } guard{pwd_copy};
           if (was_asleep || recent_wake) {
-            // Wait up to 600ms after display wake for loginwindow to assert
-            // CGSSessionScreenIsLocked and mount the LockScreenUI prompt.
-            for (int step = 0; step < 12; ++step) {
+            // Poll at 12ms cadence (up to ~540ms) so wake transitions complete
+            // in single-digit milliseconds once WindowServer activates LockScreenUI.
+            for (int step = 0; step < 45; ++step) {
               if (!alive->load(std::memory_order_acquire) || runtime->stopping_) {
                 return;
               }
@@ -409,7 +551,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
                   IsMacOSLockScreenActive()) {
                 break;
               }
-              std::this_thread::sleep_for(std::chrono::milliseconds(50));
+              std::this_thread::sleep_for(std::chrono::milliseconds(12));
             }
           }
           if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
@@ -418,17 +560,17 @@ void PeerEventHandler::OnReceiveDataBuffer(
             LOG_INFO("Skip auto-unlock after wake: macOS session is not at lock screen");
             return;
           }
-          // Reveal & focus the macOS Lock Screen password SecureTextField so
-          // the first password character is never swallowed by waking the prompt.
+          // Reveal & focus the macOS Lock Screen password SecureTextField.
           FocusMacLockScreenPasswordField();
-          std::this_thread::sleep_for(std::chrono::milliseconds(140));
+          std::this_thread::sleep_for(
+              std::chrono::milliseconds((was_asleep || recent_wake) ? 55 : 25));
           if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
               !runtime->IsAuthorizedController(remote_id) ||
               !IsMacOSLockScreenActive()) {
             return;
           }
           runtime->keyboard_.ApplyRemoteText(remote_id, pwd_copy);
-          std::this_thread::sleep_for(std::chrono::milliseconds(50));
+          std::this_thread::sleep_for(std::chrono::milliseconds(12));
           if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
               !IsMacOSLockScreenActive()) {
             return;
@@ -437,18 +579,22 @@ void PeerEventHandler::OnReceiveDataBuffer(
         }).detach();
 #elif defined(_WIN32)
         if (!runtime->unattended_host_ && !windows_unlock::ConsoleLocked()) {
+          g_auto_unlock_injecting.store(false, std::memory_order_release);
           LOG_INFO("Skip auto-unlock: Windows console is already unlocked");
           return;
         }
         std::string pwd_copy = pwd;
         auto alive = runtime->runtime_alive_;
         std::thread([runtime, alive, remote_id, pwd_copy]() mutable {
-          struct CleanCopy {
+          struct InjectGuard {
             std::string& s;
-            ~CleanCopy() {
+            ~InjectGuard() {
               if (!s.empty()) OPENSSL_cleanse(s.data(), s.size());
+              g_last_auto_unlock_done_ms.store(AutoUnlockSteadyMs(),
+                                               std::memory_order_release);
+              g_auto_unlock_injecting.store(false, std::memory_order_release);
             }
-          } clean_copy{pwd_copy};
+          } guard{pwd_copy};
           if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
               !runtime->IsAuthorizedController(remote_id) ||
               (!runtime->unattended_host_ && !windows_unlock::ConsoleLocked())) {
@@ -466,13 +612,13 @@ void PeerEventHandler::OnReceiveDataBuffer(
           // Dismiss Windows lock-screen cover curtain first if present, then type password + Enter
           send_vk(VK_SPACE, true, 0x39, false);
           send_vk(VK_SPACE, false, 0x39, false);
-          std::this_thread::sleep_for(std::chrono::milliseconds(240));
+          std::this_thread::sleep_for(std::chrono::milliseconds(110));
           if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
               (!runtime->unattended_host_ && !windows_unlock::ConsoleLocked())) {
             return;
           }
           runtime->keyboard_.ApplyRemoteText(remote_id, pwd_copy);
-          std::this_thread::sleep_for(std::chrono::milliseconds(35));
+          std::this_thread::sleep_for(std::chrono::milliseconds(15));
           if (!alive->load(std::memory_order_acquire) || runtime->stopping_ ||
               (!runtime->unattended_host_ && !windows_unlock::ConsoleLocked())) {
             return;
@@ -737,34 +883,58 @@ void PeerEventHandler::OnReceiveDataBuffer(
     if (viewer && source_id == viewer->control_data_label_ && !viewer->closing_ &&
         !viewer->view_only_ && viewer->history_store_) {
       const std::string mtype = preview_json.value("type", std::string{});
+      const std::string plat = preview_json.value("platform", std::string{});
+      bool native_win_unlock_active = false;
+      if (plat == "windows") {
+        std::lock_guard ulock(viewer->unlock_.mutex);
+        native_win_unlock_active =
+            viewer->unlock_.step == unlock::Step::offered ||
+            viewer->unlock_.step == unlock::Step::loading ||
+            viewer->unlock_.step == unlock::Step::prompt ||
+            viewer->unlock_.step == unlock::Step::submitted;
+      }
       if (mtype == "yundesk_lock_state" &&
-          preview_json.value("locked", false)) {
-        const std::string plat = preview_json.value("platform", std::string{});
-        bool native_win_unlock_active = false;
-        if (plat == "windows") {
-          std::lock_guard ulock(viewer->unlock_.mutex);
-          native_win_unlock_active =
-              viewer->unlock_.step == unlock::Step::offered ||
-              viewer->unlock_.step == unlock::Step::loading ||
-              viewer->unlock_.step == unlock::Step::prompt ||
-              viewer->unlock_.step == unlock::Step::submitted;
-        }
+          preview_json.value("locked", false) &&
+          !preview_json.value("proactive_challenge", false)) {
         if (!native_win_unlock_active) {
-          unlock::Secret saved_secret;
-          if (unlock::LoadSavedUnlockPassword(
-                  viewer->history_store_->UnlockHistoryKey(
-                      viewer->DeviceRecordId()),
-                  saved_secret) &&
-              !saved_secret.text.empty()) {
-            const std::string req =
-                nlohmann::json{{"type", "yundesk_auto_unlock_req"}}.dump();
-            MiniRtcSendReliableDataFrame(
-                handler->IsDirect() ? handler->DirectPeer() : viewer->peer_,
-                req.data(), req.size(), viewer->control_data_label_.c_str());
+          bool recently_sent = false;
+          {
+            std::lock_guard lock(g_controller_unlock_cooldown_mutex);
+            const auto it = g_controller_last_auto_unlock_ms.find(remote_id);
+            recently_sent =
+                it != g_controller_last_auto_unlock_ms.end() &&
+                (ControllerSteadyMs() - it->second) < 1500;
+          }
+          if (!recently_sent) {
+            unlock::Secret saved_secret;
+            if (unlock::LoadSavedUnlockPassword(
+                    viewer->history_store_->UnlockHistoryKey(
+                        viewer->DeviceRecordId()),
+                    saved_secret) &&
+                !saved_secret.text.empty()) {
+              const std::string req =
+                  nlohmann::json{{"type", "yundesk_auto_unlock_req"}}.dump();
+              MiniRtcSendReliableDataFrame(
+                  handler->IsDirect() ? handler->DirectPeer() : viewer->peer_,
+                  req.data(), req.size(), viewer->control_data_label_.c_str());
+            }
           }
         }
       } else if (mtype == "yundesk_auto_unlock_challenge" &&
-                 preview_json.value("lock_verified", false)) {
+                 preview_json.value("lock_verified", false) &&
+                 !native_win_unlock_active) {
+        const bool is_proactive = preview_json.value("proactive", false);
+        bool recently_sent = false;
+        {
+          std::lock_guard lock(g_controller_unlock_cooldown_mutex);
+          const auto it = g_controller_last_auto_unlock_ms.find(remote_id);
+          recently_sent =
+              it != g_controller_last_auto_unlock_ms.end() &&
+              (ControllerSteadyMs() - it->second) < 1500;
+        }
+        if (recently_sent) {
+          return;
+        }
         unlock::Secret saved_secret;
         if (unlock::LoadSavedUnlockPassword(
                 viewer->history_store_->UnlockHistoryKey(
@@ -828,9 +998,15 @@ void PeerEventHandler::OnReceiveDataBuffer(
                         saved_secret.text.data()),
                     saved_secret.text.size()) == 1) {
               ct.resize(ct_len);
+              {
+                std::lock_guard lock(g_controller_unlock_cooldown_mutex);
+                g_controller_last_auto_unlock_ms[remote_id] =
+                    ControllerSteadyMs();
+              }
               const std::string sealed =
                   nlohmann::json{{"type", "yundesk_auto_unlock"},
                                  {"v", 2},
+                                 {"auto", is_proactive || true},
                                  {"nonce", nonce_hex},
                                  {"enc", encode_hex(enc.data(), enc_len)},
                                  {"ciphertext", encode_hex(ct.data(), ct.size())}}
@@ -1312,18 +1488,28 @@ void PeerEventHandler::OnReceiveDataBuffer(
               props->control_data_label_.c_str());
           if (!props->view_only_ && props->history_store_ &&
               remote_action.i.platform == HostPlatform::MacOS) {
-            unlock::Secret saved_secret;
-            if (unlock::LoadSavedUnlockPassword(
-                    props->history_store_->UnlockHistoryKey(
-                        props->DeviceRecordId()),
-                    saved_secret) &&
-                !saved_secret.text.empty()) {
-              const std::string unlock_req =
-                  nlohmann::json{{"type", "yundesk_auto_unlock_req"}}.dump();
-              MiniRtcSendReliableDataFrame(
-                  handler->IsDirect() ? handler->DirectPeer() : props->peer_,
-                  unlock_req.data(), unlock_req.size(),
-                  props->control_data_label_.c_str());
+            bool recently_sent = false;
+            {
+              std::lock_guard lock(g_controller_unlock_cooldown_mutex);
+              const auto it = g_controller_last_auto_unlock_ms.find(remote_id);
+              recently_sent =
+                  it != g_controller_last_auto_unlock_ms.end() &&
+                  (ControllerSteadyMs() - it->second) < 1500;
+            }
+            if (!recently_sent) {
+              unlock::Secret saved_secret;
+              if (unlock::LoadSavedUnlockPassword(
+                      props->history_store_->UnlockHistoryKey(
+                          props->DeviceRecordId()),
+                      saved_secret) &&
+                  !saved_secret.text.empty()) {
+                const std::string unlock_req =
+                    nlohmann::json{{"type", "yundesk_auto_unlock_req"}}.dump();
+                MiniRtcSendReliableDataFrame(
+                    handler->IsDirect() ? handler->DirectPeer() : props->peer_,
+                    unlock_req.data(), unlock_req.size(),
+                    props->control_data_label_.c_str());
+              }
             }
           }
           if (!props->view_only_ && runtime->config_center_ &&
@@ -1368,9 +1554,11 @@ void PeerEventHandler::OnReceiveDataBuffer(
       // server mode
       std::string host_name(remote_action.i.host_name,
                             remote_action.i.host_name_size);
+      const HostPlatform controller_platform = remote_action.i.platform;
       {
         std::unique_lock lock(runtime->connection_status_mutex_);
         runtime->connection_host_names_[remote_id] = host_name;
+        runtime->controller_platforms_[remote_id] = controller_platform;
         if (handler->incoming_history_) {
           auto& history = runtime->controller_history_[remote_id];
           auto& record = history.record;
@@ -1399,6 +1587,18 @@ void PeerEventHandler::OnReceiveDataBuffer(
             remote_id, remote_action.i.supports_privacy_screen);
         runtime->ReceiveDisplayResolutionStartup(remote_id, handler,
             std::move(remote_action.preferred_display_resolutions));
+#ifdef __APPLE__
+        if (controller_platform == HostPlatform::IOS ||
+            controller_platform == HostPlatform::Android ||
+            controller_platform == HostPlatform::HarmonyOS) {
+          runtime->next_display_resolution_poll_ = 0;
+          if (const uint32_t ev = runtime->clipboard_.event_type()) {
+            SDL_Event wake{};
+            wake.type = ev;
+            SDL_PushEvent(&wake);
+          }
+        }
+#endif
       }
       FreeRemoteAction(remote_action);
     }
@@ -1492,6 +1692,9 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
   } else if (remote_action.type == ControlType::keyboard_state) {
     return keyboard_.ApplyRemoteState(remote_id, remote_action);
   } else if (remote_action.type == ControlType::display_id) {
+    if (IsMacMobileSingleDisplayActive() && remote_action.d != 0) {
+      return InputOutcome::applied;
+    }
     const int ret = devices_.SwitchDisplay(remote_action.d);
     if (ret == 0) {
       selected_display_ = remote_action.d;

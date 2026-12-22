@@ -85,19 +85,22 @@ struct DisplayResolutionStartup {
   void Begin(uint64_t now) {
     if (connected) return;
     connected = true;
-    deadline = now + 2000;
+    deadline = now + 250;
   }
 
   void Receive(std::vector<DisplayResolutionPreference> values) {
     if (received) return;
     preferences = std::move(values);
     received = true;
+    if (preferences.empty()) {
+      applied = true;
+    }
   }
 
   bool NeedsApply() const { return connected && received && !applied; }
 
   bool Ready(uint64_t now) const {
-    return !connected || applied || (!received && now >= deadline);
+    return !connected || applied || !received || now >= deadline;
   }
 };
 

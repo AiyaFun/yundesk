@@ -41,8 +41,9 @@ final class RemoteVideoSettings {
     private SharedPreferences defaults;
 
     RemoteVideoSettings(SharedPreferences defaults, int displayLongEdge) {
-        this(defaults.getInt("videoPreference", 2), displayLongEdge,
-                defaults.getInt(DEFAULT_QUALITY, UNSET_QUALITY), defaults.getInt(DEFAULT_FRAME_RATE, 60));
+        this(defaults.getInt("videoPreference", 1), displayLongEdge,
+                defaults.getInt(DEFAULT_QUALITY, displayLongEdge > 1280 ? 2 : UNSET_QUALITY),
+                defaults.getInt(DEFAULT_FRAME_RATE, 60));
         this.defaults = defaults;
     }
     RemoteVideoSettings(int preference){this(preference,1920);}

@@ -99,6 +99,12 @@ bool ScreenCapturerSck::RefreshIdleDisplays(const std::function<bool(size_t)>& a
   return screen_capturer_sck_impl_ && screen_capturer_sck_impl_->RefreshIdleDisplays(accept);
 }
 
+void ScreenCapturerSck::RequestImmediateFrame() {
+  if (screen_capturer_sck_impl_) {
+    screen_capturer_sck_impl_->RequestImmediateFrame();
+  }
+}
+
 void ScreenCapturerSck::OnFrame() {}
 
 void ScreenCapturerSck::CleanUp() {}

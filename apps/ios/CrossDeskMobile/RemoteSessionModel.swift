@@ -57,6 +57,7 @@ enum VideoAdaptationPolicy: String, CaseIterable, Identifiable, Codable {
     case balanced
 
     private static let defaultsKey = "crossdesk.mobile.video-adaptation-policy"
+    private static let hdDefaultRestoredKey = "crossdesk.mobile.hd-default-restored-v384"
 
     var id: String { rawValue }
 
@@ -88,9 +89,16 @@ enum VideoAdaptationPolicy: String, CaseIterable, Identifiable, Codable {
     }
 
     static var saved: VideoAdaptationPolicy {
-        guard let rawValue = UserDefaults.standard.string(forKey: defaultsKey),
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: hdDefaultRestoredKey) {
+            defaults.set(true, forKey: hdDefaultRestoredKey)
+            if defaults.string(forKey: defaultsKey) == VideoAdaptationPolicy.balanced.rawValue {
+                defaults.set(VideoAdaptationPolicy.qualityPriority.rawValue, forKey: defaultsKey)
+            }
+        }
+        guard let rawValue = defaults.string(forKey: defaultsKey),
               let policy = VideoAdaptationPolicy(rawValue: rawValue) else {
-            return .balanced
+            return .qualityPriority
         }
         return policy
     }
@@ -156,7 +164,7 @@ struct MobileSessionPreferences: Codable {
     var fixedPicture = false
     var gameMode = false
     var nativeTouch = false
-    var videoAdaptationPolicy = VideoAdaptationPolicy.balanced
+    var videoAdaptationPolicy = VideoAdaptationPolicy.qualityPriority
     var savedVideoQuality = -1
     var savedVideoRate = 60
 
@@ -471,8 +479,19 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func devicePreferences(for key: String?) -> MobileSessionPreferences? {
-        guard let key, let data = UserDefaults.standard.data(forKey: key) else { return nil }
-        return try? JSONDecoder().decode(MobileSessionPreferences.self, from: data)
+        guard let key, let data = UserDefaults.standard.data(forKey: key),
+              var decoded = try? JSONDecoder().decode(MobileSessionPreferences.self, from: data) else { return nil }
+        let migrationKey = "crossdesk.mobile.hd-profile-v384." + key
+        if !UserDefaults.standard.bool(forKey: migrationKey) {
+            UserDefaults.standard.set(true, forKey: migrationKey)
+            if decoded.videoAdaptationPolicy == .balanced {
+                decoded.videoAdaptationPolicy = .qualityPriority
+                if let updated = try? JSONEncoder().encode(decoded) {
+                    UserDefaults.standard.set(updated, forKey: key)
+                }
+            }
+        }
+        return decoded
     }
 
     func savePreferences(_ value: MobileSessionPreferences, for key: String?) {
@@ -502,7 +521,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
     var recommendedVideoQuality: Int {
         let size = UIScreen.main.nativeBounds.size
-        return RemoteVideoSettings.recommendation(longEdge: max(size.width, size.height))
+        // Default mobile controllers to High quality (2) whenever native screen
+        // edge > 1280 px so pinch-zooming into Retina/2K/4K desktops stays crisp.
+        let edge = max(size.width, size.height)
+        return edge > 1280 ? 2 : RemoteVideoSettings.recommendation(longEdge: edge)
     }
     @Published private(set) var videoSettings = RemoteVideoSettingsState()
     @Published private(set) var displayResolutions = RemoteDisplayResolutionState()
@@ -536,7 +558,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private var reconnectAttempts = 0
     private var waitingForNetworkReconnect = false
     private var reconnectTask: Task<Void, Never>?
-    private static let reconnectBackoffSeconds: [Double] = [1.0, 2.0, 4.0, 8.0, 12.0, 15.0]
+    private static let reconnectBackoffSeconds: [Double] = [0.15, 0.4, 0.9, 1.8, 3.5, 6.0]
     var canStartConnection: Bool { !isConnecting && !isConnected && !sessionVisible }
     @Published private var videoFrame: RemoteVideoFrame?
     @Published private(set) var remoteCursorShape = 0
@@ -585,6 +607,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private var pendingUnlockSecret = ""
     private var pendingUnlockSilentSkip = false
     private var pendingUnlockFallbackTask: Task<Void, Never>?
+    private var lastAutoUnlockSentUptime: TimeInterval = 0
     @Published private(set) var hasSavedUnlockPassword = false
     var nativeTouchEnabled: Bool { !viewOnly && supportsNativeTouch && preferences.nativeTouch }
     @Published private(set) var supportsNativePen = false
@@ -873,17 +896,19 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             return false
         }
         if sessionServerOverride == nil && customServer == nil {
-            if bridgeConfiguration == nil {
-                lastSignalStateCode = 0
-                signalStatus = NSLocalizedString("正在连接信令服务", comment: "")
-                signalHasError = false
-            }
+            // Connect the WebSocket immediately while validating the account heartbeat
+            // in parallel so cold launches never pay a serial HTTP round-trip first.
+            applySelectedBridgeConfiguration()
             Task { @MainActor [weak self] in
                 let ok = await PublicAccountManager.shared.heartbeat()
-                guard let self, ok, self.hasNetworkConsent,
+                guard let self, self.hasNetworkConsent,
                       self.sessionServerOverride == nil,
-                      self.customServer == nil, PublicAccountManager.shared.isSignedIn else { return }
-                self.applySelectedBridgeConfiguration()
+                      self.customServer == nil else { return }
+                if ok && PublicAccountManager.shared.isSignedIn {
+                    self.applySelectedBridgeConfiguration()
+                } else if !PublicAccountManager.shared.isSignedIn {
+                    _ = self.configureBridge()
+                }
             }
             return true
         }
@@ -981,6 +1006,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         isConnecting = true
         isConnected = false
         sessionVisible = false
+        lastAutoUnlockSentUptime = 0
         lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
         resetRemoteCursorState()
         connectionStatus = NSLocalizedString("正在准备连接…", comment: "")
@@ -1000,10 +1026,11 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         isConnecting = true
         isConnected = false
         sessionVisible = false
+        lastAutoUnlockSentUptime = 0
         connectionStatus = NSLocalizedString("正在确认设备状态…", comment: "")
         requestPresenceProbe(identifier)
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             guard let self,
                   self.presenceProbeGeneration == generation,
                   self.pendingPresenceRemoteID == identifier else {
@@ -1075,6 +1102,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         pictureInPicture.endSession()
         clipboardStatus = ""
         controlStatus = ""
+        lastAutoUnlockSentUptime = 0
         transferStatus = ""
         transferProgress = 0
         receivedFileURL = nil
@@ -2238,6 +2266,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func triggerAutomaticUnlockIfSaved() {
         guard hasNetworkConsent, isConnected, !viewOnly else { return }
+        if ProcessInfo.processInfo.systemUptime - lastAutoUnlockSentUptime < 1.5 {
+            return
+        }
         let saved = savedUnlockPassword()
         guard !saved.isEmpty else { return }
         sendRemoteAutoUnlock(password: saved, remember: false, silentSkip: true)
@@ -2437,7 +2468,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
         if type == "yundesk_lock_state" {
             let locked = (json["locked"] as? Bool) ?? ((json["locked"] as? NSNumber)?.boolValue ?? false)
-            if locked {
+            let hasProactiveChallenge = (json["proactive_challenge"] as? Bool) ?? false
+            if locked && !hasProactiveChallenge {
                 triggerAutomaticUnlockIfSaved()
             }
             return
@@ -2456,10 +2488,23 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         if type == "yundesk_auto_unlock_challenge" {
             pendingUnlockFallbackTask?.cancel()
             pendingUnlockFallbackTask = nil
-            let secret = pendingUnlockSecret
+            var secret = pendingUnlockSecret
+            let isAutomatic = secret.isEmpty || pendingUnlockSilentSkip
             pendingUnlockSecret = ""
             pendingUnlockSilentSkip = false
+            if secret.isEmpty {
+                let lockVerified = (json["lock_verified"] as? Bool) ?? ((json["lock_verified"] as? NSNumber)?.boolValue ?? false)
+                guard lockVerified, !viewOnly else { return }
+                secret = savedUnlockPassword()
+            }
             guard !secret.isEmpty else { return }
+            let nowUptime = ProcessInfo.processInfo.systemUptime
+            if isAutomatic && (nowUptime - lastAutoUnlockSentUptime) < 1.5 {
+                return
+            }
+            if isAutomatic {
+                lastAutoUnlockSentUptime = nowUptime
+            }
             let pubHex = (json["pub"] as? String) ?? ""
             let nonceHex = (json["nonce"] as? String) ?? ""
             if #available(iOS 17.0, *),
@@ -2474,6 +2519,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
                     bridge.sendControlJSON([
                         "type": "yundesk_auto_unlock",
                         "v": 2,
+                        "auto": isAutomatic,
                         "nonce": nonceHex,
                         "enc": Self.hexString(sender.encapsulatedKey),
                         "ciphertext": Self.hexString(ct)
@@ -2485,6 +2531,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             bridge.sendControlJSON([
                 "type": "yundesk_auto_unlock",
                 "v": 1,
+                "auto": isAutomatic,
                 "password": secret
             ])
             showImeToast(NSLocalizedString("已发送解锁密码", comment: ""))
@@ -2618,11 +2665,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             bridge.setAudioEnabled(audioEnabled)
             AppOrientation.setSessionOrientation(preferences.orientationMode)
             refreshSavedUnlockPasswordState()
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 120_000_000)
-                guard !Task.isCancelled else { return }
-                self?.triggerAutomaticUnlockIfSaved()
-            }
+            triggerAutomaticUnlockIfSaved()
         case 2: connectionStatus = NSLocalizedString("正在收集 ICE 候选", comment: "")
         case 3:
             if sessionVisible || isReconnectingInPlace {

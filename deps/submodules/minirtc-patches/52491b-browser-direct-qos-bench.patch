@@ -21,10 +21,56 @@ index 07c0c47..9bb725e 100644
  // Address, rejection and timing helpers
  // -----------------------------------------------------------------------------
 diff --git a/src/ice/ice_agent.cpp b/src/ice/ice_agent.cpp
-index 2630d03..1bb5f60 100644
+index 2630d03..6650336 100644
 --- a/src/ice/ice_agent.cpp
 +++ b/src/ice/ice_agent.cpp
-@@ -420,20 +420,9 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
+@@ -5,7 +5,10 @@
+ #include <algorithm>
+ #include <cassert>
+ #include <charconv>
++#include <chrono>
+ #include <cstdlib>
++#include <mutex>
++#include <openssl/ec.h>
+ #include <optional>
+ #include <string_view>
+ #include <utility>
+@@ -31,6 +34,34 @@ struct UdpPortRange {
+   uint16_t last;
+ };
+ 
++unsigned int FastDtlsTimerCallback(SSL* /*ssl*/, unsigned int timer_us) {
++  if (timer_us == 0) {
++    // Recover from a dropped ClientHello / ServerHello flight in 120 ms
++    // instead of OpenSSL's 1,000 ms default initial DTLS retransmit timer.
++    return 120000u;
++  }
++  return std::min(timer_us * 2u, 1500000u);
++}
++
++struct CachedDtlsIdentity {
++  std::mutex mutex;
++  EVP_PKEY* pkey = nullptr;
++  X509* cert = nullptr;
++  std::string fingerprint;
++  int days_valid = 0;
++  std::chrono::steady_clock::time_point expires{};
++
++  ~CachedDtlsIdentity() {
++    if (cert) X509_free(cert);
++    if (pkey) EVP_PKEY_free(pkey);
++  }
++};
++
++CachedDtlsIdentity& GlobalDtlsIdentityCache() {
++  static CachedDtlsIdentity cache;
++  return cache;
++}
++
+ std::optional<UdpPortRange> ParseUdpPortRange(std::string_view text) {
+   const auto parse_port = [](std::string_view part, uint16_t& port) {
+     if (part.empty()) return false;
+@@ -420,20 +451,9 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
              "dependencies");
        }
      }
@@ -48,6 +94,215 @@ index 2630d03..1bb5f60 100644
  
      g_signal_connect(agent, "candidate-gathering-done",
                       G_CALLBACK(on_gathering_done_), user_ptr_);
+@@ -1321,6 +1341,7 @@ int IceAgent::StartDtls(bool is_client) {
+   }
+ 
+   SSL_set_app_data(ssl_, this);
++  DTLS_set_timer_cb(ssl_, &FastDtlsTimerCallback);
+ 
+   bio_ = BIO_new(BIO_s_nice());
+   if (!bio_) {
+@@ -1379,6 +1400,25 @@ void IceAgent::FailDtlsHandshake(MiniRtcDirectError error) {
+ }
+ 
+ void IceAgent::GenerateDtlsCertificate(int days_valid) {
++  const auto now = std::chrono::steady_clock::now();
++  if (days_valid >= 1) {
++    auto& cache = GlobalDtlsIdentityCache();
++    std::lock_guard<std::mutex> lock(cache.mutex);
++    if (cache.cert && cache.pkey && !cache.fingerprint.empty() &&
++        cache.days_valid == days_valid && now < cache.expires &&
++        X509_up_ref(cache.cert) == 1) {
++      if (EVP_PKEY_up_ref(cache.pkey) == 1) {
++        if (dtls_pkey_) EVP_PKEY_free(dtls_pkey_);
++        if (dtls_cert_) X509_free(dtls_cert_);
++        dtls_pkey_ = cache.pkey;
++        dtls_cert_ = cache.cert;
++        dtls_fingerprint_ = cache.fingerprint;
++        return;
++      }
++      X509_free(cache.cert);
++    }
++  }
++
+   EVP_PKEY_CTX* keygen_ctx = nullptr;
+   EVP_PKEY* pkey = nullptr;
+   X509* x509 = nullptr;
+@@ -1399,29 +1439,32 @@ void IceAgent::GenerateDtlsCertificate(int days_valid) {
+     }
+   };
+ 
+-  keygen_ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, nullptr);
+-  if (!keygen_ctx) {
+-    LOG_ERROR("EVP_PKEY_CTX_new_id failed");
+-    fail();
+-    return;
+-  }
+-
+-  if (EVP_PKEY_keygen_init(keygen_ctx) <= 0) {
+-    LOG_ERROR("EVP_PKEY_keygen_init failed");
+-    fail();
+-    return;
+-  }
+-
+-  if (EVP_PKEY_CTX_set_rsa_keygen_bits(keygen_ctx, 2048) <= 0) {
+-    LOG_ERROR("EVP_PKEY_CTX_set_rsa_keygen_bits failed");
+-    fail();
+-    return;
+-  }
+-
+-  if (EVP_PKEY_keygen(keygen_ctx, &pkey) <= 0) {
+-    LOG_ERROR("EVP_PKEY_keygen failed");
+-    fail();
+-    return;
++  // Prefer ECDSA P-256 (WebRTC RFC 8827 mandatory cipher): ~1000x faster to
++  // generate than RSA-2048 and keeps DTLS Certificate flights within a single
++  // unfragmented UDP MTU packet. Fall back to RSA-2048 only if EC init fails.
++  keygen_ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr);
++  bool key_ok = keygen_ctx != nullptr &&
++                EVP_PKEY_keygen_init(keygen_ctx) > 0 &&
++                EVP_PKEY_CTX_set_ec_paramgen_curve_nid(
++                    keygen_ctx, NID_X9_62_prime256v1) > 0 &&
++                EVP_PKEY_keygen(keygen_ctx, &pkey) > 0 && pkey != nullptr;
++  if (!key_ok) {
++    if (keygen_ctx) {
++      EVP_PKEY_CTX_free(keygen_ctx);
++      keygen_ctx = nullptr;
++    }
++    if (pkey) {
++      EVP_PKEY_free(pkey);
++      pkey = nullptr;
++    }
++    keygen_ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, nullptr);
++    if (!keygen_ctx || EVP_PKEY_keygen_init(keygen_ctx) <= 0 ||
++        EVP_PKEY_CTX_set_rsa_keygen_bits(keygen_ctx, 2048) <= 0 ||
++        EVP_PKEY_keygen(keygen_ctx, &pkey) <= 0) {
++      LOG_ERROR("DTLS EVP_PKEY_keygen failed");
++      fail();
++      return;
++    }
+   }
+ 
+   x509 = X509_new();
+@@ -1432,7 +1475,7 @@ void IceAgent::GenerateDtlsCertificate(int days_valid) {
+   }
+ 
+   if (ASN1_INTEGER_set(X509_get_serialNumber(x509), 1) != 1 ||
+-      X509_gmtime_adj(X509_get_notBefore(x509), 0) == nullptr ||
++      X509_gmtime_adj(X509_get_notBefore(x509), -3600L) == nullptr ||
+       X509_gmtime_adj(X509_get_notAfter(x509),
+                       (long)60 * 60 * 24 * days_valid) == nullptr ||
+       X509_set_pubkey(x509, pkey) != 1) {
+@@ -1460,6 +1503,22 @@ void IceAgent::GenerateDtlsCertificate(int days_valid) {
+ 
+   std::string fingerprint = ComputeFingerprint(x509);
+ 
++  if (days_valid >= 1 && X509_up_ref(x509) == 1) {
++    if (EVP_PKEY_up_ref(pkey) == 1) {
++      auto& cache = GlobalDtlsIdentityCache();
++      std::lock_guard<std::mutex> lock(cache.mutex);
++      if (cache.cert) X509_free(cache.cert);
++      if (cache.pkey) EVP_PKEY_free(cache.pkey);
++      cache.cert = x509;
++      cache.pkey = pkey;
++      cache.fingerprint = fingerprint;
++      cache.days_valid = days_valid;
++      cache.expires = now + std::chrono::hours(12);
++    } else {
++      X509_free(x509);
++    }
++  }
++
+   if (dtls_pkey_) {
+     EVP_PKEY_free(dtls_pkey_);
+   }
+diff --git a/src/ice/ice_server_resolver.h b/src/ice/ice_server_resolver.h
+index 93d6c57..37198a1 100644
+--- a/src/ice/ice_server_resolver.h
++++ b/src/ice/ice_server_resolver.h
+@@ -3,17 +3,40 @@
+ 
+ #include <gio/gio.h>
+ 
++#include <algorithm>
++#include <chrono>
+ #include <map>
++#include <mutex>
++#include <unordered_map>
+ 
+ #include "ice_server_config.h"
+ #include "log.h"
+ 
+ namespace minirtc {
+ 
+-// Resolve once per hostname and bound DNS fan-out before registering relays.
++namespace detail {
++struct CachedTurnHostEntry {
++  std::vector<std::string> addresses;
++  std::chrono::steady_clock::time_point expires{};
++};
++
++inline std::mutex& TurnDnsCacheMutex() {
++  static std::mutex mutex;
++  return mutex;
++}
++
++inline std::unordered_map<std::string, CachedTurnHostEntry>& TurnDnsCache() {
++  static std::unordered_map<std::string, CachedTurnHostEntry> cache;
++  return cache;
++}
++}  // namespace detail
++
++// Resolve once per hostname (with a 5-minute TTL cache + stale-on-error
++// fallback) and bound DNS fan-out before registering relays.
+ inline std::vector<std::string> ResolveTurnServerAddresses(
+     const std::string& server) {
+   constexpr size_t kMaxAddresses = 4;
++  constexpr auto kDnsCacheTtl = std::chrono::minutes(5);
+   std::vector<std::string> addresses;
+ 
+   if (server.empty()) {
+@@ -27,6 +50,20 @@ inline std::vector<std::string> ResolveTurnServerAddresses(
+     return addresses;
+   }
+ 
++  std::vector<std::string> stale_fallback;
++  {
++    const auto now = std::chrono::steady_clock::now();
++    std::lock_guard<std::mutex> lock(detail::TurnDnsCacheMutex());
++    const auto& cache = detail::TurnDnsCache();
++    const auto it = cache.find(server);
++    if (it != cache.end()) {
++      if (now < it->second.expires && !it->second.addresses.empty()) {
++        return it->second.addresses;
++      }
++      stale_fallback = it->second.addresses;
++    }
++  }
++
+   GResolver* resolver = g_resolver_get_default();
+   GError* error = nullptr;
+   GList* resolved =
+@@ -57,7 +94,18 @@ inline std::vector<std::string> ResolveTurnServerAddresses(
+     g_error_free(error);
+   }
+ 
+-  return addresses;
++  if (!addresses.empty()) {
++    const auto now = std::chrono::steady_clock::now();
++    std::lock_guard<std::mutex> lock(detail::TurnDnsCacheMutex());
++    auto& cache = detail::TurnDnsCache();
++    if (cache.size() >= 64 && cache.find(server) == cache.end()) {
++      cache.clear();
++    }
++    cache[server] = detail::CachedTurnHostEntry{addresses, now + kDnsCacheTtl};
++    return addresses;
++  }
++
++  return stale_fallback;
+ }
+ 
+ inline std::vector<IceServerEndpoint> ResolveTurnServerEndpoints(
 diff --git a/src/media/video/encode/video_encoder_factory.cpp b/src/media/video/encode/video_encoder_factory.cpp
 index 7908e78..9dcfa05 100644
 --- a/src/media/video/encode/video_encoder_factory.cpp
@@ -113,7 +368,7 @@ index 7908e78..9dcfa05 100644
    if (CheckIsCudaEncodeSupported(codec_type)) return true;
  #endif
 diff --git a/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm b/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm
-index 4cfd0aa..012b91d 100644
+index 4cfd0aa..0d2a94c 100644
 --- a/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm
 +++ b/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm
 @@ -339,22 +339,11 @@ int VideoToolboxEncoder::Impl::TryCompressionSession(
@@ -143,7 +398,7 @@ index 4cfd0aa..012b91d 100644
    status = VTCompressionSessionPrepareToEncodeFrames(new_session);
    if (status != noErr) {
      LOG_ERROR("Failed to prepare VideoToolbox encoder session [{}x{}]: {}", width, height, status);
-@@ -428,43 +417,54 @@ int VideoToolboxEncoder::Impl::ApplyBitrateProperties(VTCompressionSessionRef se
+@@ -428,35 +417,24 @@ int VideoToolboxEncoder::Impl::ApplyBitrateProperties(VTCompressionSessionRef se
      return -1;
    }
  
@@ -173,60 +428,22 @@ index 4cfd0aa..012b91d 100644
    CFRelease(bit_rate_ref);
  
 -  int data_rate_limit[2] = {std::max(1, bitrate / 8), 1};
--  CFNumberRef data_rate_limit_numbers[2] = {
--      CFNumberCreate(nullptr, kCFNumberIntType, &data_rate_limit[0]),
--      CFNumberCreate(nullptr, kCFNumberIntType, &data_rate_limit[1])};
--  const void* data_rate_limit_values[2] = {data_rate_limit_numbers[0], data_rate_limit_numbers[1]};
--  CFArrayRef data_rate_limits =
--      CFArrayCreate(nullptr, data_rate_limit_values, 2, &kCFTypeArrayCallBacks);
-+  // Dual-window DataRateLimits: allow +25% short-term headroom over 250 ms so
-+  // frame 1 of scrolling stays sharp, while capping both the 250 ms burst and
-+  // the 1.0 s window (+12%) so VideoToolbox cannot dump a full second of idle
-+  // credit in 2-3 frames and bloat the sender Pacer queue.
++  // Allow 1.35x 1-second DataRateLimits headroom so IDR keyframes and full-screen
++  // Retina text repaints encode sharply without macroblock quantization clamps,
++  // while AverageBitRate, VideoEncoderRateControl, and PacedSender bound send rate.
 +  const int64_t bytes_per_sec = std::max<int64_t>(1, bitrate / 8);
-+  const int short_burst_bytes = static_cast<int>(
-+      std::clamp<int64_t>((bytes_per_sec * 125) / 400, 1, INT32_MAX));
-+  const double short_window_sec = 0.25;
 +  const int one_sec_bytes = static_cast<int>(
-+      std::clamp<int64_t>((bytes_per_sec * 112) / 100, 1, INT32_MAX));
-+  const int one_sec_window = 1;
-+  CFNumberRef dual_limit_numbers[4] = {
-+      CFNumberCreate(nullptr, kCFNumberIntType, &short_burst_bytes),
-+      CFNumberCreate(nullptr, kCFNumberFloat64Type, &short_window_sec),
-+      CFNumberCreate(nullptr, kCFNumberIntType, &one_sec_bytes),
-+      CFNumberCreate(nullptr, kCFNumberIntType, &one_sec_window)};
-+  const void* dual_limit_values[4] = {
-+      dual_limit_numbers[0], dual_limit_numbers[1],
-+      dual_limit_numbers[2], dual_limit_numbers[3]};
-+  CFArrayRef dual_limits =
-+      CFArrayCreate(nullptr, dual_limit_values, 4, &kCFTypeArrayCallBacks);
++      std::clamp<int64_t>((bytes_per_sec * 135) / 100, 1, INT32_MAX));
++  int data_rate_limit[2] = {one_sec_bytes, 1};
+   CFNumberRef data_rate_limit_numbers[2] = {
+       CFNumberCreate(nullptr, kCFNumberIntType, &data_rate_limit[0]),
+       CFNumberCreate(nullptr, kCFNumberIntType, &data_rate_limit[1])};
+-  const void* data_rate_limit_values[2] = {data_rate_limit_numbers[0], data_rate_limit_numbers[1]};
++  const void* data_rate_limit_values[2] = {
++      data_rate_limit_numbers[0], data_rate_limit_numbers[1]};
+   CFArrayRef data_rate_limits =
+       CFArrayCreate(nullptr, data_rate_limit_values, 2, &kCFTypeArrayCallBacks);
    OSStatus limit_status =
--      VTSessionSetProperty(session, kVTCompressionPropertyKey_DataRateLimits, data_rate_limits);
--  for (CFNumberRef number : data_rate_limit_numbers) {
-+      VTSessionSetProperty(session, kVTCompressionPropertyKey_DataRateLimits, dual_limits);
-+  for (CFNumberRef number : dual_limit_numbers) {
-     CFRelease(number);
-   }
--  CFRelease(data_rate_limits);
-+  CFRelease(dual_limits);
-+  if (limit_status != noErr) {
-+    int fallback_limit[2] = {one_sec_bytes, 1};
-+    CFNumberRef fallback_numbers[2] = {
-+        CFNumberCreate(nullptr, kCFNumberIntType, &fallback_limit[0]),
-+        CFNumberCreate(nullptr, kCFNumberIntType, &fallback_limit[1])};
-+    const void* fallback_values[2] = {fallback_numbers[0], fallback_numbers[1]};
-+    CFArrayRef fallback_array =
-+        CFArrayCreate(nullptr, fallback_values, 2, &kCFTypeArrayCallBacks);
-+    limit_status =
-+        VTSessionSetProperty(session, kVTCompressionPropertyKey_DataRateLimits, fallback_array);
-+    for (CFNumberRef number : fallback_numbers) {
-+      CFRelease(number);
-+    }
-+    CFRelease(fallback_array);
-+  }
- 
-   if (average_status != noErr || limit_status != noErr) {
-     LOG_ERROR("Failed to set VideoToolbox bitrate [{}]: average={}, limit={}", bitrate,
 diff --git a/src/media/video/encode/wmf/wmf_video_encoder.cpp b/src/media/video/encode/wmf/wmf_video_encoder.cpp
 index d1f9aa6..f8d8537 100644
 --- a/src/media/video/encode/wmf/wmf_video_encoder.cpp
@@ -1318,7 +1535,7 @@ index 0000000..fb4927e
 +
 +#endif
 diff --git a/src/transport/channel/data_channel_send.cpp b/src/transport/channel/data_channel_send.cpp
-index e95475e..efc1d25 100644
+index e95475e..8983b06 100644
 --- a/src/transport/channel/data_channel_send.cpp
 +++ b/src/transport/channel/data_channel_send.cpp
 @@ -75,6 +75,16 @@ int DataChannelSend::SendReliableData(const char* data, size_t size) {
@@ -1346,9 +1563,9 @@ index e95475e..efc1d25 100644
 +  const bool bulk_channel =
 +      channel_name_.rfind("file", 0) == 0 ||
 +      channel_name_.rfind("clipboard", 0) == 0;
-+  ikcp_nodelay(kcp_, 1, bulk_channel ? 10 : 5, 2, 1);
++  ikcp_nodelay(kcp_, 1, bulk_channel ? 10 : 2, 2, 1);
    ikcp_wndsize(kcp_, 256, 256);
-+  kcp_->rx_minrto = bulk_channel ? 50 : 25;
++  kcp_->rx_minrto = bulk_channel ? 50 : 15;
 +  kcp_->dead_link = 50;
 +  weak_network_mode_ = false;
 +  last_mode_switch_ms_ = GetCurrentTimeMs();
@@ -1727,6 +1944,57 @@ index 43879e1..658521b 100644
        ++rate_dropped_frames_;
        bitrate_adjuster_.OnFrameOpportunity(now_us / 1000, true);
        return true;
+diff --git a/src/ws/ws_client.cpp b/src/ws/ws_client.cpp
+index 7c10a5a..9ba3965 100644
+--- a/src/ws/ws_client.cpp
++++ b/src/ws/ws_client.cpp
+@@ -301,12 +301,22 @@ void WsClient::StartReconnectLocked(bool force) {
+     resume_probe_deadline_ = Clock::time_point::max();
+   }
+   int delay_seconds = 0;
++  int fast_base_ms = 0;
+   if (!force) {
+-    const int attempt = std::min(reconnect_attempts_.load() + 1, 6);
++    const int attempt = std::min(reconnect_attempts_.load() + 1, 8);
+     reconnect_attempts_ = attempt;
+-    delay_seconds = std::max(retry_floor, std::min(1 << attempt, 60));
+-    LOG_INFO("Scheduling signaling reconnect: attempt={} base_seconds={}",
+-             attempt, delay_seconds);
++    if (retry_floor > 0 || tls_failure_count_ > 0) {
++      delay_seconds =
++          std::max(retry_floor, std::min(1 << std::min(attempt, 6), 60));
++      fast_base_ms = delay_seconds * 1000;
++    } else {
++      static constexpr int kFastBackoffMs[] = {
++          150, 400, 900, 1800, 3500, 7000, 15000, 30000};
++      fast_base_ms = kFastBackoffMs[attempt - 1];
++      delay_seconds = fast_base_ms / 1000;
++    }
++    LOG_INFO("Scheduling signaling reconnect: attempt={} base_ms={}",
++             attempt, fast_base_ms);
+   }
+   reconnect_phase_ = ReconnectPhase::Waiting;
+   retry_requested_ = false;
+@@ -314,12 +324,14 @@ void WsClient::StartReconnectLocked(bool force) {
+ 
+   auto delay = std::chrono::milliseconds::zero();
+   if (!reconnect_now_) {
+-    // Add jitter rather than shortening the backoff, so spreading retries does
+-    // not increase sustained load. A 60s base waits 60-90s.
+-    // Manual retries remain immediate.
++    // Fast sub-second recovery on transient network drops; preserve server
++    // retry_floor and TLS error backoff with bounded jitter.
+     static thread_local std::mt19937 random_engine(std::random_device{}());
+-    const int base_ms = delay_seconds * 1000;
+-    const int jitter_ms = base_ms > 0 ? base_ms / 2 : 1000;
++    const int base_ms = fast_base_ms;
++    const int jitter_ms =
++        (retry_floor > 0 || tls_failure_count_ > 0)
++            ? (base_ms > 0 ? base_ms / 2 : 1000)
++            : std::max(30, base_ms / 5);
+     delay = std::chrono::milliseconds(
+         base_ms + std::uniform_int_distribution<int>(0, jitter_ms)(random_engine));
+   }
 diff --git a/tests/network_impairment_benchmark_test.cpp b/tests/network_impairment_benchmark_test.cpp
 new file mode 100644
 index 0000000..7cd9d05

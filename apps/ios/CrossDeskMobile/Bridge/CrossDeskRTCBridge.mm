@@ -76,7 +76,8 @@ struct CallbackContext {
   __weak CrossDeskRTCBridge *owner = nil;
   PeerRole role = PeerRole::Identity;
   DirectConnection *direct = nullptr;
-  uint64_t generation = 0;
+  std::atomic<uint64_t> generation{0};
+  std::atomic<bool> signal_failed{false};
 };
 
 struct PresenceRequest {
@@ -119,13 +120,18 @@ struct RTCState {
   std::unique_ptr<DeviceTrustIdentity> trust;
   MiniRtcPeerPtr *identity_peer = nullptr;
   MiniRtcPeerPtr *controller_peer = nullptr;
+  MiniRtcPeerPtr *warm_controller_peer = nullptr;
   CallbackContext identity_context;
-  CallbackContext controller_context;
+  std::unique_ptr<CallbackContext> active_controller_ctx;
+  std::unique_ptr<CallbackContext> warm_controller_ctx;
+  std::string warm_controller_login;
+  MiniRtcVideoDegradationPreference warm_video_policy =
+      MiniRtcVideoDegradationPreference::MaintainResolution;
   std::string signal_host;
   std::string signaling_proxy;
   int signal_port = 0;
   MiniRtcVideoDegradationPreference video_adaptation_policy =
-      MiniRtcVideoDegradationPreference::Balanced;
+      MiniRtcVideoDegradationPreference::MaintainResolution;
   bool identity_ready = false;
   std::deque<PresenceRequest> presence_requests;
   bool identity_recovery_attempted = false;
@@ -439,6 +445,8 @@ void DispatchMain(dispatch_block_t block) {
               stream:(const char *)stream;
 - (void)createIdentityPeer;
 - (void)createControllerPeer;
+- (void)prewarmControllerPeer;
+- (void)destroyWarmControllerPeer;
 - (void)destroyIdentityPeer;
 - (void)reportIdentityStorageStatus:(OSStatus)status;
 - (void)destroyControllerPeer;
@@ -451,8 +459,9 @@ void OnVideoFrame(const MiniRtcVideoFrame *frame, const char *, size_t,
                   void *user_data) {
   auto *context = static_cast<CallbackContext *>(user_data);
   CrossDeskRTCBridge *owner = context ? context->owner : nil;
+  const uint64_t gen = context ? context->generation.load(std::memory_order_acquire) : 0;
   if (owner && context->role == PeerRole::Controller && frame &&
-      [owner isControllerGenerationActive:context->generation]) {
+      [owner isControllerGenerationActive:gen]) {
     [owner handleVideoFrame:frame
                    sourceID:source_id
                sourceIDSize:source_id_size];
@@ -463,8 +472,9 @@ void OnAudioBuffer(const char *data, size_t size, const char *, size_t,
                    const char *, size_t, void *user_data) {
   auto *context = static_cast<CallbackContext *>(user_data);
   CrossDeskRTCBridge *owner = context ? context->owner : nil;
+  const uint64_t gen = context ? context->generation.load(std::memory_order_acquire) : 0;
   if (owner && context->role == PeerRole::Controller && data && size > 0 &&
-      [owner isControllerGenerationActive:context->generation]) {
+      [owner isControllerGenerationActive:gen]) {
     [owner handleAudio:data size:size];
   }
 }
@@ -474,34 +484,45 @@ void OnDataBuffer(const char *data, size_t size, const char *, size_t,
                   void *user_data) {
   auto *context = static_cast<CallbackContext *>(user_data);
   CrossDeskRTCBridge *owner = context ? context->owner : nil;
+  const uint64_t gen = context ? context->generation.load(std::memory_order_acquire) : 0;
   if (owner && context->role == PeerRole::Controller &&
-      [owner isControllerGenerationActive:context->generation]) {
+      [owner isControllerGenerationActive:gen]) {
     [owner handleData:data
                  size:size
              sourceID:source_id
          sourceIDSize:source_id_size
-           generation:context->generation];
+           generation:gen];
   }
 }
 
 void OnSignalState(MiniRtcSignalStatus status, const char *, size_t, void *user_data) {
   auto *context = static_cast<CallbackContext *>(user_data);
+  if (context && context->role == PeerRole::Controller) {
+    if (status == MiniRtcSignalStatus::MiniRtcSignalFailed ||
+        status == MiniRtcSignalStatus::MiniRtcSignalTlsCertError) {
+      context->signal_failed.store(true, std::memory_order_release);
+    } else if (status == MiniRtcSignalStatus::MiniRtcSignalConnected) {
+      context->signal_failed.store(false, std::memory_order_release);
+    }
+  }
   CrossDeskRTCBridge *owner = context ? context->owner : nil;
+  const uint64_t gen = context ? context->generation.load(std::memory_order_acquire) : 0;
   if (owner &&
       (context->role == PeerRole::Identity ||
-       [owner isControllerGenerationActive:context->generation])) {
+       [owner isControllerGenerationActive:gen])) {
     [owner handleSignalState:static_cast<CrossDeskSignalState>(status)
                         role:context->role
-                  generation:context->generation];
+                  generation:gen];
   }
 }
 
 void OnSignalMessage(const char *message, size_t size, void *user_data) {
   auto *context = static_cast<CallbackContext *>(user_data);
   CrossDeskRTCBridge *owner = context ? context->owner : nil;
+  const uint64_t gen = context ? context->generation.load(std::memory_order_acquire) : 0;
   if (owner && message && size > 0) {
     [owner handleSignalMessage:message size:size role:context->role
-                     generation:context->generation];
+                     generation:gen];
   }
 }
 
@@ -509,15 +530,16 @@ void OnConnectionState(MiniRtcConnectionStatus status, const char *remote_id,
                        size_t remote_id_size, void *user_data) {
   auto *context = static_cast<CallbackContext *>(user_data);
   CrossDeskRTCBridge *owner = context ? context->owner : nil;
+  const uint64_t gen = context ? context->generation.load(std::memory_order_acquire) : 0;
   if (!owner || context->role != PeerRole::Controller ||
-      ![owner isControllerGenerationActive:context->generation]) {
+      ![owner isControllerGenerationActive:gen]) {
     return;
   }
   if (context->direct && context->direct->Status(status)) return;
   const std::string identifier(remote_id ? remote_id : "", remote_id_size);
   [owner handleConnectionState:static_cast<CrossDeskConnectionState>(status)
                        remoteID:identifier
-                     generation:context->generation];
+                     generation:gen];
 }
 
 void OnNetworkStats(const char *peer_id, size_t peer_id_size,
@@ -526,13 +548,14 @@ void OnNetworkStats(const char *peer_id, size_t peer_id_size,
   auto *context = static_cast<CallbackContext *>(user_data);
   CrossDeskRTCBridge *owner = context ? context->owner : nil;
   if (!owner) return;
+  const uint64_t gen = context->generation.load(std::memory_order_acquire);
   if (context->role == PeerRole::Identity && mode == MiniRtcTraversalMode::MiniRtcTraversalUnknown &&
       peer_id && peer_id_size > 0) {
     [owner handleProvisionedIdentity:std::string(peer_id, peer_id_size)
-                           generation:context->generation];
+                           generation:gen];
   } else if (context->role == PeerRole::Controller && stats &&
-             [owner isControllerGenerationActive:context->generation]) {
-    [owner handleStats:stats mode:mode generation:context->generation];
+             [owner isControllerGenerationActive:gen]) {
+    [owner handleStats:stats mode:mode generation:gen];
   }
 }
 
@@ -673,9 +696,6 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     _state = std::make_unique<RTCState>();
     _state->identity_context.owner = self;
     _state->identity_context.role = PeerRole::Identity;
-    _state->controller_context.owner = self;
-    _state->controller_context.role = PeerRole::Controller;
-    _state->controller_context.direct = &_state->direct;
     _rtcQueue = dispatch_queue_create("cn.crossdesk.mobile.minirtc",
                                       DISPATCH_QUEUE_SERIAL);
     dispatch_queue_set_specific(_rtcQueue, &kRTCQueueSpecificKey,
@@ -704,12 +724,15 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 - (void)dealloc {
   _activeControllerGeneration.store(0);
   _state->identity_context.owner = nil;
-  _state->controller_context.owner = nil;
+  if (_state->active_controller_ctx) _state->active_controller_ctx->owner = nil;
+  if (_state->warm_controller_ctx) _state->warm_controller_ctx->owner = nil;
   if (dispatch_get_specific(&kRTCQueueSpecificKey) == _state.get()) {
+    [self destroyWarmControllerPeer];
     [self destroyControllerPeer];
     [self destroyIdentityPeer];
   } else {
     dispatch_sync(_rtcQueue, ^{
+      [self destroyWarmControllerPeer];
       [self destroyControllerPeer];
       [self destroyIdentityPeer];
     });
@@ -762,6 +785,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
       return;
     }
 
+    [self destroyWarmControllerPeer];
     [self destroyControllerPeer];
     [self destroyIdentityPeer];
     self->_state->signal_host = host_value;
@@ -828,6 +852,11 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
         self->_state->video_adaptation_policy =
             MiniRtcVideoDegradationPreference::MaintainResolution;
         break;
+    }
+    if (self->_state->warm_controller_peer &&
+        self->_state->warm_video_policy != self->_state->video_adaptation_policy) {
+      [self destroyWarmControllerPeer];
+      [self prewarmControllerPeer];
     }
   });
 }
@@ -1023,6 +1052,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     self->_state->pending_remote_id.clear();
     self->_state->pending_password.clear();
     [self destroyControllerPeer];
+    [self prewarmControllerPeer];
   });
 }
 
@@ -1030,6 +1060,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   dispatch_async(_rtcQueue, ^{
     const auto verify = afterBackground ? MiniRtcResumeSignal : MiniRtcVerifySignal;
     if (self->_state->identity_peer) verify(self->_state->identity_peer);
+    if (self->_state->warm_controller_peer) verify(self->_state->warm_controller_peer);
     if (self->_state->controller_peer && self->_state->pending_remote_id.find(':') == std::string::npos)
       verify(self->_state->controller_peer);
   });
@@ -1045,6 +1076,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   dispatch_async(_rtcQueue, ^{
     self->_state->pending_remote_id.clear();
     self->_state->pending_password.clear();
+    [self destroyWarmControllerPeer];
     [self destroyControllerPeer];
     [self destroyIdentityPeer];
     self->_state->signal_host.clear();
@@ -1250,14 +1282,33 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 
 - (void)switchToDisplay:(NSInteger)displayIndex {
   if (displayIndex < 0 || displayIndex >= 8) return;
-  [self resetVideoDelivery];
-  _selectedDisplay.store(static_cast<int>(displayIndex));
-  _receivedVideoFrames.store(0);
+  const int target = static_cast<int>(displayIndex);
+  const int previous = _selectedDisplay.exchange(target);
+  const bool changed = (previous != target);
+  if (changed) {
+    [self resetVideoDelivery];
+    _receivedVideoFrames.store(0);
+  }
   RemoteAction action{};
   action.type = ControlType::display_id;
-  action.d = static_cast<int>(displayIndex);
+  action.d = target;
   [self sendMessage:action.to_json() reliable:YES stream:kControlStream];
-  [self requestKeyFrame];
+  if (changed || _receivedVideoFrames.load() == 0) {
+    [self requestKeyFrame];
+    const uint64_t generation = _activeControllerGeneration.load();
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_MSEC), _rtcQueue, ^{
+          if ([self isControllerGenerationActive:generation] &&
+              self->_selectedDisplay.load() == target &&
+              self->_receivedVideoFrames.load() == 0 &&
+              self->_state->controller_peer) {
+            const std::string stream =
+                crossdesk::MakeDisplayStreamId(static_cast<size_t>(target));
+            MiniRtcRequestVideoKeyFrame(self->_state->controller_peer,
+                                        stream.c_str());
+          }
+        });
+  }
 }
 
 - (void)toggleRemoteDisplayOrientation:(NSInteger)displayIndex {
@@ -1529,7 +1580,8 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 
 - (void)createIdentityPeer {
   if (_state->identity_peer || _state->signal_host.empty()) return;
-  _state->identity_context.generation = _identityGeneration.fetch_add(1) + 1;
+  _state->identity_context.generation.store(_identityGeneration.fetch_add(1) + 1,
+                                            std::memory_order_release);
   MiniRtcParams params = MakeParams(*_state, _state->identity_with_password,
                              &_state->identity_context);
   _state->identity_peer = MiniRtcCreatePeerWithSignalingProxy(
@@ -1543,6 +1595,57 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
                        role:PeerRole::Identity
                  generation:_identityGeneration.load()];
   }
+}
+
+- (void)prewarmControllerPeer {
+  if (_state->warm_controller_peer || _state->controller_peer ||
+      !_state->pending_remote_id.empty() || !_state->identity_ready ||
+      _state->identity_base.empty() || _state->signal_host.empty()) {
+    return;
+  }
+  auto ctx = std::make_unique<CallbackContext>();
+  ctx->owner = self;
+  ctx->role = PeerRole::Controller;
+  ctx->direct = &_state->direct;
+  ctx->generation.store(0, std::memory_order_relaxed);
+  _state->warm_controller_login = "C-" + _state->identity_base;
+  _state->warm_video_policy = _state->video_adaptation_policy;
+  MiniRtcParams params = MakeParams(*_state, _state->warm_controller_login, ctx.get());
+  MiniRtcPeerPtr *peer = MiniRtcCreatePeerWithSignalingProxy(
+      &params, nullptr, MiniRtcVideoCodec::H264, _state->signaling_proxy.c_str());
+  if (!peer) {
+    _state->warm_controller_login.clear();
+    return;
+  }
+  MiniRtcAddAudioStream(peer, kAudioStream);
+  MiniRtcAddDataStream(peer, kDataStream, false);
+  MiniRtcAddDataStream(peer, kMouseStream, true);
+  MiniRtcAddDataStream(peer, crossdesk::kCursorImageStream, true);
+  MiniRtcAddDataStream(peer, kKeyboardStream, true);
+  MiniRtcAddDataStream(peer, kControlStream, true);
+  MiniRtcAddDataStream(peer, kFileStream, true);
+  MiniRtcAddDataStream(peer, kFileFeedbackStream, true);
+  MiniRtcAddDataStream(peer, kClipboardStream, true);
+  if (MiniRtcInit(peer) != 0) {
+    ctx->owner = nil;
+    MiniRtcDestroyPeer(&peer);
+    _state->warm_controller_login.clear();
+    return;
+  }
+  _state->warm_controller_ctx = std::move(ctx);
+  _state->warm_controller_peer = peer;
+}
+
+- (void)destroyWarmControllerPeer {
+  if (_state->warm_controller_ctx) {
+    _state->warm_controller_ctx->generation.store(0, std::memory_order_release);
+    _state->warm_controller_ctx->owner = nil;
+  }
+  if (_state->warm_controller_peer) {
+    MiniRtcDestroyPeer(&_state->warm_controller_peer);
+  }
+  _state->warm_controller_ctx.reset();
+  _state->warm_controller_login.clear();
 }
 
 - (void)createControllerPeer {
@@ -1560,11 +1663,36 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     std::lock_guard<std::mutex> lock(_clipboardMutex);
     _state->clipboard_assembler.Cancel();
   }
-  _state->controller_context.generation = generation;
+  const std::string desired_login = "C-" + _state->identity_base;
+  if (!direct && _state->warm_controller_peer && _state->warm_controller_ctx &&
+      !_state->warm_controller_ctx->signal_failed.load(std::memory_order_acquire) &&
+      _state->warm_controller_login == desired_login &&
+      _state->warm_video_policy == _state->video_adaptation_policy) {
+    _state->controller_peer = _state->warm_controller_peer;
+    _state->warm_controller_peer = nullptr;
+    _state->active_controller_ctx = std::move(_state->warm_controller_ctx);
+    _state->controller_login = std::move(_state->warm_controller_login);
+    _state->active_controller_ctx->generation.store(generation,
+                                                    std::memory_order_release);
+    _activeControllerGeneration.store(generation);
+    MiniRtcVerifySignal(_state->controller_peer);
+    const std::string join_id = _state->pending_remote_id + "@" +
+                                _state->pending_password;
+    MiniRtcJoinConnection(_state->controller_peer, join_id.c_str());
+    _state->transmission_id = _state->pending_remote_id;
+    return;
+  }
+  if (!direct && _state->warm_controller_peer) {
+    [self destroyWarmControllerPeer];
+  }
+  auto ctx = std::make_unique<CallbackContext>();
+  ctx->owner = self;
+  ctx->role = PeerRole::Controller;
+  ctx->direct = &_state->direct;
+  ctx->generation.store(generation, std::memory_order_release);
   _activeControllerGeneration.store(generation);
-  _state->controller_login = "C-" + _state->identity_base;
-  MiniRtcParams params = MakeParams(*_state, _state->controller_login,
-                             &_state->controller_context);
+  _state->controller_login = desired_login;
+  MiniRtcParams params = MakeParams(*_state, _state->controller_login, ctx.get());
   _state->controller_peer = MiniRtcCreatePeerWithSignalingProxy(
       &params, nullptr, MiniRtcVideoCodec::H264, _state->signaling_proxy.c_str());
   if (!_state->controller_peer) {
@@ -1574,6 +1702,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
                       generation:generation];
     return;
   }
+  _state->active_controller_ctx = std::move(ctx);
 
   // This native iOS peer is controller-only and does not publish a local
   // display. Remote display receivers are created from the host's SDP.
@@ -1628,6 +1757,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 }
 
 - (void)destroyIdentityPeer {
+  [self destroyWarmControllerPeer];
   _identityGeneration.fetch_add(1);
   _presenceGeneration.fetch_add(1);
   _state->presence_requests.clear();
@@ -1647,6 +1777,10 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     _scrollRemainderY = 0;
   }
   _activeControllerGeneration.store(0);
+  if (_state->active_controller_ctx) {
+    _state->active_controller_ctx->generation.store(0, std::memory_order_release);
+    _state->active_controller_ctx->owner = nil;
+  }
   if (_state->controller_peer) {
     _state->direct.Stop();
     if (!_state->transmission_id.empty()) {
@@ -1655,6 +1789,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     }
     MiniRtcDestroyPeer(&_state->controller_peer);
   }
+  _state->active_controller_ctx.reset();
   _state->controller_login.clear();
   _state->transmission_id.clear();
   {
@@ -1723,10 +1858,14 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
         [self createIdentityPeer];
       }
       if (self->_state->identity_ready &&
-          !self->_state->identity_base.empty() &&
-          !self->_state->pending_remote_id.empty() &&
-          !self->_state->controller_peer) {
-        [self createControllerPeer];
+          !self->_state->identity_base.empty()) {
+        if (!self->_state->pending_remote_id.empty() &&
+            !self->_state->controller_peer) {
+          [self createControllerPeer];
+        } else if (self->_state->pending_remote_id.empty() &&
+                   !self->_state->controller_peer) {
+          [self prewarmControllerPeer];
+        }
       }
     }
     // The home-page signal indicator represents the long-lived identity peer.
@@ -1864,6 +2003,12 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
         identity_copy, self->_state->identity_with_password);
     self->_state->identity_with_password = credential;
     self->_state->identity_base = BaseIdentity(credential);
+    if (self->_state->identity_ready &&
+        !self->_state->identity_base.empty() &&
+        self->_state->pending_remote_id.empty() &&
+        !self->_state->controller_peer) {
+      [self prewarmControllerPeer];
+    }
     NSString *host = [NSString stringWithUTF8String:
                                 self->_state->signal_host.c_str()];
     NSString *account = IdentityCredentialAccount(host, self->_state->signal_port);

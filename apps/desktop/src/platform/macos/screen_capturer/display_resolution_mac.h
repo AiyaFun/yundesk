@@ -453,6 +453,151 @@ inline bool SetMacDisplayOrientation(CGDirectDisplayID target_id, int degrees) {
   return applied;
 }
 
+// Temporarily mirrors multi-display macOS setups onto the primary display while
+// controlled exclusively from a mobile client, preserving Retina HiDPI density
+// on the primary display and restoring the exact extended layout on disconnect.
+class MacMobileDisplayMirror {
+public:
+  bool Engaged() const { return engaged_; }
+  CGDirectDisplayID MasterDisplay() const { return master_id_; }
+
+  bool Engage() {
+    if (engaged_) return true;
+    CFDictionaryRef session = CGSessionCopyCurrentDictionary();
+    const bool on_console =
+        session && CFDictionaryGetValue(session, kCGSessionOnConsoleKey) == kCFBooleanTrue;
+    if (session) CFRelease(session);
+    if (!on_console) return false;
+
+    std::vector<CGDirectDisplayID> online(32);
+    uint32_t count = 0;
+    if (CGGetOnlineDisplayList(static_cast<uint32_t>(online.size()), online.data(), &count) !=
+            kCGErrorSuccess ||
+        count < 2) {
+      return false;
+    }
+    online.resize(count);
+
+    std::vector<CGDirectDisplayID> active_unmirrored;
+    for (CGDirectDisplayID id : online) {
+      if (!id || CGDisplayIsOnline(id) != 1 || CGDisplayIsActive(id) != 1) continue;
+      if (CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay) continue;
+      if (!CGDisplayIsBuiltin(id) && CGDisplayVendorNumber(id) == 0x756e6b6e &&
+          CGDisplayModelNumber(id) == 0x76697274) {
+        continue;
+      }
+      active_unmirrored.push_back(id);
+    }
+    if (active_unmirrored.size() < 2) return false;
+
+    const CGDirectDisplayID main_id = CGMainDisplayID();
+    CGDirectDisplayID master = active_unmirrored.front();
+    for (CGDirectDisplayID id : active_unmirrored) {
+      if (id == main_id) {
+        master = id;
+        break;
+      }
+    }
+
+    std::vector<SavedDisplay> snapshot;
+    snapshot.reserve(active_unmirrored.size());
+    std::shared_ptr<CGDisplayMode> master_mode;
+    for (CGDirectDisplayID id : active_unmirrored) {
+      std::shared_ptr<CGDisplayMode> mode(
+          CGDisplayCopyDisplayMode(id),
+          [](CGDisplayModeRef m) { if (m) CGDisplayModeRelease(m); });
+      if (id == master) master_mode = mode;
+      snapshot.push_back(SavedDisplay{
+          id, CGDisplayMirrorsDisplay(id), CGDisplayBounds(id), std::move(mode)});
+    }
+
+    CGDisplayConfigRef config = nullptr;
+    if (CGBeginDisplayConfiguration(&config) != kCGErrorSuccess || !config) {
+      return false;
+    }
+    for (const auto &d : snapshot) {
+      if (d.id == master) continue;
+      if (CGConfigureDisplayMirrorOfDisplay(config, d.id, master) != kCGErrorSuccess) {
+        CGCancelDisplayConfiguration(config);
+        return false;
+      }
+    }
+    if (CGCompleteDisplayConfiguration(config, kCGConfigureForAppOnly) != kCGErrorSuccess) {
+      return false;
+    }
+
+    // Preserve the primary display's native Retina HiDPI mode ("Optimize for
+    // Main Display") so mirroring with a lower-DPI monitor never blurs text.
+    if (master_mode) {
+      CGDisplayModeRef current = CGDisplayCopyDisplayMode(master);
+      const bool same = SameMacResolutionMode(current, master_mode.get());
+      if (current) CGDisplayModeRelease(current);
+      if (!same &&
+          CGDisplaySetDisplayMode(master, master_mode.get(), nullptr) != kCGErrorSuccess) {
+        const auto desired_size = MacDisplayResolution(master_mode.get());
+        MacResolutionModes modes(master);
+        for (CGDisplayModeRef candidate : modes.Choices()) {
+          if (MacDisplayResolution(candidate) == desired_size) {
+            CGDisplaySetDisplayMode(master, candidate, nullptr);
+            break;
+          }
+        }
+      }
+    }
+
+    saved_ = std::move(snapshot);
+    master_id_ = master;
+    engaged_ = true;
+    return true;
+  }
+
+  bool Restore() {
+    if (!engaged_) return true;
+    CGDisplayConfigRef config = nullptr;
+    if (CGBeginDisplayConfiguration(&config) == kCGErrorSuccess && config) {
+      for (const auto &d : saved_) {
+        if (d.id != master_id_ && CGDisplayIsOnline(d.id) == 1) {
+          CGConfigureDisplayMirrorOfDisplay(config, d.id, d.original_mirror_of);
+        }
+      }
+      for (const auto &d : saved_) {
+        if (CGDisplayIsOnline(d.id) == 1) {
+          CGConfigureDisplayOrigin(
+              config, d.id,
+              static_cast<int32_t>(std::lround(d.original_bounds.origin.x)),
+              static_cast<int32_t>(std::lround(d.original_bounds.origin.y)));
+        }
+      }
+      CGCompleteDisplayConfiguration(config, kCGConfigureForSession);
+    }
+    for (const auto &d : saved_) {
+      if (!d.original_mode || CGDisplayIsOnline(d.id) != 1 || CGDisplayIsActive(d.id) != 1)
+        continue;
+      CGDisplayModeRef current = CGDisplayCopyDisplayMode(d.id);
+      const bool same = SameMacResolutionMode(current, d.original_mode.get());
+      if (current) CGDisplayModeRelease(current);
+      if (!same) {
+        CGDisplaySetDisplayMode(d.id, d.original_mode.get(), nullptr);
+      }
+    }
+    saved_.clear();
+    master_id_ = 0;
+    engaged_ = false;
+    return true;
+  }
+
+private:
+  struct SavedDisplay {
+    CGDirectDisplayID id = 0;
+    CGDirectDisplayID original_mirror_of = kCGNullDirectDisplay;
+    CGRect original_bounds{};
+    std::shared_ptr<CGDisplayMode> original_mode;
+  };
+  bool engaged_ = false;
+  CGDirectDisplayID master_id_ = 0;
+  std::vector<SavedDisplay> saved_;
+};
+
 } // namespace crossdesk
 
 #endif

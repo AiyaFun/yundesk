@@ -167,6 +167,13 @@ int SessionDeviceManager::EnsureCaptureReady() {
   return screen_capturer_ ? 0 : InitializeScreenCapturer();
 }
 
+void SessionDeviceManager::RequestImmediateFrame() {
+  capture_restart_pending_.store(true, std::memory_order_release);
+  if (screen_capturer_) {
+    screen_capturer_->RequestImmediateFrame();
+  }
+}
+
 int SessionDeviceManager::InitializeScreenCapturer() {
 #ifdef __APPLE__
   if (!owner_.EnsureMacScreenRecordingPermission()) {

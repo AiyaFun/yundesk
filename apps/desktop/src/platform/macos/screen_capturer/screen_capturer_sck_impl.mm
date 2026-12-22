@@ -152,7 +152,11 @@ API_AVAILABLE(macos(14.0))
 - (void)scheduleSettleCheck:(uint64_t)session;
 - (void)configurationFinished:(SCStream*)stream generation:(uint64_t)generation
                      revision:(uint64_t)revision complete:(BOOL)complete
+                       filter:(SCContentFilter*)filter
                 configuration:(SCStreamConfiguration*)configuration error:(NSError*)error;
+- (void)deliverImmediateScreenshot:(CMSampleBufferRef)sampleBuffer
+                            stream:(SCStream*)stream
+                        generation:(uint64_t)generation;
 @end
 
 class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
@@ -192,6 +196,7 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
   }
   int ResetToInitialMonitor() override;
   bool RefreshIdleDisplays(const std::function<bool(size_t)>& accept) override;
+  void RequestImmediateFrame() override;
 
  private:
   std::vector<DisplayInfo> display_info_list_;
@@ -239,8 +244,11 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
   void OnShareableContentCreated(SCShareableContent *content, uint64_t generation,
                                 uint64_t revision, NSError* error);
   void ConfigurationFinished(SCStream* source, uint64_t generation, uint64_t revision,
-                             bool complete, SCStreamConfiguration* configuration,
+                             bool complete, SCContentFilter* filter,
+                             SCStreamConfiguration* configuration,
                              NSError* error);
+  void DeliverImmediateScreenshot(SCStream* source, uint64_t generation,
+                                  CVPixelBufferRef pixelBuffer);
   void RetryPrivacyFilter();
   bool CheckCaptureHealth(uint64_t session);
   void CheckSettleRefresh(uint64_t session);
@@ -907,7 +915,8 @@ void ScreenCapturerSckImpl::OnShareableContentCreated(SCShareableContent *conten
     SCStream* source = stream_;
     auto finished = ^(NSError* error) {
       [helper configurationFinished:source generation:generation revision:revision
-                            complete:privacy_filter_complete configuration:config error:error];
+                            complete:privacy_filter_complete filter:filter
+                       configuration:config error:error];
     };
     // Apply configuration before its filter and acknowledge the final update.
     // Privacy-only toggles do not need a configuration change.
@@ -950,7 +959,8 @@ void ScreenCapturerSckImpl::OnShareableContentCreated(SCShareableContent *conten
     SCStream* source = stream_;
     auto handler = ^(NSError *error) {
       [helper configurationFinished:source generation:generation revision:revision
-                            complete:privacy_filter_complete configuration:config error:error];
+                            complete:privacy_filter_complete filter:filter
+                       configuration:config error:error];
     };
 
     [stream_ startCaptureWithCompletionHandler:handler];
@@ -971,9 +981,12 @@ void ScreenCapturerSckImpl::RetryPrivacyFilter() {
 
 void ScreenCapturerSckImpl::ConfigurationFinished(SCStream* source, uint64_t generation,
                                                   uint64_t revision, bool complete,
+                                                  SCContentFilter* filter,
                                                   SCStreamConfiguration* configuration,
                                                   NSError* error) {
   bool refresh = false;
+  bool capture_immediate_frame = false;
+  SckHelper* __strong helper = nil;
   {
     std::lock_guard lock(lock_);
     if (!capture_requested_ || source != stream_ ||
@@ -995,6 +1008,11 @@ void ScreenCapturerSckImpl::ConfigurationFinished(SCStream* source, uint64_t gen
       }
       refresh = refresh || !complete;
       if (refresh) idle_image_ = nil;
+      if (!refresh && !awaiting_recovery_filter_ && idle_image_ == nil &&
+          filter && configuration && helper_) {
+        capture_immediate_frame = true;
+        helper = helper_;
+      }
     }
     LOG_INFO("macOS privacy filter completed: generation={}, revision={}, complete={}, refresh={}, error={}",
              generation, revision, complete, refresh, NSErrorToString(error));
@@ -1004,7 +1022,40 @@ void ScreenCapturerSckImpl::ConfigurationFinished(SCStream* source, uint64_t gen
                                   NSErrorToString(error), ClassifyCaptureError(error));
     return;
   }
-  if (refresh) RetryPrivacyFilter();
+  if (refresh) {
+    RetryPrivacyFilter();
+    return;
+  }
+  // SCStream does not immediately emit a sample buffer after updateContentFilter
+  // when switching onto a completely static secondary display. Pull one instant
+  // NV12 frame via SCScreenshotManager so display switches never stall.
+  if (capture_immediate_frame && helper) {
+    [SCScreenshotManager captureSampleBufferWithFilter:filter
+                                         configuration:configuration
+                                     completionHandler:^(CMSampleBufferRef sampleBuffer,
+                                                         NSError* screenshotError) {
+      if (!screenshotError && sampleBuffer && CMSampleBufferIsValid(sampleBuffer)) {
+        [helper deliverImmediateScreenshot:sampleBuffer
+                                    stream:source
+                                generation:generation];
+      }
+    }];
+  }
+}
+
+void ScreenCapturerSckImpl::DeliverImmediateScreenshot(
+    SCStream* source, uint64_t generation, CVPixelBufferRef pixelBuffer) {
+  if (!pixelBuffer) return;
+  {
+    std::lock_guard lock(lock_);
+    if (!capture_requested_ || source != stream_ ||
+        generation != configuration_generation_ ||
+        configuration_in_flight_ || awaiting_recovery_filter_ ||
+        idle_image_ != nil) {
+      return;
+    }
+  }
+  OnNewCVPixelBuffer(source, pixelBuffer);
 }
 
 void ScreenCapturerSckImpl::RecoverCapture(uint64_t generation,
@@ -1076,6 +1127,27 @@ static void DeliverPixelBuffer(const ScreenCapturer::cb_desktop_data& callback,
   frame.copy_to_nv12 = &CopyCapturedPixelBufferToNv12;
   const size_t size = static_cast<size_t>(frame.width) * frame.height * 3U / 2U;
   callback(nullptr, static_cast<int>(size), frame.width, frame.height, stream_id.c_str(), &frame);
+}
+
+void ScreenCapturerSckImpl::RequestImmediateFrame() {
+  __attribute__((objc_precise_lifetime)) id image = nil;
+  cb_desktop_data callback;
+  std::string stream_id;
+  {
+    std::lock_guard lock(lock_);
+    if (!capture_requested_ || !stream_running_ || configuration_in_flight_ ||
+        awaiting_recovery_filter_ || !idle_image_ ||
+        applied_filter_revision_ != GetMacPrivacyCaptureState().revision) {
+      return;
+    }
+    image = idle_image_;
+    callback = _on_data;
+    stream_id = current_stream_id_;
+    last_delivery_ = Clock::now();
+  }
+  if (image && callback) {
+    DeliverPixelBuffer(callback, stream_id, (__bridge CVPixelBufferRef)image);
+  }
 }
 
 bool ScreenCapturerSckImpl::CheckCaptureHealth(uint64_t session) {
@@ -1382,6 +1454,7 @@ void ScreenCapturerSckImpl::StartOrReconfigureCapturer() {
 }
 - (void)configurationFinished:(SCStream*)stream generation:(uint64_t)generation
                      revision:(uint64_t)revision complete:(BOOL)complete
+                       filter:(SCContentFilter*)filter
                 configuration:(SCStreamConfiguration*)configuration error:(NSError*)error {
   // SCK may call a completion inline (notably updateContentFilter when nothing
   // changed). The caller can still hold both _capturer_lock and the capturer's
@@ -1392,7 +1465,23 @@ void ScreenCapturerSckImpl::StartOrReconfigureCapturer() {
     std::lock_guard<std::mutex> lock(self->_capturer_lock);
     if (self->_capturer)
       self->_capturer->ConfigurationFinished(stream, generation, revision, complete,
-                                             configuration, error);
+                                             filter, configuration, error);
+  });
+}
+- (void)deliverImmediateScreenshot:(CMSampleBufferRef)sampleBuffer
+                            stream:(SCStream*)stream
+                        generation:(uint64_t)generation {
+  if (!sampleBuffer) return;
+  CFRetain(sampleBuffer);
+  dispatch_async(_completion_queue, ^{
+    CVPixelBufferRef imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
+    {
+      std::lock_guard<std::mutex> lock(self->_capturer_lock);
+      if (self->_capturer && imageBuffer) {
+        self->_capturer->DeliverImmediateScreenshot(stream, generation, imageBuffer);
+      }
+    }
+    CFRelease(sampleBuffer);
   });
 }
 - (void)onShareableContentCreated:(SCShareableContent *)content generation:(uint64_t)generation

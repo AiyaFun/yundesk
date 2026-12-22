@@ -297,6 +297,7 @@ void GuiRuntime::HandleServerControllerDisconnected(
     remote_input_.Disconnect(remote_id);
     devices_.OnControllerConnectionsChanged();
     connection_host_names_.erase(remote_id);
+    controller_platforms_.erase(remote_id);
     controller_history_.erase(remote_id);
     codec_status_controllers_.erase(remote_id);
     privacy_sessions_.Disconnected(remote_id);
@@ -953,14 +954,14 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
           props->params_.signal_server_port = props->signal_port_override_;
           props->params_.turn_mode = MiniRtcTurnAutoUdpTcp;
           props->params_.video_degradation_preference =
-              MiniRtcVideoDegradationPreference::Balanced;
+              MiniRtcVideoDegradationPreference::MaintainResolution;
           if (is_official_target) {
             props->params_.relay_start_bitrate_bps = 2500000;
           }
         } else if (is_official_target) {
           props->params_.turn_mode = MiniRtcTurnAutoUdpTcp;
           props->params_.video_degradation_preference =
-              MiniRtcVideoDegradationPreference::Balanced;
+              MiniRtcVideoDegradationPreference::MaintainResolution;
           props->params_.relay_start_bitrate_bps = 2500000;
         }
         // On the same signaling server, preserve PeerEventHandler::OnSignalExchange
