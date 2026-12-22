@@ -251,11 +251,11 @@ final class ConnectOverlay extends FrameLayout {
         removeCallbacks(resetHintTask);
         if (videoView != null && videoView.getAlpha() < 1f) {
             videoView.animate().cancel();
-            videoView.animate().alpha(1f).setDuration(240)
+            videoView.animate().alpha(1f).setDuration(80)
                     .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f)).start();
         }
         animate().cancel();
-        animate().alpha(0f).scaleX(0.97f).scaleY(0.97f).setDuration(220)
+        animate().alpha(0f).scaleX(0.985f).scaleY(0.985f).setDuration(75)
                 .setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f))
                 .withEndAction(() -> {
                     setVisibility(GONE);

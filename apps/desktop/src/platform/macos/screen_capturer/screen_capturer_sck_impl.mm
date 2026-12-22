@@ -1030,16 +1030,33 @@ void ScreenCapturerSckImpl::ConfigurationFinished(SCStream* source, uint64_t gen
   // when switching onto a completely static secondary display. Pull one instant
   // NV12 frame via SCScreenshotManager so display switches never stall.
   if (capture_immediate_frame && helper) {
-    [SCScreenshotManager captureSampleBufferWithFilter:filter
-                                         configuration:configuration
-                                     completionHandler:^(CMSampleBufferRef sampleBuffer,
-                                                         NSError* screenshotError) {
-      if (!screenshotError && sampleBuffer && CMSampleBufferIsValid(sampleBuffer)) {
-        [helper deliverImmediateScreenshot:sampleBuffer
-                                    stream:source
-                                generation:generation];
-      }
-    }];
+    auto request_screenshot = ^(bool allow_retry) {
+      [SCScreenshotManager captureSampleBufferWithFilter:filter
+                                           configuration:configuration
+                                       completionHandler:^(CMSampleBufferRef sampleBuffer,
+                                                           NSError* screenshotError) {
+        if (!screenshotError && sampleBuffer && CMSampleBufferIsValid(sampleBuffer)) {
+          [helper deliverImmediateScreenshot:sampleBuffer
+                                      stream:source
+                                  generation:generation];
+        } else if (allow_retry) {
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_MSEC),
+                         dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+            [SCScreenshotManager captureSampleBufferWithFilter:filter
+                                                 configuration:configuration
+                                             completionHandler:^(CMSampleBufferRef retrySample,
+                                                                 NSError* retryError) {
+              if (!retryError && retrySample && CMSampleBufferIsValid(retrySample)) {
+                [helper deliverImmediateScreenshot:retrySample
+                                            stream:source
+                                        generation:generation];
+              }
+            }];
+          });
+        }
+      }];
+    };
+    request_screenshot(true);
   }
 }
 
@@ -1392,12 +1409,18 @@ void ScreenCapturerSckImpl::StartOrReconfigureCapturer() {
     return;
   }
 
+  const auto privacy_snapshot = GetMacPrivacyCaptureState();
+  const BOOL on_screen_only =
+      (privacy_snapshot.excluded_windows.empty() &&
+       privacy_snapshot.cursor_window == 0)
+          ? YES
+          : NO;
   auto handler = ^(SCShareableContent *content, NSError *error) {
     [local_helper onShareableContentCreated:content generation:generation
                                     revision:revision error:error];
   };
   [SCShareableContent getShareableContentExcludingDesktopWindows:NO
-                                           onScreenWindowsOnly:NO
+                                           onScreenWindowsOnly:on_screen_only
                                              completionHandler:handler];
 }
 

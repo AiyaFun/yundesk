@@ -855,9 +855,16 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
     // The Windows service owns capture for mirrored (non-LAN) controllers.
     std::erase_if(controllers, [](const auto& id) { return id.rfind("lan/", 0) != 0; });
   }
-  // ConnectedControllers contains admitted inbound sessions. Wake before
-  // querying display modes, even if capture must retry or a portal was retained.
-  bool capture_needed = !controllers.empty();
+  // ConnectedControllers contains admitted inbound sessions. Also pre-start
+  // capture as soon as an inbound controller enters ICE Gathering/Connecting
+  // (when automatic privacy screen is not active) so frame #0 is already cached
+  // in memory the instant DTLS completes.
+  const bool prewarm_capture =
+      controllers.empty() && !owner_.managed_host_frontend_ &&
+      !owner_.config_center_->IsEnablePrivacyScreen() &&
+      !owner_.privacy_.Requested() &&
+      owner_.HasNegotiatingInboundController();
+  bool capture_needed = !controllers.empty() || prewarm_capture;
   screen_sharing_power_.SetSharing(capture_needed);
 
   // Restore the previous session's modes and apply the new controller's saved
@@ -897,7 +904,11 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
   // tick. Drain input's reference to the old session before a new admission.
   allow_capture_start = !WaylandShareEnded() ||
       (newest_epoch > wayland_failed_epoch_ && !owner_.mouse_controller_is_started_);
-  // Preserve a running Wayland portal across reconnects.
+  // Preserve a running Wayland portal across reconnects, and never pop up an
+  // interactive Wayland portal prompt before ICE/DTLS reaches Connected.
+  if (prewarm_capture && linux_capture && linux_capture->UsesWaylandPortal()) {
+    capture_needed = false;
+  }
   capture_needed = capture_needed || (owner_.screen_capturer_is_started_ &&
       linux_capture->UsesWaylandPortal());
 #endif
@@ -914,6 +925,9 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
         owner_.screen_capturer_is_started_ = true;
         wayland_share_ended_ = false;
         next_capture_start_retry_ = {};
+        if (!controllers.empty()) {
+          RequestImmediateFrame();
+        }
       }
     }
   } else if ((!capture_needed || capture_stop_pending_) && owner_.screen_capturer_is_started_) {

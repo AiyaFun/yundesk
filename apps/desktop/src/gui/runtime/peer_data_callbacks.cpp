@@ -779,7 +779,12 @@ void PeerEventHandler::OnReceiveDataBuffer(
       if (accepted && subscription->audio)
         runtime->devices_.StartSpeakerCapturer();
     }
-    if (accepted) runtime->preview_subscriptions_.Set(remote_id, *subscription);
+    if (accepted) {
+      runtime->preview_subscriptions_.Set(remote_id, *subscription);
+      if (subscription->fps > 0) {
+        runtime->devices_.RequestImmediateFrame();
+      }
+    }
     const auto reply = nlohmann::json{
         {"type", "deskhub_preview_status"},
         {"version", subscription->version},
@@ -1277,8 +1282,12 @@ void PeerEventHandler::OnReceiveDataBuffer(
             bound_peer, wire_id.data(), wire_id.size(),
             static_cast<MiniRtcVideoQuality>(settings.quality), settings.frame_rate,
             static_cast<MiniRtcVideoDegradationPreference>(settings.preference)) == 0;
-    if (remote_action.vs.accepted)
+    if (remote_action.vs.accepted) {
       runtime->preview_subscriptions_.SetVideoFrameRate(remote_id, settings.frame_rate);
+      if (settings.frame_rate > 0) {
+        runtime->devices_.RequestImmediateFrame();
+      }
+    }
     LOG_INFO(
         "Video settings: source={} request={} quality={} fps={} preference={} "
         "accepted={}",
@@ -1592,11 +1601,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
             controller_platform == HostPlatform::Android ||
             controller_platform == HostPlatform::HarmonyOS) {
           runtime->next_display_resolution_poll_ = 0;
-          if (const uint32_t ev = runtime->clipboard_.event_type()) {
-            SDL_Event wake{};
-            wake.type = ev;
-            SDL_PushEvent(&wake);
-          }
+          runtime->WakeRuntime();
         }
 #endif
       }

@@ -100,8 +100,156 @@ bool GuiRuntime::HasActiveSession() {
   return std::any_of(connection_status_.begin(), connection_status_.end(),
                      [](const auto& entry) {
                        return entry.second == MiniRtcConnectionStatus::MiniRtcConnectionConnecting ||
+                              entry.second == MiniRtcConnectionStatus::MiniRtcConnectionGathering ||
                               entry.second == MiniRtcConnectionStatus::MiniRtcConnectionConnected;
                      });
+}
+
+void GuiRuntime::ClearStandbyControllerPeer() {
+  MiniRtcPeerPtr* stale_peer = nullptr;
+  std::shared_ptr<PeerEventHandler> stale_events;
+  {
+    std::lock_guard lock(standby_controller_.mutex);
+    ++standby_controller_.epoch;
+    stale_peer = std::exchange(standby_controller_.peer, nullptr);
+    stale_events = std::move(standby_controller_.events);
+    standby_controller_.host.clear();
+    standby_controller_.port = 0;
+    standby_controller_.proxy.clear();
+    standby_controller_.login.clear();
+  }
+  if (stale_events) stale_events->SetStandbyPeer(nullptr);
+  if (stale_peer) {
+    QueueIdPeerClose(stale_peer, std::move(stale_events), "");
+  } else if (stale_events) {
+    stale_events->Deactivate();
+  }
+}
+
+void GuiRuntime::PrewarmStandbyControllerPeer() {
+  if (stopping_ || unattended_host_ || managed_host_frontend_ ||
+      !IdConnectionsAllowed() || client_id_[0] == '\0') {
+    return;
+  }
+  const std::string host = config_center_->GetSignalServerHost();
+  const int port = config_center_->GetSignalServerPort();
+  if (host.empty() || port <= 0) return;
+  const std::string proxy = config_center_->GetSignalingProxy();
+  const std::string desired_login = "C-" + std::string(client_id_);
+  const MiniRtcVideoCodec codec = preferred_video_codec_;
+  const std::string log_path = dll_log_path_;
+  const MiniRtcParams base_params = params_;
+
+  MiniRtcPeerPtr* stale_peer = nullptr;
+  std::shared_ptr<PeerEventHandler> stale_events;
+  uint64_t build_epoch = 0;
+  {
+    std::lock_guard lock(standby_controller_.mutex);
+    if (standby_controller_.building) return;
+    if (standby_controller_.peer && standby_controller_.events &&
+        standby_controller_.host == host && standby_controller_.port == port &&
+        standby_controller_.proxy == proxy &&
+        standby_controller_.login == desired_login &&
+        standby_controller_.codec == codec) {
+      const int st = standby_controller_.events->LastSignalStatus();
+      if (st != static_cast<int>(MiniRtcSignalStatus::MiniRtcSignalFailed) &&
+          st != static_cast<int>(MiniRtcSignalStatus::MiniRtcSignalTlsCertError) &&
+          st != static_cast<int>(MiniRtcSignalStatus::MiniRtcSignalClosed) &&
+          st != static_cast<int>(MiniRtcSignalStatus::MiniRtcSignalServerClosed)) {
+        return;
+      }
+    }
+    stale_peer = std::exchange(standby_controller_.peer, nullptr);
+    stale_events = std::move(standby_controller_.events);
+    standby_controller_.building = true;
+    build_epoch = ++standby_controller_.epoch;
+  }
+  if (stale_events) stale_events->SetStandbyPeer(nullptr);
+  if (stale_peer) {
+    QueueIdPeerClose(stale_peer, std::move(stale_events), "");
+  } else if (stale_events) {
+    stale_events->Deactivate();
+  }
+
+  auto events = std::make_shared<PeerEventHandler>(*this);
+  auto alive = runtime_alive_;
+  std::thread([this, alive, events, base_params, host, port, proxy,
+               desired_login, codec, log_path, build_epoch]() mutable {
+    if (!alive->load(std::memory_order_acquire) || stopping_) {
+      events->Deactivate();
+      if (alive->load(std::memory_order_acquire)) {
+        std::lock_guard lock(standby_controller_.mutex);
+        standby_controller_.building = false;
+      }
+      return;
+    }
+    MiniRtcParams p = base_params;
+    const bool is_official =
+        (host == "yundesk-pub.iyunci.cn" || host == "signal.iyunci.cn");
+    if (is_official) {
+      p.turn_mode = MiniRtcTurnAutoUdpTcp;
+      p.video_degradation_preference =
+          MiniRtcVideoDegradationPreference::MaintainResolution;
+      p.relay_start_bitrate_bps = 2500000;
+    }
+    p.user_id = desired_login.c_str();
+    p.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
+    p.user_data = events.get();
+
+    MiniRtcPeerPtr* peer = MiniRtcCreatePeerWithSignalingProxy(
+        &p, log_path.c_str(), codec, proxy.c_str());
+    bool ok = false;
+    if (peer) {
+      events->SetStandbyPeer(peer);
+      RemoteSession labels;
+      MiniRtcAddAudioStream(peer, labels.audio_label_.c_str());
+      MiniRtcAddAudioStream(peer, kMicrophoneStream);
+      MiniRtcAddDataStream(peer, labels.data_label_.c_str(), false);
+      MiniRtcAddDataStream(peer, labels.mouse_label_.c_str(), true);
+      MiniRtcAddDataStream(peer, kCursorImageStream, true);
+      MiniRtcAddDataStream(peer, labels.keyboard_label_.c_str(), true);
+      MiniRtcAddDataStream(peer, labels.control_data_label_.c_str(), true);
+      MiniRtcAddDataStream(peer, labels.file_label_.c_str(), true);
+      MiniRtcAddDataStream(peer, labels.file_feedback_label_.c_str(), true);
+      MiniRtcAddDataStream(peer, labels.clipboard_label_.c_str(), true);
+      MiniRtcAddDataStream(peer, kClipboardFilesStream, true);
+      ok = (MiniRtcInit(peer) == 0);
+    }
+    if (!ok || !alive->load(std::memory_order_acquire)) {
+      events->SetStandbyPeer(nullptr);
+      events->Deactivate();
+      if (peer) MiniRtcDestroyPeer(&peer);
+      if (alive->load(std::memory_order_acquire)) {
+        std::lock_guard lock(standby_controller_.mutex);
+        standby_controller_.building = false;
+      }
+      return;
+    }
+
+    bool discard = false;
+    {
+      std::lock_guard lock(standby_controller_.mutex);
+      standby_controller_.building = false;
+      if (stopping_ || standby_controller_.epoch != build_epoch ||
+          standby_controller_.peer != nullptr) {
+        discard = true;
+      } else {
+        standby_controller_.peer = peer;
+        standby_controller_.events = events;
+        standby_controller_.params = p;
+        standby_controller_.host = host;
+        standby_controller_.port = port;
+        standby_controller_.proxy = proxy;
+        standby_controller_.login = desired_login;
+        standby_controller_.codec = codec;
+      }
+    }
+    if (discard) {
+      events->SetStandbyPeer(nullptr);
+      events->Deactivate();
+      MiniRtcDestroyPeer(&peer);
+    }
+  }).detach();
 }
 
 void GuiRuntime::MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props) {
@@ -578,6 +726,7 @@ void GuiRuntime::CloseServerController(const std::string& remote_id) {
 }
 
 void GuiRuntime::CloseConnectionPeer() {
+  ClearStandbyControllerPeer();
   if (!peer_) {
     announcements_.Reset();
     return;
@@ -901,6 +1050,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
 
   if (!exists) {
     MiniRtcPeerPtr* peer_to_init = nullptr;
+    MiniRtcPeerPtr* warm_peer_used = nullptr;
     std::string local_id;
 
     {
@@ -913,6 +1063,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->history_password_revision_ = thumbnail_->PasswordRevision(remote_id);
         const std::string cur_host = config_center_->GetSignalServerHost();
         const int cur_port = config_center_->GetSignalServerPort();
+        const std::string cur_proxy = config_center_->GetSignalingProxy();
         const bool is_cross_server =
             has_signal_override &&
             (override_host != cur_host || override_port != cur_port);
@@ -941,78 +1092,130 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->control_mouse_ = !background;
         props->enable_mouse_control_ = !background;
         props->audio_capture_button_pressed_ = !background;
-        memcpy(&props->params_, &params_, sizeof(MiniRtcParams));
-        const bool is_official_target =
-            effective_host == "yundesk-pub.iyunci.cn" ||
-            effective_host == "signal.iyunci.cn";
-        if (has_signal_override) {
-          props->signal_host_override_ = override_host;
-          props->signal_port_override_ = override_port;
-          std::snprintf(props->params_.signal_server_ip,
-                        sizeof(props->params_.signal_server_ip), "%s",
-                        props->signal_host_override_.c_str());
-          props->params_.signal_server_port = props->signal_port_override_;
-          props->params_.turn_mode = MiniRtcTurnAutoUdpTcp;
-          props->params_.video_degradation_preference =
-              MiniRtcVideoDegradationPreference::MaintainResolution;
-          if (is_official_target) {
+
+        MiniRtcPeerPtr* warm_peer = nullptr;
+        std::shared_ptr<PeerEventHandler> warm_events;
+        MiniRtcParams warm_params{};
+        if (!is_cross_server && client_id_[0] != '\0') {
+          std::lock_guard slock(standby_controller_.mutex);
+          if (standby_controller_.peer && standby_controller_.events &&
+              standby_controller_.host == effective_host &&
+              standby_controller_.port == effective_port &&
+              standby_controller_.proxy == cur_proxy &&
+              standby_controller_.login == props->local_id_ &&
+              standby_controller_.codec == preferred_video_codec_) {
+            const int st = standby_controller_.events->LastSignalStatus();
+            if (st != static_cast<int>(MiniRtcSignalStatus::MiniRtcSignalFailed) &&
+                st != static_cast<int>(MiniRtcSignalStatus::MiniRtcSignalTlsCertError) &&
+                st != static_cast<int>(MiniRtcSignalStatus::MiniRtcSignalClosed) &&
+                st != static_cast<int>(MiniRtcSignalStatus::MiniRtcSignalServerClosed)) {
+              warm_peer = std::exchange(standby_controller_.peer, nullptr);
+              warm_events = std::move(standby_controller_.events);
+              warm_params = standby_controller_.params;
+              ++standby_controller_.epoch;
+            }
+          }
+        }
+
+        if (warm_peer && warm_events) {
+          warm_events->SetStandbyPeer(nullptr);
+          props->params_ = warm_params;
+          props->params_.user_id = props->local_id_.c_str();
+          props->params_.user_data = warm_events.get();
+          props->peer_events_ = std::move(warm_events);
+          props->peer_ = warm_peer;
+          const int st = props->peer_events_->LastSignalStatus();
+          if (st >= 0) {
+            props->signal_status_ = static_cast<MiniRtcSignalStatus>(st);
+            props->signal_connected_ =
+                (st == static_cast<int>(MiniRtcSignalStatus::MiniRtcSignalConnected));
+          }
+          props->connection_status_.store(
+              MiniRtcConnectionStatus::MiniRtcConnectionConnecting);
+          if (!background) show_connection_status_window_ = true;
+          warm_peer_used = warm_peer;
+          local_id = props->local_id_;
+        } else {
+          memcpy(&props->params_, &params_, sizeof(MiniRtcParams));
+          const bool is_official_target =
+              effective_host == "yundesk-pub.iyunci.cn" ||
+              effective_host == "signal.iyunci.cn";
+          if (has_signal_override) {
+            props->signal_host_override_ = override_host;
+            props->signal_port_override_ = override_port;
+            std::snprintf(props->params_.signal_server_ip,
+                          sizeof(props->params_.signal_server_ip), "%s",
+                          props->signal_host_override_.c_str());
+            props->params_.signal_server_port = props->signal_port_override_;
+            props->params_.turn_mode = MiniRtcTurnAutoUdpTcp;
+            props->params_.video_degradation_preference =
+                MiniRtcVideoDegradationPreference::MaintainResolution;
+            if (is_official_target) {
+              props->params_.relay_start_bitrate_bps = 2500000;
+            }
+          } else if (is_official_target) {
+            props->params_.turn_mode = MiniRtcTurnAutoUdpTcp;
+            props->params_.video_degradation_preference =
+                MiniRtcVideoDegradationPreference::MaintainResolution;
             props->params_.relay_start_bitrate_bps = 2500000;
           }
-        } else if (is_official_target) {
-          props->params_.turn_mode = MiniRtcTurnAutoUdpTcp;
-          props->params_.video_degradation_preference =
-              MiniRtcVideoDegradationPreference::MaintainResolution;
-          props->params_.relay_start_bitrate_bps = 2500000;
+          // On the same signaling server, preserve PeerEventHandler::OnSignalExchange
+          // so C-<client_id> authenticates its registered device_key (required by
+          // crossdesk_server when client_id has login_public_key bound, and used for
+          // Trusted Devices & Auto-Unlock). On foreign cross-server nodes, use the
+          // ephemeral non-9-digit guest ID above without host device_key exchange so
+          // foreign servers never reject with AUTHENTICATION_FAILED or DEVICE_KEY_REQUIRED.
+          if (is_cross_server) {
+            props->params_.on_signal_exchange = nullptr;
+          }
+          props->params_.user_id = props->local_id_.c_str();
+          props->params_.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
+          props->peer_events_ = std::make_shared<PeerEventHandler>(*this);
+          props->params_.user_data = props->peer_events_.get();
+          props->peer_ = MiniRtcCreatePeerWithSignalingProxy(
+              &props->params_, dll_log_path_.c_str(), preferred_video_codec_,
+              cur_proxy.c_str());
+
+          props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionConnecting);
+          if (!background) show_connection_status_window_ = true;
+
+          if (!props->peer_) {
+            LOG_INFO("Create peer instance failed");
+            return -1;
+          }
+
+          MiniRtcAddAudioStream(props->peer_, props->audio_label_.c_str());
+          MiniRtcAddAudioStream(props->peer_, kMicrophoneStream);
+          MiniRtcAddDataStream(props->peer_, props->data_label_.c_str(), false);
+          MiniRtcAddDataStream(props->peer_, props->mouse_label_.c_str(), true);
+          MiniRtcAddDataStream(props->peer_, kCursorImageStream, true);
+          MiniRtcAddDataStream(props->peer_, props->keyboard_label_.c_str(), true);
+          MiniRtcAddDataStream(props->peer_, props->control_data_label_.c_str(), true);
+          MiniRtcAddDataStream(props->peer_, props->file_label_.c_str(), true);
+          MiniRtcAddDataStream(props->peer_, props->file_feedback_label_.c_str(), true);
+          MiniRtcAddDataStream(props->peer_, props->clipboard_label_.c_str(), true);
+          MiniRtcAddDataStream(props->peer_, kClipboardFilesStream, true);
+
+          props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionConnecting);
+
+          peer_to_init = props->peer_;
+          local_id = props->local_id_;
         }
-        // On the same signaling server, preserve PeerEventHandler::OnSignalExchange
-        // so C-<client_id> authenticates its registered device_key (required by
-        // crossdesk_server when client_id has login_public_key bound, and used for
-        // Trusted Devices & Auto-Unlock). On foreign cross-server nodes, use the
-        // ephemeral non-9-digit guest ID above without host device_key exchange so
-        // foreign servers never reject with AUTHENTICATION_FAILED or DEVICE_KEY_REQUIRED.
-        if (is_cross_server) {
-          props->params_.on_signal_exchange = nullptr;
-        }
-        props->params_.user_id = props->local_id_.c_str();
-        props->params_.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
-        props->peer_events_ = std::make_shared<PeerEventHandler>(*this);
-        props->params_.user_data = props->peer_events_.get();
-        props->peer_ = MiniRtcCreatePeerWithSignalingProxy(
-            &props->params_, dll_log_path_.c_str(), preferred_video_codec_,
-            config_center_->GetSignalingProxy().c_str());
-
-        props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionConnecting);
-        if (!background) show_connection_status_window_ = true;
-
-        if (!props->peer_) {
-          LOG_INFO("Create peer instance failed");
-          return -1;
-        }
-
-        MiniRtcAddAudioStream(props->peer_, props->audio_label_.c_str());
-        MiniRtcAddAudioStream(props->peer_, kMicrophoneStream);
-        MiniRtcAddDataStream(props->peer_, props->data_label_.c_str(), false);
-        MiniRtcAddDataStream(props->peer_, props->mouse_label_.c_str(), true);
-        MiniRtcAddDataStream(props->peer_, kCursorImageStream, true);
-        MiniRtcAddDataStream(props->peer_, props->keyboard_label_.c_str(), true);
-        MiniRtcAddDataStream(props->peer_, props->control_data_label_.c_str(), true);
-        MiniRtcAddDataStream(props->peer_, props->file_label_.c_str(), true);
-        MiniRtcAddDataStream(props->peer_, props->file_feedback_label_.c_str(), true);
-        MiniRtcAddDataStream(props->peer_, props->clipboard_label_.c_str(), true);
-        MiniRtcAddDataStream(props->peer_, kClipboardFilesStream, true);
-
-        props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionConnecting);
-
-        peer_to_init = props->peer_;
-        local_id = props->local_id_;
       }
     }
 
-    if (peer_to_init) {
+    if (warm_peer_used) {
+      LOG_INFO("Using prewarmed standby controller peer");
+      MiniRtcVerifySignal(warm_peer_used);
+      PrewarmStandbyControllerPeer();
+    } else if (peer_to_init) {
       LOG_INFO("Create peer instance successful");
       LOG_DEBUG("Local peer id: [{}]", local_id);
       MiniRtcInit(peer_to_init);
       LOG_INFO("Peer initialization finished");
+      if (!has_signal_override) {
+        PrewarmStandbyControllerPeer();
+      }
     }
   }
 

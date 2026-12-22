@@ -89,6 +89,7 @@ class GuiRuntime : protected gui_detail::GuiState {
                          const char* label);
   std::shared_ptr<PeerEventHandler> ControllerEvents(const std::string& id);
   std::vector<std::string> ConnectedControllers(uint64_t* newest_epoch = nullptr);
+  bool HasNegotiatingInboundController();
   std::unique_ptr<lan::SessionManager> lan_;
   std::unique_ptr<lan::WebViewerServer> lan_web_viewer_;
   std::string lan_error_, lan_expected_key_;
@@ -130,6 +131,8 @@ class GuiRuntime : protected gui_detail::GuiState {
   int ConnectTo(const std::string& remote_id, const char* password,
                 bool remember_password, bool bypass_presence_check = false,
                 bool background = false);
+  void PrewarmStandbyControllerPeer();
+  void ClearStandbyControllerPeer();
   // UI thread: mute this receiver without stopping audio for other controllers.
   void MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props);
   void UnmuteRemoteAudio(const std::shared_ptr<RemoteSession>& props);
@@ -437,13 +440,29 @@ class GuiRuntime : protected gui_detail::GuiState {
   // waiting for the next fallback timer tick. Set once by the application shell
   // (macOS uses its display scheduler, other platforms post to the Slint event
   // loop) and cleared during shutdown.
+  struct StandbyControllerSlot {
+    std::mutex mutex;
+    MiniRtcPeerPtr* peer = nullptr;
+    std::shared_ptr<PeerEventHandler> events;
+    MiniRtcParams params{};
+    std::string host;
+    int port = 0;
+    std::string proxy;
+    std::string login;
+    MiniRtcVideoCodec codec = MiniRtcVideoCodec::H264;
+    bool building = false;
+    uint64_t epoch = 0;
+  };
+  StandbyControllerSlot standby_controller_;
   std::shared_ptr<const std::function<void()>> video_frame_wakeup_;
+  std::shared_ptr<const std::function<void()>> runtime_wakeup_;
   void NotifyVideoFrameReady(RemoteSession& session) {
     session.frame_dirty_ = true;
     if (auto wake = std::atomic_load_explicit(&video_frame_wakeup_,
                                               std::memory_order_acquire))
       (*wake)();
   }
+  void WakeRuntime();
 
  private:
   friend class ClipboardController;

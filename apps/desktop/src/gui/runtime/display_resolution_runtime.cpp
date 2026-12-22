@@ -308,11 +308,7 @@ void GuiRuntime::ReceiveDisplayResolutionStartup(
     needs_wake = initial.state.NeedsApply();
   }
   if (needs_wake) {
-    if (const uint32_t ev = clipboard_.event_type()) {
-      SDL_Event wake{};
-      wake.type = ev;
-      SDL_PushEvent(&wake);
-    }
+    WakeRuntime();
   }
 }
 
@@ -478,6 +474,7 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
           devices_.SyncDisplayInfo();
           last_display_resolutions_.clear();
           next_display_resolution_poll_ = 0;
+          devices_.RequestImmediateFrame();
         }
       }
     } else if (!want_mobile_mirror &&

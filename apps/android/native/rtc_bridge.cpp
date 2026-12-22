@@ -350,6 +350,7 @@ struct Session {
   }
   void Surface(JNIEnv* env, jobject surface) {
     std::optional<VideoPicture> replay;
+    bool need_immediate_kf = false;
     {
       std::lock_guard<std::mutex> lock(render_mutex);
       const auto next_gen = ++video_generation;
@@ -365,9 +366,12 @@ struct Session {
         replay->generation = next_gen;
       } else if (!window) {
         early_picture.reset();
+      } else if (connected.load(std::memory_order_acquire)) {
+        need_immediate_kf = true;
       }
     }
     if (replay) renderer.Submit(std::move(*replay));
+    else if (need_immediate_kf) RequestKeyFrame(0);
   }
   ~Session() {
     // API calls and destruction share the Java RTC executor. Release any
@@ -805,13 +809,12 @@ void Video(const MiniRtcVideoFrame* frame, const char*, size_t,
   auto picture = VideoPicture::RetainOrCopy(*frame, generation);
   if (!picture) return;
   if (!s->surface_ready) {
-    if (!picture->IsSurface()) {
-      std::lock_guard<std::mutex> lock(s->render_mutex);
-      if (!s->surface_ready) {
-        s->early_picture = std::move(*picture);
-        return;
-      }
-    } else {
+    std::lock_guard<std::mutex> lock(s->render_mutex);
+    if (!s->surface_ready) {
+      // Retain only the single newest decoded frame (both MediaCodec Surface
+      // tokens and CPU NV12) so an early keyframe arriving before TextureView
+      // layout renders immediately when Surface attaches.
+      s->early_picture = std::move(*picture);
       return;
     }
   }
@@ -823,7 +826,12 @@ void RenderVideo(Session* s, VideoPicture picture) {
   if (s->stopping || !s->window || picture.generation != s->video_generation) return;
   const bool size_changed = s->width != w || s->height != h;
   if (picture.IsSurface()) {
-    if (picture.RenderSurface(s->window) != 0) return;
+    if (picture.RenderSurface(s->window) != 0) {
+      if (s->connected.load(std::memory_order_acquire) && s->width == 0) {
+        s->RequestKeyFrame(0);
+      }
+      return;
+    }
     // Keep a consumed token to detach the codec before Surface destruction,
     // monitor switching, or CPU rendering after a software fallback.
     s->surface_picture = picture;

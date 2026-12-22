@@ -2193,6 +2193,19 @@ void GuiApplication::InitializeUi() {
       std::make_shared<const std::function<void()>>(
           [this] { RequestVideoPresent(); }), std::memory_order_release);
 #endif
+  std::atomic_store_explicit(&runtime_wakeup_,
+      std::make_shared<const std::function<void()>>([this] {
+        static std::atomic<bool> queued{false};
+        if (queued.exchange(true, std::memory_order_acq_rel)) return;
+        slint::invoke_from_event_loop([this] {
+          queued.store(false, std::memory_order_release);
+          if (!exit_) {
+            UpdateTickInterval();
+            Tick();
+          }
+        });
+      }),
+      std::memory_order_release);
   // Keep the native Windows frame. On some OpenGL drivers winit's undecorated
   // window draws at the caption inset while mouse events use the client origin.
 #if defined(__linux__) && !defined(__OHOS__)
@@ -12522,6 +12535,8 @@ void GuiApplication::Cleanup() {
   // This covers every platform: the wakeup may be invoked from a decoder thread
   // that outlives the window.
   video_present_enabled_.store(false, std::memory_order_relaxed);
+  std::atomic_store_explicit(&runtime_wakeup_,
+      std::shared_ptr<const std::function<void()>>{}, std::memory_order_release);
   std::atomic_store_explicit(&video_frame_wakeup_,
       std::shared_ptr<const std::function<void()>>{}, std::memory_order_release);
 #if defined(__APPLE__)

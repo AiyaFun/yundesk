@@ -1598,8 +1598,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 }
 
 - (void)prewarmControllerPeer {
-  if (_state->warm_controller_peer || _state->controller_peer ||
-      !_state->pending_remote_id.empty() || !_state->identity_ready ||
+  if (_state->warm_controller_peer || !_state->identity_ready ||
       _state->identity_base.empty() || _state->signal_host.empty()) {
     return;
   }
@@ -1680,6 +1679,10 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
                                 _state->pending_password;
     MiniRtcJoinConnection(_state->controller_peer, join_id.c_str());
     _state->transmission_id = _state->pending_remote_id;
+    __weak CrossDeskRTCBridge *weakSelf = self;
+    dispatch_async(_rtcQueue, ^{
+      [weakSelf prewarmControllerPeer];
+    });
     return;
   }
   if (!direct && _state->warm_controller_peer) {
@@ -1807,6 +1810,9 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   _selectedDisplay.store(0);
   _receivedVideoFrames.store(0);
   [self resetVideoDelivery];
+  if (_state->pending_remote_id.empty()) {
+    [self prewarmControllerPeer];
+  }
 }
 
 - (void)handleSignalState:(CrossDeskSignalState)state

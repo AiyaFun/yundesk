@@ -285,6 +285,7 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
       runtime->need_to_send_recent_connections_ = true;
       LOG_INFO("Connected to signal server");
       SendClientInfo(runtime->peer_, client_id);
+      runtime->PrewarmStandbyControllerPeer();
       std::lock_guard<std::mutex> lock(runtime->password_change_mutex_);
       if (runtime->credential_recovery_in_progress_) {
         if (!handler->device_login_.UsedPassword()) {
@@ -315,6 +316,7 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
     if (client_id.rfind("C-", 0) != 0) {
       return;
     }
+    handler->RecordSignalStatus(status);
 
     decltype(runtime->FindRemoteSession("")) props;
     {
@@ -330,7 +332,14 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
       std::string remote_id(client_id.begin() + 2, client_id.end());
       props = runtime->FindRemoteSession(remote_id);
     }
-    if (!props) return;
+    if (!props) {
+      if (status == MiniRtcSignalStatus::MiniRtcSignalConnected) {
+        if (MiniRtcPeerPtr* warm_peer = handler->StandbyPeer()) {
+          SendClientInfo(warm_peer, client_id);
+        }
+      }
+      return;
+    }
     props->signal_status_ = status;
     if (MiniRtcSignalStatus::MiniRtcSignalConnecting == status) {
       props->signal_connected_ = false;
@@ -341,11 +350,7 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
       if (props->rejoin_ && !props->closing_) {
         runtime->last_rejoin_check_time_ = {};
         runtime->need_to_rejoin_ = true;
-        if (const uint32_t ev = runtime->clipboard_.event_type()) {
-          SDL_Event wake{};
-          wake.type = ev;
-          SDL_PushEvent(&wake);
-        }
+        runtime->WakeRuntime();
       }
     } else if (MiniRtcSignalStatus::MiniRtcSignalFailed == status) {
       props->signal_connected_ = false;
@@ -497,11 +502,7 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
               props->peer_,
               MakeDisplayStreamId(props->selected_display_.load()).c_str());
         }
-        if (const uint32_t ev = runtime->clipboard_.event_type()) {
-          SDL_Event wake{};
-          wake.type = ev;
-          SDL_PushEvent(&wake);
-        }
+        runtime->WakeRuntime();
         break;
       }
       case MiniRtcConnectionStatus::MiniRtcConnectionDisconnected:
@@ -670,6 +671,7 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
 #endif
       runtime->devices_.OnControllerConnectionsChanged();
     }
+    runtime->WakeRuntime();
 
     if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
 #if _WIN32

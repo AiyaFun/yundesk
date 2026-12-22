@@ -67,7 +67,7 @@ final class NativeSession implements AutoCloseable {
     private static final ExecutorService RTC = Executors.newSingleThreadExecutor(r -> new Thread(r, "CrossDesk RTC"));
     private static final ExecutorService AUX = Executors.newSingleThreadExecutor(r -> new Thread(r, "CrossDesk Aux"));
     private static final ScheduledExecutorService KF_SCHED = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "CrossDesk KeyFrame"));
-    private static final long[] KF_RETRY_MS = {180L, 520L, 1200L, 2600L};
+    private static final long[] KF_RETRY_MS = {90L, 260L, 700L, 1600L};
     private static volatile String cachedTrustKey;
     private final java.util.List<ScheduledFuture<?>> kfTasks = new java.util.ArrayList<>();
     private volatile boolean firstFrameReceived;

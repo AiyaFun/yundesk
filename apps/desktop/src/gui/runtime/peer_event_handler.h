@@ -45,6 +45,19 @@ public:
   bool IsDirect() const { return direct_bound_; }
   void SetDirectPeer(MiniRtcPeerPtr* peer) { direct_peer_ = peer; }
   MiniRtcPeerPtr* DirectPeer() const { return direct_peer_; }
+  void SetStandbyPeer(MiniRtcPeerPtr* peer) {
+    standby_peer_.store(peer, std::memory_order_release);
+  }
+  MiniRtcPeerPtr* StandbyPeer() const {
+    return standby_peer_.load(std::memory_order_acquire);
+  }
+  void RecordSignalStatus(MiniRtcSignalStatus status) {
+    last_signal_status_.store(static_cast<int>(status),
+                              std::memory_order_release);
+  }
+  int LastSignalStatus() const {
+    return last_signal_status_.load(std::memory_order_acquire);
+  }
   void FlushEarlyData();
   void ApplyConnectionStatus(MiniRtcConnectionStatus status, const std::string& id,
                              int64_t connected_at = 0) {
@@ -94,6 +107,8 @@ private:
   std::weak_ptr<lan::Session> direct_;
   bool direct_bound_ = false;
   MiniRtcPeerPtr* direct_peer_ = nullptr;
+  std::atomic<MiniRtcPeerPtr*> standby_peer_{nullptr};
+  std::atomic<int> last_signal_status_{-1};
   std::mutex early_data_mutex_;
   std::vector<std::string> early_data_;
   size_t early_data_bytes_ = 0;

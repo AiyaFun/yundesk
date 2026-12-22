@@ -4,6 +4,8 @@
 
 #include "rd_log.h"
 #include "runtime/gui_runtime.h"
+
+#include <SDL3/SDL_events.h>
 #if defined(__linux__) && !defined(__OHOS__)
 #include "platform/linux/headless/headless_console.h"
 #endif
@@ -282,9 +284,31 @@ std::vector<std::string> GuiRuntime::ConnectedControllers(uint64_t* newest_epoch
   }
   return ids;
 }
+bool GuiRuntime::HasNegotiatingInboundController() {
+  std::shared_lock lock(connection_status_mutex_);
+  for (const auto& [_, status] : connection_status_) {
+    if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnecting ||
+        status == MiniRtcConnectionStatus::MiniRtcConnectionGathering) {
+      return true;
+    }
+  }
+  return false;
+}
+void GuiRuntime::WakeRuntime() {
+  if (auto wake = std::atomic_load_explicit(&runtime_wakeup_,
+                                            std::memory_order_acquire)) {
+    (*wake)();
+  }
+  if (const uint32_t ev = clipboard_.event_type()) {
+    SDL_Event sdl_wake{};
+    sdl_wake.type = ev;
+    SDL_PushEvent(&sdl_wake);
+  }
+}
 void GuiRuntime::BeginShutdown() {
   if (stopping_) return;
   stopping_ = true;
+  ClearStandbyControllerPeer();
   StopMicrophone();
   shutdown_report_at_ =
       std::chrono::steady_clock::now() + std::chrono::seconds(5);
