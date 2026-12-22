@@ -2,7 +2,9 @@
 """Safely cherry-pick commits from cnb/main onto sanitized origin/main with leak guards."""
 
 import argparse
+import hashlib
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -13,12 +15,19 @@ FORBIDDEN_PATHS = {
     ".cnb.yml",
     "deps/submodules/minirtc-patches/52491b-macos-signaling-ca.patch",
 }
-FORBIDDEN_LITERALS = (
-    "43.143.101.145",
-    "6f5953793024f3c9110c8980d56926ac2109593d38236c6e65996bded2740f09",
-    "BEGIN PRIVATE KEY",
-    "BEGIN EC PRIVATE KEY",
+# Store SHA-256 digests of private host/pin tokens so this public script never discloses them.
+FORBIDDEN_TOKEN_SHA256 = {
+    "406560d9d1c74af3f221bcd19959a38aa3fa2b688e282acea7180d560c95cd43",
+    "5d321755f15708372dead9cda4923249f2ae3a31a31e28eec268046b7667c3f0",
+}
+PEM_MARK = "-----" + "BEGIN"
+FORBIDDEN_SUBSTRINGS = (
+    f"{PEM_MARK} PRIVATE KEY-----",
+    f"{PEM_MARK} EC PRIVATE KEY-----",
+    f"{PEM_MARK} RSA PRIVATE KEY-----",
+    f"{PEM_MARK} OPENSSH PRIVATE KEY-----",
 )
+TOKEN_RE = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]{64}")
 
 
 def git(*args, cwd=ROOT):
@@ -50,9 +59,13 @@ def main():
             if line.startswith("+") and not line.startswith("+++")
         ]
         joined = "\n".join(added_lines)
-        for token in FORBIDDEN_LITERALS:
-            if token in joined:
-                raise RuntimeError(f"Blocked public push: forbidden private literal detected: {token!r}")
+        for sub in FORBIDDEN_SUBSTRINGS:
+            if sub in joined:
+                raise RuntimeError(f"Blocked public push: forbidden key material detected: {sub!r}")
+        for match in TOKEN_RE.findall(joined):
+            digest = hashlib.sha256(match.lower().encode("ascii")).hexdigest()
+            if digest in FORBIDDEN_TOKEN_SHA256:
+                raise RuntimeError("Blocked public push: forbidden private host/pin token detected")
 
         head_sha = git("rev-parse", "HEAD", cwd=wt)
         if args.dry_run:
