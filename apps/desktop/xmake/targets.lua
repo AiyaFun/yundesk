@@ -189,6 +189,19 @@ function setup_targets()
             "apps/desktop/src/gui/features/input/remote_input_dispatcher.cpp")
         if is_plat("linux") then add_syslinks("pthread") end
 
+    -- Links the patched MiniRTC estimator, not a copy of its rules.
+    target("idle_bitrate_floor_test")
+        set_kind("binary")
+        set_default(false)
+        add_packages("spdlog")
+        add_includedirs("deps/submodules/minirtc/src/common",
+            "deps/submodules/minirtc/src/qos", "deps/submodules/minirtc/src/log")
+        add_files("apps/desktop/tests/idle_bitrate_floor_test.cpp",
+            "deps/submodules/minirtc/src/qos/aimd_rate_control.cc",
+            "deps/submodules/minirtc/src/qos/link_capacity_estimator.cc",
+            "deps/submodules/minirtc/src/qos/bwe_defines.cc",
+            "deps/submodules/minirtc/src/common/api/units/*.cc")
+
     if is_os("macosx") then
         target("macos_keyboard_capturer_test")
             set_kind("binary")

@@ -1,0 +1,114 @@
+diff --git a/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm b/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm
+index 1726aca..369ea5a 100644
+--- a/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm
++++ b/src/media/video/encode/video_toolbox/video_toolbox_encoder.mm
+@@ -113,6 +113,8 @@ class VideoToolboxEncoder::Impl {
+   // Publish both dimensions together so a resize cannot expose a mixed pair.
+   atomic<uint64_t> resolution_snapshot_{0};
+   atomic<uint64_t> failed_generation_{0};
++  atomic<uint64_t> dropped_frames_{0};
++  atomic<int64_t> dropped_frames_logged_ms_{0};
+   int64_t next_recovery_attempt_ms_ = 0;
+ 
+   mutex callback_lock_;
+@@ -887,6 +889,16 @@ void VideoToolboxEncoder::Impl::CompressionOutputCallback(void* outputCallbackRe
+   }
+   if (!sampleBuffer ||
+       !CMSampleBufferDataIsReady(sampleBuffer)) {
++    // Rate limits can make the encoder skip a frame. Nothing else reports it,
++    // and a still desktop then keeps the blurry picture it had.
++    const uint64_t dropped = encoder->dropped_frames_.fetch_add(1) + 1;
++    const int64_t now_ms = encoder->clock_->CurrentTimeMs();
++    int64_t last_ms = encoder->dropped_frames_logged_ms_.load();
++    if (now_ms - last_ms >= 1000 &&
++        encoder->dropped_frames_logged_ms_.compare_exchange_strong(last_ms, now_ms)) {
++      LOG_INFO("{} produced no output for a frame: total={} flags={}",
++               encoder->GetEncoderName(), dropped, static_cast<uint32_t>(infoFlags));
++    }
+     return;
+   }
+   encoder->HandleEncodedSampleBuffer(sampleBuffer, std::move(context));
+diff --git a/src/qos/aimd_rate_control.cc b/src/qos/aimd_rate_control.cc
+index a23ea96..019da83 100644
+--- a/src/qos/aimd_rate_control.cc
++++ b/src/qos/aimd_rate_control.cc
+@@ -29,6 +29,11 @@ namespace {
+ 
+ constexpr TimeDelta kDefaultRtt = TimeDelta::Millis(200);
+ constexpr double kDefaultBackoffFactor = 0.85;
++// Enough to encode a changed desktop legibly on the first frame.
++constexpr DataRate kIdleDecreaseFloor = DataRate::KilobitsPerSec(1500);
++// Overuse which outlasts a delay spike means that even light content does not
++// fit the link. Holding the rate any longer would let the queue grow.
++constexpr TimeDelta kDelaySpikeDuration = TimeDelta::Millis(300);
+ 
+ constexpr char kBweBackOffFactorExperiment[] = "WebRTC-BweBackOffFactor";
+ 
+@@ -240,6 +245,11 @@ void AimdRateControl::ChangeBitrate(const RateControlInput& input,
+     case RateControlState::kRcDecrease: {
+       DataRate decreased_bitrate = DataRate::PlusInfinity();
+ 
++      if (at_time - overuse_episode_last_ > TimeDelta::Millis(1000))
++        overuse_episode_start_ = at_time;
++      overuse_episode_last_ = at_time;
++      const bool delay_spike =
++          at_time - overuse_episode_start_ <= kDelaySpikeDuration;
+       const bool isolated_overuse =
+           !time_last_bitrate_decrease_.IsFinite() ||
+           at_time - time_last_bitrate_decrease_ > TimeDelta::Millis(1000);
+@@ -275,6 +285,22 @@ void AimdRateControl::ChangeBitrate(const RateControlInput& input,
+               std::max(decreased_bitrate, current_bitrate_ * 0.55);
+         }
+       }
++      if (send_side_ && bitrate_is_initialized_ && delay_spike &&
++          (in_alr_ || sparse_desktop_throughput)) {
++        // Overuse lasts for several feedbacks even in a short delay spike, and
++        // each one lands here again within milliseconds. Bound every step, or
++        // the second one would collapse the target to what an idle desktop
++        // happened to send, and the next screen change is encoded as mush.
++        // Persistent overuse still falls back to the measured throughput.
++        decreased_bitrate = std::max(decreased_bitrate, current_bitrate_ * 0.55);
++        if (in_alr_) {
++          // While application-limited this rate is not being sent, so holding
++          // it adds no queue. Once the screen moves, ALR ends and the measured
++          // throughput takes over again.
++          decreased_bitrate = std::max(
++              decreased_bitrate, std::min(current_bitrate_, kIdleDecreaseFloor));
++        }
++      }
+ 
+       if (decreased_bitrate > current_bitrate_) {
+         // TODO(terelius): The link_capacity estimate may be based on old
+@@ -296,10 +322,16 @@ void AimdRateControl::ChangeBitrate(const RateControlInput& input,
+           last_decrease_ = current_bitrate_ - *new_bitrate;
+         }
+       }
++      if (new_bitrate.has_value() && *new_bitrate < current_bitrate_ * 0.7) {
++        LOG_INFO("BWE drop: {} -> {} kbps, acked_kbps={} alr={} isolated={}",
++                 current_bitrate_.kbps(), new_bitrate->kbps(),
++                 estimated_throughput.kbps(), in_alr_, isolated_overuse);
++      }
+ 
+       const bool skip_idle_capacity_poison =
+-          send_side_ && bitrate_is_initialized_ && isolated_overuse &&
+-          (in_alr_ || sparse_desktop_throughput);
++          send_side_ && bitrate_is_initialized_ &&
++          ((in_alr_ && delay_spike) ||
++           (isolated_overuse && (in_alr_ || sparse_desktop_throughput)));
+       if (!skip_idle_capacity_poison) {
+         if (estimated_throughput < link_capacity_.LowerBound()) {
+           // The current throughput is far from the estimated link capacity.
+diff --git a/src/qos/aimd_rate_control.h b/src/qos/aimd_rate_control.h
+index fa0c7b4..9004da0 100644
+--- a/src/qos/aimd_rate_control.h
++++ b/src/qos/aimd_rate_control.h
+@@ -91,6 +91,9 @@ class AimdRateControl {
+   RateControlState rate_control_state_;
+   Timestamp time_last_bitrate_change_;
+   Timestamp time_last_bitrate_decrease_;
++  // Consecutive delay-triggered decreases, at most a second apart.
++  Timestamp overuse_episode_start_ = Timestamp::MinusInfinity();
++  Timestamp overuse_episode_last_ = Timestamp::MinusInfinity();
+   Timestamp time_first_throughput_estimate_;
+   bool bitrate_is_initialized_;
+   double beta_;

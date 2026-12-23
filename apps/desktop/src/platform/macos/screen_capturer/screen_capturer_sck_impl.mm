@@ -221,7 +221,19 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
   // ARC holds one SCK surface for late viewers and receiver recovery.
   id __strong idle_image_ = nil;
   Clock::time_point last_delivery_{};
+  // After motion stops, repeat the last image: quickly at first, then for long
+  // enough that a bitrate lowered by a network spike has recovered. The encoder
+  // sharpens a still picture only when it is given frames to do so. The check
+  // itself keeps its short period, so new motion always gets the quick ones.
+  static constexpr int kFastSettleRefreshes = 3;
+  static constexpr int kSlowSettleRefreshes = 8;
+  static constexpr std::chrono::milliseconds kSlowSettleInterval{250};
   int post_motion_refreshes_remaining_ = 0;
+  std::chrono::milliseconds SettleInterval() const {
+    return post_motion_refreshes_remaining_ > kSlowSettleRefreshes
+               ? std::chrono::milliseconds(ScreenCapturer::kFinalFrameRefreshDelay)
+               : kSlowSettleInterval;
+  }
   bool settle_timer_armed_ = false;
   void SetCaptureDisplays(const std::vector<CGDirectDisplayID>& display_ids);
   bool invalid_stream_id_logged_ = false;
@@ -1233,7 +1245,7 @@ void ScreenCapturerSckImpl::CheckSettleRefresh(uint64_t session) {
       return;
     }
     const auto now = Clock::now();
-    if (now - last_delivery_ < kFinalFrameRefreshDelay) {
+    if (now - last_delivery_ < SettleInterval()) {
       rearm = true;
       settle_timer_armed_ = true;
       helper = helper_;
@@ -1341,9 +1353,7 @@ void ScreenCapturerSckImpl::OnNewCVPixelBuffer(SCStream* source,
     if (!configuration_in_flight_ || !applied_configuration_ || idle_image_)
       idle_image_ = (__bridge id)pixelBuffer;
     last_delivery_ = Clock::now();
-    // Deliver 2 fast post-motion settle refreshes (~67ms & ~140ms after motion
-    // stops) so any scroll-burst motion QP snaps immediately to crisp text.
-    post_motion_refreshes_remaining_ = 2;
+    post_motion_refreshes_remaining_ = kFastSettleRefreshes + kSlowSettleRefreshes;
     if (!settle_timer_armed_ && helper_) {
       settle_timer_armed_ = true;
       arm_settle = true;

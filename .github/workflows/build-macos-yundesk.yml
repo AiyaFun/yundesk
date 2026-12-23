@@ -64,6 +64,7 @@ jobs:
           git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-secondary-stun-fallback.patch 2>/dev/null || true
           git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-browser-direct-qos-bench.patch
           git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-stable-video-bitrate.patch
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-idle-bitrate-floor.patch
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake

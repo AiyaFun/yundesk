@@ -30,3 +30,9 @@ git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/5249
 ```sh
 git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-stable-video-bitrate.patch
 ```
+
+空闲码率下限：画面静止或只有小动画时，排队延时短暂上涨会连续触发几次降速，把目标码率打到空闲吞吐（约 0.3 Mbps），下一次画面变化就会糊。过载的前 0.3 秒限制每一步的降幅，空闲时不低于 1.5 Mbps，过载持续更久则照常按实际吞吐降速，弱网不受影响；同时记录码率骤降和编码器没有输出的帧。需在上一个补丁之后应用：
+
+```sh
+git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-idle-bitrate-floor.patch
+```
