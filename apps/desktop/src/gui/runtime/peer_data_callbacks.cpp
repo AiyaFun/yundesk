@@ -885,6 +885,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
         accepted == preview_json.end() || !accepted->is_boolean())
       return;
     viewer->displays_merged_ = merged->get<bool>();
+    viewer->display_merge_pending_.store(false, std::memory_order_release);
     if (!accepted->get<bool>()) viewer->display_merge_wanted_ = false;
     {
       std::lock_guard lock(viewer->ime_toast_mutex_);
@@ -1488,6 +1489,11 @@ void PeerEventHandler::OnReceiveDataBuffer(
         props->display_windows_supported_ = remote_action.i.supports_display_windows;
         props->display_merge_supported_ = remote_action.i.supports_display_merge;
         props->displays_merged_ = remote_action.i.displays_merged;
+        if (props->display_merge_pending_.load(std::memory_order_relaxed) &&
+            remote_action.i.displays_merged ==
+                props->display_merge_wanted_.load(std::memory_order_relaxed)) {
+          props->display_merge_pending_.store(false, std::memory_order_release);
+        }
         props->display_windows_reported_ = remote_action.i.display_windows_reported;
         props->relative_mouse_supported_ = remote_action.i.supports_relative_mouse;
         props->precise_wheel_supported_ = remote_action.i.supports_precise_wheel;
@@ -1600,6 +1606,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
         props->recent_connection_dirty_ = true;
       }
       FreeRemoteAction(remote_action);
+      runtime->WakeRuntime();
     } else {
       // server mode
       std::string host_name(remote_action.i.host_name,

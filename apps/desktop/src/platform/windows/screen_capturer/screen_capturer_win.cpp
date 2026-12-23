@@ -953,6 +953,14 @@ void ScreenCapturerWin::RequestImmediateFrame() {
   local_frame.release(local_frame.owner);
 }
 
+void ScreenCapturerWin::NotifyDisplayTopologyChanged() {
+  display_probe_requested_.store(true, std::memory_order_relaxed);
+  std::lock_guard<std::mutex> lock(impl_mutex_);
+  if (auto* dxgi = dynamic_cast<ScreenCapturerDxgi*>(impl_.get())) {
+    dxgi->RequestTopologyRefresh();
+  }
+}
+
 void ScreenCapturerWin::RestoreMonitor(int monitor_index) {
   RebuildAliasesFromImpl();
   if (monitor_index >= 0) SwitchTo(monitor_index);

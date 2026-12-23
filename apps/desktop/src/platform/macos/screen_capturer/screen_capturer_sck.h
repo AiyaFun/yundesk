@@ -41,6 +41,7 @@ class ScreenCapturerSck : public ScreenCapturer {
 
   bool RefreshIdleDisplays(const std::function<bool(size_t)>& accept) override;
   void RequestImmediateFrame() override;
+  void NotifyDisplayTopologyChanged() override;
 
   void OnFrame();
 

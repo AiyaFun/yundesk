@@ -198,6 +198,7 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
   int ResetToInitialMonitor() override;
   bool RefreshIdleDisplays(const std::function<bool(size_t)>& accept) override;
   void RequestImmediateFrame() override;
+  void NotifyDisplayTopologyChanged() override { ScreenParametersChanged(); }
 
  private:
   std::vector<DisplayInfo> display_info_list_;
@@ -262,6 +263,10 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
       refresh_displays_after_ = Clock::now() + std::chrono::seconds(2);
       idle_image_ = nil;
       cached_content_ = nil;
+      if (capture_requested_) {
+        recovery_pending_ = false;
+        recovery_attempt_ = 0;
+      }
     }
     StartOrReconfigureCapturer();
   }
@@ -800,6 +805,39 @@ void ScreenCapturerSckImpl::OnShareableContentCreated(SCShareableContent *conten
                  "new_id={}, stream='{}'",
                  logical_index, old_display, new_display, stable_stream_id);
       }
+
+      // Refresh restored secondary slots too when leaving mirror mode so input
+      // mapping and host_info immediately reflect the unmirrored layout.
+      for (size_t slot = 0; slot < display_info_list_.size(); ++slot) {
+        if (static_cast<int>(slot) == logical_index) continue;
+        const auto mapped_it = display_id_map_.find(static_cast<int>(slot));
+        if (mapped_it == display_id_map_.end() ||
+            mapped_it->second == kCGNullDirectDisplay) {
+          continue;
+        }
+        const CGDirectDisplayID slot_id = mapped_it->second;
+        if (CGDisplayIsOnline(slot_id) != 1 ||
+            CGDisplayMirrorsDisplay(slot_id) != kCGNullDirectDisplay) {
+          continue;
+        }
+        for (SCDisplay *d in content.displays) {
+          if (d.displayID == slot_id) {
+            auto &slot_info = display_info_list_[slot];
+            const CGRect b = CGDisplayBounds(slot_id);
+            slot_info.handle = (void *)(uintptr_t)slot_id;
+            slot_info.is_primary = CGDisplayIsMain(slot_id);
+            slot_info.left = static_cast<int>(b.origin.x);
+            slot_info.top = static_cast<int>(b.origin.y);
+            slot_info.right = static_cast<int>(b.origin.x + b.size.width);
+            slot_info.bottom = static_cast<int>(b.origin.y + b.size.height);
+            slot_info.width = slot_info.right - slot_info.left;
+            slot_info.height = slot_info.bottom - slot_info.top;
+            const std::string sname = GetDisplayName(slot_id);
+            if (!sname.empty()) slot_info.name = sname;
+            break;
+          }
+        }
+      }
     }
     show_cursor = show_cursor_;
   }
@@ -911,6 +949,27 @@ void ScreenCapturerSckImpl::OnShareableContentCreated(SCShareableContent *conten
        config.height != applied_configuration_.height)) {
     LOG_INFO("Requesting macOS capture at {}x{} for a {}x{} display",
              width, height, physical_width, physical_height);
+  }
+
+  // When WindowServer tears down a mirror set, an existing SCStream often
+  // enters SCFrameStatusBlank/Suspended and stops producing frames even after
+  // updateContentFilter: until the 5s health timeout fires. Recreate the
+  // stream immediately if it was suspended during a topology transition.
+  if (stream_ && suspended_since_ != Clock::time_point{}) {
+    SCStream* stale_stream = stream_;
+    SckHelper* local_helper = helper_;
+    stream_ = nil;
+    stream_running_ = received_frame_ = false;
+    applied_configuration_ = nil;
+    suspended_since_ = {};
+    idle_image_ = nil;
+    @try {
+      if (local_helper) {
+        [stale_stream removeStreamOutput:local_helper type:SCStreamOutputTypeScreen error:nil];
+      }
+      [stale_stream stopCaptureWithCompletionHandler:nil];
+    } @catch (NSException*) {
+    }
   }
 
   if (stream_) {

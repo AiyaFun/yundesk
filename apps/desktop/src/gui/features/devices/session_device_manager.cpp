@@ -174,6 +174,13 @@ void SessionDeviceManager::RequestImmediateFrame() {
   }
 }
 
+void SessionDeviceManager::NotifyDisplayTopologyChanged() {
+  capture_restart_pending_.store(true, std::memory_order_release);
+  if (screen_capturer_) {
+    screen_capturer_->NotifyDisplayTopologyChanged();
+  }
+}
+
 int SessionDeviceManager::InitializeScreenCapturer() {
 #ifdef __APPLE__
   if (!owner_.EnsureMacScreenRecordingPermission()) {

@@ -214,6 +214,8 @@ struct RemoteSession {
   std::atomic<bool> displays_merged_{false};
   // The user merged the host's displays here; ask again after a reconnect.
   std::atomic<bool> display_merge_wanted_{false};
+  std::atomic<bool> display_merge_pending_{false};
+  std::atomic<uint64_t> display_merge_pending_since_ms_{0};
   std::atomic<bool> display_subscription_reset_{false};
   DisplayWindowFrames display_windows_;
   size_t video_size_ = 0;

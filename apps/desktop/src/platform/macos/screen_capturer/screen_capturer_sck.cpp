@@ -105,6 +105,12 @@ void ScreenCapturerSck::RequestImmediateFrame() {
   }
 }
 
+void ScreenCapturerSck::NotifyDisplayTopologyChanged() {
+  if (screen_capturer_sck_impl_) {
+    screen_capturer_sck_impl_->NotifyDisplayTopologyChanged();
+  }
+}
+
 void ScreenCapturerSck::OnFrame() {}
 
 void ScreenCapturerSck::CleanUp() {}

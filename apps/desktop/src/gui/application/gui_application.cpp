@@ -4159,6 +4159,13 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (!props->peer_ || props->closing_ || props->view_only_ ||
         !props->display_merge_supported_ ||
         props->connection_status_ != MiniRtcConnectionConnected) return;
+    const uint64_t now_ms = SDL_GetTicks();
+    if (props->display_merge_pending_.load(std::memory_order_acquire) &&
+        now_ms - props->display_merge_pending_since_ms_.load(
+                     std::memory_order_relaxed) <
+            5000) {
+      return;
+    }
     const bool merge = !props->displays_merged_;
     const std::string payload = nlohmann::json{
         {"type", "yundesk_display_merge"}, {"merged", merge}}.dump();
@@ -4167,6 +4174,9 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       LOG_WARN("Could not send the display merge request");
       return;
     }
+    props->display_merge_pending_since_ms_.store(now_ms,
+                                                 std::memory_order_relaxed);
+    props->display_merge_pending_.store(true, std::memory_order_release);
     props->display_merge_wanted_ = merge;
     if (merge) CloseSplitDisplay(view);
     view.window->invoke_show_ime_toast(UiText(merge ? "正在合为一屏…" : "正在恢复多屏…"));

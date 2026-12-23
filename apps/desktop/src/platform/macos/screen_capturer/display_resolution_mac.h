@@ -566,9 +566,13 @@ public:
               config, d.id,
               static_cast<int32_t>(std::lround(d.original_bounds.origin.x)),
               static_cast<int32_t>(std::lround(d.original_bounds.origin.y)));
+          if (d.original_mode) {
+            CGConfigureDisplayWithDisplayMode(config, d.id,
+                                              d.original_mode.get(), nullptr);
+          }
         }
       }
-      CGCompleteDisplayConfiguration(config, kCGConfigureForSession);
+      CGCompleteDisplayConfiguration(config, kCGConfigureForAppOnly);
     }
     for (const auto &d : saved_) {
       if (!d.original_mode || CGDisplayIsOnline(d.id) != 1 || CGDisplayIsActive(d.id) != 1)

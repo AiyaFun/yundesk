@@ -62,6 +62,7 @@ class ScreenCapturer {
   virtual bool RefreshIdleDisplays(const std::function<bool(size_t)>&) { return false; }
   virtual void SetCaptureFrameRate(int fps) {}
   virtual void RequestImmediateFrame() {}
+  virtual void NotifyDisplayTopologyChanged() {}
 };
 }  // namespace crossdesk
 #endif

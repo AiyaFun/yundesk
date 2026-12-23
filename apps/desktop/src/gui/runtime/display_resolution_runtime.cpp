@@ -59,14 +59,24 @@ bool IsMobileControllerPlatform(HostPlatform platform) {
 
 std::vector<DisplayResolutionInfo> GuiRuntime::QueryHostDisplayResolutions() {
 #ifdef _WIN32
-  std::lock_guard lock(native_display_resolution_mutex);
+  std::unique_lock lock(native_display_resolution_mutex, std::defer_lock);
+  if (display_mirror_transition_in_flight_.load(std::memory_order_acquire)) {
+    if (!lock.try_lock()) return last_display_resolutions_;
+  } else {
+    lock.lock();
+  }
   auto resolutions = QueryWindowsDisplayResolutions(devices_.display_info_list());
   if (IsWindowsMobileSingleDisplayActive() && resolutions.size() > 1) {
     resolutions.resize(1);
   }
   return resolutions;
 #elif defined(__APPLE__)
-  std::lock_guard lock(native_display_resolution_mutex);
+  std::unique_lock lock(native_display_resolution_mutex, std::defer_lock);
+  if (display_mirror_transition_in_flight_.load(std::memory_order_acquire)) {
+    if (!lock.try_lock()) return last_display_resolutions_;
+  } else {
+    lock.lock();
+  }
   auto resolutions = QueryMacDisplayResolutions(devices_.display_info_list());
   if (IsMacMobileSingleDisplayActive() && resolutions.size() > 1) {
     resolutions.resize(1);
@@ -386,6 +396,18 @@ void GuiRuntime::RestoreHostDisplayResolutions(bool force) {
 #endif
   if (display_resolution_restoration_.Empty() && !need_mobile_mirror_restore)
     return;
+  if (!force &&
+      display_mirror_transition_in_flight_.load(std::memory_order_acquire)) {
+    return;
+  }
+  // When only mobile/controller mirror needs restoring during normal runtime
+  // (not final shutdown), let HandleDisplayResolutionChanges() offload the OS
+  // display reconfiguration onto the background worker so the UI loop never
+  // stalls on disconnect either.
+  if (!force && display_resolution_restoration_.Empty() &&
+      need_mobile_mirror_restore && !stopping_) {
+    return;
+  }
   const auto now = SDL_GetTicks();
   // A disconnect boundary must survive a rapid reconnect. Otherwise retry
   // failed restoration only while idle, without disrupting an active session.
@@ -425,110 +447,143 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
   RestoreHostDisplayResolutions();
 #if defined(__APPLE__) || defined(_WIN32)
   {
-    bool has_mobile_controller = false;
-    bool has_non_mobile_controller = false;
-    bool want_mobile_mirror = false;
-    {
-      std::shared_lock lock(connection_status_mutex_);
-      for (const auto &[id, status] : connection_status_) {
-        if (status != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
-          continue;
-        if (PrivacySessionPolicy::IsWebController(id)) {
-          has_non_mobile_controller = true;
-          continue;
-        }
-        const auto pit = controller_platforms_.find(id);
-        if (pit == controller_platforms_.end() ||
-            pit->second == HostPlatform::Unknown)
-          continue;
-        if (IsMobileControllerPlatform(pit->second)) {
-          has_mobile_controller = true;
-        } else {
-          has_non_mobile_controller = true;
-        }
+    if (display_mirror_post_sync_pending_.exchange(false,
+                                                   std::memory_order_acq_rel)) {
+      if (display_mirror_last_engaged_.load(std::memory_order_acquire) &&
+          selected_display_.load() != 0) {
+        devices_.SwitchDisplay(0);
+        selected_display_ = 0;
       }
-      want_mobile_mirror = !stopping_ &&
-          display_merge_choice_.Wanted(has_mobile_controller, has_non_mobile_controller);
-    }
-#ifdef __APPLE__
-    const bool mirror_active = IsMacMobileSingleDisplayActive();
-#else
-    const bool mirror_active = IsWindowsMobileSingleDisplayActive() &&
-                               IsCurrentSessionUserDesktopActive();
-#endif
-    if (want_mobile_mirror && !mirror_active && !privacy_.Engaged()) {
-#ifdef _WIN32
-      if (IsCurrentSessionUserDesktopActive() &&
-          !IsWindowsMobileSingleDisplayActive())
-#endif
-      {
-        bool engaged = false;
-        {
-          std::lock_guard lock(native_display_resolution_mutex);
-#ifdef __APPLE__
-          engaged = mac_mobile_display_mirror.Engage();
-          if (engaged) {
-            mac_mobile_single_display_active_.store(true,
-                                                    std::memory_order_release);
-          }
-#else
-          engaged = win_mobile_display_mirror.Engage();
-          if (engaged) {
-            win_mobile_single_display_active_.store(true,
-                                                    std::memory_order_release);
-          }
-#endif
-        }
-        if (engaged) {
-          LOG_INFO("Consolidated multi-display host onto primary display for a controller");
-          if (selected_display_.load() != 0) {
-            devices_.SwitchDisplay(0);
-            selected_display_ = 0;
-          }
-          devices_.SyncDisplayInfo();
-          last_display_resolutions_.clear();
-          next_display_resolution_poll_ = 0;
-          devices_.RequestImmediateFrame();
-        }
-      }
-    } else if (!want_mobile_mirror &&
-#ifdef __APPLE__
-               IsMacMobileSingleDisplayActive()
-#else
-               IsWindowsMobileSingleDisplayActive()
-#endif
-    ) {
-      {
-        std::lock_guard lock(native_display_resolution_mutex);
-#ifdef __APPLE__
-        mac_mobile_display_mirror.Restore();
-        mac_mobile_single_display_active_.store(false,
-                                                std::memory_order_release);
-#else
-        win_mobile_display_mirror.Restore();
-        win_mobile_single_display_active_.store(false,
-                                                std::memory_order_release);
-#endif
-      }
-      LOG_INFO("Restored multi-display host layout");
+      devices_.NotifyDisplayTopologyChanged();
       devices_.SyncDisplayInfo();
       last_display_resolutions_.clear();
       next_display_resolution_poll_ = 0;
+      display_mirror_fast_polls_remaining_.store(6, std::memory_order_relaxed);
+      devices_.RequestImmediateFrame();
     }
-    std::optional<DisplayMergeChoice::Request> request;
-    const bool merged = IsMacMobileSingleDisplayActive() ||
-                        IsWindowsMobileSingleDisplayActive();
-    {
-      std::unique_lock lock(connection_status_mutex_);
-      request = display_merge_choice_.TakeUnanswered(merged);
-    }
-    if (request) {
-      const auto reply = nlohmann::json{
-          {"type", "yundesk_display_merge_status"},
-          {"merged", merged},
-          {"accepted", merged == request->merged}}.dump();
-      SendControllerData(request->controller, reply.data(), reply.size(),
-                         control_data_label_.c_str());
+
+    if (!display_mirror_transition_in_flight_.load(std::memory_order_acquire)) {
+      bool has_mobile_controller = false;
+      bool has_non_mobile_controller = false;
+      bool want_mobile_mirror = false;
+      {
+        std::shared_lock lock(connection_status_mutex_);
+        for (const auto &[id, status] : connection_status_) {
+          if (status != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+            continue;
+          if (PrivacySessionPolicy::IsWebController(id)) {
+            has_non_mobile_controller = true;
+            continue;
+          }
+          const auto pit = controller_platforms_.find(id);
+          if (pit == controller_platforms_.end() ||
+              pit->second == HostPlatform::Unknown)
+            continue;
+          if (IsMobileControllerPlatform(pit->second)) {
+            has_mobile_controller = true;
+          } else {
+            has_non_mobile_controller = true;
+          }
+        }
+        want_mobile_mirror =
+            !stopping_ && display_merge_choice_.Wanted(
+                              has_mobile_controller, has_non_mobile_controller);
+      }
+#ifdef __APPLE__
+      const bool mirror_active = IsMacMobileSingleDisplayActive();
+      const bool can_engage = true;
+#else
+      const bool user_desktop_active = IsCurrentSessionUserDesktopActive();
+      const bool mirror_active =
+          IsWindowsMobileSingleDisplayActive() && user_desktop_active;
+      const bool can_engage =
+          user_desktop_active && !IsWindowsMobileSingleDisplayActive();
+#endif
+      if (want_mobile_mirror && !mirror_active && !privacy_.Engaged() &&
+          can_engage) {
+        display_mirror_transition_in_flight_.store(true,
+                                                   std::memory_order_release);
+        auto alive = runtime_alive_;
+        std::thread([this, alive]() {
+          bool engaged = false;
+          {
+            std::lock_guard lock(native_display_resolution_mutex);
+#ifdef __APPLE__
+            engaged = mac_mobile_display_mirror.Engage();
+            if (engaged) {
+              mac_mobile_single_display_active_.store(
+                  true, std::memory_order_release);
+            }
+#else
+            engaged = win_mobile_display_mirror.Engage();
+            if (engaged) {
+              win_mobile_single_display_active_.store(
+                  true, std::memory_order_release);
+            }
+#endif
+          }
+          if (!alive->load(std::memory_order_acquire)) return;
+          if (engaged) {
+            LOG_INFO(
+                "Consolidated multi-display host onto primary display for a "
+                "controller");
+            display_mirror_last_engaged_.store(true, std::memory_order_release);
+            display_mirror_post_sync_pending_.store(true,
+                                                    std::memory_order_release);
+          }
+          display_mirror_transition_in_flight_.store(false,
+                                                     std::memory_order_release);
+          WakeRuntime();
+        }).detach();
+      } else if (!want_mobile_mirror &&
+#ifdef __APPLE__
+                 IsMacMobileSingleDisplayActive()
+#else
+                 IsWindowsMobileSingleDisplayActive()
+#endif
+      ) {
+        display_mirror_transition_in_flight_.store(true,
+                                                   std::memory_order_release);
+        auto alive = runtime_alive_;
+        std::thread([this, alive]() {
+          {
+            std::lock_guard lock(native_display_resolution_mutex);
+#ifdef __APPLE__
+            mac_mobile_display_mirror.Restore();
+            mac_mobile_single_display_active_.store(false,
+                                                    std::memory_order_release);
+#else
+            win_mobile_display_mirror.Restore();
+            win_mobile_single_display_active_.store(false,
+                                                    std::memory_order_release);
+#endif
+          }
+          if (!alive->load(std::memory_order_acquire)) return;
+          LOG_INFO("Restored multi-display host layout");
+          display_mirror_last_engaged_.store(false, std::memory_order_release);
+          display_mirror_post_sync_pending_.store(true,
+                                                  std::memory_order_release);
+          display_mirror_transition_in_flight_.store(false,
+                                                     std::memory_order_release);
+          WakeRuntime();
+        }).detach();
+      } else {
+        std::optional<DisplayMergeChoice::Request> request;
+        const bool merged = IsMacMobileSingleDisplayActive() ||
+                            IsWindowsMobileSingleDisplayActive();
+        {
+          std::unique_lock lock(connection_status_mutex_);
+          request = display_merge_choice_.TakeUnanswered(merged);
+        }
+        if (request) {
+          const auto reply = nlohmann::json{
+              {"type", "yundesk_display_merge_status"},
+              {"merged", merged},
+              {"accepted", merged == request->merged}}.dump();
+          SendControllerData(request->controller, reply.data(), reply.size(),
+                             control_data_label_.c_str());
+        }
+      }
     }
   }
 #endif
@@ -777,7 +832,16 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
 #else
   if (now < next_display_resolution_poll_)
     return;
-  next_display_resolution_poll_ = now + 2000;
+  const uint32_t fast_polls =
+      display_mirror_fast_polls_remaining_.load(std::memory_order_relaxed);
+  if (fast_polls > 0) {
+    display_mirror_fast_polls_remaining_.store(fast_polls - 1,
+                                               std::memory_order_relaxed);
+    devices_.SyncDisplayInfo();
+    next_display_resolution_poll_ = now + 150;
+  } else {
+    next_display_resolution_poll_ = now + 2000;
+  }
 #endif
   const auto controllers = ConnectedControllers();
   if (controllers.empty())
@@ -785,10 +849,21 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
 #ifdef _WIN32
   if (DeferDisplayPublication()) return;
 #endif
+  if (display_mirror_transition_in_flight_.load(std::memory_order_acquire))
+    return;
   auto current = QueryHostDisplayResolutions();
-  if (current == last_display_resolutions_)
+  const bool current_merged =
+      IsMacMobileSingleDisplayActive() || IsWindowsMobileSingleDisplayActive();
+  const size_t current_display_count = current_merged
+                                           ? std::min<size_t>(1, devices_.host_display_list().size())
+                                           : devices_.host_display_list().size();
+  if (current == last_display_resolutions_ &&
+      current_merged == last_advertised_displays_merged_ &&
+      current_display_count == last_advertised_host_display_count_)
     return;
   last_display_resolutions_ = std::move(current);
+  last_advertised_displays_merged_ = current_merged;
+  last_advertised_host_display_count_ = current_display_count;
   // Re-advertise after local changes/hotplug as well as remote requests. The
   // optional host-info extension is harmless to pre-feature controllers.
   const auto message = BuildHostInformation();

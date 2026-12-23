@@ -223,6 +223,12 @@ struct ConnectionState {
   DisplayMergeChoice display_merge_choice_;
   std::atomic<bool> mac_mobile_single_display_active_{false};
   std::atomic<bool> win_mobile_single_display_active_{false};
+  std::atomic<bool> display_mirror_transition_in_flight_{false};
+  std::atomic<bool> display_mirror_post_sync_pending_{false};
+  std::atomic<bool> display_mirror_last_engaged_{false};
+  std::atomic<uint32_t> display_mirror_fast_polls_remaining_{0};
+  bool last_advertised_displays_merged_ = false;
+  size_t last_advertised_host_display_count_ = 0;
   struct IncomingHistory {
     std::shared_ptr<Thumbnail> store;
     Thumbnail::RecentConnection record;

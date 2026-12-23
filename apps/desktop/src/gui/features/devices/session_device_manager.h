@@ -67,6 +67,7 @@ public:
   int StartScreenCapturer();
   int StopScreenCapturer();
   void RequestImmediateFrame();
+  void NotifyDisplayTopologyChanged();
   bool ReleaseRemoteMouseButtons();
   bool ReleaseRemoteMouseButtons(const std::string& remote_id,
                                  unsigned mask = 7);

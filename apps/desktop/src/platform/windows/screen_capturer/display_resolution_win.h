@@ -383,12 +383,23 @@ class WindowsMobileDisplayMirror {
                                 SDC_ALLOW_CHANGES);
     }
     if (have_saved_primary_mode_ && !saved_primary_device_.empty()) {
-      DEVMODEW mode = saved_primary_mode_;
-      if (ChangeDisplaySettingsExW(saved_primary_device_.c_str(), &mode,
-                                   nullptr, CDS_TEST,
-                                   nullptr) == DISP_CHANGE_SUCCESSFUL) {
-        ChangeDisplaySettingsExW(saved_primary_device_.c_str(), &mode, nullptr,
-                                 0, nullptr);
+      DEVMODEW current{};
+      current.dmSize = sizeof(current);
+      const bool already_restored =
+          EnumDisplaySettingsW(saved_primary_device_.c_str(),
+                               ENUM_CURRENT_SETTINGS, &current) != FALSE &&
+          current.dmPelsWidth == saved_primary_mode_.dmPelsWidth &&
+          current.dmPelsHeight == saved_primary_mode_.dmPelsHeight &&
+          (saved_primary_mode_.dmDisplayFrequency <= 1 ||
+           current.dmDisplayFrequency == saved_primary_mode_.dmDisplayFrequency);
+      if (!already_restored) {
+        DEVMODEW mode = saved_primary_mode_;
+        if (ChangeDisplaySettingsExW(saved_primary_device_.c_str(), &mode,
+                                     nullptr, CDS_TEST,
+                                     nullptr) == DISP_CHANGE_SUCCESSFUL) {
+          ChangeDisplaySettingsExW(saved_primary_device_.c_str(), &mode, nullptr,
+                                   0, nullptr);
+        }
       }
     }
     saved_paths_.clear();
