@@ -589,7 +589,10 @@ int SessionDeviceManager::StopMouseController(bool force) {
   // The disconnect's display reset can be waiting on the retiring capture
   // backend. Keep dispatching UI events until input and button releases drain.
   if (force) {
+    // A paste waiting for this thread to write the clipboard must not block it.
+    owner_.clipboard_.paste_gate().Suspend();
     owner_.remote_input_.WaitIdle();
+    owner_.clipboard_.paste_gate().Resume();
   } else if (owner_.remote_input_.HasPendingWork()) {
     return 1;
   }

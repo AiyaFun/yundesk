@@ -35,6 +35,20 @@ constexpr uint32_t kHeartbeatIntervalMs = 500;
 constexpr uint32_t kRemoteReleaseTimeoutMs = 2500;
 constexpr uint32_t kReleaseRetryIntervalMs = 250;
 constexpr int kVkCapsLock = 0x14;
+constexpr int kVkV = 0x56;
+constexpr int kVkInsert = 0x2D;
+
+// Ctrl/Cmd+V or Shift+Insert, given the keys already held.
+bool IsPasteChord(const PressedKeys& held, int key_code) {
+  if (key_code != kVkV && key_code != kVkInsert) return false;
+  return std::any_of(held.begin(), held.end(), [&](const auto& entry) {
+    const int kc = entry.second.key_code;
+    const bool ctrl_or_cmd =
+        kc == 0x11 || kc == 0xA2 || kc == 0xA3 || kc == 0x5B || kc == 0x5C;
+    const bool shift = kc == 0x10 || kc == 0xA0 || kc == 0xA1;
+    return key_code == kVkV ? ctrl_or_cmd : shift;
+  });
+}
 
 int NormalizeWindowsModifierVk(int key_code, uint32_t scan_code,
                                bool extended) {
@@ -259,6 +273,16 @@ int KeyboardController::SendKeyCommand(int key_code, bool is_down,
     if (new_press) SendHeartbeat(true);
   }
 
+  // Start sending a value copied just now before the shortcut that pastes it.
+  if (is_down) {
+    bool pasting;
+    {
+      std::lock_guard lock(pressed_keys_mutex_);
+      pasting = IsPasteChord(pressed_keys_, key_code);
+    }
+    if (pasting) owner_.clipboard_.HandleLocalUpdate();
+  }
+
   RemoteAction action{};
   action.type = ControlType::keyboard;
   action.k.flag = is_down ? KeyFlag::key_down : KeyFlag::key_up;
@@ -338,30 +362,37 @@ bool KeyboardController::InjectRemoteKey(int key_code, bool is_down,
 
 InputOutcome KeyboardController::ApplyRemoteEvent(const std::string& remote_id,
                                           const RemoteAction& action) {
-  // Clipboard and keyboard use separate streams and threads. Let a value that
-  // already arrived reach the OS before the paste shortcut that follows it.
-  constexpr size_t kVkV = 0x56, kVkInsert = 0x2D;
-  if (action.k.flag == KeyFlag::key_down &&
-      (action.k.key_value == kVkV || action.k.key_value == kVkInsert)) {
+  // Clipboard and keyboard use separate streams and threads. Let the value
+  // being pasted reach the OS before the shortcut that follows it.
+  if (action.k.flag == KeyFlag::key_down) {
     bool is_paste_chord = false;
     {
       std::lock_guard input_lock(remote_input_mutex_);
       const auto it = remote_states_.find(remote_id);
-      if (it != remote_states_.end()) {
-        for (const auto& [_, held] : it->second.pressed_keys) {
-          const int kc = held.key_code;
-          const bool ctrl_or_cmd =
-              kc == 0x11 || kc == 0xA2 || kc == 0xA3 || kc == 0x5B || kc == 0x5C;
-          const bool shift = kc == 0x10 || kc == 0xA0 || kc == 0xA1;
-          if (action.k.key_value == kVkV ? ctrl_or_cmd : (shift || ctrl_or_cmd)) {
-            is_paste_chord = true;
-            break;
-          }
-        }
-      }
+      is_paste_chord = it != remote_states_.end() &&
+          IsPasteChord(it->second.pressed_keys, static_cast<int>(action.k.key_value));
     }
     if (is_paste_chord) {
-      owner_.clipboard_.WaitForPendingRemoteText(std::chrono::milliseconds(200));
+      // Heartbeats queue behind this key meanwhile. Keep its modifiers alive,
+      // or the timeout would release them and leave a bare "v" to be typed.
+      const auto keep_modifiers = [&] {
+        std::lock_guard input_lock(remote_input_mutex_);
+        const auto it = remote_states_.find(remote_id);
+        if (it != remote_states_.end())
+          it->second.last_seen_tick = static_cast<uint32_t>(SDL_GetTicks());
+      };
+      const auto result = owner_.clipboard_.paste_gate().Wait(remote_id, keep_modifiers);
+      // The controller may have left while its clipboard was in flight.
+      if (!owner_.IsAuthorizedController(remote_id)) return InputOutcome::ignored;
+      if (result == ClipboardPasteGate::Result::incomplete) {
+        LOG_WARN("Paste shortcut dropped: the remote clipboard is still arriving");
+        // Count the key as pressed, or the next heartbeat would replay it.
+        std::lock_guard input_lock(remote_input_mutex_);
+        UpdatePressedKey(remote_states_[remote_id].pressed_keys,
+                         {static_cast<int>(action.k.key_value), action.k.scan_code,
+                          action.k.extended}, true);
+        return InputOutcome::ignored;
+      }
     }
   }
   std::lock_guard input_lock(remote_input_mutex_);

@@ -110,6 +110,7 @@ class ClipboardTextChannels {
   struct Value {
     std::string text;
     std::weak_ptr<void> connection;
+    bool incomplete = false;  // Accepted a chunk; more of the value follows.
   };
 
   // Called only after admission. HostInfo and clipboard use different
@@ -129,8 +130,10 @@ class ClipboardTextChannels {
       peer->input_generation = input_generation;
     }
     if (data.size() >= web_clipboard::kHeaderBytes &&
-        web_clipboard::Read32(data.data()) == web_clipboard::kText)
-      return {peer->assembler.ReceiveText(data, kMaxTextBytes), peer};
+        web_clipboard::Read32(data.data()) == web_clipboard::kText) {
+      auto text = peer->assembler.ReceiveText(data, kMaxTextBytes);
+      return {std::move(text), peer, peer->assembler.Assembling()};
+    }
     peer->assembler.Cancel();
     if (data.find('\0') != std::string_view::npos) return {};
     return {std::string(data), peer};

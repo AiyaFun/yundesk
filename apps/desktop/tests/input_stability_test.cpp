@@ -1,10 +1,14 @@
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <iostream>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "clipboard_paste_gate.h"
+#include "clipboard_text_channels.h"
 #include "paste_text_injector.h"
 #include "remote_input_dispatcher.h"
 #include "video_bitrate_stabilizer.h"
@@ -109,6 +113,108 @@ void TestTextCoalescing() {
          "queued text merges without crossing keys or newlines");
 }
 
+void TestPasteGate() {
+  using Gate = ClipboardPasteGate;
+  using Clock = std::chrono::steady_clock;
+  // Far apart, so that a busy machine does not blur one outcome into another.
+  const Gate::Limits limits{50ms, 3000ms, 500ms, 1500ms, 5ms};
+  const auto elapsed = [](Clock::time_point start) { return Clock::now() - start; };
+  {
+    Gate gate(limits);
+    const auto start = Clock::now();
+    Expect(gate.Wait("a") == Gate::Result::ready && elapsed(start) < 400ms,
+           "nothing on its way: paste at once");
+  }
+  {
+    // The shortcut overtakes an image: chunks, queueing, then a slow write.
+    Gate gate(limits);
+    std::atomic<bool> written{false};
+    gate.OnChunk("a");
+    std::thread peer([&] {
+      for (int i = 0; i < 4; ++i) { std::this_thread::sleep_for(20ms); gate.OnChunk("a"); }
+      gate.OnQueued(Gate::kLargeValueBytes);
+      gate.OnTransferEnded("a");
+      const auto write = gate.BeginWrite();
+      std::this_thread::sleep_for(80ms);
+      written = true;
+      gate.OnWritten(write);
+    });
+    int kept_alive = 0;
+    const auto result = gate.Wait("a", [&] { ++kept_alive; });
+    Expect(result == Gate::Result::ready && written, "paste waits for the written image");
+    Expect(kept_alive > 0, "held modifiers are kept alive while waiting");
+    peer.join();
+  }
+  {
+    Gate gate(limits);
+    gate.OnChunk("a");
+    auto start = Clock::now();
+    gate.Wait("b");
+    Expect(elapsed(start) < 400ms, "another controller's transfer does not matter");
+    gate.Wait("a");
+    Expect(elapsed(start) >= 450ms && elapsed(start) < 1400ms, "a stalled transfer is given up");
+  }
+  {
+    Gate gate(limits);
+    gate.OnChunk("a");
+    std::atomic<bool> stop{false};
+    std::thread peer([&] { while (!stop) { gate.OnChunk("a"); std::this_thread::sleep_for(10ms); } });
+    Expect(gate.Wait("a") == Gate::Result::incomplete, "never paste older contents instead");
+    stop = true;
+    peer.join();
+  }
+  {
+    // A value queued while an older one is written keeps the gate closed.
+    Gate gate(limits);
+    gate.OnQueued(Gate::kLargeValueBytes);
+    const auto older = gate.BeginWrite();
+    gate.OnQueued(Gate::kLargeValueBytes);
+    gate.OnWritten(older);
+    std::thread ui([&] { std::this_thread::sleep_for(60ms); gate.OnWritten(gate.BeginWrite()); });
+    const auto start = Clock::now();
+    gate.Wait("a");
+    Expect(elapsed(start) >= 50ms, "waits for the newest value");
+    ui.join();
+  }
+  {
+    // The UI thread suspends waiting before it blocks on the input thread.
+    Gate gate(limits);
+    gate.OnQueued(Gate::kLargeValueBytes);
+    std::thread ui([&] { std::this_thread::sleep_for(20ms); gate.Suspend(); });
+    const auto start = Clock::now();
+    gate.Wait("a");
+    Expect(elapsed(start) < 2000ms, "suspending releases a waiting paste");
+    ui.join();
+    gate.Resume();
+    gate.Reset();
+    Expect(gate.Wait("a") == Gate::Result::ready, "reset forgets everything on its way");
+  }
+}
+
+void TestChunkedImage() {
+  ClipboardTextChannels sender, receiver;
+  sender.SetSupport("host", true);
+  const std::string image = "\x01YUNDESK_IMG_PNG:" + std::string(700'000, 'A');
+  std::vector<std::string> frames;
+  const auto result = sender.Send("host", image, [&](std::string_view frame) {
+    frames.emplace_back(frame);
+    return true;
+  });
+  Expect(result == ClipboardTextChannels::SendResult::Sent && frames.size() > 2,
+         "image is sent in chunks");
+  bool incomplete = true;
+  for (size_t i = 0; i + 1 < frames.size(); ++i) {
+    const auto value = receiver.Receive("controller", frames[i], 1, 1);
+    incomplete = incomplete && value.incomplete && value.text.empty();
+  }
+  Expect(incomplete, "partial image is reported as on its way");
+  const auto last = receiver.Receive("controller", frames.back(), 1, 1);
+  Expect(!last.incomplete && last.text == image, "last chunk completes the image");
+  receiver.Receive("controller", frames.front(), 1, 1);
+  Expect(!receiver.Receive("controller", "text", 1, 1).incomplete,
+         "a newer value replaces an unfinished one");
+}
+
 void TestBitrate() {
   minirtc::VideoBitrateStabilizer rate;
   Expect(rate.Update(10'000'000, 0) == 10'000'000, "initial rate");
@@ -124,6 +230,8 @@ void TestBitrate() {
 int main() {
   TestInjector();
   TestTextCoalescing();
+  TestPasteGate();
+  TestChunkedImage();
   TestBitrate();
   if (!failures) std::cout << "input stability: PASS\n";
   return failures;

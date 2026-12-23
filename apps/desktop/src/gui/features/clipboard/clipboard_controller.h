@@ -9,7 +9,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -23,6 +22,7 @@
 #include <unordered_map>
 #include "clipboard.h"
 #include "clipboard_file_transfer.h"
+#include "clipboard_paste_gate.h"
 
 namespace crossdesk::gui_detail {
 struct RemoteSession;
@@ -52,8 +52,9 @@ public:
                          PeerEventHandler& source,
                          const std::shared_ptr<gui_detail::RemoteSession>& viewer);
   void ApplyPendingRemoteText();
-  // Any thread but the UI thread, which performs the write. Bounded wait.
-  void WaitForPendingRemoteText(std::chrono::milliseconds timeout);
+  // Input thread only: hold a paste shortcut back until this controller's
+  // clipboard value is complete and written. Bounded wait.
+  ClipboardPasteGate& paste_gate() { return paste_gate_; }
   // UI thread only. Write to the OS clipboard without broadcasting to peers.
   bool SetLocalTextWithoutSync(std::string text);
   bool SetLocalFilesWithoutSync(const std::vector<std::string>& paths);
@@ -122,8 +123,7 @@ private:
   std::atomic<int64_t> suppress_local_sync_until_ms_{0};
   uint64_t next_sync_generation_ = 0;  // UI thread only
   std::mutex pending_mutex_;
-  std::condition_variable pending_applied_;
-  bool applying_remote_text_ = false;  // Guarded by pending_mutex_.
+  ClipboardPasteGate paste_gate_;
   int remote_write_failures_ = 0;      // Guarded by pending_mutex_.
   std::deque<std::function<void(std::optional<std::string>)>> pending_reads_;
   std::optional<std::string> pending_remote_text_;

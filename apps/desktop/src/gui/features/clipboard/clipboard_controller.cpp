@@ -118,7 +118,7 @@ void ClipboardController::SetSyncEnabled(bool enabled) {
   {
     std::lock_guard lock(pending_mutex_);
     pending_remote_text_.reset();
-    pending_applied_.notify_all();
+    paste_gate_.Reset();
     pending_allowed_ = {};
     write.swap(pending_complete_);
     reads.swap(pending_reads_);
@@ -182,7 +182,7 @@ void ClipboardController::Shutdown() {
   pending_complete_ = {};
   pending_allowed_ = {};
   pending_reads_.clear();
-  pending_applied_.notify_all();
+  paste_gate_.Suspend();
 }
 
 bool ClipboardController::WebSessionActive(
@@ -325,7 +325,11 @@ void ClipboardController::ReceiveNativeText(const char* data, size_t size, const
       (!viewer && !owner_.IsAuthorizedController(remote))) return;
   const auto input = viewer ? viewer->input_generation_.load() : 0;
   auto value = source.ClipboardText().Receive(remote, {data, size}, generation, input);
-  if (value.text.empty()) return;
+  if (value.text.empty()) {
+    if (value.incomplete) paste_gate_.OnChunk(remote);
+    else paste_gate_.OnTransferEnded(remote);
+    return;
+  }
   auto allowed = [this, remote, viewer, connection = value.connection] {
     return !connection.expired() &&
            (viewer ? (viewer->clipboard_sync_enabled_ && !viewer->view_only_ && viewer->stream_window_open_)
@@ -333,6 +337,7 @@ void ClipboardController::ReceiveNativeText(const char* data, size_t size, const
   };
   TryQueueRemoteText(generation, std::move(value.text), viewer ? remote : std::string{},
                      {}, std::move(allowed));
+  paste_gate_.OnTransferEnded(remote);
 }
 
 bool ClipboardController::TryQueueRemoteText(uint64_t generation, std::string text,
@@ -353,6 +358,7 @@ bool ClipboardController::TryQueueRemoteText(uint64_t generation, std::string te
     }
     // Only the newest clipboard value matters. Replacing it also bounds the
     // amount of memory a busy or malicious peer can queue.
+    paste_gate_.OnQueued(text.size());
     pending_remote_text_ = std::move(text);
     remote_write_failures_ = 0;
     pending_remote_id_ = remote_id;
@@ -408,20 +414,12 @@ void ClipboardController::ApplyPendingRemoteText() {
   }
 }
 
-void ClipboardController::WaitForPendingRemoteText(std::chrono::milliseconds timeout) {
-  std::unique_lock lock(pending_mutex_);
-  const auto applied = [this] {
-    return !events_enabled_.load() || !sync_generation_.load() ||
-           (!applying_remote_text_ && (!pending_remote_text_ || remote_write_failures_ > 0));
-  };
-  if (!applied()) pending_applied_.wait_for(lock, timeout, applied);
-}
-
 void ClipboardController::ApplyPendingWrite() {
   std::optional<std::string> pending_text;
   std::string source_id;
   std::weak_ptr<gui_detail::RemoteSession> source_session;
   uint64_t generation = 0;
+  uint64_t write = 0;
   std::function<void(bool)> complete;
   std::function<bool()> allowed;
   {
@@ -432,18 +430,13 @@ void ClipboardController::ApplyPendingWrite() {
     generation = pending_generation_;
     complete.swap(pending_complete_);
     allowed.swap(pending_allowed_);
-    applying_remote_text_ = pending_text.has_value();
+    write = paste_gate_.BeginWrite();
   }
-  struct Applied {
-    ClipboardController& self;
-    ~Applied() {
-      {
-        std::lock_guard lock(self.pending_mutex_);
-        self.applying_remote_text_ = false;
-      }
-      self.pending_applied_.notify_all();
-    }
-  } applied{*this};
+  struct Written {
+    ClipboardPasteGate& gate;
+    uint64_t write;
+    ~Written() { gate.OnWritten(write); }
+  } written_guard{paste_gate_, write};
   if (!source_id.empty()) {
     auto props = owner_.FindRemoteSession(source_id);
     if (!props || props != source_session.lock() ||

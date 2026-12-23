@@ -30,6 +30,11 @@ class Clipboard {
 
   static bool HasText();
   static bool HasImage();
+#ifdef __APPLE__
+  // The copy is an image or files rather than text. Ignores the placeholder
+  // text that chat apps and the preview image that office apps put beside it.
+  static bool PrefersMedia();
+#endif
   static bool IsRemoteWrite();
   // Earlier contents put back after typing remote text, not a new copy.
   static bool IsRestored();

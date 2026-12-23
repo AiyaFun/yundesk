@@ -82,6 +82,8 @@ GuiRuntime::~GuiRuntime() {
     automation_closing_ = true;
     automation_tasks_.clear();
   }
+  // The input thread may be holding a paste back for this thread.
+  clipboard_.paste_gate().Suspend();
   remote_input_.Stop();
 #if _WIN32
   windows_rdp_handoff_allowed_->store(false, std::memory_order_relaxed);

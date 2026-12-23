@@ -91,6 +91,9 @@ bool SendText(std::string_view text, uint32_t id, size_t message_limit,
 // frame supersedes an incomplete value, allowing recovery after send failure.
 class Assembler {
  public:
+  // Some, but not all, chunks of a value have arrived.
+  bool Assembling() const { return total_ != 0; }
+
   uint32_t Cancel() {
     const auto request = id_;
     Reset();

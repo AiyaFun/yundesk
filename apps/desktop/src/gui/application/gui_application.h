@@ -148,6 +148,9 @@ private:
   bool RequestWindowFullscreen(StreamView& view);
   bool WindowFullscreenKeyDown();
   void SetStreamKeyboardFocus(StreamView& view, bool focused);
+#ifdef __APPLE__
+  void ShowVoicePanel(StreamView& view, bool auto_close_on_commit);
+#endif
   bool UpdateStreamKeyboardCapture(StreamView& view);
   bool AcceptStreamInput(StreamView& view);
   void SyncIncomingControllers();

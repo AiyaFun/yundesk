@@ -123,6 +123,7 @@ int GuiApplication::RunUnattended(void* stop_event, void* heartbeat) {
   }
 
   // Quiesce network callbacks before destroying the controllers they use.
+  clipboard_.paste_gate().Suspend();
   remote_input_.Stop();
   CloseAllRemoteSessions();
   WaitForSessionCleanup();

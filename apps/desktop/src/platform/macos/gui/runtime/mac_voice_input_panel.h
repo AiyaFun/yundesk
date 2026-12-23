@@ -6,7 +6,10 @@
 
 namespace crossdesk {
 
+// The panel holds the keyboard and carries text only. `on_paste_media` runs
+// when the user pastes an image or files, which belong to the remote side.
 void ShowMacVoiceInputPanel(std::function<void(const std::string&)> on_commit,
+                            std::function<void()> on_paste_media,
                             std::function<void()> on_close,
                             bool auto_close_on_commit = false,
                             bool start_dictation = false);

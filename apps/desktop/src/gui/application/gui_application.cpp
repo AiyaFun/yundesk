@@ -4000,38 +4000,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       UpdateStreamKeyboardCapture(view);
       return;
     }
-    start_keyboard_capturer_ = false;
-    devices_.StopKeyboardCapturer();
-    keyboard_.ForceReleasePressedKeys();
-    std::weak_ptr<RemoteSession> weak_props = view.session;
-    slint::ComponentWeakHandle<ui::StreamWindow> weak_win(view.window);
-    ShowMacVoiceInputPanel(
-        [weak_props](const std::string& utf8) {
-          auto props = weak_props.lock();
-          if (utf8.empty() || !props || !props->peer_ || props->closing_ ||
-              props->view_only_ ||
-              props->connection_status_ !=
-                  MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
-            return;
-          }
-          RemoteAction action{};
-          action.type = ControlType::text_input;
-          action.text = utf8;
-          const std::string payload = action.to_json();
-          MiniRtcSendReliableDataFrame(props->peer_, payload.data(),
-                                       payload.size(),
-                                       props->keyboard_label_.c_str());
-        },
-        [weak_win]() {
-          slint::invoke_from_event_loop([weak_win]() {
-            if (auto win = weak_win.lock()) {
-              (*win)->set_voice_bar_open(false);
-              MacActivateWindow((*win)->window().appkit_view());
-            }
-          });
-        },
-        /*auto_close_on_commit=*/false,
-        /*start_dictation=*/false);
+    ShowVoicePanel(view, /*auto_close_on_commit=*/false);
   });
 #endif
   stream->on_switch_to_device([this, &view](slint::SharedString id) {
@@ -5083,37 +5052,7 @@ void GuiApplication::Tick() {
         }
       } else if (focused_stream->session && !focused_stream->session->view_only_) {
         focused_stream->window->set_voice_bar_open(true);
-        start_keyboard_capturer_ = false;
-        devices_.StopKeyboardCapturer();
-        keyboard_.ForceReleasePressedKeys();
-        std::weak_ptr<RemoteSession> weak_props = focused_stream->session;
-        slint::ComponentWeakHandle<ui::StreamWindow> weak_win(focused_stream->window);
-        ShowMacVoiceInputPanel(
-            [weak_props](const std::string& utf8) {
-              auto props = weak_props.lock();
-              if (utf8.empty() || !props || !props->peer_ || props->closing_ ||
-                  props->view_only_ ||
-                  props->connection_status_ !=
-                      MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
-                return;
-              }
-              RemoteAction action{};
-              action.type = ControlType::text_input;
-              action.text = utf8;
-              const std::string payload = action.to_json();
-              MiniRtcSendReliableDataFrame(props->peer_, payload.data(),
-                                           payload.size(),
-                                           props->keyboard_label_.c_str());
-            },
-            [weak_win]() {
-              slint::invoke_from_event_loop([weak_win]() {
-                if (auto win = weak_win.lock()) {
-                  (*win)->set_voice_bar_open(false);
-                  MacActivateWindow((*win)->window().appkit_view());
-                }
-              });
-            },
-            /*auto_close_on_commit=*/one_shot);
+        ShowVoicePanel(*focused_stream, /*auto_close_on_commit=*/one_shot);
       }
     } else
 #endif
@@ -6970,6 +6909,79 @@ void GuiApplication::SyncXWaylandWindowActivation() {
     view.window->set_window_active(active);
     SetStreamKeyboardFocus(view, active);
   }
+}
+#endif
+
+#ifdef __APPLE__
+void GuiApplication::ShowVoicePanel(StreamView& view, bool auto_close_on_commit) {
+  start_keyboard_capturer_ = false;
+  devices_.StopKeyboardCapturer();
+  keyboard_.ForceReleasePressedKeys();
+
+  std::weak_ptr<RemoteSession> weak_session = view.session;
+  const auto connected = [weak_session]() -> std::shared_ptr<RemoteSession> {
+    auto props = weak_session.lock();
+    return props && props->peer_ && !props->closing_ && !props->view_only_ &&
+                   props->connection_status_ ==
+                       MiniRtcConnectionStatus::MiniRtcConnectionConnected
+               ? props : nullptr;
+  };
+  const auto send = [](const RemoteSession& props, const RemoteAction& action) {
+    const std::string payload = action.to_json();
+    if (MiniRtcSendReliableDataFrame(props.peer_, payload.data(), payload.size(),
+                                     props.keyboard_label_.c_str()) != 0)
+      LOG_WARN("Failed to send voice panel input");
+  };
+  slint::ComponentWeakHandle<ui::StreamWindow> weak_window(view.window);
+  ShowMacVoiceInputPanel(
+      [connected, send](const std::string& utf8) {
+        const auto props = connected();
+        if (utf8.empty() || !props) return;
+        RemoteAction action{};
+        action.type = ControlType::text_input;
+        action.text = utf8;
+        send(*props, action);
+      },
+      [this, alive = runtime_alive_, connected, send] {
+        if (!alive->load(std::memory_order_acquire)) return;
+        const auto props = connected();
+        if (!props || !props->clipboard_sync_enabled_) return;
+        HostPlatform platform;
+        {
+          std::lock_guard lock(props->remote_version_mutex_);
+          platform = props->remote_platform_;
+        }
+        clipboard_.HandleLocalUpdate();
+        // Phones insert a copied image themselves once it arrives.
+        if (platform == HostPlatform::Android || platform == HostPlatform::IOS) return;
+        const bool mac = platform == HostPlatform::MacOS;
+        const auto key = [&](size_t vk, uint32_t scan, bool extended, KeyFlag flag) {
+          RemoteAction action{};
+          action.type = ControlType::keyboard;
+          action.k.key_value = vk;
+          action.k.scan_code = scan;
+          action.k.extended = extended;
+          action.k.flag = flag;
+          send(*props, action);
+        };
+        const auto modifier = [&](KeyFlag flag) {
+          if (mac) key(0x5B, 0x5B, true, flag);  // Left Command
+          else key(0xA2, 0x1D, false, flag);     // Left Control
+        };
+        modifier(KeyFlag::key_down);
+        key('V', 0x2F, false, KeyFlag::key_down);
+        key('V', 0x2F, false, KeyFlag::key_up);
+        modifier(KeyFlag::key_up);
+      },
+      [weak_window] {
+        slint::invoke_from_event_loop([weak_window] {
+          if (auto window = weak_window.lock()) {
+            (*window)->set_voice_bar_open(false);
+            MacActivateWindow((*window)->window().appkit_view());
+          }
+        });
+      },
+      auto_close_on_commit);
 }
 #endif
 
@@ -12593,6 +12605,7 @@ void GuiApplication::Cleanup() {
 #if defined(__APPLE__)
   if (ui_) ui_->video_scheduler.Stop();
 #endif
+  clipboard_.paste_gate().Suspend();
   BeginShutdown();
   while (!ShutdownDrained())
     std::this_thread::sleep_for(std::chrono::milliseconds(2));

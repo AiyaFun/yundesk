@@ -182,10 +182,12 @@ function setup_targets()
         set_default(false)
         add_deps("crossdesk_wire")
         add_includedirs("apps/desktop/src/gui/features/input",
+            "apps/desktop/src/gui/features/clipboard",
             "apps/desktop/src/platform/macos/input/keyboard",
             "deps/submodules/minirtc/src/transport")
         add_files("apps/desktop/tests/input_stability_test.cpp",
             "apps/desktop/src/gui/features/input/remote_input_dispatcher.cpp")
+        if is_plat("linux") then add_syslinks("pthread") end
 
     if is_os("macosx") then
         target("macos_keyboard_capturer_test")

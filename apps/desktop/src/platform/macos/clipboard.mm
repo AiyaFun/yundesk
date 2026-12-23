@@ -112,24 +112,34 @@ static bool IsImagePlaceholderText(NSString* str) {
   return false;
 }
 
+static bool PrefersImage(NSPasteboard* pasteboard) {
+  NSArray* types = [pasteboard types];
+  NSString* img_type = [pasteboard availableTypeFromArray:@[
+      NSPasteboardTypePNG, NSPasteboardTypeTIFF, @"public.jpeg"]];
+  if (!img_type) return false;
+  // Prefer text when rich-text apps (Excel, Word, Pages) put real text ahead
+  // of a preview image, but NEVER let chat-app placeholders like "[图片]" or
+  // U+FFFC shadow the actual image data on the pasteboard.
+  const NSUInteger text_idx = [types indexOfObject:NSPasteboardTypeString];
+  const NSUInteger img_idx = [types indexOfObject:img_type];
+  if (text_idx != NSNotFound && img_idx != NSNotFound && text_idx < img_idx) {
+    return IsImagePlaceholderText([pasteboard stringForType:NSPasteboardTypeString]);
+  }
+  return true;
+}
+
+bool Clipboard::PrefersMedia() {
+  @autoreleasepool {
+    // Finder puts the file name beside a copied file.
+    const auto files = GetFiles();
+    return !files || !files->empty() || PrefersImage([NSPasteboard generalPasteboard]);
+  }
+}
+
 std::string Clipboard::GetImagePngBase64(size_t max_raw_bytes) {
   @autoreleasepool {
     NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
-    NSArray* types = [pasteboard types];
-    NSString* img_type = [pasteboard availableTypeFromArray:@[
-        NSPasteboardTypePNG, NSPasteboardTypeTIFF, @"public.jpeg"]];
-    if (!img_type) return "";
-    // Prefer text when rich-text apps (Excel, Word, Pages) put real text ahead
-    // of a preview image, but NEVER let chat-app placeholders like "[图片]" or
-    // U+FFFC shadow the actual image data on the pasteboard.
-    const NSUInteger text_idx = [types indexOfObject:NSPasteboardTypeString];
-    const NSUInteger img_idx = [types indexOfObject:img_type];
-    if (text_idx != NSNotFound && img_idx != NSNotFound && text_idx < img_idx) {
-      NSString* text = [pasteboard stringForType:NSPasteboardTypeString];
-      if (!IsImagePlaceholderText(text)) {
-        return "";
-      }
-    }
+    if (!PrefersImage(pasteboard)) return "";
     NSData* data = [pasteboard dataForType:NSPasteboardTypePNG];
     if (!data) {
       // Preserve original JPEG bytes directly without re-encoding to PNG.

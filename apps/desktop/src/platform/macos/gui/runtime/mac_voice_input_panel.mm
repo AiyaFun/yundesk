@@ -1,4 +1,5 @@
 #include "mac_voice_input_panel.h"
+#include "clipboard.h"
 
 #import <Cocoa/Cocoa.h>
 
@@ -67,6 +68,7 @@
 
 @interface YunDeskVoiceTextField : NSTextField
 @property(nonatomic, copy) void (^onCmdEnter)(void);
+@property(nonatomic, copy) void (^onPasteMedia)(void);
 @end
 
 @implementation YunDeskVoiceTextField
@@ -98,6 +100,11 @@
       }
       NSString* chars = [[event charactersIgnoringModifiers] lowercaseString];
       if ([chars isEqualToString:@"v"]) {
+        // paste: reports success for an image too, but inserts nothing.
+        if (self.onPasteMedia && crossdesk::Clipboard::PrefersMedia()) {
+          if (![event isARepeat]) self.onPasteMedia();
+          return YES;
+        }
         if ([NSApp sendAction:@selector(paste:) to:nil from:self]) return YES;
         NSString* clip = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
         if (clip && [clip length] > 0) {
@@ -133,12 +140,14 @@
   YunDeskVoicePanel* panel_;
   YunDeskVoiceTextField* input_field_;
   std::function<void(const std::string&)> on_commit_;
+  std::function<void()> on_paste_media_;
   std::function<void()> on_close_;
   uint64_t debounce_gen_;
   BOOL closing_programmatically_;
   BOOL auto_close_on_commit_;
 }
 - (void)showWithCommit:(std::function<void(const std::string&)>)onCommit
+            pasteMedia:(std::function<void()>)onPasteMedia
                  close:(std::function<void()>)onClose
      autoCloseOnCommit:(BOOL)autoClose
         startDictation:(BOOL)startDictation;
@@ -238,6 +247,14 @@
     YunDeskVoicePanelController* strongSelf = weakSelf;
     if (strongSelf) [strongSelf closeAndNotify];
   };
+  input_field_.onPasteMedia = ^{
+    YunDeskVoicePanelController* strongSelf = weakSelf;
+    if (!strongSelf || !strongSelf->on_paste_media_) return;
+    // Text still in the field was entered first.
+    strongSelf->debounce_gen_++;
+    [strongSelf commitTextWithEnter:NO closeAfter:NO];
+    strongSelf->on_paste_media_();
+  };
   [glass addSubview:input_field_];
 
   // Minimal Esc keycap hint (container view + centered label for exact vertical centering)
@@ -313,11 +330,13 @@
 }
 
 - (void)showWithCommit:(std::function<void(const std::string&)>)onCommit
+            pasteMedia:(std::function<void()>)onPasteMedia
                  close:(std::function<void()>)onClose
      autoCloseOnCommit:(BOOL)autoClose
         startDictation:(BOOL)startDictation {
   [self ensurePanel];
   on_commit_ = std::move(onCommit);
+  on_paste_media_ = std::move(onPasteMedia);
   on_close_ = std::move(onClose);
   auto_close_on_commit_ = autoClose;
   debounce_gen_++;
@@ -344,6 +363,7 @@
   [panel_ orderOut:nil];
   closing_programmatically_ = NO;
   on_commit_ = nullptr;
+  on_paste_media_ = nullptr;
   on_close_ = nullptr;
 }
 
@@ -421,6 +441,7 @@
   if (closing_programmatically_) return;
   auto close_cb = std::move(on_close_);
   on_commit_ = nullptr;
+  on_paste_media_ = nullptr;
   on_close_ = nullptr;
   if (close_cb) close_cb();
 }
@@ -437,21 +458,25 @@ YunDeskVoicePanelController* SharedVoicePanelController() {
 }  // namespace
 
 void ShowMacVoiceInputPanel(std::function<void(const std::string&)> on_commit,
+                            std::function<void()> on_paste_media,
                             std::function<void()> on_close,
                             bool auto_close_on_commit,
                             bool start_dictation) {
   auto commit_copy = std::move(on_commit);
+  auto paste_copy = std::move(on_paste_media);
   auto close_copy = std::move(on_close);
   BOOL auto_close = auto_close_on_commit ? YES : NO;
   BOOL dictation = start_dictation ? YES : NO;
   if ([NSThread isMainThread]) {
     [SharedVoicePanelController() showWithCommit:std::move(commit_copy)
+                                      pasteMedia:std::move(paste_copy)
                                            close:std::move(close_copy)
                                autoCloseOnCommit:auto_close
                                   startDictation:dictation];
   } else {
     dispatch_async(dispatch_get_main_queue(), ^{
       [SharedVoicePanelController() showWithCommit:commit_copy
+                                        pasteMedia:paste_copy
                                              close:close_copy
                                  autoCloseOnCommit:auto_close
                                     startDictation:dictation];
