@@ -41,11 +41,28 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="Verify cherry-pick and leak scan without pushing")
     args = parser.parse_args()
 
+    commit_list = [c for c in git("rev-list", "--reverse", *args.commits).splitlines() if c]
+    if not commit_list:
+        raise RuntimeError("No commits resolved to cherry-pick")
+
     git("fetch", "origin", "main:refs/remotes/origin/main")
     wt = Path(tempfile.mkdtemp(prefix="yundesk-public-sync-"))
     try:
         git("worktree", "add", "--detach", str(wt), "origin/main")
-        subprocess.check_call(["git", "-C", str(wt), "cherry-pick", *args.commits])
+        for sha in commit_list:
+            proc = subprocess.run(["git", "-C", str(wt), "cherry-pick", sha])
+            if proc.returncode != 0:
+                unmerged = set(git("diff", "--name-only", "--diff-filter=U", cwd=wt).splitlines())
+                if unmerged and unmerged <= FORBIDDEN_PATHS:
+                    subprocess.check_call(["git", "-C", str(wt), "rm", "-f", "--ignore-unmatch", *sorted(unmerged)])
+                    staged = git("diff", "--cached", "--name-only", cwd=wt).splitlines()
+                    if staged:
+                        subprocess.check_call(["git", "-C", str(wt), "cherry-pick", "--continue"],
+                                              env={**subprocess.os.environ, "GIT_EDITOR": "true"})
+                    else:
+                        subprocess.check_call(["git", "-C", str(wt), "cherry-pick", "--skip"])
+                else:
+                    raise RuntimeError(f"Cherry-pick conflict on {sha}: {sorted(unmerged)}")
         subprocess.check_call([sys.executable, str(wt / "scripts/version.py"), "check"], cwd=wt)
 
         changed_files = set(git("diff", "--name-only", "origin/main..HEAD", cwd=wt).splitlines())
