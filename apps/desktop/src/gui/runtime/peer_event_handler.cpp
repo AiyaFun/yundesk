@@ -539,6 +539,8 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         props->traversal_mode_ = MiniRtcTraversalMode::MiniRtcTraversalUnknown;
         props->enable_mouse_control_ = false;
         props->display_windows_supported_ = false;
+        props->display_merge_supported_ = false;
+        props->displays_merged_ = false;
         props->display_subscription_reset_ = true;
         props->preview_subscription_supported_ = false;
         props->preview_resolution_supported_ = false;
@@ -841,6 +843,11 @@ std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
   action.i.uses_wayland_pointer = devices_.UsesWaylandPointer();
   action.i.wayland_share_ended = !advertise_trust && devices_.WaylandShareEnded();
   action.i.supports_display_windows = devices_.SupportsDisplayWindows();
+#if defined(__APPLE__) || defined(_WIN32)
+  action.i.supports_display_merge = UserSessionFeaturesAvailable();
+  action.i.displays_merged =
+      IsMacMobileSingleDisplayActive() || IsWindowsMobileSingleDisplayActive();
+#endif
   action.i.supports_relative_mouse = HostSupportsRelativeMouse();
   action.i.supports_precise_wheel =
       kClientPlatform == HostPlatform::Windows ||

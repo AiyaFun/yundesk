@@ -203,6 +203,9 @@ struct HostInfo {
   bool supports_relative_mouse;
   bool supports_precise_wheel;
   bool supports_display_windows;
+  // The host can show its displays as one, and whether it does so now.
+  bool supports_display_merge;
+  bool displays_merged;
   bool display_windows_reported;  // The host explicitly advertised support or lack of it.
   bool supports_native_touch;
   bool supports_native_pen;

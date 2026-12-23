@@ -27,6 +27,7 @@
 #include "config_center.h"
 #include "path_manager.h"
 #include "runtime/device_presence_cache.h"
+#include "runtime/display_merge_choice.h"
 #include "runtime/preview_subscriptions.h"
 #include "runtime/remote_session.h"
 #include "runtime/session_lifecycle.h"
@@ -219,6 +220,7 @@ struct ConnectionState {
   std::unordered_set<std::string> cursor_image_controllers_;
   std::unordered_map<std::string, std::string> connection_host_names_;
   std::unordered_map<std::string, HostPlatform> controller_platforms_;
+  DisplayMergeChoice display_merge_choice_;
   std::atomic<bool> mac_mobile_single_display_active_{false};
   std::atomic<bool> win_mobile_single_display_active_{false};
   struct IncomingHistory {

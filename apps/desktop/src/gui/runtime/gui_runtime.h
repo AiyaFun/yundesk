@@ -245,6 +245,7 @@ class GuiRuntime : protected gui_detail::GuiState {
                                      const std::string& mode);
   void QueueHostImeSwitch(const std::string& id, PeerEventHandler* source);
   void QueueHostShowDesktop(const std::string& id, PeerEventHandler* source);
+  void QueueHostDisplayMerge(const std::string& id, PeerEventHandler* source, bool merged);
   void ProbeHostTextFocusAfterClick(const std::string& id);
   void IssueProactiveAutoUnlockChallenge(const std::string& remote_id);
   bool ApplyHostDisplayOrientation(int display_id, const std::string& mode,

@@ -130,6 +130,19 @@ void GuiRuntime::QueueHostShowDesktop(const std::string &id,
   show_desktop_commands_.push_back({id, events, epoch});
 }
 
+void GuiRuntime::QueueHostDisplayMerge(const std::string &id,
+                                       PeerEventHandler *source, bool merged) {
+  const auto events = ControllerEvents(id);
+  if (events.get() != source || !IsAuthorizedController(id))
+    return;
+  std::unique_lock lock(connection_status_mutex_);
+  const auto status = connection_status_.find(id);
+  if (status == connection_status_.end() ||
+      status->second != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+    return;
+  display_merge_choice_.Choose(id, merged);
+}
+
 void GuiRuntime::ProbeHostTextFocusAfterClick(const std::string &id) {
 #if defined(__APPLE__) || defined(_WIN32)
   const uint64_t seq = text_focus_probe_seq_.fetch_add(1) + 1;
@@ -414,6 +427,7 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
   {
     bool has_mobile_controller = false;
     bool has_non_mobile_controller = false;
+    bool want_mobile_mirror = false;
     {
       std::shared_lock lock(connection_status_mutex_);
       for (const auto &[id, status] : connection_status_) {
@@ -433,9 +447,9 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
           has_non_mobile_controller = true;
         }
       }
+      want_mobile_mirror = !stopping_ &&
+          display_merge_choice_.Wanted(has_mobile_controller, has_non_mobile_controller);
     }
-    const bool want_mobile_mirror =
-        !stopping_ && has_mobile_controller && !has_non_mobile_controller;
 #ifdef __APPLE__
     const bool mirror_active = IsMacMobileSingleDisplayActive();
 #else
@@ -466,7 +480,7 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
 #endif
         }
         if (engaged) {
-          LOG_INFO("Consolidated multi-display host onto primary display for mobile controller");
+          LOG_INFO("Consolidated multi-display host onto primary display for a controller");
           if (selected_display_.load() != 0) {
             devices_.SwitchDisplay(0);
             selected_display_ = 0;
@@ -496,10 +510,25 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
                                                 std::memory_order_release);
 #endif
       }
-      LOG_INFO("Restored multi-display host layout (non-mobile controller or session ended)");
+      LOG_INFO("Restored multi-display host layout");
       devices_.SyncDisplayInfo();
       last_display_resolutions_.clear();
       next_display_resolution_poll_ = 0;
+    }
+    std::optional<DisplayMergeChoice::Request> request;
+    const bool merged = IsMacMobileSingleDisplayActive() ||
+                        IsWindowsMobileSingleDisplayActive();
+    {
+      std::unique_lock lock(connection_status_mutex_);
+      request = display_merge_choice_.TakeUnanswered(merged);
+    }
+    if (request) {
+      const auto reply = nlohmann::json{
+          {"type", "yundesk_display_merge_status"},
+          {"merged", merged},
+          {"accepted", merged == request->merged}}.dump();
+      SendControllerData(request->controller, reply.data(), reply.size(),
+                         control_data_label_.c_str());
     }
   }
 #endif

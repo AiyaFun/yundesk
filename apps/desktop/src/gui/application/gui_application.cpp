@@ -4154,6 +4154,23 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     OpenSplitDisplay(view, index);
   });
   stream->on_close_split_display([this, &view] { CloseSplitDisplay(view); });
+  stream->on_toggle_display_merge([this, &view] {
+    const auto& props = view.session;
+    if (!props->peer_ || props->closing_ || props->view_only_ ||
+        !props->display_merge_supported_ ||
+        props->connection_status_ != MiniRtcConnectionConnected) return;
+    const bool merge = !props->displays_merged_;
+    const std::string payload = nlohmann::json{
+        {"type", "yundesk_display_merge"}, {"merged", merge}}.dump();
+    if (MiniRtcSendReliableDataFrame(props->peer_, payload.data(), payload.size(),
+                                     props->control_data_label_.c_str()) != 0) {
+      LOG_WARN("Could not send the display merge request");
+      return;
+    }
+    props->display_merge_wanted_ = merge;
+    if (merge) CloseSplitDisplay(view);
+    view.window->invoke_show_ime_toast(UiText(merge ? "正在合为一屏…" : "正在恢复多屏…"));
+  });
   // The right pane controls its display directly (normalized coordinates).
   stream->on_split_pointer_input([&view](int button, int kind, float x, float y) {
     const auto& props = view.session;
@@ -7676,6 +7693,9 @@ void GuiApplication::SyncStreamDisplayTabs(StreamView& view, bool connected) {
   const bool can_open = connected && !props->closing_ && props->display_windows_supported_;
   const int selected = props->selected_display_.load();
   stream->set_display_windows_supported(can_open);
+  stream->set_display_merge_supported(connected && !props->closing_ && !props->view_only_ &&
+                                      props->display_merge_supported_);
+  stream->set_displays_merged(props->displays_merged_);
   {
     std::vector<ui::QuickSwitchDevice> quick_items;
     quick_items.reserve(6);
@@ -7972,11 +7992,13 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       MacosModifierSwap::AppliesTo(remote_platform));
   stream->set_remote_is_android(remote_platform == HostPlatform::Android);
   {
-    std::string ime_toast;
+    std::string ime_toast, notice;
     {
       std::lock_guard lock(props->ime_toast_mutex_);
       ime_toast.swap(props->pending_ime_toast_);
+      notice.swap(props->pending_host_notice_);
     }
+    if (!notice.empty()) stream->invoke_show_ime_toast(UiText(notice));
     if (!ime_toast.empty()) {
       stream->invoke_show_ime_toast(UiText("远端输入法：" + ime_toast));
     }

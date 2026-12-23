@@ -400,6 +400,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
       (json_str.find("\"deskhub_preview") != std::string::npos ||
        json_str.find("\"yundesk_display_orientation") != std::string::npos ||
        json_str.find("\"yundesk_display_mouse") != std::string::npos ||
+       json_str.find("\"yundesk_display_merge") != std::string::npos ||
        json_str.find("\"yundesk_auto_unlock") != std::string::npos ||
        json_str.find("\"yundesk_lock_state") != std::string::npos ||
        json_str.find("\"yundesk_switch_ime") != std::string::npos ||
@@ -863,6 +864,35 @@ void PeerEventHandler::OnReceiveDataBuffer(
       const std::string mode = preview_json.value("mode", std::string("toggle"));
       runtime->QueueDisplayOrientationChange(remote_id, handler, display_id, mode);
     }
+    return;
+  }
+  if (preview_json.is_object() &&
+      preview_json.value("type", nlohmann::json{}) == "yundesk_display_merge") {
+    const auto merged = preview_json.find("merged");
+    if (source_id == runtime->control_data_label_ && merged != preview_json.end() &&
+        merged->is_boolean() && runtime->IsAuthorizedController(remote_id)) {
+      runtime->QueueHostDisplayMerge(remote_id, handler, merged->get<bool>());
+      runtime->WakeRuntime();
+    }
+    return;
+  }
+  if (preview_json.is_object() &&
+      preview_json.value("type", nlohmann::json{}) == "yundesk_display_merge_status") {
+    const auto merged = preview_json.find("merged");
+    const auto accepted = preview_json.find("accepted");
+    if (!viewer || source_id != viewer->control_data_label_ || viewer->closing_ ||
+        merged == preview_json.end() || !merged->is_boolean() ||
+        accepted == preview_json.end() || !accepted->is_boolean())
+      return;
+    viewer->displays_merged_ = merged->get<bool>();
+    if (!accepted->get<bool>()) viewer->display_merge_wanted_ = false;
+    {
+      std::lock_guard lock(viewer->ime_toast_mutex_);
+      viewer->pending_host_notice_ = !accepted->get<bool>() ? "被控端暂时无法切换屏幕，请稍后再试"
+                                     : merged->get<bool>() ? "已合为一屏，断开后自动恢复"
+                                                           : "已恢复多屏";
+    }
+    runtime->WakeRuntime();
     return;
   }
   if (preview_json.is_object() &&
@@ -1456,6 +1486,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
         props->remote_host_info_received_ = true;
         props->wayland_share_ended_ = remote_action.i.wayland_share_ended;
         props->display_windows_supported_ = remote_action.i.supports_display_windows;
+        props->display_merge_supported_ = remote_action.i.supports_display_merge;
+        props->displays_merged_ = remote_action.i.displays_merged;
         props->display_windows_reported_ = remote_action.i.display_windows_reported;
         props->relative_mouse_supported_ = remote_action.i.supports_relative_mouse;
         props->precise_wheel_supported_ = remote_action.i.supports_precise_wheel;
@@ -1520,6 +1552,15 @@ void PeerEventHandler::OnReceiveDataBuffer(
                     props->control_data_label_.c_str());
               }
             }
+          }
+          if (!props->view_only_ && props->display_merge_wanted_ &&
+              remote_action.i.supports_display_merge && !remote_action.i.displays_merged) {
+            const std::string merge_payload = nlohmann::json{
+                {"type", "yundesk_display_merge"}, {"merged", true}}.dump();
+            MiniRtcSendReliableDataFrame(
+                handler->IsDirect() ? handler->DirectPeer() : props->peer_,
+                merge_payload.data(), merge_payload.size(),
+                props->control_data_label_.c_str());
           }
           if (!props->view_only_ && runtime->config_center_ &&
               runtime->config_center_->IsDeviceRemotePortraitPreferred(

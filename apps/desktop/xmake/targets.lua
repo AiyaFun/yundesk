@@ -183,6 +183,7 @@ function setup_targets()
         add_deps("crossdesk_wire")
         add_includedirs("apps/desktop/src/gui/features/input",
             "apps/desktop/src/gui/features/clipboard",
+            "apps/desktop/src/gui/runtime",
             "apps/desktop/src/screen_capturer",
             "apps/desktop/src/platform/macos/input/keyboard",
             "deps/submodules/minirtc/src/transport")

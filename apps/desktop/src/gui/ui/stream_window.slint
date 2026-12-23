@@ -865,6 +865,10 @@ export component StreamWindow inherits Window {
     // Width of the main picture: the left half in split view, else the window.
     private property <length> picture-width: root.split-active ? floor(content-layer.width / 2px) * 1px : content-layer.width;
     in property <bool> display-windows-supported;
+    // The host can show all of its displays as one.
+    in property <bool> display-merge-supported;
+    in property <bool> displays-merged;
+    callback toggle-display-merge;
     in property <length> native-display-hint-x: -1px;
     in property <length> native-display-hint-y;
     in property <int> native-display-hint-label: -1;
@@ -3352,7 +3356,7 @@ export component StreamWindow inherits Window {
                         for disp[idx] in root.displays: Rectangle {
                             visible: root.displays.length > 1;
                             height: 26px;
-                            width: disp-lbl.preferred-width + 16px;
+                            width: root.displays.length > 1 ? disp-lbl.preferred-width + 16px : 0px;
                             y: 5px;
                             border-radius: 13px;
                             background: idx == root.selected-display ? #2563eb : disp-touch.has-hover ? #e2e8f0 : #f1f5f9;
@@ -3377,14 +3381,14 @@ export component StreamWindow inherits Window {
                                 clicked => { root.activate-display-tab(idx, false); }
                             }
                         }
-                        if root.displays.length > 1 && root.display-windows-supported: Rectangle {
+                        if root.displays.length > 1 && (root.display-windows-supported || root.split-active): Rectangle {
                             height: 26px;
                             width: 44px;
                             y: 5px;
                             border-radius: 13px;
                             background: dual-touch.has-hover ? #dbeafe : #eff6ff;
                             Text {
-                                text: "双屏";
+                                text: root.split-active ? "单屏" : "双屏";
                                 color: #2563eb;
                                 font-size: 12px;
                                 font-weight: 600;
@@ -3402,8 +3406,39 @@ export component StreamWindow inherits Window {
                                     }
                                 }
                                 clicked => {
-                                    root.activate-display-tab(root.selected-display == 0 ? 1 : 0, true);
+                                    if root.split-active {
+                                        root.close-split-display();
+                                    } else {
+                                        root.activate-display-tab(root.selected-display == 0 ? 1 : 0, true);
+                                    }
                                 }
+                            }
+                        }
+                        if root.display-merge-supported && (root.displays.length > 1 || root.displays-merged): Rectangle {
+                            height: 26px;
+                            width: merge-label.preferred-width + 20px;
+                            y: 5px;
+                            border-radius: 13px;
+                            background: merge-touch.has-hover ? #dbeafe : #eff6ff;
+                            merge-label := Text {
+                                text: root.displays-merged ? "恢复多屏" : "合为一屏";
+                                color: #2563eb;
+                                font-size: 12px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            merge-touch := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                changed has-hover => {
+                                    if self.has-hover {
+                                        quick-switch-bar.expanded = true;
+                                        quick-switch-close-timer.running = false;
+                                    } else {
+                                        quick-switch-close-timer.restart();
+                                    }
+                                }
+                                clicked => { root.toggle-display-merge(); }
                             }
                         }
                         if root.quick-switch-devices.length > 0 || root.displays.length > 1: Rectangle {

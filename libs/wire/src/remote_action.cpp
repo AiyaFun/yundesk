@@ -133,6 +133,8 @@ void ResetHostInfo(HostInfo& info) {
   info.supports_relative_mouse = false;
   info.supports_precise_wheel = false;
   info.supports_display_windows = false;
+  info.supports_display_merge = false;
+  info.displays_merged = false;
   info.display_windows_reported = false;
   info.supports_deskhub_preview = false;
   info.supports_deskhub_resolution = false;
@@ -459,6 +461,8 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"supports_native_touch", action.i.supports_native_touch},
           {"supports_native_pen", action.i.supports_native_pen},
           {"supports_display_windows", action.i.supports_display_windows},
+          {"supports_display_merge", action.i.supports_display_merge},
+          {"displays_merged", action.i.displays_merged},
           {"supports_relative_mouse", action.i.supports_relative_mouse},
           {"supports_precise_wheel", action.i.supports_precise_wheel},
           {"supports_deskhub_preview", action.i.supports_deskhub_preview},
@@ -840,6 +844,8 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.i.wayland_share_ended = host_info_object.value("wayland_share_ended", false);
         output.i.display_windows_reported = host_info_object.contains("supports_display_windows");
         output.i.supports_display_windows = host_info_object.value("supports_display_windows", false);
+        output.i.supports_display_merge = host_info_object.value("supports_display_merge", false);
+        output.i.displays_merged = host_info_object.value("displays_merged", false);
         output.i.supports_precise_wheel = host_info_object.value("supports_precise_wheel", false);
         output.i.supports_relative_mouse =
             host_info_object.value("supports_relative_mouse", false);

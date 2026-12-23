@@ -1,6 +1,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <iostream>
 #include <mutex>
 #include <string>
@@ -9,6 +10,7 @@
 
 #include "clipboard_paste_gate.h"
 #include "clipboard_text_channels.h"
+#include "display_merge_choice.h"
 #include "paste_text_injector.h"
 #include "remote_input_dispatcher.h"
 #include "still_refresh_schedule.h"
@@ -231,6 +233,60 @@ void TestChunkedImage() {
          "a newer value replaces an unfinished one");
 }
 
+void TestDisplayMerge() {
+  DisplayMergeChoice choice;
+  Expect(choice.Wanted(true, false) && !choice.Wanted(true, true) && !choice.Wanted(false, true),
+         "without a request only phones merge the displays");
+  Expect(!choice.TakeUnanswered(false), "nothing to answer");
+
+  choice.Choose("mac", true);
+  Expect(choice.Wanted(false, true), "a desktop controller can ask for one display");
+  auto request = choice.TakeUnanswered(true);
+  Expect(request && request->controller == "mac" && request->merged, "answered once");
+  Expect(!choice.TakeUnanswered(true) && choice.Wanted(false, true), "and stays merged");
+
+  choice.Choose("pc", false);
+  Expect(!choice.Wanted(true, true), "the latest request wins");
+  choice.Disconnected("mac");
+  Expect(!choice.Wanted(true, false), "another controller leaving changes nothing");
+  choice.Disconnected("pc");
+  Expect(choice.Wanted(true, false) && !choice.Wanted(false, true),
+         "leaving withdraws the request");
+
+  choice.Choose("mac", true);
+  request = choice.TakeUnanswered(false);
+  Expect(request && !choice.Wanted(false, true), "a host that cannot merge does not keep trying");
+}
+
+void TestDisplayMergeWire() {
+  RemoteAction info = {};
+  info.type = ControlType::host_infomation;
+  char name[] = "host";
+  char* displays[] = {name};
+  int zero[] = {0}, size[] = {100};
+  std::snprintf(info.i.host_name, sizeof(info.i.host_name), "host");
+  info.i.host_name_size = 4;
+  info.i.display_list = displays;
+  info.i.display_num = 1;
+  info.i.left = info.i.top = zero;
+  info.i.right = info.i.bottom = size;
+  info.i.supports_display_merge = info.i.displays_merged = true;
+  auto text = info.to_json();
+  RemoteAction parsed{};
+  Expect(parsed.from_json(text) && parsed.i.supports_display_merge && parsed.i.displays_merged,
+         "host reports merged displays");
+  FreeRemoteAction(parsed);
+  for (const char* field : {"supports_display_merge", "displays_merged"}) {
+    const auto at = text.find(field);
+    Expect(at != std::string::npos, field);
+    if (at != std::string::npos) text[at] = 'x';
+  }
+  RemoteAction legacy{};
+  Expect(legacy.from_json(text) && !legacy.i.supports_display_merge && !legacy.i.displays_merged,
+         "older hosts do not offer it");
+  FreeRemoteAction(legacy);
+}
+
 void TestStillRefresh() {
   StillRefreshSchedule schedule;
   Expect(!schedule.Settling() && schedule.Interval() == 1000ms, "idle cadence at first");
@@ -261,6 +317,8 @@ int main() {
   TestTextCoalescing();
   TestPasteGate();
   TestChunkedImage();
+  TestDisplayMerge();
+  TestDisplayMergeWire();
   TestStillRefresh();
   TestBitrate();
   if (!failures) std::cout << "input stability: PASS\n";

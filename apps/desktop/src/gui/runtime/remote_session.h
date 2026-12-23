@@ -210,6 +210,10 @@ struct RemoteSession {
   int video_height_ = 0;
   std::atomic<int> selected_display_{0};
   std::atomic<bool> display_windows_supported_{false};
+  std::atomic<bool> display_merge_supported_{false};
+  std::atomic<bool> displays_merged_{false};
+  // The user merged the host's displays here; ask again after a reconnect.
+  std::atomic<bool> display_merge_wanted_{false};
   std::atomic<bool> display_subscription_reset_{false};
   DisplayWindowFrames display_windows_;
   size_t video_size_ = 0;
@@ -290,6 +294,7 @@ struct RemoteSession {
 
   std::mutex ime_toast_mutex_;
   std::string pending_ime_toast_;
+  std::string pending_host_notice_;  // Shown as is; same mutex.
 
   void UpdatePresentationFps(bool connected,
                              std::chrono::steady_clock::time_point now) {
