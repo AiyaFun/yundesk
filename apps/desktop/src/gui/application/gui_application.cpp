@@ -6951,9 +6951,13 @@ void GuiApplication::ShowVoicePanel(StreamView& view, bool auto_close_on_commit)
           std::lock_guard lock(props->remote_version_mutex_);
           platform = props->remote_platform_;
         }
-        clipboard_.HandleLocalUpdate();
         // Phones insert a copied image themselves once it arrives.
-        if (platform == HostPlatform::Android || platform == HostPlatform::IOS) return;
+        if (platform == HostPlatform::Android || platform == HostPlatform::IOS) {
+          clipboard_.HandleLocalUpdate();
+          return;
+        }
+        // Without it the shortcut would paste whatever was there before.
+        if (!clipboard_.SendLocalCopyTo(props->remote_id_)) return;
         const bool mac = platform == HostPlatform::MacOS;
         const auto key = [&](size_t vk, uint32_t scan, bool extended, KeyFlag flag) {
           RemoteAction action{};

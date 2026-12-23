@@ -113,10 +113,12 @@ class ClipboardTextChannels {
     bool incomplete = false;  // Accepted a chunk; more of the value follows.
   };
 
+  // Leaving the stream window does not end a transfer: the sender would not
+  // repeat a value whose first chunks were thrown away.
   // Called only after admission. HostInfo and clipboard use different
   // streams, so the first chunk can arrive before the sender's HostInfo.
   Value Receive(const std::string& remote, std::string_view data,
-                uint64_t generation, uint64_t input_generation) {
+                uint64_t generation) {
     std::lock_guard lock(mutex_);
     if (data.empty() || data.size() > kMaxClipboardBytes) {
       const auto it = peers_.find(remote);
@@ -124,10 +126,9 @@ class ClipboardTextChannels {
       return {};
     }
     const auto& peer = PeerFor(remote);
-    if (peer->generation != generation || peer->input_generation != input_generation) {
+    if (peer->generation != generation) {
       peer->assembler.Cancel();
       peer->generation = generation;
-      peer->input_generation = input_generation;
     }
     if (data.size() >= web_clipboard::kHeaderBytes &&
         web_clipboard::Read32(data.data()) == web_clipboard::kText) {
@@ -142,7 +143,7 @@ class ClipboardTextChannels {
  private:
   struct Peer {
     bool supports_chunks = false;
-    uint64_t generation = 0, input_generation = 0;
+    uint64_t generation = 0;
     web_clipboard::Assembler assembler;
   };
   const std::shared_ptr<Peer>& PeerFor(const std::string& remote) {

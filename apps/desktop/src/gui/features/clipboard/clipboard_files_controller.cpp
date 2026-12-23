@@ -155,6 +155,19 @@ void ClipboardController::ReceiveFiles(const char* data, size_t size, const std:
   if (sync_generation_.load() == generation) session->transfer->Receive(data, size);
 }
 
+bool ClipboardController::OfferLocalFilesTo(const std::string& remote) {
+  std::shared_ptr<FileSession> session;
+  {
+    std::lock_guard lock(file_sessions_mutex_);
+    const auto found = file_sessions_.find(remote);
+    if (found != file_sessions_.end()) session = found->second;
+  }
+  if (!FileSessionActive(remote, session)) return false;
+  local_files_ = true;
+  session->transfer->Copy(last_files_);
+  return true;
+}
+
 void ClipboardController::SendLocalFiles(bool changed) {
   if (!sync_generation_.load()) return;
   std::vector<std::pair<std::string, std::shared_ptr<FileSession>>> sessions;
@@ -192,6 +205,7 @@ void ClipboardController::SendLocalFiles(bool changed) {
       }
       if (!changed && deferred_file_session_.lock() != viewer) continue;
       session->transfer->Copy(last_files_);
+      delivered_to_.insert(remote);
       any_file_sent = true;
       deferred_file_session_.reset();
     } else if (changed) {

@@ -61,7 +61,12 @@ public:
   bool SetLocalImageFileWithoutSync(const std::string& path);
   enum class LocalUpdate { Poll, Check, ExternalChange };
   void HandleLocalUpdate(LocalUpdate update = LocalUpdate::Check);
+  // UI thread, before a paste shortcut is sent to the remote side.
+  void SyncBeforePaste();
   void OnSessionConnected(const std::string& remote_id);
+  // UI thread. The user explicitly pastes the current local copy into this
+  // viewer, even one made before it connected. False if it cannot be sent.
+  bool SendLocalCopyTo(const std::string& remote_id);
   void SuppressLocalSyncFor(std::chrono::milliseconds duration);
   void ReceiveWeb(const char* data, size_t size, const std::string& remote_id,
                    PeerEventHandler* source);
@@ -92,6 +97,7 @@ private:
   struct FileSession;
   bool FileSessionActive(const std::string& remote_id, const std::shared_ptr<FileSession>& session);
   void SendLocalFiles(bool changed);
+  bool OfferLocalFilesTo(const std::string& remote_id);
   void ApplyPendingFiles();
   void StopFiles();
   void ClearFileOffer();
@@ -137,6 +143,10 @@ private:
   bool last_text_from_remote_ = false;
   std::chrono::steady_clock::time_point last_text_sent_at_{};
   bool baseline_during_typing_ = false;
+  // UI thread only. Whether last_text_ or last_files_ is the current local
+  // copy, and the viewers which have received it.
+  bool holds_local_copy_ = false;
+  std::set<std::string> delivered_to_;
   uint64_t failed_read_change_ = 0;
   int failed_reads_ = 0;
   struct PendingTextRetry {

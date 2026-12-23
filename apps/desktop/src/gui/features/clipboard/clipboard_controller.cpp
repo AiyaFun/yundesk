@@ -323,8 +323,7 @@ void ClipboardController::ReceiveNativeText(const char* data, size_t size, const
   if (!generation || !data ||
       (viewer && (!viewer->clipboard_sync_enabled_ || viewer->view_only_ || !viewer->stream_window_open_)) ||
       (!viewer && !owner_.IsAuthorizedController(remote))) return;
-  const auto input = viewer ? viewer->input_generation_.load() : 0;
-  auto value = source.ClipboardText().Receive(remote, {data, size}, generation, input);
+  auto value = source.ClipboardText().Receive(remote, {data, size}, generation);
   if (value.text.empty()) {
     if (value.incomplete) paste_gate_.OnChunk(remote);
     else paste_gate_.OnTransferEnded(remote);
@@ -435,7 +434,8 @@ void ClipboardController::ApplyPendingWrite() {
   struct Written {
     ClipboardPasteGate& gate;
     uint64_t write;
-    ~Written() { gate.OnWritten(write); }
+    bool retrying = false;
+    ~Written() { if (!retrying) gate.OnWritten(write); }
   } written_guard{paste_gate_, write};
   if (!source_id.empty()) {
     auto props = owner_.FindRemoteSession(source_id);
@@ -468,6 +468,7 @@ void ClipboardController::ApplyPendingWrite() {
       pending_generation_ = generation;
       pending_complete_ = std::move(complete);
       pending_allowed_ = std::move(allowed);
+      written_guard.retrying = true;
       return;
     } else {
       LOG_ERROR("Giving up on a remote clipboard value after {} attempts",
@@ -517,6 +518,7 @@ bool ClipboardController::SetLocalTextWithoutSync(std::string text) {
 #endif
     last_text_ = std::move(text);
     last_text_from_remote_ = true;
+    holds_local_copy_ = false;
     pending_text_retry_.reset();
     ++clipboard_revision_;
     last_files_.clear(); local_files_ = false;
@@ -546,6 +548,7 @@ bool ClipboardController::SetLocalTextWithoutSync(std::string text) {
 #endif
   last_text_ = std::move(text);
   last_text_from_remote_ = true;
+  holds_local_copy_ = false;
   // A value we failed to send earlier is older than this one.
   pending_text_retry_.reset();
   ++clipboard_revision_;
@@ -620,6 +623,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   if (now_ms < suppress_local_sync_until_ms_.load(std::memory_order_acquire)) {
 #ifndef __OHOS__
     const uint64_t cur_change = Clipboard::ChangeCount();
+    if (cur_change && sampled_change_ != cur_change) holds_local_copy_ = false;
     if (cur_change) sampled_change_ = cur_change;
 #endif
     return;
@@ -653,6 +657,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
     return;
   }
   const bool initial_sample = !sampled_change_;
+  holds_local_copy_ = false;  // Until the new contents have been recorded.
   bool baseline = initial_sample;
   bool restored = false;
 #ifndef __OHOS__
@@ -708,6 +713,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
       }
       if (local_files_ && (restored || (now - last_files_copy_at_) < std::chrono::seconds(5))) {
         sampled_change_ = change;
+        holds_local_copy_ = true;
         SendLocalFiles(false);
         return;
       }
@@ -718,10 +724,12 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
     if (changed) {
       if (file_offer_) ClearFileOffer();
       if (!baseline) ++clipboard_revision_;
+      delivered_to_.clear();
       last_files_ = std::move(files); last_text_.clear(); local_files_ = !baseline;
       if (local_files_) last_files_copy_at_ = now;
       deferred_local_session_.reset(); deferred_file_session_.reset();
     }
+    holds_local_copy_ = true;
     if (!baseline) SendLocalFiles(changed);
     return;
   }
@@ -734,8 +742,9 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   auto try_sync_image = [&]() -> bool {
     static constexpr std::string_view kYunDeskImagePrefix = "\x01YUNDESK_IMG_PNG:";
     if (change && change == sampled_change_) return false;
-    // Allow up to 16 MB raw images (~21 MB base64) via chunked ClipboardTextChannels.
-    static constexpr size_t kMaxImageRawBytes = 16 * 1024 * 1024;
+    // One value is queued at once, and MiniRTC refuses more than about 18 MB
+    // per channel. Leave room for base64; larger images are recompressed.
+    static constexpr size_t kMaxImageRawBytes = 12 * 1024 * 1024;
     const size_t max_raw = std::min<size_t>(
         kMaxImageRawBytes,
         (ClipboardTextChannels::kMaxTextBytes - kYunDeskImagePrefix.size()) / 4 * 3);
@@ -762,9 +771,16 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
     payload.append(b64);
     sampled_change_ = change;
     oversized_text_bytes_ = 0;
-    if (payload != last_text_) {
+    holds_local_copy_ = true;
+    // As for text: copying the same image again must reach a peer that missed
+    // it or whose clipboard moved on, but one copy may notify several times.
+    const bool copied_again = payload == last_text_ && change && !baseline && !restored &&
+        !last_text_from_remote_ && now - last_text_sent_at_ >= kDuplicateCopyWindow;
+    if (payload != last_text_ || copied_again) {
       last_text_ = std::move(payload);
       last_text_from_remote_ = false;
+      last_text_sent_at_ = now;
+      delivered_to_.clear();
       deferred_local_session_.reset();
       if (!baseline) {
         ++clipboard_revision_;
@@ -875,6 +891,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   // Never echo a peer's own value, and ignore repeated writes of one copy.
   const bool copied_again = same && change && new_copy && !baseline && !restored &&
       !last_text_from_remote_ && now - last_text_sent_at_ >= kDuplicateCopyWindow;
+  holds_local_copy_ = !text.empty();
   if (same && !retry && !copied_again) {
     SendDeferredLocalText();
     return;
@@ -885,6 +902,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   last_text_ = std::move(text);
   last_text_from_remote_ = false;
   last_text_sent_at_ = now;
+  delivered_to_.clear();
   deferred_local_session_.reset();
   if (baseline) return;
   ++clipboard_revision_;
@@ -927,7 +945,40 @@ void ClipboardController::SendDeferredLocalText() {
     ReportTextError(session->remote_id_, last_text_.size(), 0);
     return;
   }
+  delivered_to_.insert(session->remote_id_);
   deferred_local_session_.reset();
+}
+
+void ClipboardController::SyncBeforePaste() {
+  // Without a change counter each check rereads the contents; keep its pace.
+  HandleLocalUpdate(CurrentChange() ? LocalUpdate::Check : LocalUpdate::Poll);
+}
+
+bool ClipboardController::SendLocalCopyTo(const std::string& remote_id) {
+  if (!sync_generation_.load()) return false;
+  HandleLocalUpdate();
+#ifndef __OHOS__
+  // A value that came from a peer is not a local copy. It is already there.
+  if (Clipboard::IsRemoteWrite()) return true;
+#endif
+  if (!holds_local_copy_) return false;
+  if (delivered_to_.count(remote_id)) return true;
+  const auto viewer = owner_.FindRemoteSession(remote_id);
+  if (!viewer || !ConnectedViewer(*viewer) || viewer->view_only_ ||
+      !viewer->clipboard_sync_enabled_ || !viewer->stream_window_open_)
+    return false;
+  if (!last_files_.empty()) {
+    if (!OfferLocalFilesTo(remote_id)) return false;
+  } else {
+    if (last_text_.empty()) return false;
+    std::shared_lock lock(owner_.remote_sessions_mutex_);
+    if (SendToViewer(*viewer, last_text_) != 0) {
+      ReportTextError(remote_id, last_text_.size(), 0);
+      return false;
+    }
+  }
+  delivered_to_.insert(remote_id);
+  return true;
 }
 
 int ClipboardController::SendNativeText(const std::string& remote, PeerEventHandler* events,
@@ -952,6 +1003,7 @@ int ClipboardController::SendToViewer(const gui_detail::RemoteSession& viewer,
 
 void ClipboardController::OnSessionConnected(const std::string& remote_id) {
   if (!sync_generation_.load()) return;
+  delivered_to_.erase(remote_id);  // The old connection may have lost it.
   const auto now = std::chrono::steady_clock::now();
   if (pending_text_retry_) {
     auto pending = std::move(*pending_text_retry_);
@@ -1015,6 +1067,8 @@ void ClipboardController::SendToPeers(
     if (SendToViewer(*props, text) != 0) {
       any_failed = true;
       ReportTextError(remote_id, text.size(), 0);
+    } else {
+      delivered_to_.insert(remote_id);
     }
   }
 

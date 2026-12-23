@@ -280,7 +280,7 @@ int KeyboardController::SendKeyCommand(int key_code, bool is_down,
       std::lock_guard lock(pressed_keys_mutex_);
       pasting = IsPasteChord(pressed_keys_, key_code);
     }
-    if (pasting) owner_.clipboard_.HandleLocalUpdate();
+    if (pasting) owner_.clipboard_.SyncBeforePaste();
   }
 
   RemoteAction action{};
