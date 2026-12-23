@@ -4,6 +4,9 @@
 #include <utility>
 
 namespace crossdesk {
+namespace {
+thread_local std::optional<std::chrono::steady_clock::time_point> current_queued_at;
+}  // namespace
 
 RemoteInputDispatcher::RemoteInputDispatcher(Apply apply, Release release,
                                              Report report,
@@ -114,6 +117,17 @@ void RemoteInputDispatcher::Disconnect(const std::string& id) {
         {{}, std::nullopt, Clock::now(), ItemKind::reset_display});
   }
   ready_.notify_one();
+}
+
+size_t RemoteInputDispatcher::PendingInputs(const std::string& id) {
+  std::lock_guard lock(mutex_);
+  const auto it = pending_counts_.find(id);
+  return it == pending_counts_.end() ? 0 : it->second;
+}
+
+std::optional<std::chrono::steady_clock::time_point>
+RemoteInputDispatcher::CurrentQueuedAt() {
+  return current_queued_at;
 }
 
 void RemoteInputDispatcher::WaitIdle() {
@@ -339,11 +353,13 @@ void RemoteInputDispatcher::Run() {
     const auto started = Clock::now();
     InputOutcome outcome = InputOutcome::failed;
     bool threw = false;
+    current_queued_at = item.queued_at;
     try {
       outcome = Execute(item);
     } catch (...) {
       threw = true;
     }
+    current_queued_at.reset();
     const auto finished = Clock::now();
     const auto queued_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(started -

@@ -51,6 +51,11 @@ class RemoteInputDispatcher {
   Result Push(const std::string& id, const RemoteAction& action,
               Completion completion = {});
   void Disconnect(const std::string& id);
+  // Items waiting behind the one being applied. Reaching
+  // kMaxPendingPerController discards all of them.
+  size_t PendingInputs(const std::string& id);
+  // When the item being applied on this thread was queued, if it was.
+  static std::optional<std::chrono::steady_clock::time_point> CurrentQueuedAt();
 
   // WaitIdle drains immediate work. HasPendingWork also includes releases
   // scheduled for retry, so the device thread can poll before teardown.

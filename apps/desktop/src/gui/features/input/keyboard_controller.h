@@ -1,6 +1,7 @@
 #ifndef CROSSDESK_GUI_KEYBOARD_CONTROLLER_H_
 #define CROSSDESK_GUI_KEYBOARD_CONTROLLER_H_
 
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -65,6 +66,8 @@ private:
     uint32_t last_seq = 0;
     uint32_t last_seen_tick = 0;
     bool keyboard_state_seen = false;
+    // End of the last paste that had to wait for the clipboard.
+    std::chrono::steady_clock::time_point paste_waited_until{};
   };
 
 #if defined(__linux__) && !defined(__OHOS__)

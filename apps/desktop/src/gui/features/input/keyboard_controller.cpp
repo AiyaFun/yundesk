@@ -373,25 +373,51 @@ InputOutcome KeyboardController::ApplyRemoteEvent(const std::string& remote_id,
           IsPasteChord(it->second.pressed_keys, static_cast<int>(action.k.key_value));
     }
     if (is_paste_chord) {
-      // Heartbeats queue behind this key meanwhile. Keep its modifiers alive,
-      // or the timeout would release them and leave a bare "v" to be typed.
-      const auto keep_modifiers = [&] {
-        std::lock_guard input_lock(remote_input_mutex_);
-        const auto it = remote_states_.find(remote_id);
-        if (it != remote_states_.end())
-          it->second.last_seen_tick = static_cast<uint32_t>(SDL_GetTicks());
-      };
-      const auto result = owner_.clipboard_.paste_gate().Wait(remote_id, keep_modifiers);
-      // The controller may have left while its clipboard was in flight.
-      if (!owner_.IsAuthorizedController(remote_id)) return InputOutcome::ignored;
-      if (result == ClipboardPasteGate::Result::incomplete) {
-        LOG_WARN("Paste shortcut dropped: the remote clipboard is still arriving");
-        // Count the key as pressed, or the next heartbeat would replay it.
+      using Clock = std::chrono::steady_clock;
+      // Count a dropped key as pressed, or the next heartbeat would replay it.
+      const auto drop = [&] {
         std::lock_guard input_lock(remote_input_mutex_);
         UpdatePressedKey(remote_states_[remote_id].pressed_keys,
                          {static_cast<int>(action.k.key_value), action.k.scan_code,
                           action.k.extended}, true);
         return InputOutcome::ignored;
+      };
+      const auto started = Clock::now();
+      bool repeated = false;
+      {
+        // Pressed again while an earlier paste was held back: the same request.
+        std::lock_guard input_lock(remote_input_mutex_);
+        const auto it = remote_states_.find(remote_id);
+        repeated = it != remote_states_.end() &&
+            RemoteInputDispatcher::CurrentQueuedAt().value_or(started) <
+                it->second.paste_waited_until;
+      }
+      if (repeated) return drop();
+
+      const auto result = owner_.clipboard_.paste_gate().Wait(remote_id, [&] {
+        {
+          // Heartbeats queue behind this key meanwhile. Keep its modifiers
+          // alive, or the timeout would release them and type a bare "v".
+          std::lock_guard input_lock(remote_input_mutex_);
+          const auto it = remote_states_.find(remote_id);
+          if (it != remote_states_.end())
+            it->second.last_seen_tick = static_cast<uint32_t>(SDL_GetTicks());
+        }
+        // The rest of the user's input matters more than this paste.
+        return owner_.remote_input_.PendingInputs(remote_id) <
+               RemoteInputDispatcher::kMaxPendingPerController / 2;
+      });
+      // The controller may have left while its clipboard was in flight.
+      if (!owner_.IsAuthorizedController(remote_id)) return InputOutcome::ignored;
+      const auto finished = Clock::now();
+      if (finished - started >= std::chrono::milliseconds(200)) {
+        std::lock_guard input_lock(remote_input_mutex_);
+        const auto it = remote_states_.find(remote_id);
+        if (it != remote_states_.end()) it->second.paste_waited_until = finished;
+      }
+      if (result == ClipboardPasteGate::Result::incomplete) {
+        LOG_WARN("Paste shortcut dropped: the remote clipboard is still arriving");
+        return drop();
       }
     }
   }

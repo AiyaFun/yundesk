@@ -89,13 +89,16 @@ void TestInjector() {
 void TestTextCoalescing() {
   std::mutex mutex;
   std::condition_variable cv;
-  bool entered = false, release = false;
+  bool entered = false, release = false, queued_before_wait = false;
+  std::chrono::steady_clock::time_point released_at{};
   std::vector<std::string> applied;
   RemoteInputDispatcher dispatcher(
       [&](const std::string&, const RemoteAction& action) {
         std::unique_lock lock(mutex);
         entered = true; cv.notify_all();
         cv.wait(lock, [&] { return release; });
+        if (action.type == ControlType::keyboard)
+          queued_before_wait = *RemoteInputDispatcher::CurrentQueuedAt() <= released_at;
         applied.push_back(action.type == ControlType::text_input ? action.text : "<key>");
         return InputOutcome::applied;
       },
@@ -107,8 +110,12 @@ void TestTextCoalescing() {
   push("0");
   { std::unique_lock lock(mutex); cv.wait(lock, [&] { return entered; }); }
   push("你"); push("好"); push("\n"); push("a"); dispatcher.Push("a", key); push("b"); push("c");
-  { std::lock_guard lock(mutex); release = true; } cv.notify_all();
+  const auto pending = dispatcher.PendingInputs("a");
+  { std::lock_guard lock(mutex); released_at = std::chrono::steady_clock::now(); release = true; } cv.notify_all();
   dispatcher.WaitIdle();
+  Expect(pending == 5 && dispatcher.PendingInputs("a") == 0, "reports queued input");
+  Expect(queued_before_wait, "an item knows it was queued during a wait");
+  Expect(!RemoteInputDispatcher::CurrentQueuedAt(), "no queue time outside the worker");
   Expect(applied == std::vector<std::string>{"0", "你好", "\n", "a", "<key>", "bc"},
          "queued text merges without crossing keys or newlines");
 }
@@ -140,7 +147,7 @@ void TestPasteGate() {
       gate.OnWritten(write);
     });
     int kept_alive = 0;
-    const auto result = gate.Wait("a", [&] { ++kept_alive; });
+    const auto result = gate.Wait("a", [&] { ++kept_alive; return true; });
     Expect(result == Gate::Result::ready && written, "paste waits for the written image");
     Expect(kept_alive > 0, "held modifiers are kept alive while waiting");
     peer.join();
@@ -160,6 +167,10 @@ void TestPasteGate() {
     std::atomic<bool> stop{false};
     std::thread peer([&] { while (!stop) { gate.OnChunk("a"); std::this_thread::sleep_for(10ms); } });
     Expect(gate.Wait("a") == Gate::Result::incomplete, "never paste older contents instead");
+    int polls = 0;
+    const auto start = Clock::now();
+    Expect(gate.Wait("a", [&] { return ++polls < 3; }) == Gate::Result::incomplete &&
+               elapsed(start) < 1000ms, "queued input ends the wait early");
     stop = true;
     peer.join();
   }

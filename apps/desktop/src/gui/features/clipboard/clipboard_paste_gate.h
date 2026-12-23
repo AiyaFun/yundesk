@@ -100,9 +100,10 @@ class ClipboardPasteGate {
     --suspended_;
   }
 
-  // Never call this on the UI thread. `keep_alive` runs without the lock.
+  // Never call this on the UI thread. `keep_waiting` runs without the lock at
+  // every poll; returning false gives the paste up.
   Result Wait(const std::string& remote,
-              const std::function<void()>& keep_alive = {}) {
+              const std::function<bool()>& keep_waiting = {}) {
     std::unique_lock lock(mutex_);
     const auto start = Clock::now();
     auto write_deadline = start + WriteLimit();
@@ -116,10 +117,11 @@ class ClipboardPasteGate {
         return Result::ready;
       }
       changed_.wait_for(lock, limits_.poll);
-      if (keep_alive) {
+      if (keep_waiting) {
         lock.unlock();
-        keep_alive();
+        const bool more = keep_waiting();
         lock.lock();
+        if (!more) return Result::incomplete;
       }
     }
     return Result::ready;
