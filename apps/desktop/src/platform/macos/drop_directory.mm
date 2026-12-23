@@ -6,6 +6,8 @@
 
 #include <cmath>
 
+#include "foreign_accessibility.h"
+
 namespace crossdesk {
 namespace {
 id Attribute(AXUIElementRef element, CFStringRef name) {
@@ -99,6 +101,9 @@ std::filesystem::path Directory(NSURL* url) {
 std::filesystem::path DropDirectoryAtPoint(int x, int y) {
   @autoreleasepool {
     if (!AXIsProcessTrusted()) return {};
+    // This runs on the file worker. A hit test that lands on our own window
+    // would run its accessibility code here instead of on the UI thread.
+    if (foreign_accessibility::OwnWindowAt(CGPointMake(x, y))) return {};
     AXUIElementRef system = AXUIElementCreateSystemWide(), hit = nullptr;
     AXUIElementCopyElementAtPosition(system, x, y, &hit);
     CFRelease(system);

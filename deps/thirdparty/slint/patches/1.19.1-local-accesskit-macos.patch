@@ -1,0 +1,24 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 9421a9f..0af53a8 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -68,8 +68,6 @@ dependencies = [
+ [[package]]
+ name = "accesskit_macos"
+ version = "0.27.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "123828ceeec755b05255e3976cb0852993202de98a0626c97dd8d34246991f84"
+ dependencies = [
+  "accesskit",
+  "accesskit_consumer",
+diff --git a/Cargo.toml b/Cargo.toml
+index 2c6a55c..2b19963 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -175,3 +175,6 @@ objc2 = { version = "0.6.3" }
+ 
+ # Not updated because of https://github.com/gluon-lang/lsp-types/issues/284
+ lsp-types = "0.95.0"
++
++[patch.crates-io]
++accesskit_macos = { path = "crossdesk-accesskit-macos" }

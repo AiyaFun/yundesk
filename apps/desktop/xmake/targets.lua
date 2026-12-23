@@ -331,6 +331,18 @@ function setup_targets()
         add_files("apps/desktop/tests/slint_ui_smoke_test.cpp")
         add_rules("crossdesk.slint_runtime")
 
+    if is_os("macosx") then
+        target("macos_accessibility_thread_test")
+            set_kind("binary")
+            set_languages("c++20")
+            set_default(false)
+            add_packages("slint")
+            add_rules("slint", "crossdesk.slint_runtime")
+            add_files("apps/desktop/tests/macos_accessibility_thread_test.slint",
+                "apps/desktop/tests/macos_accessibility_thread_test.mm")
+            add_frameworks("AppKit", "ApplicationServices")
+    end
+
     if is_os("linux") then
         target("linux_x11_capture_recovery_test")
             set_kind("binary")

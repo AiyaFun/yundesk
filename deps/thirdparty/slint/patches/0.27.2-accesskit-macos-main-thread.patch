@@ -1,0 +1,54 @@
+diff --git a/src/subclass.rs b/src/subclass.rs
+index f4ebc19..831588d 100644
+--- a/src/subclass.rs
++++ b/src/subclass.rs
+@@ -19,8 +19,8 @@ use objc2::{
+     sel,
+ };
+ use objc2_app_kit::{NSView, NSWindow};
+-use objc2_foundation::{NSArray, NSObject, NSPoint};
+-use std::{cell::RefCell, ffi::c_void, sync::Mutex};
++use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSPoint};
++use std::{cell::RefCell, ffi::c_void, ptr::null_mut, sync::Mutex};
+ 
+ use crate::{Adapter, event::QueuedEvents};
+ 
+@@ -118,7 +118,18 @@ unsafe extern "C" fn superclass(this: &NSView, _cmd: Sel) -> Option<&AnyClass> {
+     prev_class.superclass()
+ }
+ 
++// HIServices answers a query that a process makes about itself on the calling
++// thread, not on the main thread. The adapter state is neither thread-safe nor
++// free while the initial tree is requested, so such a query must not touch it:
++// the main thread would find the state borrowed and abort.
++fn on_main_thread() -> bool {
++    MainThreadMarker::new().is_some()
++}
++
+ unsafe extern "C" fn children(this: &NSView, _cmd: Sel) -> *mut NSArray<NSObject> {
++    if !on_main_thread() {
++        return null_mut();
++    }
+     let Some(associated) = associated_object(this) else {
+         return unsafe { msg_send![super(this, prev_class(this)), accessibilityChildren] };
+     };
+@@ -130,6 +141,9 @@ unsafe extern "C" fn children(this: &NSView, _cmd: Sel) -> *mut NSArray<NSObject
+ }
+ 
+ unsafe extern "C" fn focus(this: &NSView, _cmd: Sel) -> *mut NSObject {
++    if !on_main_thread() {
++        return null_mut();
++    }
+     let Some(associated) = associated_object(this) else {
+         return unsafe { msg_send![super(this, prev_class(this)), accessibilityFocusedUIElement] };
+     };
+@@ -139,6 +153,9 @@ unsafe extern "C" fn focus(this: &NSView, _cmd: Sel) -> *mut NSObject {
+ }
+ 
+ unsafe extern "C" fn hit_test(this: &NSView, _cmd: Sel, point: NSPoint) -> *mut NSObject {
++    if !on_main_thread() {
++        return null_mut();
++    }
+     let Some(associated) = associated_object(this) else {
+         return unsafe { msg_send![super(this, prev_class(this)), accessibilityHitTest: point] };
+     };

@@ -1,0 +1,12 @@
+import { Button, LineEdit, VerticalBox } from "std-widgets.slint";
+
+export component AccessibilityThreadWindow inherits Window {
+    title: "accessibility-thread-test";
+    preferred-width: 300px;
+    preferred-height: 200px;
+    forward-focus: edit;
+    VerticalBox {
+        edit := LineEdit { text: "text"; }
+        Button { text: "button"; }
+    }
+}

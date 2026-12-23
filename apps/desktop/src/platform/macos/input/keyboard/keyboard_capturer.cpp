@@ -7,7 +7,9 @@
 #include <IOKit/hidsystem/IOHIDParameter.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
 
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <pthread.h>
 #include <pwd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -30,6 +32,7 @@
 #include "../mac_pasteboard_types.h"
 #include "../mac_injected_event.h"
 #include "../macos_modifier_keys.h"
+#include "../../foreign_accessibility.h"
 #include "rd_log.h"
 
 namespace crossdesk {
@@ -774,6 +777,70 @@ static bool TryExitAxWindowFullScreen(AXUIElementRef win, bool* was_fullscreen) 
   return false;
 }
 
+static bool ExitAxApplicationFullScreen(AXUIElementRef app,
+                                        bool* was_fullscreen) {
+  for (CFStringRef attr : {kAXFocusedWindowAttribute, kAXMainWindowAttribute}) {
+    CFTypeRef win_ref = nullptr;
+    if (AXUIElementCopyAttributeValue(app, attr, &win_ref) == kAXErrorSuccess &&
+        win_ref) {
+      const bool exited = TryExitAxWindowFullScreen(
+          static_cast<AXUIElementRef>(win_ref), was_fullscreen);
+      CFRelease(win_ref);
+      if (exited) return true;
+    }
+  }
+  bool exited = false;
+  CFTypeRef wins_ref = nullptr;
+  if (AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &wins_ref) ==
+          kAXErrorSuccess &&
+      wins_ref) {
+    if (CFGetTypeID(wins_ref) == CFArrayGetTypeID()) {
+      auto arr = static_cast<CFArrayRef>(wins_ref);
+      const CFIndex n = CFArrayGetCount(arr);
+      for (CFIndex i = 0; i < n && !exited; ++i) {
+        exited = TryExitAxWindowFullScreen(
+            static_cast<AXUIElementRef>(CFArrayGetValueAtIndex(arr, i)),
+            was_fullscreen);
+      }
+    }
+    CFRelease(wins_ref);
+  }
+  return exited;
+}
+
+static bool FinishExitFullScreenOrShowDesktop(bool exited_ax_fullscreen,
+                                              bool was_ax_fullscreen,
+                                              bool front_covers_display) {
+  if (exited_ax_fullscreen) {
+    LOG_INFO("Exited macOS native FullScreen via AXFullScreen attribute");
+    return true;
+  }
+
+  if (was_ax_fullscreen || front_covers_display) {
+    // Exit HTML5/video/presentation fullscreen via Esc, and also send macOS
+    // standard Ctrl+Cmd+F if the window was in native fullscreen.
+    PostMacKeyTap(0x35 /* kVK_Escape */);
+    if (was_ax_fullscreen) {
+      PostMacKeyTap(0x03 /* kVK_ANSI_F */,
+                    kCGEventFlagMaskControl | kCGEventFlagMaskCommand);
+    }
+    LOG_INFO("Sent macOS fullscreen exit key sequence (ax_fs={} covers={})",
+             was_ax_fullscreen, front_covers_display);
+    return true;
+  }
+
+  using CoreDockSendNotificationFn = int (*)(CFStringRef, void*);
+  static auto send_dock_notif = reinterpret_cast<CoreDockSendNotificationFn>(
+      dlsym(RTLD_DEFAULT, "CoreDockSendNotification"));
+  if (send_dock_notif) {
+    send_dock_notif(CFSTR("com.apple.showdesktop.awake"), nullptr);
+    LOG_INFO("Triggered macOS Show Desktop via CoreDockSendNotification");
+  } else {
+    PostMacKeyTap(0x67 /* kVK_F11 */, kCGEventFlagMaskSecondaryFn);
+  }
+  return false;
+}
+
 bool ExitFullScreenOrShowMacDesktop() {
   pid_t front_pid = 0;
   bool front_covers_display = false;
@@ -827,114 +894,38 @@ bool ExitFullScreenOrShowMacDesktop() {
   if (!app && front_pid > 0) {
     app = AXUIElementCreateApplication(front_pid);
   }
+  if (app && foreign_accessibility::IsOwn(app) && !pthread_main_np()) {
+    // Our own windows belong to the UI thread. Do not wait for it: this worker
+    // can hold locks that the UI thread needs.
+    CFRelease(app);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      bool was_fullscreen = false;
+      bool exited = false;
+      if (AXUIElementRef own = AXUIElementCreateApplication(getpid())) {
+        exited = ExitAxApplicationFullScreen(own, &was_fullscreen);
+        CFRelease(own);
+      }
+      FinishExitFullScreenOrShowDesktop(exited, was_fullscreen,
+                                        front_covers_display);
+    });
+    return true;
+  }
   if (app) {
-    for (CFStringRef attr : {kAXFocusedWindowAttribute, kAXMainWindowAttribute}) {
-      CFTypeRef win_ref = nullptr;
-      if (!exited_ax_fullscreen &&
-          AXUIElementCopyAttributeValue(app, attr, &win_ref) == kAXErrorSuccess &&
-          win_ref) {
-        exited_ax_fullscreen = TryExitAxWindowFullScreen(
-            static_cast<AXUIElementRef>(win_ref), &was_ax_fullscreen);
-        CFRelease(win_ref);
-      }
-    }
-    if (!exited_ax_fullscreen) {
-      CFTypeRef wins_ref = nullptr;
-      if (AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &wins_ref) ==
-              kAXErrorSuccess &&
-          wins_ref) {
-        if (CFGetTypeID(wins_ref) == CFArrayGetTypeID()) {
-          auto arr = static_cast<CFArrayRef>(wins_ref);
-          const CFIndex n = CFArrayGetCount(arr);
-          for (CFIndex i = 0; i < n && !exited_ax_fullscreen; ++i) {
-            exited_ax_fullscreen = TryExitAxWindowFullScreen(
-                static_cast<AXUIElementRef>(CFArrayGetValueAtIndex(arr, i)),
-                &was_ax_fullscreen);
-          }
-        }
-        CFRelease(wins_ref);
-      }
-    }
+    exited_ax_fullscreen = ExitAxApplicationFullScreen(app, &was_ax_fullscreen);
     CFRelease(app);
   }
-
-  if (exited_ax_fullscreen) {
-    LOG_INFO("Exited macOS native FullScreen via AXFullScreen attribute");
-    return true;
-  }
-
-  if (was_ax_fullscreen || front_covers_display) {
-    // Exit HTML5/video/presentation fullscreen via Esc, and also send macOS
-    // standard Ctrl+Cmd+F if the window was in native fullscreen.
-    PostMacKeyTap(0x35 /* kVK_Escape */);
-    if (was_ax_fullscreen) {
-      PostMacKeyTap(0x03 /* kVK_ANSI_F */,
-                    kCGEventFlagMaskControl | kCGEventFlagMaskCommand);
-    }
-    LOG_INFO("Sent macOS fullscreen exit key sequence (ax_fs={} covers={})",
-             was_ax_fullscreen, front_covers_display);
-    return true;
-  }
-
-  using CoreDockSendNotificationFn = int (*)(CFStringRef, void*);
-  static auto send_dock_notif = reinterpret_cast<CoreDockSendNotificationFn>(
-      dlsym(RTLD_DEFAULT, "CoreDockSendNotification"));
-  if (send_dock_notif) {
-    send_dock_notif(CFSTR("com.apple.showdesktop.awake"), nullptr);
-    LOG_INFO("Triggered macOS Show Desktop via CoreDockSendNotification");
-  } else {
-    PostMacKeyTap(0x67 /* kVK_F11 */, kCGEventFlagMaskSecondaryFn);
-  }
-  return false;
+  return FinishExitFullScreenOrShowDesktop(
+      exited_ax_fullscreen, was_ax_fullscreen, front_covers_display);
 }
 
+// Bounds each round trip to an application that does not answer.
+static constexpr float kFocusQueryTimeoutSeconds = 0.12f;
+
 bool IsMacTextInputFocused() {
-  AXUIElementRef sys = AXUIElementCreateSystemWide();
-  if (!sys) return false;
-  AXUIElementSetMessagingTimeout(sys, 0.12f);
+  const auto focused =
+      foreign_accessibility::CopyFocusedElement(kFocusQueryTimeoutSeconds);
+  if (!focused) return false;
 
-  // Query focused application FIRST and check its PID before ever reading
-  // kAXFocusedUIElementAttribute. When YunDesk itself (target_pid == getpid())
-  // is focused, HIServices short-circuits AX queries in-process into NSWindow's
-  // AccessKit callbacks on this background thread, racing Slint's non-Sync
-  // RefCell on Thread 0 and aborting with core::cell::panic_already_borrowed.
-  CFTypeRef app_ref = nullptr;
-  if (AXUIElementCopyAttributeValue(sys, kAXFocusedApplicationAttribute,
-                                    &app_ref) != kAXErrorSuccess ||
-      !app_ref) {
-    CFRelease(sys);
-    return false;
-  }
-  auto app_elem = static_cast<AXUIElementRef>(app_ref);
-  pid_t focused_pid = 0;
-  const AXError pid_err = AXUIElementGetPid(app_elem, &focused_pid);
-  if (pid_err != kAXErrorSuccess || focused_pid <= 0 ||
-      focused_pid == getpid()) {
-    CFRelease(app_ref);
-    CFRelease(sys);
-    return false;
-  }
-
-  AXUIElementSetMessagingTimeout(app_elem, 0.12f);
-  CFTypeRef focused_ref = nullptr;
-  if (AXUIElementCopyAttributeValue(app_elem, kAXFocusedUIElementAttribute,
-                                    &focused_ref) != kAXErrorSuccess ||
-      !focused_ref) {
-    AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute,
-                                  &focused_ref);
-  }
-  CFRelease(app_ref);
-  CFRelease(sys);
-  if (!focused_ref) return false;
-
-  auto focused = static_cast<AXUIElementRef>(focused_ref);
-  pid_t elem_pid = 0;
-  if (AXUIElementGetPid(focused, &elem_pid) == kAXErrorSuccess &&
-      elem_pid == getpid()) {
-    CFRelease(focused_ref);
-    return false;
-  }
-  AXUIElementSetMessagingTimeout(focused, 0.12f);
   std::string role;
   CFTypeRef role_ref = nullptr;
   if (AXUIElementCopyAttributeValue(focused, kAXRoleAttribute, &role_ref) ==
@@ -975,7 +966,7 @@ bool IsMacTextInputFocused() {
       }
     }
   }
-  CFRelease(focused_ref);
+  CFRelease(focused);
   return is_text;
 }
 
@@ -1810,42 +1801,24 @@ static bool IsMacScreenLockedOrSecureField() {
   // Also treat any focused AXSecureTextField (macOS password dialog / prompt)
   // as requiring direct HID hardware keystrokes instead of Cmd+V pasteboard,
   // ONLY for SendTextCommand keystroke routing (never for auto-unlock!).
-  AXUIElementRef sys = AXUIElementCreateSystemWide();
-  if (sys) {
-    CFTypeRef focused = nullptr;
-    bool is_secure = false;
-    if (AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute,
-                                      &focused) == kAXErrorSuccess &&
-        focused) {
-      CFTypeRef role_ref = nullptr;
-      if (AXUIElementCopyAttributeValue(static_cast<AXUIElementRef>(focused),
-                                        kAXRoleAttribute, &role_ref) ==
-              kAXErrorSuccess &&
-          role_ref) {
-        if (CFGetTypeID(role_ref) == CFStringGetTypeID() &&
-            CFEqual(role_ref, CFSTR("AXSecureTextField"))) {
-          is_secure = true;
-        }
-        CFRelease(role_ref);
-      }
-      CFTypeRef subrole_ref = nullptr;
-      if (!is_secure &&
-          AXUIElementCopyAttributeValue(static_cast<AXUIElementRef>(focused),
-                                        kAXSubroleAttribute, &subrole_ref) ==
-              kAXErrorSuccess &&
-          subrole_ref) {
-        if (CFGetTypeID(subrole_ref) == CFStringGetTypeID() &&
-            CFEqual(subrole_ref, CFSTR("AXSecureTextField"))) {
-          is_secure = true;
-        }
-        CFRelease(subrole_ref);
-      }
-      CFRelease(focused);
+  // Runs on the input thread, so our own window must not be queried.
+  const auto focused =
+      foreign_accessibility::CopyFocusedElement(kFocusQueryTimeoutSeconds);
+  if (!focused) return false;
+  bool is_secure = false;
+  for (CFStringRef attribute : {kAXRoleAttribute, kAXSubroleAttribute}) {
+    CFTypeRef value = nullptr;
+    if (AXUIElementCopyAttributeValue(focused, attribute, &value) ==
+            kAXErrorSuccess &&
+        value) {
+      is_secure = CFGetTypeID(value) == CFStringGetTypeID() &&
+                  CFEqual(value, CFSTR("AXSecureTextField"));
+      CFRelease(value);
     }
-    CFRelease(sys);
-    if (is_secure) return true;
+    if (is_secure) break;
   }
-  return false;
+  CFRelease(focused);
+  return is_secure;
 }
 
 static bool MapAsciiToMacKey(char c, CGKeyCode& keycode, bool& shift) {

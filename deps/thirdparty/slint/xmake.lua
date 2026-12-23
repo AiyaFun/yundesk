@@ -1,4 +1,5 @@
 local wayland_keyboard_patch = path.join(os.scriptdir(), "patches/0.30.13-wayland-keyboard-observer.patch")
+local accesskit_main_thread_patch = path.join(os.scriptdir(), "patches/0.27.2-accesskit-macos-main-thread.patch")
 
 package("slint")
     set_homepage("https://slint.dev")
@@ -33,6 +34,15 @@ package("slint")
         add_configs("first_frame_alpha", {description = "Preserve window opacity until the first frame", default = true, type = "boolean", readonly = true})
         add_patches("1.19.1", path.join(os.scriptdir(), "patches/1.19.1-macos-first-frame-alpha.patch"),
             "5e663fc17a2c37fb89236a1707ba0d791145f3e460c69b982c27c1bcacca525d")
+
+        -- An accessibility query that this process makes about itself runs on the
+        -- calling thread. Off the main thread it aborts in accesskit_macos with
+        -- "RefCell already borrowed", so answer it without touching the adapter.
+        add_configs("accesskit_main_thread", {description = "Keep accessibility state on the main thread", default = true, type = "boolean", readonly = true})
+        add_resources("1.19.1", "accesskit_macos", "https://static.crates.io/crates/accesskit_macos/accesskit_macos-0.27.2.crate#/accesskit_macos-0.27.2.tar.gz",
+            "123828ceeec755b05255e3976cb0852993202de98a0626c97dd8d34246991f84")
+        add_patches("1.19.1", path.join(os.scriptdir(), "patches/1.19.1-local-accesskit-macos.patch"),
+            "47fd5157fb073cadb4db9e5106178502a5b4db7881829509f8efa62a1d0698b1")
     end
 
     if is_plat("windows", "linux") then
@@ -139,6 +149,19 @@ package("slint")
         end
         if package:is_plat("linux") and not os.isfile("crossdesk-winit/src/platform_impl/linux/wayland/event_loop/keyboard_observer.rs") then
             os.vrunv("git", {"apply", "--directory=crossdesk-winit", wayland_keyboard_patch})
+        end
+        if package:is_plat("macosx") then
+            local accesskit = "crossdesk-accesskit-macos"
+            if not os.isfile(path.join(accesskit, "Cargo.toml")) then
+                os.cp(path.join(package:resourcedir("accesskit_macos"), "accesskit_macos-0.27.2"), accesskit)
+            end
+            local subclass = path.join(accesskit, "src/subclass.rs")
+            if not io.readfile(subclass):find("fn on_main_thread()", 1, true) then
+                os.vrunv("git", {"apply", "--directory=" .. accesskit, accesskit_main_thread_patch})
+            end
+            -- git apply skips files outside an enclosing repository without failing.
+            assert(io.readfile(subclass):find("fn on_main_thread()", 1, true),
+                "failed to patch accesskit_macos")
         end
         if package:is_plat("windows") then
             -- Winit 0.30.13 tests the zero-valued MOUSE_MOVE_RELATIVE flag. Absolute
