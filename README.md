@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.8.6）</strong></p>
+  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.8.7）</strong></p>
   <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP) · <strong>全端原生 12 种语言</strong></p>
   <p>
     🌐 <strong>简体中文</strong> ·
@@ -33,7 +33,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.8.6-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.8.7-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#minirtc-确定性弱网与-120fps-延迟基准实测)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#主要功能与独家能力)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -229,9 +229,12 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="近期核心升级"></a>
 
-## 🚀 近期核心升级（v3.5.0 → v3.8.6）
+## 🚀 近期核心升级（v3.5.0 → v3.8.7）
 
-- **`v3.8.6`（最新 · 全链路毫秒级「真·秒连」提速 · ICE `5ms/100ms` 极速穿透与编解码并行预热 · 入站预采集与桌面端 `C-<ID>` 信令预热池）**：
+- **`v3.8.7`（最新 · 全端剪贴板同步与远程文本输入稳定性加固 · macOS 节奏化输入与无损剪贴板还原 · MiniRTC 视频码率防呼吸闪烁稳定器）**：
+  - **跨端剪贴板零丢包同步与远程文本输入防乱序**：macOS 被控端远程文本输入升级 `80 ms` 节奏化注入、`40 ms` 按键错峰与空闲 `900 ms` 原剪贴板无损还原（不污染剪贴板历史且不误推连接前旧文件）；接入 Slint 即时唤醒与粘贴快捷键（`Ctrl+V` / `Cmd+V` / `Shift+Insert`）写盘对齐，补齐 Windows 剪贴板占用退避重试、重连禁重放旧剪贴板、Android 单条目单次自动同步及相邻文本队列合并；
+  - **MiniRTC 视频码率稳定器（`VideoBitrateStabilizer`）**：过滤带宽估计微幅噪声抖动（容忍 `≤ 4%` 微跌并按 `1 s` 节奏平滑放行小幅上探，真实拥塞掉码率与 `≥ 15%` 大幅带宽恢复仍 `0 ms` 即时响应），彻底消除硬件编码器频繁重配引发的画质呼吸感。
+- **`v3.8.6`（全链路毫秒级「真·秒连」提速 · ICE `5ms/100ms` 极速穿透与编解码并行预热 · Windows 防待机/休眠常驻守护）**：
   - **MiniRTC 极速握手与硬件编解码并行预热**：ICE STUN 步进从 `20 ms` 提速至 `5 ms`、初始重传 RTO 从 `500 ms` 降至 `100 ms`，启动与 SDP 协商阶段并行异步预热 DTLS 证书、STUN/TURN DNS 缓存、硬件视频解码器与 macOS `VideoToolbox` 硬件编码服务（彻底消除首次连接 3~4 秒 XPC 冷启动阻塞）；
   - **入站预采集、Slint 零延迟唤醒与全端预热信令**：被控端接入 Slint 原生事件循环即时唤醒（消除托盘后台 `250 ms` 轮询等待），在入站 ICE `Gathering` 阶段提前启动屏幕采集缓存首帧并在 DTLS 就绪、画质同步及移动端多屏镜像后 `0 ms` 直推 IDR 关键帧；桌面控制端新增常驻 `C-<ID>` 预热信令通道（省去 `550~800 ms` 新建握手），Android 保留早到 `MediaCodec` 硬解首帧上屏直出，iOS 补全全生命周期备用通道即时补池。
 - **`v3.8.5`（Windows/Mac 多屏移动连接自动单屏镜像 · 零额外 RTT 极速锁屏秒解 · 移动端 Retina 高清恢复）**：
