@@ -27,6 +27,7 @@
 #include "display_info.h"
 #include <display_stream_id.h>
 #include "rd_log.h"
+#include "still_refresh_schedule.h"
 #include "sdr_color.h"
 #include "video_resolution_limit.h"
 #include "privacy_controller.h"
@@ -221,19 +222,9 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
   // ARC holds one SCK surface for late viewers and receiver recovery.
   id __strong idle_image_ = nil;
   Clock::time_point last_delivery_{};
-  // After motion stops, repeat the last image: quickly at first, then for long
-  // enough that a bitrate lowered by a network spike has recovered. The encoder
-  // sharpens a still picture only when it is given frames to do so. The check
-  // itself keeps its short period, so new motion always gets the quick ones.
-  static constexpr int kFastSettleRefreshes = 3;
-  static constexpr int kSlowSettleRefreshes = 8;
-  static constexpr std::chrono::milliseconds kSlowSettleInterval{250};
-  int post_motion_refreshes_remaining_ = 0;
-  std::chrono::milliseconds SettleInterval() const {
-    return post_motion_refreshes_remaining_ > kSlowSettleRefreshes
-               ? std::chrono::milliseconds(ScreenCapturer::kFinalFrameRefreshDelay)
-               : kSlowSettleInterval;
-  }
+  // The check keeps its short period, so new motion always gets the quick
+  // refreshes even while a slow one is due.
+  StillRefreshSchedule still_refresh_;
   bool settle_timer_armed_ = false;
   void SetCaptureDisplays(const std::vector<CGDirectDisplayID>& display_ids);
   bool invalid_stream_id_logged_ = false;
@@ -1241,11 +1232,11 @@ void ScreenCapturerSckImpl::CheckSettleRefresh(uint64_t session) {
     if (!capture_requested_ || session != capture_session_ ||
         !stream_running_ || configuration_in_flight_ ||
         awaiting_recovery_filter_ || !idle_image_ ||
-        post_motion_refreshes_remaining_ <= 0) {
+        !still_refresh_.Settling()) {
       return;
     }
     const auto now = Clock::now();
-    if (now - last_delivery_ < SettleInterval()) {
+    if (now - last_delivery_ < still_refresh_.Interval()) {
       rearm = true;
       settle_timer_armed_ = true;
       helper = helper_;
@@ -1254,8 +1245,8 @@ void ScreenCapturerSckImpl::CheckSettleRefresh(uint64_t session) {
       callback = _on_data;
       stream_id = current_stream_id_;
       last_delivery_ = now;
-      --post_motion_refreshes_remaining_;
-      if (post_motion_refreshes_remaining_ > 0) {
+      still_refresh_.OnRefresh();
+      if (still_refresh_.Settling()) {
         rearm = true;
         settle_timer_armed_ = true;
         helper = helper_;
@@ -1353,7 +1344,7 @@ void ScreenCapturerSckImpl::OnNewCVPixelBuffer(SCStream* source,
     if (!configuration_in_flight_ || !applied_configuration_ || idle_image_)
       idle_image_ = (__bridge id)pixelBuffer;
     last_delivery_ = Clock::now();
-    post_motion_refreshes_remaining_ = kFastSettleRefreshes + kSlowSettleRefreshes;
+    still_refresh_.OnChange();
     if (!settle_timer_armed_ && helper_) {
       settle_timer_armed_ = true;
       arm_settle = true;

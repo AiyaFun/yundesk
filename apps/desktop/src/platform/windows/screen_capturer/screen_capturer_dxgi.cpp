@@ -20,6 +20,7 @@
 #include "hdr_capture.h"
 #include "libyuv.h"
 #include "rd_log.h"
+#include "still_refresh_schedule.h"
 #include "windows_thread_dpi.h"
 #include "../virtual_display/usbmmidd_virtual_display.h"
 
@@ -564,7 +565,7 @@ void ScreenCapturerDxgi::CaptureLoop() {
     }
   };
   std::chrono::steady_clock::time_point last_delivery{};
-  bool final_refresh_pending = false;
+  StillRefreshSchedule still_refresh;
   std::optional<bool> last_desktop_cursor_embedded;
   int cached_monitor = -1;
   uint64_t cached_generation = 0;
@@ -686,7 +687,8 @@ void ScreenCapturerDxgi::CaptureLoop() {
       cached_cursor_embedded = embedded;
       cached_monitor = frame_monitor;
       cached_frame_valid = true;
-      final_refresh_pending = changed;
+      if (changed) still_refresh.OnChange();
+      else still_refresh.OnRefresh();
       last_delivery = std::chrono::steady_clock::now();
       const auto stream_id = MakeDisplayStreamId(frame_monitor);
       capture_lock.unlock();
@@ -735,9 +737,9 @@ void ScreenCapturerDxgi::CaptureLoop() {
       const bool refresh_pointer = refresh_pointer_.load(std::memory_order_relaxed) &&
           (pointer_shape_changed || CursorImageChanged(cached_cursor.info, cursor.info));
       const bool need_cpu = cached_gpu && wmf_demand_ && wmf_demand_->PrefersCpu();
-      // A throttled viewer may have missed the last present. Offer it once
-      // after a 15 fps preview period, then use the idle cadence.
-      const auto interval = final_refresh_pending ? kFinalFrameRefreshDelay : kIdleRefreshInterval;
+      // A throttled viewer may have missed the last present, and the encoder
+      // needs more frames to sharpen it. Then use the idle cadence.
+      const auto interval = still_refresh.Interval();
       if (!redraw && !refresh_pointer && !need_cpu && std::chrono::steady_clock::now() - last_delivery < interval)
         return false;
       if (cached_gpu && ((redraw && cursor.draw) || need_cpu)) {
@@ -825,11 +827,11 @@ void ScreenCapturerDxgi::CaptureLoop() {
     timeout_input.has_pending_readback = pending_readbacks_ > 0;
     timeout_input.cached_frame_valid =
         cached_frame_valid && cached_monitor == frame_monitor;
-    timeout_input.final_refresh_pending = final_refresh_pending;
+    timeout_input.final_refresh_pending = still_refresh.Settling();
     timeout_input.now = CaptureFramePacer::Clock::now();
     timeout_input.next_topology_check = next_topology_check;
     timeout_input.last_delivery = last_delivery;
-    timeout_input.final_refresh_delay = kFinalFrameRefreshDelay;
+    timeout_input.final_refresh_delay = still_refresh.Interval();
     timeout_input.idle_refresh_interval = kIdleRefreshInterval;
     const uint32_t acquire_timeout_ms =
         ComputeDxgiAcquireTimeoutMs(timeout_input);

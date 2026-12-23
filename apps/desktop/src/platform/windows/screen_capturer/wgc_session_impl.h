@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 
+#include "still_refresh_schedule.h"
 #include "wgc_session.h"
 
 namespace crossdesk {
@@ -95,6 +96,7 @@ class WgcSessionImpl : public WgcSession {
   bool frame_failure_reported_ = false;
   int applied_fps_ = 0;
   std::chrono::steady_clock::time_point repeat_after_{};
+  StillRefreshSchedule still_refresh_;
   std::chrono::steady_clock::time_point next_hdr_check_{};
   float hdr_white_scale_ = 0;
   std::unique_ptr<HdrToneMapper> hdr_tone_mapper_;

@@ -29,8 +29,6 @@ class ScreenCapturer {
   static constexpr int kBackendReset = -1;
   // Display geometry/availability changed; keep the session and privacy intent.
   static constexpr int kDisplayTopologyChanged = -2;
-  // Offer the last change once after a 15 fps viewer's sampling interval.
-  static constexpr auto kFinalFrameRefreshDelay = std::chrono::milliseconds(67);
   // Give joining or recovering viewers another copy of a still desktop.
   static constexpr auto kIdleRefreshInterval = std::chrono::seconds(1);
   // |stream_id| is a logical MiniRTC stream ID (DisplayN), not a platform

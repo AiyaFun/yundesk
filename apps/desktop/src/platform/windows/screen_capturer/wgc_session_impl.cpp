@@ -337,10 +337,12 @@ std::chrono::steady_clock::time_point WgcSessionImpl::Sample(
       const auto now = std::chrono::steady_clock::now();
       if (pointer_changed) {
         if (observer_) observer_->RepeatFrame(id_);
-        repeat_after_ = now + ScreenCapturer::kFinalFrameRefreshDelay;
+        still_refresh_.OnChange();
+        repeat_after_ = now + still_refresh_.Interval();
       } else if (repeat_after_ != std::chrono::steady_clock::time_point{} &&
                  now >= repeat_after_) {
-        repeat_after_ = now + ScreenCapturer::kIdleRefreshInterval;
+        still_refresh_.OnRefresh();
+        repeat_after_ = now + still_refresh_.Interval();
         if (observer_) observer_->RepeatFrame(id_);
       }
     } else {
@@ -444,7 +446,8 @@ void WgcSessionImpl::ReadFrameLocked(
                             cursor_captured},
           id_);
       frame_failure_reported_ = false;
-      repeat_after_ = std::chrono::steady_clock::now() + ScreenCapturer::kFinalFrameRefreshDelay;
+      still_refresh_.OnChange();
+      repeat_after_ = std::chrono::steady_clock::now() + still_refresh_.Interval();
     }
   }
 }

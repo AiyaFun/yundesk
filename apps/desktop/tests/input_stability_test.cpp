@@ -11,6 +11,7 @@
 #include "clipboard_text_channels.h"
 #include "paste_text_injector.h"
 #include "remote_input_dispatcher.h"
+#include "still_refresh_schedule.h"
 #include "video_bitrate_stabilizer.h"
 
 namespace {
@@ -215,15 +216,32 @@ void TestChunkedImage() {
          "image is sent in chunks");
   bool incomplete = true;
   for (size_t i = 0; i + 1 < frames.size(); ++i) {
-    const auto value = receiver.Receive("controller", frames[i], 1, 1);
+    const auto value = receiver.Receive("controller", frames[i], 1);
     incomplete = incomplete && value.incomplete && value.text.empty();
   }
   Expect(incomplete, "partial image is reported as on its way");
-  const auto last = receiver.Receive("controller", frames.back(), 1, 1);
+  const auto last = receiver.Receive("controller", frames.back(), 1);
   Expect(!last.incomplete && last.text == image, "last chunk completes the image");
-  receiver.Receive("controller", frames.front(), 1, 1);
-  Expect(!receiver.Receive("controller", "text", 1, 1).incomplete,
+  receiver.Receive("controller", frames.front(), 1);
+  Expect(receiver.Receive("controller", frames[1], 1).incomplete, "the same sync session continues");
+  Expect(!receiver.Receive("controller", frames[2], 2).incomplete,
+         "turning sync off and on discards an unfinished value");
+  receiver.Receive("controller", frames.front(), 1);
+  Expect(!receiver.Receive("controller", "text", 1).incomplete,
          "a newer value replaces an unfinished one");
+}
+
+void TestStillRefresh() {
+  StillRefreshSchedule schedule;
+  Expect(!schedule.Settling() && schedule.Interval() == 1000ms, "idle cadence at first");
+  schedule.OnChange();
+  std::vector<int> intervals;
+  for (; schedule.Settling(); schedule.OnRefresh())
+    intervals.push_back(static_cast<int>(schedule.Interval().count()));
+  Expect(intervals == std::vector<int>{67, 67, 67, 250, 250, 250, 250, 250, 250, 250, 250},
+         "quick refreshes, then slower ones");
+  schedule.OnRefresh();
+  Expect(schedule.Interval() == 1000ms, "idle cadence afterwards");
 }
 
 void TestBitrate() {
@@ -243,6 +261,7 @@ int main() {
   TestTextCoalescing();
   TestPasteGate();
   TestChunkedImage();
+  TestStillRefresh();
   TestBitrate();
   if (!failures) std::cout << "input stability: PASS\n";
   return failures;
