@@ -371,6 +371,7 @@ bool ClipboardController::TryQueueRemoteText(uint64_t generation, std::string te
     LOG_WARN("Failed to wake SDL loop for remote clipboard text: {}",
              SDL_GetError());
   }
+  owner_.WakeRuntime();
   return true;
 }
 
@@ -384,6 +385,7 @@ bool ClipboardController::QueueRead(uint64_t generation,
   SDL_Event event{};
   event.type = event_type_;
   if (event_type_) SDL_PushEvent(&event);
+  owner_.WakeRuntime();
   return true;
 }
 
@@ -410,7 +412,7 @@ void ClipboardController::WaitForPendingRemoteText(std::chrono::milliseconds tim
   std::unique_lock lock(pending_mutex_);
   const auto applied = [this] {
     return !events_enabled_.load() || !sync_generation_.load() ||
-           (!pending_remote_text_ && !applying_remote_text_);
+           (!applying_remote_text_ && (!pending_remote_text_ || remote_write_failures_ > 0));
   };
   if (!applied()) pending_applied_.wait_for(lock, timeout, applied);
 }
@@ -657,14 +659,15 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
     else SendDeferredLocalText();
     return;
   }
-  bool baseline = !sampled_change_;
+  const bool initial_sample = !sampled_change_;
+  bool baseline = initial_sample;
   bool restored = false;
 #ifndef __OHOS__
   // Ignore pasteboard states written by our own remote-clipboard receiver
   // (e.g. SetImageFile's FileURL + PNG + TIFF) so changeCount bumps from IME
   // or clipboard managers never echo remote images back as local file copies.
   if (Clipboard::IsRemoteWrite()) {
-    if (baseline) baseline_during_typing_ = true;
+    if (initial_sample) baseline_during_typing_ = true;
     sampled_change_ = change;
     return;
   }
@@ -672,7 +675,15 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   // the baseline if sampling started while the clipboard was borrowed.
   restored = Clipboard::IsRestored();
   if (restored && baseline_during_typing_) baseline = true;
-  baseline_during_typing_ = false;
+  struct SampleCommitGuard {
+    ClipboardController& self;
+    uint64_t expected_change;
+    ~SampleCommitGuard() {
+      if (self.sampled_change_ == expected_change) {
+        self.baseline_during_typing_ = false;
+      }
+    }
+  } commit_guard{*this, change};
   if (file_offer_) {
     if (file_offer_eager_) {
       // Eager background download has not written to the local pasteboard yet;
@@ -697,11 +708,16 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
       sampled_change_ = change;
       return;
     }
-    if (!baseline && local_files_ && files == last_files_ &&
-        (restored || (now - last_files_copy_at_) < std::chrono::seconds(5))) {
-      sampled_change_ = change;
-      SendLocalFiles(false);
-      return;
+    if (!baseline && files == last_files_) {
+      if (restored && !local_files_) {
+        sampled_change_ = change;
+        return;
+      }
+      if (local_files_ && (restored || (now - last_files_copy_at_) < std::chrono::seconds(5))) {
+        sampled_change_ = change;
+        SendLocalFiles(false);
+        return;
+      }
     }
     const bool changed = files != last_files_ || change != sampled_change_ ||
         (change == 0 && update == LocalUpdate::ExternalChange);

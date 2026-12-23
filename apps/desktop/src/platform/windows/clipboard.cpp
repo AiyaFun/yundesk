@@ -36,9 +36,10 @@ bool OpenClipboardWithRetry(HWND owner) {
   return false;
 }
 
-// SetClipboardData fails after EmptyClipboard() without an owner window.
+// SetClipboardData fails after EmptyClipboard() without an owner window
+// created on the calling thread.
 HWND ClipboardOwner() {
-  static HWND owner = CreateWindowExW(
+  thread_local HWND owner = CreateWindowExW(
       0, L"STATIC", L"CrossDesk file clipboard",
       0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
   return owner;
@@ -82,7 +83,8 @@ std::string Clipboard::GetText() {
 }
 
 bool Clipboard::SetText(const std::string& text) {
-  if (!OpenClipboardWithRetry(ClipboardOwner())) {
+  const HWND owner = ClipboardOwner();
+  if (!owner || !OpenClipboardWithRetry(owner)) {
     LOG_ERROR("Clipboard::SetText: failed to open clipboard");
     return false;
   }

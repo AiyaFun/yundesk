@@ -339,11 +339,31 @@ bool KeyboardController::InjectRemoteKey(int key_code, bool is_down,
 InputOutcome KeyboardController::ApplyRemoteEvent(const std::string& remote_id,
                                           const RemoteAction& action) {
   // Clipboard and keyboard use separate streams and threads. Let a value that
-  // already arrived reach the OS before the paste that follows it.
+  // already arrived reach the OS before the paste shortcut that follows it.
   constexpr size_t kVkV = 0x56, kVkInsert = 0x2D;
   if (action.k.flag == KeyFlag::key_down &&
-      (action.k.key_value == kVkV || action.k.key_value == kVkInsert))
-    owner_.clipboard_.WaitForPendingRemoteText(std::chrono::milliseconds(200));
+      (action.k.key_value == kVkV || action.k.key_value == kVkInsert)) {
+    bool is_paste_chord = false;
+    {
+      std::lock_guard input_lock(remote_input_mutex_);
+      const auto it = remote_states_.find(remote_id);
+      if (it != remote_states_.end()) {
+        for (const auto& [_, held] : it->second.pressed_keys) {
+          const int kc = held.key_code;
+          const bool ctrl_or_cmd =
+              kc == 0x11 || kc == 0xA2 || kc == 0xA3 || kc == 0x5B || kc == 0x5C;
+          const bool shift = kc == 0x10 || kc == 0xA0 || kc == 0xA1;
+          if (action.k.key_value == kVkV ? ctrl_or_cmd : (shift || ctrl_or_cmd)) {
+            is_paste_chord = true;
+            break;
+          }
+        }
+      }
+    }
+    if (is_paste_chord) {
+      owner_.clipboard_.WaitForPendingRemoteText(std::chrono::milliseconds(200));
+    }
+  }
   std::lock_guard input_lock(remote_input_mutex_);
   const KeyboardKey key{static_cast<int>(action.k.key_value), action.k.scan_code,
                         action.k.extended};
