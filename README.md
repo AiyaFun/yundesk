@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/images/yundesk-logo.png" width="88" height="88" alt="YunDesk Logo" />
   <h1>YunDesk</h1>
-  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.8.8）</strong></p>
+  <p><strong>轻量、开源、可 100% 私有自建的全平台高帧率远程桌面（v3.8.9）</strong></p>
   <p>支持 macOS · Windows · Linux · iOS / iPadOS · Android（主控 + 免 Root 1080p 被控）· Web · 终端 CLI · AI Agent (MCP) · <strong>全端原生 12 种语言</strong></p>
   <p>
     🌐 <strong>简体中文</strong> ·
@@ -33,7 +33,7 @@
   </p>
 
   [![Release](https://img.shields.io/github/v/release/AiyaFun/yundesk?style=flat-square&color=2563eb)](https://github.com/AiyaFun/yundesk/releases)
-  [![Version](https://img.shields.io/badge/version-v3.8.8-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
+  [![Version](https://img.shields.io/badge/version-v3.8.9-1d4ed8?style=flat-square)](apps/desktop/resources/release-notes.json)
   [![Latency](https://img.shields.io/badge/1440p120%20E2E%20p99-5.96%20ms-059669?style=flat-square)](#minirtc-确定性弱网与-120fps-延迟基准实测)
   [![Browser Direct](https://img.shields.io/badge/Web%20Direct-https%3A%2F%2FIP%3A52889-0284c7?style=flat-square)](#主要功能与独家能力)
   [![Agent Skill](https://img.shields.io/badge/AI%20Agent-SKILL.md%20%C2%B7%20MCP%20%C2%B7%20CLI-7c3aed?style=flat-square)](SKILL.md)
@@ -229,9 +229,12 @@ xmake build network_impairment_benchmark_test && xmake run network_impairment_be
 
 <a id="近期核心升级"></a>
 
-## 🚀 近期核心升级（v3.5.0 → v3.8.8）
+## 🚀 近期核心升级（v3.5.0 → v3.8.9）
 
-- **`v3.8.8`（最新 · 桌面控制端一键「多屏合并单画面」· 剪贴板图片传输挂起防丢/防重贴与语音栏直贴 · 空闲延迟尖峰 `1.5 Mbps` 码率保底与双端静帧锐化）**：
+- **`v3.8.9`（最新 · 彻底消除「恢复多屏 / 合为一屏」冻结卡顿 · 后台全异步原子切屏 · `ScreenCaptureKit` / `DXGI` 零退避秒级恢复）**：
+  - **切屏全异步化与单次原子硬件恢复**：被控端多屏镜像与恢复移出 UI/输入主循环至后台工作线程（主线程与键鼠 `0 ms` 卡顿），macOS 将解除镜像、坐标与显示模式合并进单次 `kCGConfigureForAppOnly` 原子事务，Windows 消除 `SetDisplayConfig` 后的冗余二次 `ChangeDisplaySettingsExW` 重置；
+  - **采集流零退避秒级恢复与 `150 ms` 双屏栏快刷**：消除 macOS 拆解镜像组时 `SCStream` 挂起或 `1~5 s` 退避等待（即时重建采集流并同步副屏扩展坐标），补齐恢复多屏即时关键帧推送、Windows `DXGI` 拓扑即时唤醒与 `150 ms` 快轮询刷出多屏切换栏。
+- **`v3.8.8`（桌面控制端一键「多屏合并单画面」· 剪贴板图片传输挂起防丢/防重贴与语音栏直贴 · 空闲延迟尖峰 `1.5 Mbps` 码率保底与双端静帧锐化）**：
   - **桌面控制端多显示器一键合并 & 剪贴板图片零丢包门控**：切屏栏新增一键将 macOS / Windows 多屏主机镜像收拢至主屏单画面（断开自动还原原多屏布局、重连自动维持）；打通 macOS 语音栏 `Cmd+V` 图片/文件粘贴，被控端在分块图片传输中自动挂起粘贴快捷键（合并重复按键、防误贴旧剪贴板、队列过半自动让路不卡键鼠），离开窗口保留半收图片并自动重压缩 `> 12 MB` 大图；
   - **空闲延迟尖峰 `1.5 Mbps` 保底与 Windows/macOS 统一静帧锐化**：MiniRTC 新增空闲码率下限保护（应用受限态遇短时延迟抖动前 `300 ms` 限制连跌并保底 `1.5 Mbps`，杜绝静止后首帧糊成马赛克），并将 Windows（DXGI / WGC）与 macOS 统一为停动后「3 次快刷 + 8 次 `250 ms` 补帧」静帧清晰收敛调度。
 - **`v3.8.7`（全端剪贴板同步与远程文本输入稳定性加固 · macOS 节奏化输入与无损剪贴板还原 · MiniRTC 视频码率防呼吸闪烁稳定器）**：
