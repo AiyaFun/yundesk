@@ -5,6 +5,8 @@
 
 #include <functional>
 
+#include "features/capture/capture_toolkit.h"
+
 namespace crossdesk {
 namespace capture {
 
@@ -12,9 +14,8 @@ namespace capture {
 // shows the result next to the pointer. Main thread only.
 //
 // The selection is read through Accessibility. Applications that do not offer it
-// there get a Cmd+C, after which the previous clipboard is put back;
-// `before_clipboard_use` runs first so clipboard sync can ignore both changes.
-void TranslateSelectedText(std::function<void()> before_clipboard_use);
+// there get a Cmd+C, after which the previous clipboard is put back.
+void TranslateSelectedText(ClipboardBorrowing borrowing);
 
 // Translating without a shortcut: text selected with the mouse in any other
 // application is translated as soon as the button is released. The text leaves
@@ -25,8 +26,7 @@ void SetSelectionAutoTranslateEnabled(bool enabled);
 
 // Watches for such selections until stopped. Nothing is translated while
 // `paused` returns true.
-void StartSelectionWatcher(std::function<void()> before_clipboard_use,
-                           std::function<bool()> paused);
+void StartSelectionWatcher(ClipboardBorrowing borrowing, std::function<bool()> paused);
 void StopSelectionWatcher();
 
 }  // namespace capture

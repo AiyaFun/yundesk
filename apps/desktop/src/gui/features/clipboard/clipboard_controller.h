@@ -68,6 +68,13 @@ public:
   // viewer, even one made before it connected. False if it cannot be sent.
   bool SendLocalCopyTo(const std::string& remote_id);
   void SuppressLocalSyncFor(std::chrono::milliseconds duration);
+  // UI thread. Another feature needs the clipboard for a moment and puts the
+  // contents back. Copies the user has made before are sent first; what happens
+  // until the end is not. False if the contents could not be put back.
+  bool BeginBorrow();
+  // `handled_change` is the last change that sync does not have to look at. A
+  // copy the user makes during or right after the borrowing comes later.
+  void EndBorrow(uint64_t handled_change);
   void ReceiveWeb(const char* data, size_t size, const std::string& remote_id,
                    PeerEventHandler* source);
   void ForgetWeb(const std::string& remote_id);
@@ -127,6 +134,12 @@ private:
   // started before a pause, including a pause followed immediately by resume.
   std::atomic<uint64_t> sync_generation_{0};
   std::atomic<int64_t> suppress_local_sync_until_ms_{0};
+  struct Borrow {
+    int64_t suppressed_until_ms = 0;
+    bool sampled = false;
+    bool holds_local_copy = false;
+  };
+  std::optional<Borrow> borrow_;  // UI thread only
   uint64_t next_sync_generation_ = 0;  // UI thread only
   std::mutex pending_mutex_;
   ClipboardPasteGate paste_gate_;

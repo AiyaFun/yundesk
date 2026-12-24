@@ -2919,7 +2919,7 @@ struct CaptureToolkit::Impl {
   std::string save_dir;
   std::string config_dir;
   CaptureHotkeys hotkey_config;
-  std::function<void()> clipboard_guard;
+  ClipboardBorrowing clipboard_borrowing;
   EventHandlerRef hotkey_handler = nullptr;
   std::vector<EventHotKeyRef> hotkeys;
 
@@ -3071,12 +3071,20 @@ struct CaptureToolkit::Impl {
     Trigger(CaptureMode::ScreenRecord);
   }
 
-  void TranslateSelection() {
+  // For readers on other threads, which may finish after this object is gone.
+  ClipboardBorrowing SafeBorrowing() {
     std::weak_ptr<bool> token = alive;
-    capture::TranslateSelectedText([this, token]() {
-      if (!token.expired() && clipboard_guard) clipboard_guard();
-    });
+    ClipboardBorrowing safe;
+    safe.begin = [this, token]() {
+      return !token.expired() && (!clipboard_borrowing.begin || clipboard_borrowing.begin());
+    };
+    safe.end = [this, token](uint64_t handled_change) {
+      if (!token.expired() && clipboard_borrowing.end) clipboard_borrowing.end(handled_change);
+    };
+    return safe;
   }
+
+  void TranslateSelection() { capture::TranslateSelectedText(SafeBorrowing()); }
 
   void Trigger(CaptureMode mode) {
     std::weak_ptr<bool> token = alive;
@@ -3226,9 +3234,7 @@ bool CaptureToolkit::Initialize(const std::string& save_dir,
   std::weak_ptr<bool> token = impl_->alive;
   Impl* impl = impl_.get();
   capture::StartSelectionWatcher(
-      [impl, token]() {
-        if (!token.expired() && impl->clipboard_guard) impl->clipboard_guard();
-      },
+      impl->SafeBorrowing(),
       // A bubble would end up in the recording or the long screenshot.
       [impl, token]() { return token.expired() || impl->IsActive(); });
   LOG_INFO("CaptureToolkit initialized (save_dir={})", impl_->save_dir);
@@ -3250,8 +3256,8 @@ void CaptureToolkit::Shutdown() {
   }
 }
 
-void CaptureToolkit::SetClipboardGuard(std::function<void()> before_clipboard_use) {
-  if (impl_) impl_->clipboard_guard = std::move(before_clipboard_use);
+void CaptureToolkit::SetClipboardBorrowing(ClipboardBorrowing borrowing) {
+  if (impl_) impl_->clipboard_borrowing = std::move(borrowing);
 }
 
 bool CaptureToolkit::AutoTranslateSelection() const {

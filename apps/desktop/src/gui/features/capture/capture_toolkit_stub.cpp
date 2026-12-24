@@ -18,7 +18,7 @@ bool CaptureToolkit::Initialize(const std::string& save_dir,
 
 void CaptureToolkit::Shutdown() {}
 
-void CaptureToolkit::SetClipboardGuard(std::function<void()>) {}
+void CaptureToolkit::SetClipboardBorrowing(ClipboardBorrowing) {}
 
 bool CaptureToolkit::AutoTranslateSelection() const { return false; }
 

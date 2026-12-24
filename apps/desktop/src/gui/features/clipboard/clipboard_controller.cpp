@@ -616,6 +616,36 @@ void ClipboardController::SuppressLocalSyncFor(std::chrono::milliseconds duratio
   suppress_local_sync_until_ms_.store(until, std::memory_order_release);
 }
 
+bool ClipboardController::BeginBorrow() {
+  HandleLocalUpdate();
+#ifndef __OHOS__
+  // Files offered by a peer are downloaded when they are pasted. The offer ends
+  // with the first change of the clipboard and cannot be put back.
+  if (file_offer_ && Clipboard::OwnsFileOffer(file_offer_->offer)) return false;
+#endif
+  // The end is always reported; the limit only covers a borrower that hangs.
+  SuppressLocalSyncFor(std::chrono::seconds(3));
+  borrow_ = Borrow{suppress_local_sync_until_ms_.load(std::memory_order_acquire),
+                   sampled_change_.has_value(), holds_local_copy_};
+  return true;
+}
+
+void ClipboardController::EndBorrow(uint64_t handled_change) {
+  if (!borrow_) return;
+  const Borrow borrow = *borrow_;
+  borrow_.reset();
+  // Somebody else may have asked for a longer pause in the meantime.
+  int64_t until = borrow.suppressed_until_ms;
+  suppress_local_sync_until_ms_.compare_exchange_strong(until, 0, std::memory_order_acq_rel);
+  if (!borrow.sampled) {
+    sampled_change_.reset();
+  } else if (sampled_change_) {
+    sampled_change_ = handled_change;
+    holds_local_copy_ = borrow.holds_local_copy;
+  }
+  next_poll_ = {};
+}
+
 void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   if (!sync_generation_.load()) return;
   const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(

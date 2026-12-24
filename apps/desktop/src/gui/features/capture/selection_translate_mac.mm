@@ -126,13 +126,15 @@ SavedClipboard SaveClipboard(NSPasteboard* pasteboard) {
   return saved;
 }
 
-void RestoreClipboard(NSPasteboard* pasteboard, const SavedClipboard& saved) {
-  [pasteboard clearContents];
-  if (saved.items.count == 0) return;
+// Returns the change count this leaves behind.
+NSInteger RestoreClipboard(NSPasteboard* pasteboard, const SavedClipboard& saved) {
+  const NSInteger change = [pasteboard clearContents];
+  if (saved.items.count == 0) return change;
   // Tells our own clipboard sync that this is old content, not a new copy.
   [saved.items.firstObject setData:[@"1" dataUsingEncoding:NSUTF8StringEncoding]
                            forType:@(crossdesk::kMacPasteboardRestoredType)];
   [pasteboard writeObjects:saved.items];
+  return change;
 }
 
 void PostCopyShortcut() {
@@ -148,31 +150,61 @@ void PostCopyShortcut() {
   if (source) CFRelease(source);
 }
 
-// Worker thread.
-NSString* SelectionFromCopy(const std::function<void()>& before_clipboard_use) {
+CGEventFlags HeldModifiers() {
+  return CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) &
+         (kCGEventFlagMaskCommand | kCGEventFlagMaskShift | kCGEventFlagMaskAlternate |
+          kCGEventFlagMaskControl);
+}
+
+// The user is pressing Cmd+C or Cmd+X. Our own Cmd+C sets the flag of the event
+// but never presses the Command key itself.
+bool UserIsCopying() {
+  const auto down = [](CGKeyCode key) {
+    return CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, key);
+  };
+  return (down(kVK_Command) || down(kVK_RightCommand)) && (down(kVK_ANSI_C) || down(kVK_ANSI_X));
+}
+
+// Worker thread. With `automatic` the user has only selected text and may go on
+// to copy it, which must work as if this had not happened.
+NSString* SelectionFromCopy(const crossdesk::ClipboardBorrowing& borrowing, bool automatic) {
   using namespace std::chrono;
-  // The shortcut that started this may still be held. Its modifiers would turn
-  // the Cmd+C into something else.
-  constexpr CGEventFlags kModifiers = kCGEventFlagMaskCommand | kCGEventFlagMaskShift |
-                                      kCGEventFlagMaskAlternate | kCGEventFlagMaskControl;
+  // The shortcut that started this may still be held, or Shift after extending a
+  // selection. Modifiers would turn the Cmd+C into something else. When there was
+  // no shortcut, any other modifier means that the user is just pressing one.
   const auto released_by = steady_clock::now() + milliseconds(1000);
-  while (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) & kModifiers) {
+  while (const CGEventFlags held = HeldModifiers()) {
+    if (automatic && held != kCGEventFlagMaskShift) return nil;
     if (steady_clock::now() > released_by) return nil;
     std::this_thread::sleep_for(milliseconds(15));
   }
 
-  NSPasteboard* pasteboard = NSPasteboard.generalPasteboard;
-  const SavedClipboard saved = SaveClipboard(pasteboard);
-  if (!saved.complete) return nil;
-  const NSInteger before = pasteboard.changeCount;
+  __block bool allowed = false;
   dispatch_sync(dispatch_get_main_queue(), ^{
-    if (before_clipboard_use) before_clipboard_use();
+    allowed = !borrowing.begin || borrowing.begin();
   });
+  if (!allowed) return nil;
+  NSPasteboard* pasteboard = NSPasteboard.generalPasteboard;
+  const NSInteger before = pasteboard.changeCount;
+  const auto finish = [&](NSString* text, NSInteger handled_change) {
+    const auto end = borrowing.end;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (end) end(static_cast<uint64_t>(handled_change));
+    });
+    return text;
+  };
+
+  const SavedClipboard saved = SaveClipboard(pasteboard);
+  if (!saved.complete || pasteboard.changeCount != before || (automatic && HeldModifiers())) {
+    return finish(nil, before);
+  }
   PostCopyShortcut();
+  bool user_copies = false;
   const auto deadline = steady_clock::now() + milliseconds(600);
   while (pasteboard.changeCount == before) {
-    if (steady_clock::now() > deadline) return nil;
+    if (steady_clock::now() > deadline) return finish(nil, before);
     std::this_thread::sleep_for(milliseconds(5));
+    user_copies = user_copies || UserIsCopying();
   }
   // Some applications clear the clipboard first and write the text a bit later.
   NSString* text = nil;
@@ -181,10 +213,13 @@ NSString* SelectionFromCopy(const std::function<void()>& before_clipboard_use) {
     if (i > 0) std::this_thread::sleep_for(milliseconds(20));
     copied = pasteboard.changeCount;
     text = [pasteboard stringForType:NSPasteboardTypeString];
+    user_copies = user_copies || UserIsCopying();
   }
-  // Leave it alone if somebody else has copied something in the meantime.
-  if (pasteboard.changeCount == copied) RestoreClipboard(pasteboard, saved);
-  return Trimmed(text).length > 0 ? text : nil;
+  if (Trimmed(text).length == 0) text = nil;
+  // The user has asked for the same copy, or somebody else has copied something
+  // in the meantime: then that stays, and is synced like any other copy.
+  if (user_copies || pasteboard.changeCount != copied) return finish(text, before);
+  return finish(text, RestoreClipboard(pasteboard, saved));
 }
 
 // Our own windows are asked directly: Accessibility must not query this process
@@ -659,7 +694,7 @@ void AskForAccessibility() {
 
 // Main thread only.
 struct SelectionWatcher {
-  std::function<void()> before_clipboard_use;
+  ClipboardBorrowing borrowing;
   std::function<bool()> paused;
   id monitor = nil;
   bool pressed = false;
@@ -702,7 +737,7 @@ struct FinishedGesture {
 
 // Reading queue. Null when there is nothing new to translate.
 NSString* ReadNewSelection(const FinishedGesture& gesture, uint64_t id,
-                           const std::function<void()>& before_clipboard_use) {
+                           const ClipboardBorrowing& borrowing) {
   static NSString* last = nil;
   const AccessibleSelection found = SelectionFromAccessibility(&gesture.mouse);
   if (found.secret) return nil;
@@ -714,12 +749,12 @@ NSString* ReadNewSelection(const FinishedGesture& gesture, uint64_t id,
     evidence.same_as_last = [text isEqualToString:last ?: @""];
     if (!SelectionIsNew(evidence)) return nil;
   }
-  // Also when the application reports a selection in some other place, such as
-  // the input box below the message that was selected.
-  if ((!text || found.touches_gesture == Evidence::No) &&
-      MayCopyToReadSelection(gesture.text_pointer, IsSecureEventInputEnabled()) &&
-      g_latest_gesture == id) {
-    text = SelectionFromCopy(before_clipboard_use) ?: text;
+  // Text in some other place, such as the input box below the message that was
+  // selected, is not what the user means.
+  if (found.touches_gesture == Evidence::No) text = nil;
+  if (!text && g_latest_gesture == id &&
+      MayCopyToReadSelection(gesture.text_pointer, IsSecureEventInputEnabled())) {
+    text = SelectionFromCopy(borrowing, true);
   }
   if (text) last = text;
   return text;
@@ -730,7 +765,7 @@ NSString* ReadNewSelection(const FinishedGesture& gesture, uint64_t id,
 void TranslateGesture(FinishedGesture gesture) {
   if (!g_watcher) return;
   const uint64_t id = g_latest_gesture;
-  const auto before_clipboard_use = g_watcher->before_clipboard_use;
+  const ClipboardBorrowing borrowing = g_watcher->borrowing;
   const std::string target = PreferredTargetLanguage();
   // A double click may turn into a triple click, which selects something else.
   const bool dragged = std::hypot(gesture.mouse.up_x - gesture.mouse.down_x,
@@ -739,7 +774,7 @@ void TranslateGesture(FinishedGesture gesture) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, wait * NSEC_PER_MSEC), ReadingQueue(), ^{
     @autoreleasepool {
       if (g_latest_gesture != id) return;
-      NSString* text = ReadNewSelection(gesture, id, before_clipboard_use);
+      NSString* text = ReadNewSelection(gesture, id, borrowing);
       if (!text || !WorthTranslating(CodePoints(text), target)) return;
       dispatch_async(dispatch_get_main_queue(), ^{
         if (g_latest_gesture == id && g_watcher) ShowBubble(text, gesture.anchor, true);
@@ -836,11 +871,10 @@ void SetSelectionAutoTranslateEnabled(bool enabled) {
   if (enabled && !AXIsProcessTrusted()) AskForAccessibility();
 }
 
-void StartSelectionWatcher(std::function<void()> before_clipboard_use,
-                           std::function<bool()> paused) {
+void StartSelectionWatcher(ClipboardBorrowing borrowing, std::function<bool()> paused) {
   StopSelectionWatcher();
   g_watcher = std::make_unique<SelectionWatcher>();
-  g_watcher->before_clipboard_use = std::move(before_clipboard_use);
+  g_watcher->borrowing = std::move(borrowing);
   g_watcher->paused = std::move(paused);
   UpdateSelectionMonitor();
 }
@@ -853,7 +887,7 @@ void StopSelectionWatcher() {
   g_watcher.reset();
 }
 
-void TranslateSelectedText(std::function<void()> before_clipboard_use) {
+void TranslateSelectedText(ClipboardBorrowing borrowing) {
   const NSPoint anchor = NSEvent.mouseLocation;
   if (NSString* own = SelectionInOwnWindow()) {
     ShowBubble(own, anchor, false);
@@ -872,7 +906,7 @@ void TranslateSelectedText(std::function<void()> before_clipboard_use) {
   dispatch_async(ReadingQueue(), ^{
     @autoreleasepool {
       NSString* text = SelectionFromAccessibility(nullptr).text;
-      if (!text && !own_app) text = SelectionFromCopy(before_clipboard_use);
+      if (!text && !own_app) text = SelectionFromCopy(borrowing, false);
       dispatch_async(dispatch_get_main_queue(), ^{
         reading = false;
         if (text) {
