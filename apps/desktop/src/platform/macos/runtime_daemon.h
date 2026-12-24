@@ -44,6 +44,11 @@ class MacRuntimeDaemon {
   int child_ = -1;
 };
 
+// Returns true when the current process can reach an active WindowServer
+// session (including Aqua, lock screen, or LoginWindow). Returns false when no
+// GUI session exists, preventing HIServices abort() crash loops.
+bool HasMacWindowServerSession();
+
 using MacMaintenanceCheck = bool (*)(const char* executable);
 // Dispatch on the main thread before logging, GUI setup or instance locks.
 int RunMacRuntimeDaemon(int argc, char* argv[],

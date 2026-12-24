@@ -86,6 +86,7 @@ bool ConfigureLaunchAgent(const std::string& app_name,
           [existing[@"KeepAlive"] isEqual:@YES] &&
           [existing[@"ThrottleInterval"] isEqual:@2] &&
           [existing[@"ProcessType"] isEqual:@"Interactive"] &&
+          [existing[@"LimitLoadToSessionType"] isEqual:@[@"Aqua"]] &&
           ([arguments containsObject:@"--autostart"] || (!create && arguments.count != 1))) {
         EnsureLaunchAgentLoaded(app_name, path);
         return true;
@@ -99,11 +100,13 @@ bool ConfigureLaunchAgent(const std::string& app_name,
       agent[@"Label"] = label;
       agent[@"RunAtLoad"] = @YES;
     }
-    // Unconditional KeepAlive: launchd keeps YunDesk permanently online as long
-    // as the Mac is powered on and logged in, restarting on any crash or exit.
+    // Keep YunDesk online only inside an active Aqua GUI session; when
+    // WindowServer exits or returns to LoginWindow, launchd must not respawn
+    // the per-user GUI agent into a HIServices SIGABRT crash loop.
     agent[@"KeepAlive"] = @YES;
     agent[@"ThrottleInterval"] = @2;
     agent[@"ProcessType"] = @"Interactive";
+    agent[@"LimitLoadToSessionType"] = @[@"Aqua"];
     agent[@"ProgramArguments"] = [arguments arrayByAddingObject:@"--autostart"];
     NSData* plist = [NSPropertyListSerialization
         dataWithPropertyList:agent format:NSPropertyListXMLFormat_v1_0

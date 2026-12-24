@@ -2,6 +2,7 @@
 
 #import <AppKit/AppKit.h>
 #import <CoreFoundation/CoreFoundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 
 #include <fcntl.h>
 #include <libproc.h>
@@ -189,7 +190,8 @@ class LoginSession {
     @autoreleasepool {
       while (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true) ==
              kCFRunLoopRunHandledSource) {}
-      return power_off_ && sleep_ && wake_ && !state_->ending.load();
+      return power_off_ && sleep_ && wake_ && !state_->ending.load() &&
+             HasMacWindowServerSession();
     }
   }
 
@@ -559,6 +561,13 @@ void MacRuntimeDaemon::Shutdown(bool restart) {
   initialized_ = false;
   Stop(restart);
   heartbeat_.reset();
+}
+
+bool HasMacWindowServerSession() {
+  CFDictionaryRef session = CGSessionCopyCurrentDictionary();
+  if (!session) return false;
+  CFRelease(session);
+  return true;
 }
 
 int RunMacRuntimeDaemon(int argc, char* argv[], MacMaintenanceCheck maintenance_check) {

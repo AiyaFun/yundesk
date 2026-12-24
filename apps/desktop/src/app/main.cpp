@@ -51,6 +51,8 @@
 #endif
 
 #ifdef __APPLE__
+#include <unistd.h>
+
 #include "platform/macos/runtime_daemon.h"
 #include "platform/macos/privacy/privacy_display_off.h"
 #endif
@@ -342,6 +344,18 @@ static int RunApplication(int argc, char* argv[], bool login_launch) {
   auto& runtime_daemon = crossdesk::platform::WindowsRuntimeDaemon::Instance();
   runtime_daemon.Initialize();
 #elif defined(__APPLE__)
+  if (!crossdesk::platform::HasMacWindowServerSession()) {
+    crossdesk::get_logger()->warn(
+        "No active macOS WindowServer session; exiting cleanly instead of "
+        "initializing GUI");
+    return 1;
+  }
+  // The root LoginWindow agent (cn.iyunci.yundesk.loginwindow.plist) is
+  // already supervised by launchd for the LoginWindow session lifetime.
+  // Spawning a detached --macos-daemon would outlive LoginWindow after user
+  // login and repeatedly respawn a zombie root instance.
+  if (geteuid() == 0) enable_daemon = false;
+
   auto& runtime_daemon = crossdesk::platform::MacRuntimeDaemon::Instance();
   runtime_daemon.Initialize(argc, argv);
 #endif
