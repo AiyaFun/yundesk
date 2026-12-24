@@ -1141,6 +1141,8 @@ export component MainWindow inherits Window {
     callback start-record-voice-shortcut();
     callback record-voice-shortcut(int, string);
     callback reset-voice-shortcut();
+    callback capture-toolkit-action(int);
+    callback open-capture-shortcut-settings();
     private property <bool> saved-swap-macos-ctrl-cmd: false;
     out property <bool> swap-macos-ctrl-cmd-edited: root.swap-macos-ctrl-cmd != root.saved-swap-macos-ctrl-cmd;
     public function sync-swap-macos-ctrl-cmd(saved: bool) {
@@ -4190,6 +4192,46 @@ export component MainWindow inherits Window {
                         }
                     }
                     SettingsGroup {
+                        title: "截图、录屏与 OCR 翻译（无需远程即可使用）";
+                        rows: 2;
+                        SettingsRow {
+                            label: "快捷启动"; divider: true;
+                            SettingsButton {
+                                x: parent.width - 282px; y: 5px; width: 48px; height: 28px;
+                                text: "截图";
+                                clicked => { root.capture-toolkit-action(0); }
+                            }
+                            SettingsButton {
+                                x: parent.width - 228px; y: 5px; width: 48px; height: 28px;
+                                text: "录屏";
+                                clicked => { root.capture-toolkit-action(1); }
+                            }
+                            SettingsButton {
+                                x: parent.width - 174px; y: 5px; width: 48px; height: 28px;
+                                text: "长图";
+                                clicked => { root.capture-toolkit-action(2); }
+                            }
+                            SettingsButton {
+                                x: parent.width - 120px; y: 5px; width: 52px; height: 28px;
+                                text: "OCR";
+                                clicked => { root.capture-toolkit-action(3); }
+                            }
+                            SettingsButton {
+                                x: parent.width - 62px; y: 5px; width: 48px; height: 28px;
+                                text: "翻译";
+                                clicked => { root.capture-toolkit-action(4); }
+                            }
+                        }
+                        SettingsRow {
+                            label: "全局快捷键（默认 ⌘⇧A / R / L / O / T）"; divider: false;
+                            SettingsButton {
+                                x: parent.width - 126px; y: 5px; width: 112px; height: 28px;
+                                text: "自定义快捷键...";
+                                clicked => { root.open-capture-shortcut-settings(); }
+                            }
+                        }
+                    }
+                    SettingsGroup {
                         title: GalleryStrings.texts[123];
                         rows: root.show-advanced-settings ? 2 : 1;
                         if !root.autostart-system-managed: SettingsToggleRow {
@@ -5695,6 +5737,46 @@ export component MainWindow inherits Window {
                                         root.voice-shortcut-recording = false;
                                         root.reset-voice-shortcut();
                                     }
+                                }
+                            }
+                        }
+                        SettingsGroup {
+                            title: "截图、录屏与 OCR 翻译（无需远程即可使用）";
+                            rows: 2;
+                            SettingsRow {
+                                label: "快捷启动"; divider: true;
+                                SettingsButton {
+                                    x: parent.width - 282px; y: 4px; width: 48px; height: 28px;
+                                    text: "截图";
+                                    clicked => { root.capture-toolkit-action(0); }
+                                }
+                                SettingsButton {
+                                    x: parent.width - 228px; y: 4px; width: 48px; height: 28px;
+                                    text: "录屏";
+                                    clicked => { root.capture-toolkit-action(1); }
+                                }
+                                SettingsButton {
+                                    x: parent.width - 174px; y: 4px; width: 48px; height: 28px;
+                                    text: "长图";
+                                    clicked => { root.capture-toolkit-action(2); }
+                                }
+                                SettingsButton {
+                                    x: parent.width - 120px; y: 4px; width: 52px; height: 28px;
+                                    text: "OCR";
+                                    clicked => { root.capture-toolkit-action(3); }
+                                }
+                                SettingsButton {
+                                    x: parent.width - 62px; y: 4px; width: 48px; height: 28px;
+                                    text: "翻译";
+                                    clicked => { root.capture-toolkit-action(4); }
+                                }
+                            }
+                            SettingsRow {
+                                label: "全局快捷键（默认 ⌘⇧A / R / L / O / T）"; divider: false;
+                                SettingsButton {
+                                    x: parent.width - 126px; y: 4px; width: 112px; height: 28px;
+                                    text: "自定义快捷键...";
+                                    clicked => { root.open-capture-shortcut-settings(); }
                                 }
                             }
                         }

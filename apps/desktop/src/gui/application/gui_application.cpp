@@ -2191,6 +2191,21 @@ void GuiApplication::InitializeUi() {
     config_center_->SetVoiceShortcutIndex(0);
     sync_voice_shortcut_ui();
   });
+  for (auto* win : {&ui_->main, &ui_->wall}) {
+    (*win)->on_capture_toolkit_action([this](int mode) {
+      if (!ui_ || !ui_->capture_toolkit) return;
+      if (mode == static_cast<int>(CaptureMode::ScreenRecord)) {
+        ui_->capture_toolkit->ToggleRecording();
+      } else {
+        ui_->capture_toolkit->Trigger(static_cast<CaptureMode>(mode));
+      }
+    });
+    (*win)->on_open_capture_shortcut_settings([this]() {
+      if (ui_ && ui_->capture_toolkit) {
+        ui_->capture_toolkit->ShowShortcutSettings();
+      }
+    });
+  }
   ui_->main->set_release_welcome_pending(
       last_presented.empty() || IsNewerVersion(last_presented, CROSSDESK_VERSION));
 #if defined(__APPLE__)
@@ -5219,6 +5234,21 @@ void GuiApplication::Tick() {
     config_center_->SetVoiceShortcutIndex(0);
     sync_voice_shortcut_ui();
   });
+  for (auto* win : {&ui_->main, &ui_->wall}) {
+    (*win)->on_capture_toolkit_action([this](int mode) {
+      if (!ui_ || !ui_->capture_toolkit) return;
+      if (mode == static_cast<int>(CaptureMode::ScreenRecord)) {
+        ui_->capture_toolkit->ToggleRecording();
+      } else {
+        ui_->capture_toolkit->Trigger(static_cast<CaptureMode>(mode));
+      }
+    });
+    (*win)->on_open_capture_shortcut_settings([this]() {
+      if (ui_ && ui_->capture_toolkit) {
+        ui_->capture_toolkit->ShowShortcutSettings();
+      }
+    });
+  }
   ui_->main->set_release_welcome_pending(false);
     if (config_center_->SetLastPresentedRelease(CROSSDESK_VERSION) != 0) {
       LOG_WARN("Could not persist the displayed release version");
