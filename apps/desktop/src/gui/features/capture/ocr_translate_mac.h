@@ -33,6 +33,10 @@ std::string DetectDefaultTargetLanguage(const std::string& utf8_text);
 // `preferred`, or the detected language when that is kAutoLanguage.
 std::string ResolveTargetLanguage(const std::string& preferred, const std::string& utf8_text);
 
+// Opens the connection to the translation service, without sending any text, so
+// the translation that is about to be asked for does not wait for it. Main thread.
+void PrepareTranslation();
+
 // Translates plain text, keeping line breaks. Callback runs on the main queue.
 void TranslateTextAsync(const std::string& text, const std::string& target_lang,
                         std::function<void(std::string translated, std::string error)>

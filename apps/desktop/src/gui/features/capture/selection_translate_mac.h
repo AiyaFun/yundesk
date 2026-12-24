@@ -16,6 +16,19 @@ namespace capture {
 // `before_clipboard_use` runs first so clipboard sync can ignore both changes.
 void TranslateSelectedText(std::function<void()> before_clipboard_use);
 
+// Translating without a shortcut: text selected with the mouse in any other
+// application is translated as soon as the button is released. The text leaves
+// the computer, so this stays off until the user has agreed; the first selection
+// asks once. The choice is remembered.
+bool SelectionAutoTranslateEnabled();
+void SetSelectionAutoTranslateEnabled(bool enabled);
+
+// Watches for such selections until stopped. Nothing is translated while
+// `paused` returns true.
+void StartSelectionWatcher(std::function<void()> before_clipboard_use,
+                           std::function<bool()> paused);
+void StopSelectionWatcher();
+
 }  // namespace capture
 }  // namespace crossdesk
 

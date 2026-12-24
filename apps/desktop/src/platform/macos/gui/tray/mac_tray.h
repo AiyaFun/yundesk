@@ -43,7 +43,9 @@ class MacTray {
   void SetCaptureActions(std::function<void(int)> trigger_mode,
                          std::function<bool()> is_recording,
                          std::function<std::string(int)> shortcut_label = {},
-                         std::function<void()> open_shortcut_settings = {});
+                         std::function<void()> open_shortcut_settings = {},
+                         std::function<bool()> auto_translate = {},
+                         std::function<void(bool)> set_auto_translate = {});
 
  private:
   std::unique_ptr<MacTrayImpl> impl_;

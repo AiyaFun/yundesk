@@ -191,6 +191,13 @@ function setup_targets()
         add_files("apps/desktop/tests/ocr_layout_test.cpp",
             "apps/desktop/src/gui/features/capture/ocr_layout.cpp")
 
+    target("selection_rules_test")
+        set_kind("binary")
+        set_default(false)
+        add_includedirs("apps/desktop/src/gui")
+        add_files("apps/desktop/tests/selection_rules_test.cpp",
+            "apps/desktop/src/gui/features/capture/selection_rules.cpp")
+
     target("input_stability_test")
         set_kind("binary")
         set_default(false)
@@ -868,6 +875,7 @@ function setup_targets()
                 "apps/desktop/src/gui/features/capture/capture_toolkit_mac.mm",
                 "apps/desktop/src/gui/features/capture/ocr_layout.cpp",
                 "apps/desktop/src/gui/features/capture/ocr_translate_mac.mm",
+                "apps/desktop/src/gui/features/capture/selection_rules.cpp",
                 "apps/desktop/src/gui/features/capture/selection_translate_mac.mm")
             add_mxxflags("-fobjc-arc")
             add_frameworks("Security", "UniformTypeIdentifiers", "Vision", "Carbon", "ScreenCaptureKit", {public = true})

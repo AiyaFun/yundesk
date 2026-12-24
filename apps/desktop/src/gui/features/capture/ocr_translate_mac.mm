@@ -3,12 +3,14 @@
 #if defined(__APPLE__)
 
 #import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
 #import <Vision/Vision.h>
 
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <sstream>
 
 #include "features/capture/capture_paths.h"
@@ -105,89 +107,184 @@ bool ParseMyMemoryJson(NSData* data, std::string& out_translated) {
   return !out_translated.empty();
 }
 
+// A new connection costs several times more than the translation itself, so all
+// requests share one session, which keeps its connections open for a while.
+NSURLSession* TranslateSession() {
+  static NSURLSession* session = [] {
+    NSURLSessionConfiguration* cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    cfg.timeoutIntervalForRequest = 10.0;
+    cfg.timeoutIntervalForResource = 15.0;
+    return [NSURLSession sessionWithConfiguration:cfg];
+  }();
+  return session;
+}
+
+// Translations of this run, so asking again (the same word, or a language that
+// was chosen before) needs no network. Kept in memory only.
+NSCache<NSString*, NSString*>* TranslationCache() {
+  static NSCache<NSString*, NSString*>* cache = [] {
+    NSCache<NSString*, NSString*>* created = [[NSCache alloc] init];
+    created.countLimit = 300;
+    return created;
+  }();
+  return cache;
+}
+
+// The first service does not answer everywhere. When it has not within this
+// time, the second one is asked as well and the first good answer is used.
+constexpr double kSecondServiceDelay = 1.2;
+// After that, both are asked at once for this long.
+constexpr CFTimeInterval kSlowServiceMemory = 300.0;
+constexpr NSUInteger kSecondServiceMaxCharacters = 500;
+
+// Main thread only.
+CFTimeInterval g_first_service_slow_until = 0.0;
+CFTimeInterval g_last_translate_request = -1000.0;
+
+// One translation, answered by whichever service is first. Main thread only.
+// Functions that hand a job to a block take it by value: a block that captures a
+// reference does not keep what it refers to.
+struct TranslateJob {
+  NSString* text = nil;
+  NSString* encoded = nil;
+  NSString* target = nil;
+  NSString* cache_key = nil;
+  std::function<void(std::string, std::string)> callback;
+  std::string error;
+  bool finished = false;
+  bool first_running = false;
+  bool second_asked = false;
+  bool second_running = false;
+};
+
+void FinishTranslateJob(const std::shared_ptr<TranslateJob>& job, const std::string& translated) {
+  if (job->finished) return;
+  if (translated.empty() && (job->first_running || job->second_running)) return;
+  job->finished = true;
+  if (!translated.empty()) {
+    [TranslationCache() setObject:ToNSString(translated) forKey:job->cache_key];
+    job->callback(translated, "");
+    return;
+  }
+  std::string message = "翻译请求失败，请检查网络连接";
+  if (!job->error.empty()) message += " (" + job->error + ")";
+  job->callback("", message);
+}
+
+void AskSecondService(std::shared_ptr<TranslateJob> job) {
+  if (job->finished || job->second_asked) return;
+  job->second_asked = true;
+  // It refuses longer texts, so do not send them at all.
+  if (job->text.length > kSecondServiceMaxCharacters) return;
+  NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:
+      @"https://api.mymemory.translated.net/get?q=%@&langpair=Autodetect%%7C%@",
+      job->encoded, job->target]];
+  if (!url) return;
+  job->second_running = true;
+  [[TranslateSession() dataTaskWithURL:url
+                     completionHandler:^(NSData* data, NSURLResponse* response, NSError* error) {
+                       (void)response;
+                       std::string translated;
+                       if (error || !ParseMyMemoryJson(data, translated)) translated.clear();
+                       dispatch_async(dispatch_get_main_queue(), ^{
+                         job->second_running = false;
+                         FinishTranslateJob(job, translated);
+                       });
+                     }] resume];
+}
+
+void AskFirstService(std::shared_ptr<TranslateJob> job) {
+  // The text goes in the body: a full page of Chinese is nine bytes per
+  // character once escaped and does not fit in a URL.
+  NSMutableURLRequest* request = [NSMutableURLRequest
+      requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:
+          @"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=%@&dt=t",
+          job->target]]];
+  request.HTTPMethod = @"POST";
+  [request setValue:@"application/x-www-form-urlencoded;charset=UTF-8"
+      forHTTPHeaderField:@"Content-Type"];
+  request.HTTPBody =
+      [[@"q=" stringByAppendingString:job->encoded] dataUsingEncoding:NSUTF8StringEncoding];
+  job->first_running = true;
+  [[TranslateSession()
+      dataTaskWithRequest:request
+        completionHandler:^(NSData* data, NSURLResponse* response, NSError* error) {
+          (void)response;
+          std::string translated;
+          if (error || !ParseGoogleTranslateJson(data, translated)) translated.clear();
+          std::string reason = error ? FromNSString(error.localizedDescription) : std::string();
+          dispatch_async(dispatch_get_main_queue(), ^{
+            job->first_running = false;
+            job->error = reason;
+            if (translated.empty()) {
+              g_first_service_slow_until = CACurrentMediaTime() + kSlowServiceMemory;
+              AskSecondService(job);
+            } else {
+              g_first_service_slow_until = 0.0;
+            }
+            FinishTranslateJob(job, translated);
+          });
+        }] resume];
+}
+
 }  // namespace
+
+void PrepareTranslation() {
+  const CFTimeInterval now = CACurrentMediaTime();
+  if (now - g_last_translate_request < 20.0) return;
+  g_last_translate_request = now;
+  NSMutableURLRequest* request = [NSMutableURLRequest
+      requestWithURL:[NSURL URLWithString:@"https://translate.googleapis.com/generate_204"]];
+  request.HTTPMethod = @"HEAD";
+  [[TranslateSession() dataTaskWithRequest:request] resume];
+}
 
 void TranslateTextAsync(
     const std::string& text, const std::string& target_lang,
     std::function<void(std::string translated, std::string error)> callback) {
+  if (!callback) return;
   if (text.empty()) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (callback) callback("", "");
+      callback("", "");
     });
     return;
   }
 
-  NSString* ns_text = ToNSString(text);
+  auto job = std::make_shared<TranslateJob>();
+  job->text = ToNSString(text);
+  job->target = ToNSString(target_lang);
+  job->cache_key = [NSString stringWithFormat:@"%@\n%@", job->target, job->text];
+  job->callback = std::move(callback);
   // Also escape '&', '+', '=' inside the query value.
   NSMutableCharacterSet* strict =
       [[NSCharacterSet URLQueryAllowedCharacterSet] mutableCopy];
   [strict removeCharactersInString:@"&+=#%"];
-  NSString* encoded = [ns_text stringByAddingPercentEncodingWithAllowedCharacters:strict];
+  job->encoded =
+      [job->text stringByAddingPercentEncodingWithAllowedCharacters:strict] ?: @"";
 
-  // The text goes in the body: a full page of Chinese is nine bytes per
-  // character once escaped and does not fit in a URL.
-  NSMutableURLRequest* request = [NSMutableURLRequest
-      requestWithURL:[NSURL URLWithString:
-                                [NSString stringWithFormat:
-                                              @"https://translate.googleapis.com/translate_a/"
-                                              @"single?client=gtx&sl=auto&tl=%@&dt=t",
-                                              ToNSString(target_lang)]]];
-  request.HTTPMethod = @"POST";
-  [request setValue:@"application/x-www-form-urlencoded;charset=UTF-8"
-      forHTTPHeaderField:@"Content-Type"];
-  request.HTTPBody = [[@"q=" stringByAppendingString:encoded ?: @""]
-      dataUsingEncoding:NSUTF8StringEncoding];
-
-  // A session is never freed until it is invalidated, so all requests share one.
-  static NSURLSession* session = nil;
-  static dispatch_once_t session_once;
-  dispatch_once(&session_once, ^{
-    NSURLSessionConfiguration* cfg =
-        [NSURLSessionConfiguration ephemeralSessionConfiguration];
-    cfg.timeoutIntervalForRequest = 10.0;
-    cfg.timeoutIntervalForResource = 15.0;
-    session = [NSURLSession sessionWithConfiguration:cfg];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (NSString* known = [TranslationCache() objectForKey:job->cache_key]) {
+      job->finished = true;
+      job->callback(FromNSString(known), "");
+      return;
+    }
+    const CFTimeInterval now = CACurrentMediaTime();
+    g_last_translate_request = now;
+    AskFirstService(job);
+    if (now < g_first_service_slow_until) {
+      AskSecondService(job);
+      return;
+    }
+    // The second service is less careful with line breaks, which the translation
+    // of a screenshot depends on. There it is only asked after a failure.
+    if ([job->text containsString:@"\n"]) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(kSecondServiceDelay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+                     if (job->finished) return;
+                     g_first_service_slow_until = CACurrentMediaTime() + kSlowServiceMemory;
+                     AskSecondService(job);
+                   });
   });
-
-  auto cb_copy = callback;
-  std::string lang_copy = target_lang;
-
-  [[session dataTaskWithRequest:request
-          completionHandler:^(NSData* data, NSURLResponse* response, NSError* error) {
-            std::string translated;
-            if (!error && ParseGoogleTranslateJson(data, translated)) {
-              dispatch_async(dispatch_get_main_queue(), ^{
-                if (cb_copy) cb_copy(translated, "");
-              });
-              return;
-            }
-
-            // Fallback: MyMemory free API (limited to 500 characters).
-            NSString* fallback_url_str = [NSString
-                stringWithFormat:@"https://api.mymemory.translated.net/get?q=%@"
-                                 @"&langpair=Autodetect%%7C%@",
-                                 encoded ? encoded : @"", ToNSString(lang_copy)];
-            NSURL* fb_url = [NSURL URLWithString:fallback_url_str];
-            [[session dataTaskWithURL:fb_url
-                    completionHandler:^(NSData* fb_data, NSURLResponse* fb_resp,
-                                        NSError* fb_err) {
-                      (void)fb_resp;
-                      std::string fb_tr;
-                      if (!fb_err && ParseMyMemoryJson(fb_data, fb_tr)) {
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                          if (cb_copy) cb_copy(fb_tr, "");
-                        });
-                      } else {
-                        std::string err_msg = "翻译请求失败，请检查网络连接";
-                        if (error) {
-                          err_msg += " (" + FromNSString(error.localizedDescription) + ")";
-                        }
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                          if (cb_copy) cb_copy("", err_msg);
-                        });
-                      }
-                    }] resume];
-          }] resume];
 }
 
 namespace {
@@ -996,6 +1093,7 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
 
 - (void)runOcrThenTranslate {
   __weak YDTranslateResultWindow* weakSelf = self;
+  crossdesk::capture::PrepareTranslation();
   crossdesk::capture::RunVisionOcrAsync(
       sourceImage_,
       [weakSelf](std::vector<crossdesk::capture::OcrBlock> blocks,

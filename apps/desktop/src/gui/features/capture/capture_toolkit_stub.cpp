@@ -20,6 +20,10 @@ void CaptureToolkit::Shutdown() {}
 
 void CaptureToolkit::SetClipboardGuard(std::function<void()>) {}
 
+bool CaptureToolkit::AutoTranslateSelection() const { return false; }
+
+void CaptureToolkit::SetAutoTranslateSelection(bool) {}
+
 void CaptureToolkit::Trigger(CaptureMode) {}
 
 void CaptureToolkit::ToggleRecording() {}

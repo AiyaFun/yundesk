@@ -6,14 +6,18 @@
 #import <Cocoa/Cocoa.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <thread>
 
 #include "features/capture/capture_style_mac.h"
 #include "features/capture/ocr_translate_mac.h"
+#include "features/capture/selection_rules.h"
 #include "platform/macos/foreign_accessibility.h"
+#include "platform/macos/gui/runtime/system_cursor_mac.h"
 #include "platform/macos/input/mac_injected_event.h"
 #include "platform/macos/input/mac_pasteboard_types.h"
 #include "rd_log.h"
@@ -29,20 +33,65 @@ NSString* Trimmed(NSString* text) {
   return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
-// Worker thread. Null when the application does not expose its selection.
-NSString* SelectionFromAccessibility() {
-  AXUIElementRef focused = crossdesk::foreign_accessibility::CopyFocusedElement(0.3f);
-  if (!focused) return nil;
-  CFTypeRef value = nullptr;
-  AXUIElementCopyAttributeValue(focused, kAXSelectedTextAttribute, &value);
-  CFRelease(focused);
-  if (!value) return nil;
-  NSString* text = nil;
-  if (CFGetTypeID(value) == CFStringGetTypeID()) {
-    text = [(__bridge NSString*)value copy];
+struct AccessibleSelection {
+  NSString* text = nil;  // nil when the application does not expose it
+  capture::Evidence touches_gesture = capture::Evidence::Unknown;
+  bool secret = false;  // a password field
+};
+
+// Whether the selected text lies where the mouse has just been.
+capture::Evidence SelectionTouches(AXUIElementRef element, const capture::MouseGesture& gesture) {
+  CFTypeRef range = nullptr;
+  if (AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute, &range) !=
+          kAXErrorSuccess ||
+      !range) {
+    return capture::Evidence::Unknown;
   }
+  CFTypeRef value = nullptr;
+  AXUIElementCopyParameterizedAttributeValue(element, kAXBoundsForRangeParameterizedAttribute,
+                                             range, &value);
+  CFRelease(range);
+  if (!value) return capture::Evidence::Unknown;
+  CGRect bounds = CGRectZero;
+  const bool known = CFGetTypeID(value) == AXValueGetTypeID() &&
+                     AXValueGetValue(static_cast<AXValueRef>(value), kAXValueTypeCGRect, &bounds);
   CFRelease(value);
-  return Trimmed(text).length > 0 ? text : nil;
+  if (!known || bounds.size.width <= 0.0 || bounds.size.height <= 0.0) {
+    return capture::Evidence::Unknown;
+  }
+  const CGRect path = CGRectMake(std::min(gesture.down_x, gesture.up_x),
+                                 std::min(gesture.down_y, gesture.up_y),
+                                 std::abs(gesture.up_x - gesture.down_x),
+                                 std::abs(gesture.up_y - gesture.down_y));
+  return CGRectIntersectsRect(CGRectInset(path, -20.0, -20.0), bounds) ? capture::Evidence::Yes
+                                                                       : capture::Evidence::No;
+}
+
+// Worker thread.
+AccessibleSelection SelectionFromAccessibility(const capture::MouseGesture* gesture) {
+  AccessibleSelection selection;
+  AXUIElementRef focused = crossdesk::foreign_accessibility::CopyFocusedElement(0.3f);
+  if (!focused) return selection;
+  CFTypeRef subrole = nullptr;
+  AXUIElementCopyAttributeValue(focused, kAXSubroleAttribute, &subrole);
+  if (subrole) {
+    selection.secret = CFEqual(subrole, kAXSecureTextFieldSubrole);
+    CFRelease(subrole);
+  }
+  CFTypeRef value = nullptr;
+  if (!selection.secret) {
+    AXUIElementCopyAttributeValue(focused, kAXSelectedTextAttribute, &value);
+  }
+  if (value) {
+    if (CFGetTypeID(value) == CFStringGetTypeID()) {
+      NSString* text = [(__bridge NSString*)value copy];
+      if (Trimmed(text).length > 0) selection.text = text;
+    }
+    CFRelease(value);
+  }
+  if (selection.text && gesture) selection.touches_gesture = SelectionTouches(focused, *gesture);
+  CFRelease(focused);
+  return selection;
 }
 
 struct SavedClipboard {
@@ -123,7 +172,7 @@ NSString* SelectionFromCopy(const std::function<void()>& before_clipboard_use) {
   const auto deadline = steady_clock::now() + milliseconds(600);
   while (pasteboard.changeCount == before) {
     if (steady_clock::now() > deadline) return nil;
-    std::this_thread::sleep_for(milliseconds(15));
+    std::this_thread::sleep_for(milliseconds(5));
   }
   // Some applications clear the clipboard first and write the text a bit later.
   NSString* text = nil;
@@ -149,6 +198,77 @@ NSString* SelectionInOwnWindow() {
   return [view.string substringWithRange:range];
 }
 
+std::u32string CodePoints(NSString* text) {
+  NSData* data = [text dataUsingEncoding:NSUTF32LittleEndianStringEncoding];
+  std::u32string result(data.length / sizeof(char32_t), U'\0');
+  [data getBytes:result.data() length:result.size() * sizeof(char32_t)];
+  return result;
+}
+
+// Reads selections one after the other. Two at a time would each take the other
+// one's copy for the user's clipboard.
+dispatch_queue_t ReadingQueue() {
+  static dispatch_queue_t queue = dispatch_queue_create(
+      "cn.iyunci.yundesk.selection",
+      dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+  return queue;
+}
+
+// Counts mouse presses and shortcuts. Work for an older one is dropped.
+std::atomic<uint64_t> g_latest_gesture{0};
+
+// Reports what happens outside `panel`: globally for other applications, locally
+// for YunDesk's own windows, which global monitors never report. The panels here
+// do not take the keyboard, so events are only observed, never held back.
+NSArray* ObserveOutside(NSPanel* panel, void (^handler)(NSEvent*)) {
+  __weak NSPanel* weakPanel = panel;
+  const NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskKeyDown;
+  void (^observe)(NSEvent*) = ^(NSEvent* event) {
+    NSPanel* strongPanel = weakPanel;
+    // Menus of the language button are windows of their own, above this one.
+    if (!strongPanel || event.window == strongPanel || event.window.level > strongPanel.level) return;
+    handler(event);
+  };
+  NSMutableArray* monitors = [NSMutableArray array];
+  id global = [NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:observe];
+  if (global) [monitors addObject:global];
+  id local = [NSEvent addLocalMonitorForEventsMatchingMask:mask
+                                                   handler:^NSEvent*(NSEvent* event) {
+                                                     observe(event);
+                                                     return event;
+                                                   }];
+  if (local) [monitors addObject:local];
+  return monitors;
+}
+
+void SetUpBubble(NSPanel* panel) {
+  panel.level = NSFloatingWindowLevel + 6;
+  panel.opaque = NO;
+  panel.backgroundColor = NSColor.clearColor;
+  panel.hasShadow = YES;
+  panel.hidesOnDeactivate = NO;
+  panel.releasedWhenClosed = NO;
+  panel.movableByWindowBackground = YES;
+  panel.collectionBehavior =
+      NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+}
+
+// A frame with its top left corner at `top`, moved as needed to stay on the
+// screen that contains `anchor`.
+NSRect BubbleFrame(NSPoint top, NSSize size, NSPoint anchor) {
+  NSScreen* screen = NSScreen.mainScreen;
+  for (NSScreen* candidate in NSScreen.screens) {
+    if (NSPointInRect(anchor, candidate.frame)) screen = candidate;
+  }
+  NSRect frame = NSMakeRect(top.x, top.y - size.height, size.width, size.height);
+  if (screen) {
+    const NSRect area = NSInsetRect(screen.visibleFrame, 8.0, 8.0);
+    frame.origin.x = std::max(NSMinX(area), std::min(frame.origin.x, NSMaxX(area) - size.width));
+    frame.origin.y = std::max(NSMinY(area), std::min(frame.origin.y, NSMaxY(area) - size.height));
+  }
+  return frame;
+}
+
 }  // namespace
 
 // ============================================================================
@@ -164,9 +284,13 @@ NSString* SelectionInOwnWindow() {
   NSScrollView* resultScroll_;
   NSTextView* resultView_;
   NSButton* copyButton_;
+  NSButton* stopButton_;  // only when shown without being asked
   NSArray* monitors_;
+  BOOL automatic_;
 }
-- (instancetype)initWithSource:(NSString*)source anchor:(NSPoint)anchor;
+// `automatic`: the user has only selected text. Then the bubble stays out of the
+// way: typing closes it, and it does not appear without anything to show.
+- (instancetype)initWithSource:(NSString*)source anchor:(NSPoint)anchor automatic:(BOOL)automatic;
 - (void)translate;
 - (void)dismiss;
 @end
@@ -178,7 +302,7 @@ static const CGFloat kPanelMargin = 14.0;
 
 @implementation YDSelectionTranslatePanel
 
-- (instancetype)initWithSource:(NSString*)source anchor:(NSPoint)anchor {
+- (instancetype)initWithSource:(NSString*)source anchor:(NSPoint)anchor automatic:(BOOL)automatic {
   self = [super initWithContentRect:NSMakeRect(0, 0, kPanelWidth, 120)
                           styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                             backing:NSBackingStoreBuffered
@@ -186,15 +310,8 @@ static const CGFloat kPanelMargin = 14.0;
   if (!self) return nil;
   source_ = [source copy];
   anchor_ = anchor;
-  self.level = NSFloatingWindowLevel + 6;
-  self.opaque = NO;
-  self.backgroundColor = NSColor.clearColor;
-  self.hasShadow = YES;
-  self.hidesOnDeactivate = NO;
-  self.releasedWhenClosed = NO;
-  self.movableByWindowBackground = YES;
-  self.collectionBehavior =
-      NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+  automatic_ = automatic;
+  SetUpBubble(self);
 
   NSView* root = style::MakePanelBackground(NSMakeRect(0, 0, kPanelWidth, 120), 12.0);
   const CGFloat inner = kPanelWidth - 2.0 * kPanelMargin;
@@ -254,32 +371,29 @@ static const CGFloat kPanelMargin = 14.0;
   statusLabel_.lineBreakMode = NSLineBreakByTruncatingTail;
   statusLabel_.frame = NSMakeRect(kPanelMargin, 0, inner, 15);
   [root addSubview:statusLabel_];
+  if (automatic) {
+    stopButton_ = [NSButton buttonWithTitle:@"关闭自动翻译" target:self action:@selector(stopAutomatic:)];
+    stopButton_.bordered = NO;
+    stopButton_.font = [NSFont systemFontOfSize:11.0];
+    stopButton_.contentTintColor = style::Accent();
+    stopButton_.toolTip = @"以后选中文字不再自动弹出，可在菜单栏图标里重新打开";
+    [stopButton_ sizeToFit];
+    [root addSubview:stopButton_];
+  }
 
   self.contentView = root;
   [self showResult:@"" status:@"正在翻译…"];
 
-  // Esc and a click anywhere else close the bubble. It does not take the keyboard,
-  // so these are only observed: globally for other applications, locally for
-  // YunDesk's own windows, which global monitors never report.
+  // Esc and a click anywhere else close the bubble. One that came up by itself
+  // also makes way for typing, but not for Cmd+C and the like.
   __weak YDSelectionTranslatePanel* weakSelf = self;
-  const NSEventMask clicks = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown;
-  void (^observe)(NSEvent*) = ^(NSEvent* event) {
-    YDSelectionTranslatePanel* panel = weakSelf;
-    // Menus of the language button are windows of their own, above this one.
-    if (!panel || event.window == panel || event.window.level > panel.level) return;
-    if (event.type != NSEventTypeKeyDown || event.keyCode == kVK_Escape) [panel dismiss];
-  };
-  NSMutableArray* monitors = [NSMutableArray array];
-  id global = [NSEvent addGlobalMonitorForEventsMatchingMask:clicks | NSEventMaskKeyDown
-                                                     handler:observe];
-  if (global) [monitors addObject:global];
-  id local = [NSEvent addLocalMonitorForEventsMatchingMask:clicks | NSEventMaskKeyDown
-                                                   handler:^NSEvent*(NSEvent* event) {
-                                                     observe(event);
-                                                     return event;
-                                                   }];
-  if (local) [monitors addObject:local];
-  monitors_ = monitors;
+  monitors_ = ObserveOutside(self, ^(NSEvent* event) {
+    const bool shortcut = event.modifierFlags & NSEventModifierFlagCommand;
+    if (event.type != NSEventTypeKeyDown || event.keyCode == kVK_Escape ||
+        (automatic && !shortcut)) {
+      [weakSelf dismiss];
+    }
+  });
   return self;
 }
 
@@ -298,11 +412,11 @@ static const CGFloat kPanelMargin = 14.0;
   ++request_;
   [self orderOut:nil];
   if (gTranslatePanel != self) return;
-  gTranslatePanel = nil;
   // Buttons call this from their own action; AppKit still uses the window then.
   dispatch_async(dispatch_get_main_queue(), ^{
     [self setDelegate:nil];
   });
+  gTranslatePanel = nil;
 }
 
 // Lays the bubble out from the top, as tall as the text needs, and keeps it on
@@ -325,21 +439,12 @@ static const CGFloat kPanelMargin = 14.0;
 
   const NSPoint top = self.visible ? NSMakePoint(NSMinX(self.frame), NSMaxY(self.frame))
                                    : NSMakePoint(anchor_.x - 24.0, anchor_.y - 18.0);
-  NSScreen* screen = NSScreen.mainScreen;
-  for (NSScreen* candidate in NSScreen.screens) {
-    if (NSPointInRect(anchor_, candidate.frame)) screen = candidate;
-  }
-  NSRect frame = NSMakeRect(top.x, top.y - height, kPanelWidth, height);
-  if (screen) {
-    const NSRect area = NSInsetRect(screen.visibleFrame, 8.0, 8.0);
-    frame.origin.x = std::max(NSMinX(area), std::min(frame.origin.x, NSMaxX(area) - kPanelWidth));
-    frame.origin.y = std::max(NSMinY(area), std::min(frame.origin.y, NSMaxY(area) - height));
-  }
+  const NSRect frame = BubbleFrame(top, NSMakeSize(kPanelWidth, height), anchor_);
   [self setFrame:frame display:YES];
 
   CGFloat y = height - kPanelMargin - 26;
   for (NSView* view in self.contentView.subviews) {
-    if (view == languagePopup_ || [view isKindOfClass:NSButton.class]) {
+    if (view != stopButton_ && [view isKindOfClass:NSButton.class]) {
       [view setFrameOrigin:NSMakePoint(view.frame.origin.x, y)];
     }
   }
@@ -348,7 +453,10 @@ static const CGFloat kPanelMargin = 14.0;
   y -= 8 + body_h;
   resultScroll_.hidden = body_h <= 0;
   resultScroll_.frame = NSMakeRect(kPanelMargin, y, inner, std::max<CGFloat>(body_h, 1.0));
-  statusLabel_.frame = NSMakeRect(kPanelMargin, 10, inner, 15);
+  const CGFloat stop_w = stopButton_ ? NSWidth(stopButton_.frame) + 8.0 : 0.0;
+  statusLabel_.frame = NSMakeRect(kPanelMargin, 10, inner - stop_w, 15);
+  [stopButton_ setFrameOrigin:NSMakePoint(kPanelMargin + inner - NSWidth(stopButton_.frame),
+                                          17.5 - NSHeight(stopButton_.frame) / 2.0)];
 }
 
 - (void)translate {
@@ -362,6 +470,18 @@ static const CGFloat kPanelMargin = 14.0;
                                                                        std::string error) {
     YDSelectionTranslatePanel* panel = weakSelf;
     if (!panel || panel->request_ != request) return;
+    // The first answer of an automatic bubble was not asked for. Text that is in
+    // the wanted language already comes back unchanged.
+    if (panel->automatic_ && request == 1) {
+      const bool same = error.empty() &&
+          [Trimmed(@(translated.c_str()) ?: @"")
+              compare:Trimmed(panel->source_)
+              options:NSCaseInsensitiveSearch] == NSOrderedSame;
+      if (same || (!error.empty() && !panel.visible)) {
+        [panel dismiss];
+        return;
+      }
+    }
     if (!error.empty()) {
       [panel showResult:@"" status:@(error.c_str()) ?: @"翻译失败"];
       return;
@@ -369,6 +489,7 @@ static const CGFloat kPanelMargin = 14.0;
     [panel showResult:@(translated.c_str()) ?: @""
                status:[NSString stringWithFormat:@"已译为 %@ · 由在线翻译服务提供",
                                                  @(capture::TranslateLanguageName(target).c_str())]];
+    if (!panel.visible) [panel orderFrontRegardless];
   });
 }
 
@@ -395,6 +516,99 @@ static const CGFloat kPanelMargin = 14.0;
 
 - (void)closeClicked:(id)sender { (void)sender; [self dismiss]; }
 
+- (void)stopAutomatic:(id)sender {
+  (void)sender;
+  capture::SetSelectionAutoTranslateEnabled(false);
+  capture::ShowCaptureToast("已关闭自动翻译", "可以从菜单栏的 YunDesk 图标重新打开");
+  [self dismiss];
+}
+
+@end
+
+// ============================================================================
+// The question asked once before selected text is translated by itself
+// ============================================================================
+@interface YDAutoTranslateQuestionPanel : NSPanel {
+  NSArray* monitors_;
+}
+@property(nonatomic, copy) void (^onAnswer)(BOOL enable);
+- (instancetype)initWithAnchor:(NSPoint)anchor;
+- (void)dismiss;
+@end
+
+static YDAutoTranslateQuestionPanel* gQuestionPanel = nil;
+
+@implementation YDAutoTranslateQuestionPanel
+
+- (instancetype)initWithAnchor:(NSPoint)anchor {
+  const NSSize size = NSMakeSize(340.0, 146.0);
+  self = [super initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
+                          styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                            backing:NSBackingStoreBuffered
+                              defer:NO];
+  if (!self) return nil;
+  SetUpBubble(self);
+  NSView* root = style::MakePanelBackground(NSMakeRect(0, 0, size.width, size.height), 12.0);
+  const CGFloat inner = size.width - 2.0 * kPanelMargin;
+
+  NSTextField* title = [NSTextField labelWithString:@"以后选中文字就自动翻译？"];
+  title.font = [NSFont systemFontOfSize:14.0 weight:NSFontWeightSemibold];
+  title.textColor = style::Text();
+  title.frame = NSMakeRect(kPanelMargin, size.height - 34, inner, 20);
+  [root addSubview:title];
+
+  NSTextField* detail = [NSTextField
+      wrappingLabelWithString:@"在任何软件里选中文字，译文会马上弹出。选中的文字会发送给在线翻译"
+                              @"服务（Google、MyMemory），密码框和链接除外。随时可以从菜单栏图标关闭。"];
+  detail.font = [NSFont systemFontOfSize:12.0];
+  detail.textColor = style::SecondaryText();
+  detail.selectable = NO;
+  detail.frame = NSMakeRect(kPanelMargin, 50, inner, 54);
+  [root addSubview:detail];
+
+  [root addSubview:style::MakeSecondaryButton(@"不用", self, @selector(decline:),
+                                              NSMakeRect(size.width - 176, 14, 76, 28))];
+  [root addSubview:style::MakePrimaryButton(@"开启", self, @selector(accept:),
+                                            NSMakeRect(size.width - 92, 14, 78, 28))];
+  self.contentView = root;
+  [self setFrame:BubbleFrame(NSMakePoint(anchor.x - 24.0, anchor.y - 18.0), size, anchor)
+         display:YES];
+
+  __weak YDAutoTranslateQuestionPanel* weakSelf = self;
+  monitors_ = ObserveOutside(self, ^(NSEvent* event) {
+    (void)event;
+    [weakSelf dismiss];
+  });
+  return self;
+}
+
+- (void)removeMonitors {
+  for (id monitor in monitors_) [NSEvent removeMonitor:monitor];
+  monitors_ = nil;
+}
+
+- (void)dealloc { [self removeMonitors]; }
+
+- (void)dismiss {
+  [self removeMonitors];
+  [self orderOut:nil];
+  self.onAnswer = nil;
+  if (gQuestionPanel != self) return;
+  // Buttons call this from their own action; AppKit still uses the window then.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [self setDelegate:nil];
+  });
+  gQuestionPanel = nil;
+}
+
+- (void)answer:(BOOL)enable {
+  void (^answer)(BOOL) = self.onAnswer;
+  [self dismiss];
+  if (answer) answer(enable);
+}
+- (void)accept:(id)sender { (void)sender; [self answer:YES]; }
+- (void)decline:(id)sender { (void)sender; [self answer:NO]; }
+
 @end
 
 namespace crossdesk {
@@ -402,7 +616,9 @@ namespace capture {
 
 namespace {
 
-void ShowBubble(NSString* selection, NSPoint anchor) {
+NSString* const kAutoTranslateKey = @"SelectionAutoTranslate";
+
+void ShowBubble(NSString* selection, NSPoint anchor, bool automatic) {
   [gTranslatePanel dismiss];
   if (selection.length > kMaxCharacters) {
     // Do not cut a character that takes two UTF-16 units in half.
@@ -410,40 +626,257 @@ void ShowBubble(NSString* selection, NSPoint anchor) {
     selection = [selection substringToIndex:last.location];
     ShowCaptureToast("选中的文字太长", "只翻译前面 2 万字");
   }
-  gTranslatePanel = [[YDSelectionTranslatePanel alloc] initWithSource:selection anchor:anchor];
-  [gTranslatePanel orderFrontRegardless];
-  [gTranslatePanel translate];
+  YDSelectionTranslatePanel* panel =
+      [[YDSelectionTranslatePanel alloc] initWithSource:selection anchor:anchor automatic:automatic];
+  gTranslatePanel = panel;
+  if (!automatic) {
+    [panel orderFrontRegardless];
+  } else {
+    // Usually the answer is there before this and the bubble opens with it,
+    // instead of opening empty and changing its size right away.
+    __weak YDSelectionTranslatePanel* weakPanel = panel;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+                     YDSelectionTranslatePanel* waiting = weakPanel;
+                     if (waiting && waiting == gTranslatePanel && !waiting.visible) {
+                       [waiting orderFrontRegardless];
+                     }
+                   });
+  }
+  [panel translate];
+}
+
+void AskForAccessibility() {
+  // Opens the system's own prompt with a button to the right settings page.
+  AXIsProcessTrustedWithOptions(
+      (__bridge CFDictionaryRef) @{(__bridge NSString*)kAXTrustedCheckOptionPrompt : @YES});
+  ShowCaptureToast("划词翻译需要“辅助功能”权限", "请在 系统设置 → 隐私与安全性 → 辅助功能 中允许 YunDesk");
+}
+
+// ----------------------------------------------------------------------------
+// Watching for text selected with the mouse
+// ----------------------------------------------------------------------------
+
+// Main thread only.
+struct SelectionWatcher {
+  std::function<void()> before_clipboard_use;
+  std::function<bool()> paused;
+  id monitor = nil;
+  bool pressed = false;
+  NSPoint down = NSZeroPoint;
+  Evidence pointer_at_down = Evidence::Unknown;
+  bool asked = false;  // since YunDesk was started
+};
+std::unique_ptr<SelectionWatcher> g_watcher;
+
+Evidence TextPointer() {
+  const std::optional<bool> text = SystemCursorIsTextBeam();
+  if (!text) return Evidence::Unknown;
+  return *text ? Evidence::Yes : Evidence::No;
+}
+
+// Applications where a selection is not text to read, holds passwords, or belongs
+// to another computer, which would receive the Cmd+C as its own shortcut.
+bool IsExcludedApplication(NSString* bundle) {
+  static NSArray<NSString*>* const prefixes = @[
+    @"com.apple.finder", @"com.apple.dock", @"com.apple.Passwords", @"com.apple.keychainaccess",
+    @"com.1password.", @"com.agilebits.", @"com.bitwarden.", @"org.keepassxc.", @"com.lastpass.",
+    @"com.apple.ScreenSharing", @"com.apple.RemoteDesktop", @"com.microsoft.rdc", @"com.parallels.",
+    @"com.vmware.", @"com.utmapp.", @"org.virtualbox.", @"com.teamviewer.", @"com.philandro.anydesk",
+    @"com.carriez.rustdesk", @"com.youqu.todesk", @"com.oray.",
+  ];
+  for (NSString* prefix in prefixes) {
+    if (bundle && [bundle rangeOfString:prefix
+                                options:NSCaseInsensitiveSearch | NSAnchoredSearch].location != NSNotFound) {
+      return true;
+    }
+  }
+  return false;
+}
+
+struct FinishedGesture {
+  MouseGesture mouse;  // global display coordinates, from the top
+  NSPoint anchor = NSZeroPoint;
+  Evidence text_pointer = Evidence::Unknown;
+};
+
+// Reading queue. Null when there is nothing new to translate.
+NSString* ReadNewSelection(const FinishedGesture& gesture, uint64_t id,
+                           const std::function<void()>& before_clipboard_use) {
+  static NSString* last = nil;
+  const AccessibleSelection found = SelectionFromAccessibility(&gesture.mouse);
+  if (found.secret) return nil;
+  NSString* text = found.text;
+  if (text) {
+    SelectionEvidence evidence;
+    evidence.text_pointer = gesture.text_pointer;
+    evidence.touches_gesture = found.touches_gesture;
+    evidence.same_as_last = [text isEqualToString:last ?: @""];
+    if (!SelectionIsNew(evidence)) return nil;
+  }
+  // Also when the application reports a selection in some other place, such as
+  // the input box below the message that was selected.
+  if ((!text || found.touches_gesture == Evidence::No) &&
+      MayCopyToReadSelection(gesture.text_pointer, IsSecureEventInputEnabled()) &&
+      g_latest_gesture == id) {
+    text = SelectionFromCopy(before_clipboard_use) ?: text;
+  }
+  if (text) last = text;
+  return text;
+}
+
+// By value, as in the next function: the blocks below outlive this call, and a
+// block does not keep what a captured reference refers to.
+void TranslateGesture(FinishedGesture gesture) {
+  if (!g_watcher) return;
+  const uint64_t id = g_latest_gesture;
+  const auto before_clipboard_use = g_watcher->before_clipboard_use;
+  const std::string target = PreferredTargetLanguage();
+  // A double click may turn into a triple click, which selects something else.
+  const bool dragged = std::hypot(gesture.mouse.up_x - gesture.mouse.down_x,
+                                  gesture.mouse.up_y - gesture.mouse.down_y) >= 5.0;
+  const int64_t wait = gesture.mouse.click_count == 2 && !dragged ? 220 : 30;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, wait * NSEC_PER_MSEC), ReadingQueue(), ^{
+    @autoreleasepool {
+      if (g_latest_gesture != id) return;
+      NSString* text = ReadNewSelection(gesture, id, before_clipboard_use);
+      if (!text || !WorthTranslating(CodePoints(text), target)) return;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (g_latest_gesture == id && g_watcher) ShowBubble(text, gesture.anchor, true);
+      });
+    }
+  });
+}
+
+void AskWhetherToTranslate(FinishedGesture gesture) {
+  [gQuestionPanel dismiss];
+  gQuestionPanel = [[YDAutoTranslateQuestionPanel alloc] initWithAnchor:gesture.anchor];
+  gQuestionPanel.onAnswer = ^(BOOL enable) {
+    SetSelectionAutoTranslateEnabled(enable);
+    // The text is still selected: show what the answer was about.
+    if (enable && AXIsProcessTrusted()) TranslateGesture(gesture);
+  };
+  [gQuestionPanel orderFrontRegardless];
+}
+
+void HandleMouse(NSEvent* event) {
+  if (!g_watcher) return;
+  SelectionWatcher& watcher = *g_watcher;
+  // Events of other applications have no window; their location is on the screen.
+  const NSPoint point = event.window ? [event.window convertPointToScreen:event.locationInWindow]
+                                     : event.locationInWindow;
+  const bool enabled = SelectionAutoTranslateEnabled();
+  if (!enabled && watcher.asked) return;
+  if (event.type == NSEventTypeLeftMouseDown) {
+    ++g_latest_gesture;
+    watcher.pressed = true;
+    watcher.down = point;
+    watcher.pointer_at_down = TextPointer();
+    // By the time the text is selected, the connection is there.
+    if (enabled && watcher.pointer_at_down == Evidence::Yes) PrepareTranslation();
+    return;
+  }
+  if (!watcher.pressed) return;
+  watcher.pressed = false;
+
+  FinishedGesture gesture;
+  const CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+  gesture.mouse.down_x = watcher.down.x;
+  gesture.mouse.down_y = top - watcher.down.y;
+  gesture.mouse.up_x = point.x;
+  gesture.mouse.up_y = top - point.y;
+  gesture.mouse.click_count = static_cast<int>(event.clickCount);
+  gesture.mouse.shift = event.modifierFlags & NSEventModifierFlagShift;
+  gesture.mouse.other_modifiers =
+      event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                             NSEventModifierFlagOption);
+  if (!MaySelectText(gesture.mouse)) return;
+  if (NSApp.isActive || (watcher.paused && watcher.paused())) return;
+  if (IsExcludedApplication(NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier)) return;
+
+  gesture.text_pointer =
+      watcher.pointer_at_down == Evidence::Yes ? Evidence::Yes : TextPointer();
+  // Below the selection in whichever direction it was made.
+  gesture.anchor = NSMakePoint(point.x, std::min(point.y, watcher.down.y));
+  if (enabled) {
+    if (AXIsProcessTrusted()) TranslateGesture(gesture);
+  } else if (gesture.text_pointer == Evidence::Yes && !watcher.asked) {
+    watcher.asked = true;
+    AskWhetherToTranslate(gesture);
+  }
+}
+
+// Off means that clicks in other applications are not even looked at.
+void UpdateSelectionMonitor() {
+  if (!g_watcher) return;
+  const bool declined = [NSUserDefaults.standardUserDefaults objectForKey:kAutoTranslateKey] &&
+                        !SelectionAutoTranslateEnabled();
+  if (declined && g_watcher->monitor) {
+    [NSEvent removeMonitor:g_watcher->monitor];
+    g_watcher->monitor = nil;
+  } else if (!declined && !g_watcher->monitor) {
+    g_watcher->monitor = [NSEvent
+        addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp
+                                      handler:^(NSEvent* event) {
+                                        HandleMouse(event);
+                                      }];
+    if (!g_watcher->monitor) LOG_WARN("Selection translation: failed to watch the mouse");
+  }
 }
 
 }  // namespace
 
+bool SelectionAutoTranslateEnabled() {
+  return [NSUserDefaults.standardUserDefaults boolForKey:kAutoTranslateKey];
+}
+
+void SetSelectionAutoTranslateEnabled(bool enabled) {
+  [NSUserDefaults.standardUserDefaults setBool:enabled forKey:kAutoTranslateKey];
+  UpdateSelectionMonitor();
+  if (enabled && !AXIsProcessTrusted()) AskForAccessibility();
+}
+
+void StartSelectionWatcher(std::function<void()> before_clipboard_use,
+                           std::function<bool()> paused) {
+  StopSelectionWatcher();
+  g_watcher = std::make_unique<SelectionWatcher>();
+  g_watcher->before_clipboard_use = std::move(before_clipboard_use);
+  g_watcher->paused = std::move(paused);
+  UpdateSelectionMonitor();
+}
+
+void StopSelectionWatcher() {
+  ++g_latest_gesture;
+  [gQuestionPanel dismiss];
+  if (!g_watcher) return;
+  if (g_watcher->monitor) [NSEvent removeMonitor:g_watcher->monitor];
+  g_watcher.reset();
+}
+
 void TranslateSelectedText(std::function<void()> before_clipboard_use) {
   const NSPoint anchor = NSEvent.mouseLocation;
   if (NSString* own = SelectionInOwnWindow()) {
-    ShowBubble(own, anchor);
+    ShowBubble(own, anchor, false);
     return;
   }
   if (!AXIsProcessTrusted()) {
-    // Opens the system's own prompt with a button to the right settings page.
-    AXIsProcessTrustedWithOptions(
-        (__bridge CFDictionaryRef) @{(__bridge NSString*)kAXTrustedCheckOptionPrompt : @YES});
-    ShowCaptureToast("划词翻译需要“辅助功能”权限", "请在 系统设置 → 隐私与安全性 → 辅助功能 中允许 YunDesk");
+    AskForAccessibility();
     return;
   }
-  // One at a time: a second run would save the first one's copy as the user's
-  // clipboard.
   static bool reading = false;
   if (reading) return;
   reading = true;
+  ++g_latest_gesture;
+  PrepareTranslation();
   const bool own_app = NSApp.isActive;
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+  dispatch_async(ReadingQueue(), ^{
     @autoreleasepool {
-      NSString* text = SelectionFromAccessibility();
+      NSString* text = SelectionFromAccessibility(nullptr).text;
       if (!text && !own_app) text = SelectionFromCopy(before_clipboard_use);
       dispatch_async(dispatch_get_main_queue(), ^{
         reading = false;
         if (text) {
-          ShowBubble(text, anchor);
+          ShowBubble(text, anchor, false);
         } else if (own_app) {
           ShowCaptureToast("这里没有选中的文字", "远程画面里的文字，请用截图里的“翻译”");
         } else {

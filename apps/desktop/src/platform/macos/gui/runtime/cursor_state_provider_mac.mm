@@ -8,6 +8,7 @@
 #import <CoreGraphics/CGRemoteOperation.h>
 #import <dispatch/dispatch.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <mutex>
@@ -16,6 +17,7 @@
 
 #include "runtime/cursor_position.h"
 #include "../../privacy/privacy_cursor_mac.h"
+#include "system_cursor_mac.h"
 
 namespace crossdesk {
 namespace {
@@ -258,7 +260,49 @@ RemoteCursorShape ShapeFromMacCursor(const CursorFingerprint& fingerprint) {
   return RemoteCursorShape::default_cursor;
 }
 
+// The opacity of a cursor image, stretched to a fixed size. The same shape gives
+// the same mask in every pointer size and color of the accessibility settings.
+constexpr size_t kCursorMaskEdge = 48;
+std::vector<uint8_t> CursorMask(NSCursor* cursor) {
+  std::vector<uint8_t> mask(kCursorMaskEdge * kCursorMaskEdge);
+  NSRect rect = {NSZeroPoint, cursor.image.size};
+  CGImageRef image = [cursor.image CGImageForProposedRect:&rect context:nil hints:nil];
+  if (!image) return {};
+  CGContextRef context =
+      CGBitmapContextCreate(mask.data(), kCursorMaskEdge, kCursorMaskEdge, 8,
+                            kCursorMaskEdge, nullptr, CGBitmapInfo(kCGImageAlphaOnly));
+  if (!context) return {};
+  CGContextDrawImage(context, CGRectMake(0, 0, kCursorMaskEdge, kCursorMaskEdge), image);
+  CGContextRelease(context);
+  return mask;
+}
+
+bool SameCursorShape(NSCursor* left, NSCursor* right) {
+  const std::vector<uint8_t> a = CursorMask(left);
+  const std::vector<uint8_t> b = CursorMask(right);
+  if (a.empty() || a.size() != b.size()) return false;
+  uint64_t common = 0;
+  uint64_t either = 0;
+  for (size_t i = 0; i < a.size(); ++i) {
+    common += std::min(a[i], b[i]);
+    either += std::max(a[i], b[i]);
+  }
+  return either > 0 && common * 10 >= either * 7;
+}
+
 }  // namespace
+
+std::optional<bool> SystemCursorIsTextBeam() {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  NSCursor* cursor = NSCursor.currentSystemCursor;
+#pragma clang diagnostic pop
+  CursorFingerprint fingerprint;
+  if (!cursor || !FingerprintCursor(cursor, &fingerprint)) return std::nullopt;
+  if (ShapeFromMacCursor(fingerprint) == RemoteCursorShape::text) return true;
+  return SameCursorShape(cursor, NSCursor.IBeamCursor) ||
+         SameCursorShape(cursor, NSCursor.IBeamCursorForVerticalLayout);
+}
 
 struct CursorStateProvider::Impl {
   using Clock = std::chrono::steady_clock;

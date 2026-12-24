@@ -46,7 +46,8 @@ struct CaptureHotkeys {
 // - Scrolling long screenshot with automatic vertical stitching
 // - Offline OCR text extraction (Apple Vision on macOS)
 // - Direct screenshot translation (in place on the screenshot, or as text)
-// - Translation of the text selected in any application
+// - Translation of the text selected in any application, by shortcut or as soon
+//   as it is selected
 // - Customizable persistent global hotkeys
 class CaptureToolkit {
  public:
@@ -65,6 +66,11 @@ class CaptureToolkit {
   // Called on the main thread right before the clipboard is borrowed to read a
   // selection, so clipboard sync can ignore the change.
   void SetClipboardGuard(std::function<void()> before_clipboard_use);
+
+  // Whether text selected with the mouse in another application is translated
+  // right away, without the shortcut. Off until the user agrees; remembered.
+  bool AutoTranslateSelection() const;
+  void SetAutoTranslateSelection(bool enabled);
 
   // Triggers an interactive capture flow on the main/UI thread.
   void Trigger(CaptureMode mode);

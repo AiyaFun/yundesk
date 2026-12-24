@@ -16,6 +16,7 @@
 - (void)statusItemClicked:(id)sender;
 - (void)captureAction:(id)sender;
 - (void)openCaptureShortcuts:(id)sender;
+- (void)toggleAutoTranslate:(id)sender;
 - (void)showMainWindow:(id)sender;
 - (void)openSettings:(id)sender;
 - (void)exitApplication:(id)sender;
@@ -183,8 +184,20 @@ struct MacTrayImpl {
       [translate_item setTarget:target];
       [menu addItem:translate_item];
 
+      if (auto_translate && set_auto_translate) {
+        NSMenuItem *auto_item = [[NSMenuItem alloc]
+            initWithTitle:NSStringFromUtf8(zh ? "选中文字后自动翻译"
+                                              : "Translate Text When Selected")
+                   action:@selector(toggleAutoTranslate:)
+            keyEquivalent:@""];
+        [auto_item setState:auto_translate() ? NSControlStateValueOn
+                                             : NSControlStateValueOff];
+        [auto_item setTarget:target];
+        [menu addItem:auto_item];
+      }
+
       if (open_shortcut_settings) {
-        NSString *sc_title = NSStringFromUtf8(zh ? "自定义快捷键..." : "Customize Shortcut...");
+        NSString *sc_title = NSStringFromUtf8(zh ? "截图与翻译设置..." : "Capture & Translate Settings...");
         NSMenuItem *sc_item = [[NSMenuItem alloc] initWithTitle:sc_title
                                                          action:@selector(openCaptureShortcuts:)
                                                   keyEquivalent:@""];
@@ -241,11 +254,19 @@ struct MacTrayImpl {
   void SetCaptureActions(std::function<void(int)> trigger_mode,
                          std::function<bool()> is_recording_fn,
                          std::function<std::string(int)> shortcut_label_fn,
-                         std::function<void()> open_shortcuts_fn) {
+                         std::function<void()> open_shortcuts_fn,
+                         std::function<bool()> auto_translate_fn,
+                         std::function<void(bool)> set_auto_translate_fn) {
     trigger_capture = std::move(trigger_mode);
     is_recording = std::move(is_recording_fn);
     shortcut_label = std::move(shortcut_label_fn);
     open_shortcut_settings = std::move(open_shortcuts_fn);
+    auto_translate = std::move(auto_translate_fn);
+    set_auto_translate = std::move(set_auto_translate_fn);
+  }
+
+  void ToggleAutoTranslate() {
+    if (auto_translate && set_auto_translate) set_auto_translate(!auto_translate());
   }
 
   void TriggerCapture(int mode) {
@@ -362,6 +383,8 @@ struct MacTrayImpl {
   std::function<bool()> is_recording;
   std::function<std::string(int)> shortcut_label;
   std::function<void()> open_shortcut_settings;
+  std::function<bool()> auto_translate;
+  std::function<void(bool)> set_auto_translate;
   std::string tooltip;
   int language_index = 0;
   NSStatusItem *status_item = nil;
@@ -426,10 +449,14 @@ MacTray::ReopenRequest MacTray::TakeReopenRequest() { return impl_->TakeReopenRe
 void MacTray::SetCaptureActions(std::function<void(int)> trigger_mode,
                                 std::function<bool()> is_recording,
                                 std::function<std::string(int)> shortcut_label,
-                                std::function<void()> open_shortcut_settings) {
+                                std::function<void()> open_shortcut_settings,
+                                std::function<bool()> auto_translate,
+                                std::function<void(bool)> set_auto_translate) {
   impl_->SetCaptureActions(std::move(trigger_mode), std::move(is_recording),
                            std::move(shortcut_label),
-                           std::move(open_shortcut_settings));
+                           std::move(open_shortcut_settings),
+                           std::move(auto_translate),
+                           std::move(set_auto_translate));
 }
 
 }  // namespace crossdesk
@@ -452,6 +479,11 @@ void MacTray::SetCaptureActions(std::function<void(int)> trigger_mode,
     return;
   }
   owner_->ShowMenu();
+}
+
+- (void)toggleAutoTranslate:(id)sender {
+  (void)sender;
+  if (owner_) owner_->ToggleAutoTranslate();
 }
 
 - (void)captureAction:(id)sender {

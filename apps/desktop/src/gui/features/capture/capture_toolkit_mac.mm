@@ -1197,6 +1197,7 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
   int recordingIndex_;
   NSArray<NSButton*>* keyButtons_;  // tag = CaptureMode
   NSTextField* tipLabel_;
+  NSButton* autoTranslateBox_;
   id localKeyMonitor_;
 }
 @property(nonatomic, copy) void (^onApply)(const crossdesk::CaptureHotkeys& hotkeys);
@@ -1213,7 +1214,7 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
   NSScreen* screen = [NSScreen mainScreen];
   NSRect sf = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
   const CGFloat w = 440.0;
-  const CGFloat h = 206.0;
+  const CGFloat h = 240.0;
   NSRect frame = NSMakeRect(NSMidX(sf) - w / 2.0, NSMidY(sf) - h / 2.0, w, h);
 
   self = [super initWithContentRect:frame
@@ -1223,7 +1224,7 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
   if (self) {
     draft_ = current;
     recordingIndex_ = -1;
-    self.title = @"YunDesk · 截图录屏快捷键设置";
+    self.title = @"YunDesk · 截图与翻译设置";
     self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     self.level = NSFloatingWindowLevel;
     self.delegate = self;
@@ -1247,7 +1248,7 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
     };
     const Row rows[] = {
         {@"截图工具（截图/录屏/长图/翻译）", crossdesk::CaptureMode::Screenshot},
-        {@"划词翻译（先选中文字）", crossdesk::CaptureMode::TranslateSelection},
+        {@"翻译选中的文字", crossdesk::CaptureMode::TranslateSelection},
     };
     CGFloat row_y = h - 80;
     for (const Row& row : rows) {
@@ -1268,6 +1269,17 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
     }
     keyButtons_ = btns;
     [self refreshButtonTitles];
+
+    autoTranslateBox_ = [NSButton checkboxWithTitle:@"选中文字后自动弹出译文，不用按快捷键"
+                                             target:nil
+                                             action:nil];
+    autoTranslateBox_.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium];
+    autoTranslateBox_.toolTip = @"选中的文字会发送给在线翻译服务（Google、MyMemory）";
+    autoTranslateBox_.state = crossdesk::capture::SelectionAutoTranslateEnabled()
+                                  ? NSControlStateValueOn
+                                  : NSControlStateValueOff;
+    autoTranslateBox_.frame = NSMakeRect(18, row_y + 6, w - 38, 22);
+    [content addSubview:autoTranslateBox_];
 
     NSButton* resetBtn = style::MakeSecondaryButton(@"恢复默认", self, @selector(resetDefaults:),
                                                     NSMakeRect(20, 16, 92, 28));
@@ -1385,6 +1397,11 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
     tipLabel_.stringValue = @"两个快捷键不能相同，请改掉其中一个";
     tipLabel_.textColor = style::Red();
     return;
+  }
+  // Left alone when unchanged, so an unanswered question stays unanswered.
+  const bool automatic = autoTranslateBox_.state == NSControlStateValueOn;
+  if (automatic != crossdesk::capture::SelectionAutoTranslateEnabled()) {
+    crossdesk::capture::SetSelectionAutoTranslateEnabled(automatic);
   }
   if (self.onApply) self.onApply(draft_);
   [self close];
@@ -2077,6 +2094,7 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
     return;
   }
   [self setTranslateStatus:"正在识别文字…" pending:YES];
+  crossdesk::capture::PrepareTranslation();
   const double aspect = static_cast<double>(CGImageGetWidth(crop)) /
                         std::max<size_t>(1, CGImageGetHeight(crop));
   const NSRect rect = selectionRect_;
@@ -3024,7 +3042,7 @@ struct CaptureToolkit::Impl {
           } else if (!saved) {
             capture::ShowCaptureToast("快捷键已生效，但保存失败", "重启后会恢复原来的设置");
           } else {
-            capture::ShowCaptureToast("快捷键已保存并生效");
+            capture::ShowCaptureToast("设置已保存并生效");
           }
         };
         win.onClose = ^{
@@ -3205,6 +3223,14 @@ bool CaptureToolkit::Initialize(const std::string& save_dir,
   impl_->config_dir = config_dir.empty() ? DefaultConfigDirectory() : config_dir;
   LoadHotkeysFromDisk(impl_->config_dir, impl_->hotkey_config);
   impl_->RegisterHotkeys();
+  std::weak_ptr<bool> token = impl_->alive;
+  Impl* impl = impl_.get();
+  capture::StartSelectionWatcher(
+      [impl, token]() {
+        if (!token.expired() && impl->clipboard_guard) impl->clipboard_guard();
+      },
+      // A bubble would end up in the recording or the long screenshot.
+      [impl, token]() { return token.expired() || impl->IsActive(); });
   LOG_INFO("CaptureToolkit initialized (save_dir={})", impl_->save_dir);
   return true;
 }
@@ -3212,6 +3238,7 @@ bool CaptureToolkit::Initialize(const std::string& save_dir,
 void CaptureToolkit::Shutdown() {
   if (!impl_) return;
   impl_->alive.reset();
+  capture::StopSelectionWatcher();
   impl_->DismissSelectionOverlay();
   // Closing the settings panel may register the shortcut again, so unregister last.
   [impl_->settings_window close];
@@ -3225,6 +3252,14 @@ void CaptureToolkit::Shutdown() {
 
 void CaptureToolkit::SetClipboardGuard(std::function<void()> before_clipboard_use) {
   if (impl_) impl_->clipboard_guard = std::move(before_clipboard_use);
+}
+
+bool CaptureToolkit::AutoTranslateSelection() const {
+  return capture::SelectionAutoTranslateEnabled();
+}
+
+void CaptureToolkit::SetAutoTranslateSelection(bool enabled) {
+  capture::SetSelectionAutoTranslateEnabled(enabled);
 }
 
 void CaptureToolkit::Trigger(CaptureMode mode) {

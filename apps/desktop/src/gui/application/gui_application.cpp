@@ -2587,6 +2587,14 @@ void GuiApplication::InitializeSystemTray() {
         if (ui_ && ui_->capture_toolkit) {
           ui_->capture_toolkit->ShowShortcutSettings();
         }
+      },
+      [this]() {
+        return ui_ && ui_->capture_toolkit && ui_->capture_toolkit->AutoTranslateSelection();
+      },
+      [this](bool enabled) {
+        if (ui_ && ui_->capture_toolkit) {
+          ui_->capture_toolkit->SetAutoTranslateSelection(enabled);
+        }
       });
 #elif defined(__OHOS__)
   ui_->tray = std::make_unique<HarmonyTray>(
