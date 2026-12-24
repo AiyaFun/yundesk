@@ -164,8 +164,7 @@ NSString* SelectionInOwnWindow() {
   NSScrollView* resultScroll_;
   NSTextView* resultView_;
   NSButton* copyButton_;
-  id clickMonitor_;
-  id keyMonitor_;
+  NSArray* monitors_;
 }
 - (instancetype)initWithSource:(NSString*)source anchor:(NSPoint)anchor;
 - (void)translate;
@@ -259,36 +258,43 @@ static const CGFloat kPanelMargin = 14.0;
   self.contentView = root;
   [self showResult:@"" status:@"正在翻译…"];
 
-  // Clicks in other applications and Esc close the bubble. It does not take the
-  // keyboard, so Esc is only observed.
+  // Esc and a click anywhere else close the bubble. It does not take the keyboard,
+  // so these are only observed: globally for other applications, locally for
+  // YunDesk's own windows, which global monitors never report.
   __weak YDSelectionTranslatePanel* weakSelf = self;
-  clickMonitor_ = [NSEvent
-      addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
-                                    handler:^(NSEvent* event) {
-                                      (void)event;
-                                      [weakSelf dismiss];
-                                    }];
-  keyMonitor_ = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskKeyDown
-                                                       handler:^(NSEvent* event) {
-                                                         if (event.keyCode == kVK_Escape)
-                                                           [weakSelf dismiss];
-                                                       }];
+  const NSEventMask clicks = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown;
+  void (^observe)(NSEvent*) = ^(NSEvent* event) {
+    YDSelectionTranslatePanel* panel = weakSelf;
+    // Menus of the language button are windows of their own, above this one.
+    if (!panel || event.window == panel || event.window.level > panel.level) return;
+    if (event.type != NSEventTypeKeyDown || event.keyCode == kVK_Escape) [panel dismiss];
+  };
+  NSMutableArray* monitors = [NSMutableArray array];
+  id global = [NSEvent addGlobalMonitorForEventsMatchingMask:clicks | NSEventMaskKeyDown
+                                                     handler:observe];
+  if (global) [monitors addObject:global];
+  id local = [NSEvent addLocalMonitorForEventsMatchingMask:clicks | NSEventMaskKeyDown
+                                                   handler:^NSEvent*(NSEvent* event) {
+                                                     observe(event);
+                                                     return event;
+                                                   }];
+  if (local) [monitors addObject:local];
+  monitors_ = monitors;
   return self;
 }
 
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (void)cancelOperation:(id)sender { (void)sender; [self dismiss]; }
 
-- (void)dealloc {
-  if (clickMonitor_) [NSEvent removeMonitor:clickMonitor_];
-  if (keyMonitor_) [NSEvent removeMonitor:keyMonitor_];
+- (void)removeMonitors {
+  for (id monitor in monitors_) [NSEvent removeMonitor:monitor];
+  monitors_ = nil;
 }
 
+- (void)dealloc { [self removeMonitors]; }
+
 - (void)dismiss {
-  if (clickMonitor_) [NSEvent removeMonitor:clickMonitor_];
-  if (keyMonitor_) [NSEvent removeMonitor:keyMonitor_];
-  clickMonitor_ = nil;
-  keyMonitor_ = nil;
+  [self removeMonitors];
   ++request_;
   [self orderOut:nil];
   if (gTranslatePanel != self) return;
@@ -438,6 +444,8 @@ void TranslateSelectedText(std::function<void()> before_clipboard_use) {
         reading = false;
         if (text) {
           ShowBubble(text, anchor);
+        } else if (own_app) {
+          ShowCaptureToast("这里没有选中的文字", "远程画面里的文字，请用截图里的“翻译”");
         } else {
           ShowCaptureToast("没有取到选中的文字", "请先选中文字，再按快捷键");
         }

@@ -23,7 +23,9 @@ struct CaptureHotkeys {
   std::string long_screenshot = "Cmd+Shift+L";
   std::string ocr_extract = "Cmd+Shift+O";
   std::string translate = "Cmd+Shift+T";
-  std::string translate_selection = "Opt+D";
+  // No Option here: a lone Option press opens voice input in a remote session,
+  // and other dictation tools listen for it too.
+  std::string translate_selection = "Ctrl+Shift+D";
 
   std::string ForMode(CaptureMode mode) const {
     switch (mode) {
