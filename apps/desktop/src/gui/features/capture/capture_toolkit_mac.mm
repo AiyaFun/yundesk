@@ -1196,6 +1196,9 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
 }
 @property(nonatomic, copy) void (^onApply)(const crossdesk::CaptureHotkeys& hotkeys);
 @property(nonatomic, copy) void (^onClose)(void);
+// YES while the panel waits for a key press. The current global shortcut has to
+// be released for that time, or pressing it starts a capture instead.
+@property(nonatomic, copy) void (^onRecordingChanged)(BOOL recording);
 - (instancetype)initWithHotkeys:(const crossdesk::CaptureHotkeys&)current;
 @end
 
@@ -1220,6 +1223,7 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
     self.level = NSFloatingWindowLevel;
     self.delegate = self;
     self.releasedWhenClosed = NO;
+    self.hidesOnDeactivate = NO;
 
     NSView* content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
 
@@ -1270,21 +1274,18 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
                                        YDShortcutSettingsWindow* s = weakSelf;
                                        if (!s || s->recordingIndex_ < 0 || !s.isKeyWindow) return event;
                                        if (event.keyCode == kVK_Escape) {
-                                         s->recordingIndex_ = -1;
-                                         [s refreshButtonTitles];
+                                         [s setRecordingIndex:-1];
                                          return nil;
                                        }
                                        if (event.keyCode == kVK_Delete || event.keyCode == kVK_ForwardDelete) {
                                          [s setSpec:"" forIndex:s->recordingIndex_];
-                                         s->recordingIndex_ = -1;
-                                         [s refreshButtonTitles];
+                                         [s setRecordingIndex:-1];
                                          return nil;
                                        }
                                        std::string spec = crossdesk::SpecFromNSEvent(event);
                                        if (!spec.empty()) {
                                          [s setSpec:spec forIndex:s->recordingIndex_];
-                                         s->recordingIndex_ = -1;
-                                         [s refreshButtonTitles];
+                                         [s setRecordingIndex:-1];
                                          return nil;
                                        }
                                        return nil;
@@ -1333,23 +1334,34 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
   }
 }
 
-- (void)recordButtonClicked:(id)sender {
-  recordingIndex_ = static_cast<int>([(NSButton*)sender tag]);
+- (void)setRecordingIndex:(int)index {
+  const BOOL was = recordingIndex_ >= 0;
+  recordingIndex_ = index;
   [self refreshButtonTitles];
+  const BOOL now = index >= 0;
+  if (was != now && self.onRecordingChanged) self.onRecordingChanged(now);
+}
+
+- (void)recordButtonClicked:(id)sender {
+  [self setRecordingIndex:static_cast<int>([(NSButton*)sender tag])];
+}
+
+- (void)windowDidResignKey:(NSNotification*)notification {
+  (void)notification;
+  [self setRecordingIndex:-1];
 }
 
 - (void)resetDefaults:(id)sender {
   (void)sender;
   draft_ = crossdesk::CaptureHotkeys{};
-  recordingIndex_ = -1;
-  [self refreshButtonTitles];
+  [self setRecordingIndex:-1];
 }
 
 - (void)cancelClicked:(id)sender { (void)sender; [self close]; }
 
 - (void)saveClicked:(id)sender {
   (void)sender;
-  recordingIndex_ = -1;
+  [self setRecordingIndex:-1];
   if (self.onApply) self.onApply(draft_);
   [self close];
 }
@@ -1360,6 +1372,7 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
     [NSEvent removeMonitor:localKeyMonitor_];
     localKeyMonitor_ = nil;
   }
+  [self setRecordingIndex:-1];
   if (self.onClose) {
     auto cb = self.onClose;
     self.onClose = nil;
@@ -2764,9 +2777,6 @@ struct CaptureToolkit::Impl {
           [settings_window makeKeyAndOrderFront:nil];
           return;
         }
-        // While the panel is open the current shortcut must reach it as a key
-        // press. Registered, it would start a capture instead.
-        UnregisterHotkeys();
         YDShortcutSettingsWindow* win =
             [[YDShortcutSettingsWindow alloc] initWithHotkeys:hotkey_config];
         win.onApply = ^(const CaptureHotkeys& updated) {
@@ -2785,7 +2795,13 @@ struct CaptureToolkit::Impl {
         win.onClose = ^{
           ReleaseWindowLater(settings_window);
           settings_window = nil;
-          if (hotkeys.empty()) RegisterHotkeys();
+        };
+        win.onRecordingChanged = ^(BOOL recording) {
+          if (recording) {
+            UnregisterHotkeys();
+          } else {
+            RegisterHotkeys();
+          }
         };
         settings_window = win;
         [NSApp activateIgnoringOtherApps:YES];
@@ -2951,7 +2967,7 @@ void CaptureToolkit::Shutdown() {
   if (!impl_) return;
   impl_->alive.reset();
   impl_->DismissSelectionOverlay();
-  // Closing the settings panel registers the shortcut again, so unregister last.
+  // Closing the settings panel may register the shortcut again, so unregister last.
   [impl_->settings_window close];
   impl_->UnregisterHotkeys();
   // Quitting must not leave a truncated, unplayable recording behind.

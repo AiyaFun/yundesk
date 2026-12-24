@@ -563,6 +563,9 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
     self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     self.delegate = self;
     self.releasedWhenClosed = NO;
+    // Panels hide with their app by default, but the point of this one is to stay
+    // up while the text is used somewhere else.
+    self.hidesOnDeactivate = NO;
 
     NSView* content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
     content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -706,6 +709,9 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
     self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     self.delegate = self;
     self.releasedWhenClosed = NO;
+    // Panels hide with their app by default, but the point of this one is to stay
+    // up while the text is used somewhere else.
+    self.hidesOnDeactivate = NO;
 
     NSView* content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
     content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
