@@ -6,6 +6,10 @@
 executable="${2%/}/YunDesk.app/Contents/MacOS/YunDesk"
 [[ -x "$executable" ]] || exit 0
 
+# Clean up any legacy root --macos-daemon / root YunDesk instance left over
+# from pre-fix LoginWindow sessions so it cannot keep respawning after upgrade.
+/usr/bin/pkill -9 -u root -f "/YunDesk.app/Contents/MacOS/YunDesk" 2>/dev/null || true
+
 primary_home=""
 while read -r account uid; do
     [[ "$uid" =~ ^[0-9]+$ && "$uid" -ge 500 && "$account" != nobody ]] || continue
