@@ -33,25 +33,12 @@ double BandMad(const std::vector<uint8_t>& a, int aw, int a_y,
   return static_cast<double>(sum) / static_cast<double>(static_cast<uint64_t>(band_h) * cols);
 }
 
-// Check if a band has enough visual variance (not a solid blank rectangle)
-// so we don't falsely lock onto uniform white/black backgrounds.
-double BandVariance(const std::vector<uint8_t>& img, int w, int y, int band_h,
-                    int x_start, int x_end) {
-  if (band_h <= 0 || x_end <= x_start) return 0.0;
-  uint64_t sum = 0;
-  uint64_t sq_sum = 0;
-  const int cols = x_end - x_start;
-  const uint64_t n = static_cast<uint64_t>(band_h) * cols;
-  for (int row = 0; row < band_h; ++row) {
-    const uint8_t* p = img.data() + static_cast<size_t>(y + row) * w + x_start;
-    for (int col = 0; col < cols; ++col) {
-      uint64_t v = p[col];
-      sum += v;
-      sq_sum += v * v;
-    }
-  }
-  const double mean = static_cast<double>(sum) / static_cast<double>(n);
-  return std::max(0.0, static_cast<double>(sq_sum) / static_cast<double>(n) - mean * mean);
+// Mean absolute luma change between neighbouring rows of a band. Only vertical
+// change can pin down a vertical offset: a blank area or a vertical rule matches
+// itself equally well at every offset.
+double BandRowDetail(const std::vector<uint8_t>& img, int w, int y, int band_h,
+                     int x_start, int x_end) {
+  return BandMad(img, w, y, img, w, y + 1, band_h - 1, x_start, x_end);
 }
 
 }  // namespace
@@ -64,9 +51,9 @@ void ScrollStitcher::Reset() {
   width_ = 0;
   height_ = 0;
   frame_count_ = 0;
+  unmatched_ = false;
   canvas_.clear();
   prev_height_ = 0;
-  prev_rgba_.clear();
   prev_luma_w_ = 0;
   prev_luma_h_ = 0;
   prev_luma_.clear();
@@ -94,7 +81,7 @@ std::vector<uint8_t> ScrollStitcher::ExtractLumaDownsampled(
 
 bool ScrollStitcher::AppendFrame(const uint8_t* rgba, int width, int height,
                                  int bytes_per_row) {
-  if (!rgba || width <= 16 || height <= 32 || bytes_per_row < width * 4) {
+  if (!rgba || width <= 16 || height < kMinFrameHeight || bytes_per_row < width * 4) {
     return false;
   }
 
@@ -110,7 +97,6 @@ bool ScrollStitcher::AppendFrame(const uint8_t* rgba, int width, int height,
                   static_cast<size_t>(width) * 4);
     }
     prev_height_ = height;
-    prev_rgba_ = canvas_;
     prev_luma_ = ExtractLumaDownsampled(rgba, width, height, bytes_per_row,
                                         prev_luma_w_, prev_luma_h_);
     return true;
@@ -119,7 +105,7 @@ bool ScrollStitcher::AppendFrame(const uint8_t* rgba, int width, int height,
   if (width != width_ || height != prev_height_) {
     return false;
   }
-  if (height_ >= config_.max_height) {
+  if (Full()) {
     return false;
   }
 
@@ -143,28 +129,34 @@ bool ScrollStitcher::AppendFrame(const uint8_t* rgba, int width, int height,
   const double static_mad =
       BandMad(prev_luma_, prev_luma_w_, mid_y, cur_luma, cur_luma_w, mid_y,
               mid_h, x_start, x_end);
+  unmatched_ = false;
   if (static_mad < 1.2) {
     return false;
   }
+  unmatched_ = true;
 
   // Pick a distinctive template band from the lower half of the previous frame
   // (avoiding both a potential sticky header in top 15% and sticky footer in bottom 12%).
   const int band_h = std::clamp(height / 8, 24, 96);
   int best_template_y = std::clamp((height * 65) / 100, height / 4,
                                    height - band_h - std::max(8, height / 10));
-  double best_var = BandVariance(prev_luma_, prev_luma_w_, best_template_y,
-                                 band_h, x_start, x_end);
-  // Probe a few candidate positions if the default band is low-texture.
-  if (best_var < 80.0) {
-    const int min_cand = height / 3;
+  double best_detail = BandRowDetail(prev_luma_, prev_luma_w_, best_template_y,
+                                     band_h, x_start, x_end);
+  // Probe other positions if the default band is nearly featureless.
+  if (best_detail < 2.0) {
+    const int min_cand = height / 8;
     const int max_cand = height - band_h - std::max(8, height / 12);
     for (int cand = max_cand; cand >= min_cand; cand -= std::max(8, band_h / 2)) {
-      double v = BandVariance(prev_luma_, prev_luma_w_, cand, band_h, x_start, x_end);
-      if (v > best_var) {
-        best_var = v;
+      const double detail = BandRowDetail(prev_luma_, prev_luma_w_, cand, band_h,
+                                          x_start, x_end);
+      if (detail > best_detail) {
+        best_detail = detail;
         best_template_y = cand;
       }
     }
+  }
+  if (best_detail < config_.min_row_detail) {
+    return false;
   }
 
   // Search for downward scroll: the template band that was at best_template_y
@@ -209,14 +201,15 @@ bool ScrollStitcher::AppendFrame(const uint8_t* rgba, int width, int height,
     }
   }
 
-  // Append the newly revealed bottom `best_dy` rows from the current frame.
+  // Append the newly revealed bottom `best_dy` rows from the current frame. When
+  // the height limit cuts the append short, keep the rows next to the canvas.
   const int clamped_dy = std::min(best_dy, config_.max_height - height_);
   if (clamped_dy <= 0) {
     return false;
   }
 
   const int old_height = height_;
-  const int src_start_y = height - clamped_dy;
+  const int src_start_y = height - best_dy;
   height_ = old_height + clamped_dy;
   canvas_.resize(static_cast<size_t>(width_) * height_ * 4);
   for (int row = 0; row < clamped_dy; ++row) {
@@ -226,13 +219,8 @@ bool ScrollStitcher::AppendFrame(const uint8_t* rgba, int width, int height,
         static_cast<size_t>(width_) * 4);
   }
 
-  // Update previous frame cache.
-  for (int y = 0; y < height; ++y) {
-    std::memcpy(prev_rgba_.data() + static_cast<size_t>(y) * width * 4,
-                rgba + static_cast<size_t>(y) * bytes_per_row,
-                static_cast<size_t>(width) * 4);
-  }
   prev_luma_ = std::move(cur_luma);
+  unmatched_ = false;
   ++frame_count_;
   return true;
 }

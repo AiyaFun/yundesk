@@ -9,23 +9,25 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cctype>
-#include <chrono>
 #include <cmath>
-#include <ctime>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
-#include <mutex>
+#include <map>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <sstream>
+#include <utility>
 #include <vector>
 
+#include "features/capture/capture_paths.h"
+#include "features/capture/capture_style_mac.h"
 #include "features/capture/ocr_translate_mac.h"
 #include "features/capture/scroll_stitcher.h"
 #include "filesystem_utf8.h"
 #include "rd_log.h"
+
+namespace style = crossdesk::capture::style;
 
 namespace crossdesk {
 namespace {
@@ -36,24 +38,6 @@ NSString* ToNS(const std::string& s) {
                                           length:s.size()
                                         encoding:NSUTF8StringEncoding];
   return ns ? ns : @"";
-}
-
-NSButton* MakePillButton(NSString* title, NSColor* bgColor, NSColor* textColor,
-                         id target, SEL action, NSRect frame) {
-  NSButton* btn = [[NSButton alloc] initWithFrame:frame];
-  btn.bordered = NO;
-  btn.wantsLayer = YES;
-  btn.layer.backgroundColor = [bgColor CGColor];
-  btn.layer.cornerRadius = 6.0;
-  btn.attributedTitle = [[NSAttributedString alloc]
-      initWithString:title
-          attributes:@{
-            NSFontAttributeName : [NSFont systemFontOfSize:12.0 weight:NSFontWeightSemibold],
-            NSForegroundColorAttributeName : textColor,
-          }];
-  btn.target = target;
-  btn.action = action;
-  return btn;
 }
 
 std::string FromNS(NSString* ns) {
@@ -76,18 +60,6 @@ std::string DefaultConfigDirectory() {
     return std::string(home) + "/Library/Application Support/CrossDesk";
   }
   return "/tmp/YunDesk";
-}
-
-std::string MakeTimestampPath(const std::string& dir, const std::string& prefix,
-                              const std::string& ext) {
-  auto now = std::chrono::system_clock::now();
-  std::time_t tt = std::chrono::system_clock::to_time_t(now);
-  std::tm tm_buf{};
-  localtime_r(&tt, &tm_buf);
-  std::ostringstream oss;
-  oss << dir << "/" << prefix << "_" << std::put_time(&tm_buf, "%Y%m%d_%H%M%S")
-      << "." << ext;
-  return oss.str();
 }
 
 CGDirectDisplayID DisplayIDForScreen(NSScreen* screen) {
@@ -182,7 +154,11 @@ bool ParseHotkeySpec(const std::string& spec, UInt32& out_keycode, UInt32& out_m
     }
   }
   if (key_token.empty()) return false;
-  return KeyCodeForName(key_token, out_keycode);
+  if (!KeyCodeForName(key_token, out_keycode)) return false;
+  // A global shortcut is taken away from every other app. Shift or no modifier
+  // at all would swallow ordinary typing, so only function keys may do that.
+  const bool function_key = key_token.size() >= 2 && key_token[0] == 'f';
+  return function_key || (out_mods & (cmdKey | controlKey | optionKey)) != 0;
 }
 
 std::string FormatHotkeyDisplay(const std::string& spec) {
@@ -204,19 +180,15 @@ std::string SpecFromNSEvent(NSEvent* event) {
   if (key_name.empty()) return {};
   const NSEventModifierFlags flags =
       event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
-  const bool is_fn_key = (key_name.size() >= 2 && key_name[0] == 'F' &&
-                          std::isdigit(static_cast<unsigned char>(key_name[1])));
-  const bool has_mod = (flags & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
-                                 NSEventModifierFlagOption | NSEventModifierFlagShift)) != 0;
-  if (!has_mod && !is_fn_key) return {};
-
   std::string spec;
   if (flags & NSEventModifierFlagControl) spec += "Ctrl+";
   if (flags & NSEventModifierFlagOption) spec += "Opt+";
   if (flags & NSEventModifierFlagShift) spec += "Shift+";
   if (flags & NSEventModifierFlagCommand) spec += "Cmd+";
   spec += key_name;
-  return spec;
+  UInt32 keycode = 0;
+  UInt32 mods = 0;
+  return ParseHotkeySpec(spec, keycode, mods) ? spec : std::string();
 }
 
 void LoadHotkeysFromDisk(const std::string& config_dir, CaptureHotkeys& hotkeys) {
@@ -254,6 +226,7 @@ bool SaveHotkeysToDisk(const std::string& config_dir, const CaptureHotkeys& hotk
       {"translate", hotkeys.translate},
   };
   out << j.dump(2);
+  out.close();
   return out.good();
 }
 
@@ -407,6 +380,24 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
   return true;
 }
 
+// Keeps a window alive until the current event is over. Buttons and views give
+// up their window from their own action, and AppKit still uses it afterwards.
+void ReleaseWindowLater(NSWindow* window) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [window setDelegate:nil];
+  });
+}
+
+void RetireWindow(NSWindow* window) {
+  if (!window) return;
+  [window orderOut:nil];
+  ReleaseWindowLater(window);
+}
+
+void ShowSaveFailedToast(const std::string& save_dir) {
+  capture::ShowCaptureToast("保存失败", "请检查保存目录的权限：" + save_dir);
+}
+
 // Keep pinned floating screenshots alive until closed by the user.
 NSMutableArray<NSWindow*>* PinnedWindows() {
   static NSMutableArray<NSWindow*>* arr = nil;
@@ -421,6 +412,17 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
 // ============================================================================
 // Pin-to-Screen Floating Image Window (像飞书/Snipaste 贴图置顶)
 // ============================================================================
+// NSImageView neither lets the window server drag its window nor passes clicks
+// on reliably, so the pinned window handles the mouse itself.
+@interface YDPinnedImageView : NSImageView
+@end
+
+@implementation YDPinnedImageView
+- (BOOL)acceptsFirstMouse:(NSEvent*)event { (void)event; return YES; }
+- (void)mouseDown:(NSEvent*)event { [self.window mouseDown:event]; }
+- (void)rightMouseDown:(NSEvent*)event { [self.window rightMouseDown:event]; }
+@end
+
 @interface YDPinnedImageWindow : NSPanel <NSWindowDelegate> {
   CGImageRef image_;
   std::string saveDir_;
@@ -451,7 +453,6 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
     self.opaque = NO;
     self.backgroundColor = [NSColor clearColor];
     self.hasShadow = YES;
-    self.movableByWindowBackground = YES;
     self.releasedWhenClosed = NO;
     self.delegate = self;
     self.collectionBehavior =
@@ -461,7 +462,8 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
     NSImage* nsImg = [[NSImage alloc] initWithSize:baseSize_];
     [nsImg addRepresentation:rep];
 
-    NSImageView* iv = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, baseSize_.width, baseSize_.height)];
+    YDPinnedImageView* iv = [[YDPinnedImageView alloc]
+        initWithFrame:NSMakeRect(0, 0, baseSize_.width, baseSize_.height)];
     iv.image = nsImg;
     iv.imageScaling = NSImageScaleAxesIndependently;
     iv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -499,7 +501,7 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
     [self closePinned];
     return;
   }
-  [super mouseDown:event];
+  [self performWindowDragWithEvent:event];
 }
 
 - (void)rightMouseDown:(NSEvent*)event {
@@ -545,16 +547,18 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
 
 - (void)savePinned:(id)sender {
   (void)sender;
-  std::string path = crossdesk::MakeTimestampPath(saveDir_, "pinned", "png");
+  std::string path = crossdesk::capture::MakeCapturePath(saveDir_, "pinned", "png");
   if (crossdesk::SaveCGImageToPng(image_, path)) {
     crossdesk::capture::ShowCaptureToast("贴图已保存", path, path);
+  } else {
+    crossdesk::ShowSaveFailedToast(saveDir_);
   }
 }
 
 - (void)closePinnedAction:(id)sender { (void)sender; [self closePinned]; }
 
 - (void)closePinned {
-  [self orderOut:nil];
+  crossdesk::RetireWindow(self);
   [crossdesk::PinnedWindows() removeObject:self];
 }
 
@@ -565,8 +569,11 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
 // ============================================================================
 @interface YDRegionFrameView : NSView
 @property(nonatomic, strong) NSColor* borderColor;
-@property(nonatomic, assign) BOOL dashed;
 @end
+
+// Everything is drawn in the margin around the region, never inside it: the
+// region itself is being recorded.
+static const CGFloat kRegionFrameMargin = 8.0;
 
 @implementation YDRegionFrameView
 - (void)drawRect:(NSRect)dirtyRect {
@@ -574,30 +581,41 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   [[NSColor clearColor] setFill];
   NSRectFill(self.bounds);
 
-  NSRect strokeRect = NSInsetRect(self.bounds, 2.0, 2.0);
-  NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:strokeRect xRadius:4 yRadius:4];
-  path.lineWidth = 3.0;
-  if (self.dashed) {
-    CGFloat pattern[2] = {8.0, 5.0};
-    [path setLineDash:pattern count:2 phase:0.0];
-  }
+  const NSRect line = NSInsetRect(self.bounds, kRegionFrameMargin - 3.0, kRegionFrameMargin - 3.0);
+  // White halo first, so the frame stands out on dark and colored content too.
+  [[NSColor colorWithWhite:1.0 alpha:0.9] setStroke];
+  NSBezierPath* halo = [NSBezierPath bezierPathWithRect:line];
+  halo.lineWidth = 4.0;
+  [halo stroke];
   [self.borderColor setStroke];
-  [path stroke];
+  NSBezierPath* border = [NSBezierPath bezierPathWithRect:line];
+  border.lineWidth = 2.0;
+  [border stroke];
+
+  const CGFloat arm = std::min<CGFloat>(22.0, std::min(line.size.width, line.size.height) / 3.0);
+  NSBezierPath* corners = [NSBezierPath bezierPath];
+  corners.lineWidth = 4.0;
+  corners.lineCapStyle = NSLineCapStyleRound;
+  corners.lineJoinStyle = NSLineJoinStyleRound;
+  for (int i = 0; i < 4; ++i) {
+    const bool right = i & 1, top = i & 2;
+    const CGFloat x = right ? NSMaxX(line) : NSMinX(line);
+    const CGFloat y = top ? NSMaxY(line) : NSMinY(line);
+    [corners moveToPoint:NSMakePoint(x + (right ? -arm : arm), y)];
+    [corners lineToPoint:NSMakePoint(x, y)];
+    [corners lineToPoint:NSMakePoint(x, y + (top ? -arm : arm))];
+  }
+  [corners stroke];
 }
 @end
 
 @interface YDRegionFrameWindow : NSPanel
-+ (instancetype)frameWindowAroundGlobalRect:(NSRect)globalRect
-                                      color:(NSColor*)color
-                                     dashed:(BOOL)dashed;
++ (instancetype)frameWindowAroundGlobalRect:(NSRect)globalRect color:(NSColor*)color;
 @end
 
 @implementation YDRegionFrameWindow
-+ (instancetype)frameWindowAroundGlobalRect:(NSRect)globalRect
-                                      color:(NSColor*)color
-                                     dashed:(BOOL)dashed {
-  const CGFloat pad = 5.0;
-  NSRect frame = NSInsetRect(globalRect, -pad, -pad);
++ (instancetype)frameWindowAroundGlobalRect:(NSRect)globalRect color:(NSColor*)color {
+  NSRect frame = NSInsetRect(globalRect, -kRegionFrameMargin, -kRegionFrameMargin);
   YDRegionFrameWindow* win = [[YDRegionFrameWindow alloc]
       initWithContentRect:frame
                 styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
@@ -614,7 +632,6 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   YDRegionFrameView* view = [[YDRegionFrameView alloc]
       initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
   view.borderColor = color;
-  view.dashed = dashed;
   win.contentView = view;
   return win;
 }
@@ -624,7 +641,9 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
 // Region / Fullscreen Video Recorder + Floating HUD
 // ============================================================================
 @interface YDRegionMovieDelegate : NSObject <AVCaptureFileOutputRecordingDelegate>
-@property(nonatomic, copy) void (^onFinished)(NSString* path, BOOL ok);
+// Set and called on AVFoundation's queue; atomic because exit looks at it too.
+@property(atomic, copy) void (^onFinished)(NSString* path, BOOL ok);
+@property(atomic, assign) BOOL finished;
 @end
 
 @implementation YDRegionMovieDelegate
@@ -636,16 +655,41 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   (void)connections;
   const BOOL ok = (error == nil) ||
       ([error.userInfo[AVErrorRecordingSuccessfullyFinishedKey] boolValue]);
-  if (self.onFinished) {
-    self.onFinished(outputFileURL.path ?: @"", ok);
-  }
+  self.finished = YES;
+  void (^callback)(NSString*, BOOL) = self.onFinished;
+  if (callback) callback(outputFileURL.path ?: @"", ok);
 }
 @end
+
+// AVCaptureMovieFileOutput always writes a QuickTime file, whatever the name says.
+// Rewraps it as MP4 without re-encoding. Calls back on the main queue with the
+// file that exists: the MP4, or the untouched recording if rewrapping failed.
+static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* path)) {
+  NSString* mp4Path = [[movPath stringByDeletingPathExtension] stringByAppendingPathExtension:@"mp4"];
+  AVURLAsset* asset = [AVURLAsset assetWithURL:[NSURL fileURLWithPath:movPath]];
+  AVAssetExportSession* session =
+      [[AVAssetExportSession alloc] initWithAsset:asset
+                                       presetName:AVAssetExportPresetPassthrough];
+  if (!session || [NSFileManager.defaultManager fileExistsAtPath:mp4Path]) {
+    completion(movPath);
+    return;
+  }
+  session.outputURL = [NSURL fileURLWithPath:mp4Path];
+  session.outputFileType = AVFileTypeMPEG4;
+  [session exportAsynchronouslyWithCompletionHandler:^{
+    const BOOL ok = session.status == AVAssetExportSessionStatusCompleted;
+    [NSFileManager.defaultManager removeItemAtPath:ok ? movPath : mp4Path error:nil];
+    dispatch_async(dispatch_get_main_queue(), ^{ completion(ok ? mp4Path : movPath); });
+  }];
+}
 
 @interface YDRegionVideoRecorder : NSObject {
   AVCaptureSession* session_;
   AVCaptureMovieFileOutput* output_;
   YDRegionMovieDelegate* delegate_;
+  // Delegates of recordings whose file is still being written. The previous one
+  // may finish after the next recording has started.
+  NSMutableSet<YDRegionMovieDelegate*>* pendingDelegates_;
   YDRegionFrameWindow* frameWindow_;
   NSPanel* hudPanel_;
   NSTextField* timerLabel_;
@@ -654,12 +698,13 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   std::string outputPath_;
   BOOL recording_;
 }
-@property(nonatomic, copy) void (^onStopped)(void);
 - (BOOL)isRecording;
 - (BOOL)startRecordingScreen:(NSScreen*)screen
                localCropRect:(NSRect)localRect
                      saveDir:(const std::string&)saveDir;
 - (void)stopRecording;
+// For application exit: returns once the file is complete, or after a timeout.
+- (void)stopRecordingAndWait;
 @end
 
 @implementation YDRegionVideoRecorder
@@ -671,10 +716,18 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
                      saveDir:(const std::string&)saveDir {
   if (recording_ || !screen) return NO;
 
-  outputPath_ = crossdesk::MakeTimestampPath(saveDir, "recording", "mp4");
+  // The encoder needs at least 16 points. A smaller selection used to skip the
+  // crop below and silently record the whole screen.
+  localRect.size.width = std::max<CGFloat>(localRect.size.width, 16.0);
+  localRect.size.height = std::max<CGFloat>(localRect.size.height, 16.0);
+  localRect.origin.x = std::clamp<CGFloat>(
+      localRect.origin.x, 0.0, screen.frame.size.width - localRect.size.width);
+  localRect.origin.y = std::clamp<CGFloat>(
+      localRect.origin.y, 0.0, screen.frame.size.height - localRect.size.height);
+
+  outputPath_ = crossdesk::capture::MakeCapturePath(saveDir, "recording", "mov");
   std::error_code ec;
   std::filesystem::create_directories(crossdesk::PathFromUtf8(outputPath_).parent_path(), ec);
-  std::filesystem::remove(crossdesk::PathFromUtf8(outputPath_), ec);
 
   AVCaptureSession* session = [[AVCaptureSession alloc] init];
   if ([session canSetSessionPreset:AVCaptureSessionPresetHigh]) {
@@ -692,18 +745,15 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   input.capturesCursor = YES;
   input.capturesMouseClicks = YES;
 
-  if (localRect.size.width >= 16 && localRect.size.height >= 16 &&
-      (localRect.size.width < screen.frame.size.width - 2 ||
-       localRect.size.height < screen.frame.size.height - 2)) {
+  if (localRect.size.width < screen.frame.size.width - 2 ||
+      localRect.size.height < screen.frame.size.height - 2) {
     CGRect bounds = CGRectMake(0, 0, screen.frame.size.width, screen.frame.size.height);
-    CGRect crop = CGRectIntersection(bounds, CGRectIntegral(NSRectToCGRect(localRect)));
-    if (crop.size.width >= 16 && crop.size.height >= 16) {
-      input.cropRect = crop;
-    }
+    input.cropRect = CGRectIntersection(bounds, CGRectIntegral(NSRectToCGRect(localRect)));
   }
 
   if (![session canAddInput:input]) {
     crossdesk::LogCaptureError("CaptureToolkit: cannot add AVCaptureScreenInput");
+    crossdesk::capture::ShowCaptureToast("录屏启动失败", "请检查系统录屏权限");
     return NO;
   }
   [session addInput:input];
@@ -711,6 +761,7 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   AVCaptureMovieFileOutput* output = [[AVCaptureMovieFileOutput alloc] init];
   if (![session canAddOutput:output]) {
     crossdesk::LogCaptureError("CaptureToolkit: cannot add AVCaptureMovieFileOutput");
+    crossdesk::capture::ShowCaptureToast("录屏启动失败");
     return NO;
   }
   [session addOutput:output];
@@ -724,17 +775,15 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
 
   __weak YDRegionVideoRecorder* weakSelf = self;
   YDRegionMovieDelegate* delegate = [[YDRegionMovieDelegate alloc] init];
+  __weak YDRegionMovieDelegate* weakDelegate = delegate;
   delegate.onFinished = ^(NSString* path, BOOL ok) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      YDRegionVideoRecorder* s = weakSelf;
-      if (s) {
-        s->recording_ = NO;
-        [s dismissOverlays];
-        if (s.onStopped) s.onStopped();
-      }
+      [weakSelf recordingFinished:weakDelegate session:session];
       if (ok && path.length > 0) {
-        std::string utf8 = path.UTF8String ? path.UTF8String : "";
-        crossdesk::capture::ShowCaptureToast("录屏已保存", utf8, utf8);
+        RewrapMovieAsMp4(path, ^(NSString* finalPath) {
+          std::string utf8 = finalPath.UTF8String ? finalPath.UTF8String : "";
+          crossdesk::capture::ShowCaptureToast("录屏已保存", utf8, utf8);
+        });
       } else {
         crossdesk::capture::ShowCaptureToast("录屏已取消或保存失败");
       }
@@ -744,6 +793,8 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   session_ = session;
   output_ = output;
   delegate_ = delegate;
+  if (!pendingDelegates_) pendingDelegates_ = [NSMutableSet set];
+  [pendingDelegates_ addObject:delegate];
   startedAt_ = [NSDate date];
   recording_ = YES;
 
@@ -752,8 +803,7 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
                                  localRect.size.width, localRect.size.height);
   frameWindow_ = [YDRegionFrameWindow
       frameWindowAroundGlobalRect:globalRect
-                            color:[NSColor colorWithCalibratedRed:0.94 green:0.27 blue:0.27 alpha:0.95]
-                           dashed:YES];
+                            color:style::Red()];
   [frameWindow_ orderFrontRegardless];
   [self showHudForGlobalRect:globalRect screen:screen];
 
@@ -786,31 +836,23 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   hudPanel_.collectionBehavior =
       NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorTransient;
 
-  NSView* bg = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
-  bg.wantsLayer = YES;
-  bg.layer.backgroundColor =
-      [[NSColor colorWithCalibratedRed:0.10 green:0.12 blue:0.16 alpha:0.94] CGColor];
-  bg.layer.cornerRadius = 10.0;
-  bg.layer.borderWidth = 1.0;
-  bg.layer.borderColor = [[NSColor colorWithWhite:1.0 alpha:0.16] CGColor];
+  NSView* bg = style::MakePanelBackground(NSMakeRect(0, 0, w, h));
 
   NSView* dot = [[NSView alloc] initWithFrame:NSMakeRect(14, 15, 12, 12)];
   dot.wantsLayer = YES;
-  dot.layer.backgroundColor = [[NSColor systemRedColor] CGColor];
+  dot.layer.backgroundColor = style::Red().CGColor;
   dot.layer.cornerRadius = 6.0;
   [bg addSubview:dot];
 
   timerLabel_ = [NSTextField labelWithString:@"录制中 00:00"];
   timerLabel_.font = [NSFont monospacedDigitSystemFontOfSize:13.0 weight:NSFontWeightSemibold];
-  timerLabel_.textColor = [NSColor whiteColor];
+  timerLabel_.textColor = style::Text();
   timerLabel_.frame = NSMakeRect(34, 11, 104, 20);
   [bg addSubview:timerLabel_];
 
-  NSButton* stopBtn = crossdesk::MakePillButton(
-      @"停止录制",
-      [NSColor colorWithCalibratedRed:0.92 green:0.24 blue:0.24 alpha:1.0],
-      [NSColor whiteColor], self, @selector(stopButtonClicked:),
-      NSMakeRect(w - 86, 8, 76, 26));
+  NSButton* stopBtn = style::MakePillButton(@"停止录制", style::Red(), NSColor.whiteColor, self,
+                                            @selector(stopButtonClicked:),
+                                            NSMakeRect(w - 86, 8, 76, 26));
   [bg addSubview:stopBtn];
 
   hudPanel_.contentView = bg;
@@ -838,21 +880,57 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
 - (void)dismissOverlays {
   [tickTimer_ invalidate];
   tickTimer_ = nil;
-  [frameWindow_ orderOut:nil];
+  crossdesk::RetireWindow(frameWindow_);
   frameWindow_ = nil;
-  [hudPanel_ orderOut:nil];
+  crossdesk::RetireWindow(hudPanel_);
   hudPanel_ = nil;
   timerLabel_ = nil;
 }
 
-- (void)stopRecording {
-  if (!recording_) { [self dismissOverlays]; return; }
-  [self dismissOverlays];
-  if (output_ && output_.isRecording) [output_ stopRecording];
-  if (session_ && session_.isRunning) [session_ stopRunning];
+// The file is complete, or the recording ended by itself (disk full, display
+// unplugged). Only the current recording may touch the shared state.
+- (void)recordingFinished:(YDRegionMovieDelegate*)delegate
+                  session:(AVCaptureSession*)session {
+  if (session.isRunning) [session stopRunning];
+  if (delegate) [pendingDelegates_ removeObject:delegate];
+  if (!delegate || delegate_ != delegate) return;
+  delegate_ = nil;
   session_ = nil;
   output_ = nil;
   recording_ = NO;
+  [self dismissOverlays];
+}
+
+- (void)stopRecording {
+  [self dismissOverlays];
+  if (!recording_) return;
+  recording_ = NO;
+  // The session keeps running until the file is finished; recordingFinished:
+  // stops it. The timer only covers a recording that never got going.
+  AVCaptureSession* session = session_;
+  [output_ stopRecording];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC),
+                 dispatch_get_main_queue(), ^{
+                   if (session.isRunning) [session stopRunning];
+                 });
+}
+
+- (void)stopRecordingAndWait {
+  // The main queue is no longer served at this point, so there is nothing to
+  // show; the .mov is playable as it is.
+  const dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC);
+  NSMutableArray<dispatch_semaphore_t>* waits = [NSMutableArray array];
+  for (YDRegionMovieDelegate* delegate in pendingDelegates_) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    delegate.onFinished = ^(NSString* path, BOOL ok) {
+      (void)path;
+      (void)ok;
+      dispatch_semaphore_signal(done);
+    };
+    if (!delegate.finished) [waits addObject:done];
+  }
+  [self stopRecording];
+  for (dispatch_semaphore_t done in waits) dispatch_semaphore_wait(done, deadline);
 }
 
 @end
@@ -871,8 +949,10 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   NSTimer* sampleTimer_;
   BOOL active_;
   BOOL captureInFlight_;
+  // Identifies one run. The object is reused, and replies that belong to a
+  // cancelled run must not reach the next one.
+  NSUInteger run_;
 }
-@property(nonatomic, copy) void (^onFinished)(void);
 - (BOOL)isActive;
 - (void)startWithScreen:(NSScreen*)screen
           localCropRect:(NSRect)localRect
@@ -888,6 +968,12 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
           localCropRect:(NSRect)localRect
                 saveDir:(const std::string&)saveDir {
   if (active_ || !screen) return;
+  const CGFloat min_points = 64.0;
+  if (localRect.size.width < min_points || localRect.size.height < min_points) {
+    crossdesk::capture::ShowCaptureToast("选区太小，无法截长图", "请框选更大的滚动区域");
+    return;
+  }
+  const NSUInteger run = ++run_;
   stitcher_.Reset();
   saveDir_ = saveDir;
   active_ = YES;
@@ -899,8 +985,7 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
 
   frameWindow_ = [YDRegionFrameWindow
       frameWindowAroundGlobalRect:globalRect
-                            color:[NSColor colorWithCalibratedRed:0.16 green:0.78 blue:0.46 alpha:0.95]
-                           dashed:NO];
+                            color:style::Green()];
   [frameWindow_ orderFrontRegardless];
 
   const CGFloat w = 440.0;
@@ -925,39 +1010,24 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   hudPanel_.collectionBehavior =
       NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorTransient;
 
-  NSView* bg = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
-  bg.wantsLayer = YES;
-  bg.layer.backgroundColor =
-      [[NSColor colorWithCalibratedRed:0.10 green:0.12 blue:0.16 alpha:0.94] CGColor];
-  bg.layer.cornerRadius = 10.0;
-  bg.layer.borderWidth = 1.0;
-  bg.layer.borderColor = [[NSColor colorWithWhite:1.0 alpha:0.16] CGColor];
+  NSView* bg = style::MakePanelBackground(NSMakeRect(0, 0, w, h));
 
   statusLabel_ = [NSTextField labelWithString:@"请缓慢向下滚动页面 · 正在初始化..."];
   statusLabel_.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium];
-  statusLabel_.textColor = [NSColor whiteColor];
+  statusLabel_.textColor = style::Text();
   statusLabel_.frame = NSMakeRect(14, 13, 210, 18);
   [bg addSubview:statusLabel_];
 
-  NSButton* copyBtn = crossdesk::MakePillButton(
-      @"复制长图",
-      [NSColor colorWithCalibratedRed:0.15 green:0.52 blue:0.98 alpha:1.0],
-      [NSColor whiteColor], self, @selector(copyClicked:),
-      NSMakeRect(226, 9, 70, 26));
+  NSButton* copyBtn = style::MakePrimaryButton(@"复制长图", self, @selector(copyClicked:),
+                                               NSMakeRect(226, 9, 70, 26));
   [bg addSubview:copyBtn];
 
-  NSButton* saveBtn = crossdesk::MakePillButton(
-      @"保存长图",
-      [NSColor colorWithCalibratedRed:0.13 green:0.70 blue:0.38 alpha:1.0],
-      [NSColor whiteColor], self, @selector(saveClicked:),
-      NSMakeRect(302, 9, 70, 26));
+  NSButton* saveBtn = style::MakePillButton(@"保存长图", style::Green(), NSColor.whiteColor, self,
+                                            @selector(saveClicked:), NSMakeRect(302, 9, 70, 26));
   [bg addSubview:saveBtn];
 
-  NSButton* cancelBtn = crossdesk::MakePillButton(
-      @"取消",
-      [NSColor colorWithCalibratedWhite:0.90 alpha:1.0],
-      [NSColor colorWithCalibratedWhite:0.12 alpha:1.0], self, @selector(cancelClicked:),
-      NSMakeRect(378, 9, 50, 26));
+  NSButton* cancelBtn = style::MakeSecondaryButton(@"取消", self, @selector(cancelClicked:),
+                                                   NSMakeRect(378, 9, 50, 26));
   [bg addSubview:cancelBtn];
 
   hudPanel_.contentView = bg;
@@ -975,6 +1045,11 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   const size_t px_w = std::max<size_t>(16, static_cast<size_t>(std::round(source_rect.size.width * scale)));
   const size_t px_h = std::max<size_t>(32, static_cast<size_t>(std::round(source_rect.size.height * scale)));
 
+  // The toolbar moves inside the region when there is no room around it; keep it
+  // and the border out of the captured picture.
+  const CGWindowID hud_id = static_cast<CGWindowID>(hudPanel_.windowNumber);
+  const CGWindowID frame_id = static_cast<CGWindowID>(frameWindow_.windowNumber);
+
   __weak YDScrollCaptureSession* weakSelf = self;
   [SCShareableContent
       getShareableContentExcludingDesktopWindows:NO
@@ -982,7 +1057,7 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
                                completionHandler:^(SCShareableContent* content, NSError* error) {
                                  dispatch_async(dispatch_get_main_queue(), ^{
                                    YDScrollCaptureSession* s = weakSelf;
-                                   if (!s || !s->active_) return;
+                                   if (!s || !s->active_ || s->run_ != run) return;
                                    if (error || !content) {
                                      crossdesk::capture::ShowCaptureToast("截长图初始化失败", "请检查录屏权限");
                                      [s cleanup];
@@ -994,7 +1069,13 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
                                    }
                                    if (!target) target = content.displays.firstObject;
                                    if (!target) { [s cleanup]; return; }
-                                   s->scFilter_ = [[SCContentFilter alloc] initWithDisplay:target excludingWindows:@[]];
+                                   NSMutableArray<SCWindow*>* own = [NSMutableArray array];
+                                   for (SCWindow* window in content.windows) {
+                                     if (window.windowID == hud_id || window.windowID == frame_id)
+                                       [own addObject:window];
+                                   }
+                                   s->scFilter_ = [[SCContentFilter alloc] initWithDisplay:target
+                                                                          excludingWindows:own];
                                    s->scConfig_ = [[SCStreamConfiguration alloc] init];
                                    s->scConfig_.sourceRect = source_rect;
                                    s->scConfig_.width = px_w;
@@ -1017,6 +1098,7 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
 - (void)captureSampleFrame {
   if (!active_ || captureInFlight_ || !scFilter_ || !scConfig_) return;
   captureInFlight_ = YES;
+  const NSUInteger run = run_;
   __weak YDScrollCaptureSession* weakSelf = self;
   [SCScreenshotManager
       captureImageWithFilter:scFilter_
@@ -1026,7 +1108,7 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
              if (shot) CGImageRetain(shot);
              dispatch_async(dispatch_get_main_queue(), ^{
                YDScrollCaptureSession* s = weakSelf;
-               if (!s) { if (shot) CGImageRelease(shot); return; }
+               if (!s || s->run_ != run) { if (shot) CGImageRelease(shot); return; }
                s->captureInFlight_ = NO;
                if (!s->active_ || !shot) { if (shot) CGImageRelease(shot); return; }
                std::vector<uint8_t> rgba;
@@ -1038,6 +1120,11 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
                      stringWithFormat:@"向下滚动中 · %d×%d px (%d帧)",
                                       s->stitcher_.Width(), s->stitcher_.Height(),
                                       s->stitcher_.FrameCount()];
+                 if (s->stitcher_.Full()) {
+                   s->statusLabel_.stringValue = @"已到最大长度，请保存或复制";
+                 }
+               } else if (ok && s->stitcher_.Unmatched()) {
+                 s->statusLabel_.stringValue = @"没接上，请回滚一点再慢慢向下";
                }
              });
            }];
@@ -1045,27 +1132,35 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
 
 - (void)copyClicked:(id)sender {
   (void)sender;
-  if (stitcher_.Empty()) { [self cleanup]; return; }
+  if (stitcher_.Empty()) {
+    [self cleanup];
+    crossdesk::capture::ShowCaptureToast("还没有截到画面");
+    return;
+  }
   CGImageRef img = crossdesk::CreateCGImageFromRgba(
       stitcher_.RgbaPixels().data(), stitcher_.Width(), stitcher_.Height());
   [self cleanup];
-  if (img) {
-    crossdesk::CopyCGImageToPasteboard(img);
-    CGImageRelease(img);
-    crossdesk::capture::ShowCaptureToast("长图已复制到剪贴板");
-  }
+  const bool copied = crossdesk::CopyCGImageToPasteboard(img);
+  CGImageRelease(img);
+  crossdesk::capture::ShowCaptureToast(copied ? "长图已复制到剪贴板" : "长图复制失败");
 }
 
 - (void)saveClicked:(id)sender {
   (void)sender;
-  if (stitcher_.Empty()) { [self cleanup]; return; }
+  if (stitcher_.Empty()) {
+    [self cleanup];
+    crossdesk::capture::ShowCaptureToast("还没有截到画面");
+    return;
+  }
   CGImageRef img = crossdesk::CreateCGImageFromRgba(
       stitcher_.RgbaPixels().data(), stitcher_.Width(), stitcher_.Height());
   [self cleanup];
   if (img) {
-    std::string path = crossdesk::MakeTimestampPath(saveDir_, "longshot", "png");
+    std::string path = crossdesk::capture::MakeCapturePath(saveDir_, "longshot", "png");
     if (crossdesk::SaveCGImageToPng(img, path)) {
       crossdesk::capture::ShowCaptureToast("长图已保存", path, path);
+    } else {
+      crossdesk::ShowSaveFailedToast(saveDir_);
     }
     CGImageRelease(img);
   }
@@ -1077,20 +1172,15 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
 - (void)cleanup {
   [sampleTimer_ invalidate];
   sampleTimer_ = nil;
-  [frameWindow_ orderOut:nil];
+  crossdesk::RetireWindow(frameWindow_);
   frameWindow_ = nil;
-  [hudPanel_ orderOut:nil];
+  crossdesk::RetireWindow(hudPanel_);
   hudPanel_ = nil;
   statusLabel_ = nil;
   scFilter_ = nil;
   scConfig_ = nil;
   active_ = NO;
   captureInFlight_ = NO;
-  if (self.onFinished) {
-    auto cb = self.onFinished;
-    self.onFinished = nil;
-    cb();
-  }
 }
 
 @end
@@ -1126,6 +1216,7 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
     draft_ = current;
     recordingIndex_ = -1;
     self.title = @"YunDesk · 截图录屏快捷键设置";
+    self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     self.level = NSFloatingWindowLevel;
     self.delegate = self;
     self.releasedWhenClosed = NO;
@@ -1135,7 +1226,7 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
     NSTextField* tip =
         [NSTextField labelWithString:@"一个快捷键即可呼出全部功能（截图/录屏/长图/OCR/翻译）"];
     tip.font = [NSFont systemFontOfSize:12.0];
-    tip.textColor = [NSColor secondaryLabelColor];
+    tip.textColor = style::SecondaryText();
     tip.frame = NSMakeRect(20, h - 34, w - 40, 18);
     [content addSubview:tip];
 
@@ -1157,20 +1248,17 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
     keyButtons_ = btns;
     [self refreshButtonTitles];
 
-    NSButton* resetBtn = [NSButton buttonWithTitle:@"恢复默认" target:self action:@selector(resetDefaults:)];
-    resetBtn.bezelStyle = NSBezelStyleRounded;
-    resetBtn.frame = NSMakeRect(20, 16, 92, 28);
+    NSButton* resetBtn = style::MakeSecondaryButton(@"恢复默认", self, @selector(resetDefaults:),
+                                                    NSMakeRect(20, 16, 92, 28));
     [content addSubview:resetBtn];
 
-    NSButton* cancelBtn = [NSButton buttonWithTitle:@"取消" target:self action:@selector(cancelClicked:)];
-    cancelBtn.bezelStyle = NSBezelStyleRounded;
-    cancelBtn.frame = NSMakeRect(w - 208, 16, 82, 28);
+    NSButton* cancelBtn = style::MakeSecondaryButton(@"取消", self, @selector(cancelClicked:),
+                                                     NSMakeRect(w - 208, 16, 82, 28));
     [content addSubview:cancelBtn];
 
-    NSButton* saveBtn = [NSButton buttonWithTitle:@"保存并生效" target:self action:@selector(saveClicked:)];
-    saveBtn.bezelStyle = NSBezelStyleRounded;
+    NSButton* saveBtn = style::MakePrimaryButton(@"保存并生效", self, @selector(saveClicked:),
+                                                 NSMakeRect(w - 118, 16, 98, 28));
     saveBtn.keyEquivalent = @"\r";
-    saveBtn.frame = NSMakeRect(w - 118, 16, 98, 28);
     [content addSubview:saveBtn];
 
     self.contentView = content;
@@ -1310,12 +1398,64 @@ struct YDAnnotationItem {
   AnnotationTool tool = AnnotationTool::None;
   NSColor* color = nil;
   CGFloat lineWidth = 2.5;
-  int mosaicSize = 1;  // 0 = small (8px), 1 = medium (14px), 2 = large (22px)
+  int mosaicSize = 1;  // 0 = small, 1 = medium, 2 = large
   NSPoint start = NSZeroPoint;
   NSPoint end = NSZeroPoint;
   std::vector<NSPoint> points;
+  // Mosaic only: covered grid cells and their color, sampled once.
+  std::map<std::pair<int, int>, NSColor*> cells;
   std::string text;
 };
+
+static CGFloat MosaicBlock(int size) { return size == 0 ? 8.0 : (size == 2 ? 20.0 : 14.0); }
+static int MosaicRadius(int size) { return size == 2 ? 2 : 1; }
+
+// Average color of a cell of the frozen screen, given in view coordinates.
+static NSColor* SampleCell(CGImageRef image, NSSize viewSize, NSRect cell) {
+  const CGFloat sx = CGImageGetWidth(image) / std::max<CGFloat>(1.0, viewSize.width);
+  const CGFloat sy = CGImageGetHeight(image) / std::max<CGFloat>(1.0, viewSize.height);
+  CGImageRef tile = CGImageCreateWithImageInRect(
+      image, CGRectMake(cell.origin.x * sx, (viewSize.height - NSMaxY(cell)) * sy,
+                        std::max<CGFloat>(1.0, cell.size.width * sx),
+                        std::max<CGFloat>(1.0, cell.size.height * sy)));
+  if (!tile) return nil;
+  uint8_t px[4] = {};
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate(
+      px, 1, 1, 8, 4, space, static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast));
+  CGColorSpaceRelease(space);
+  if (ctx) {
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, 1, 1), tile);
+    CGContextRelease(ctx);
+  }
+  CGImageRelease(tile);
+  return ctx ? style::Rgb(px[0] / 255.0, px[1] / 255.0, px[2] / 255.0) : nil;
+}
+
+// Covers the brush path between two mouse positions. Mouse events can be far
+// apart on a fast stroke; stamping only at the events left readable gaps.
+static void AddMosaicStroke(YDAnnotationItem& item, NSPoint from, NSPoint to,
+                            CGImageRef image, NSSize viewSize) {
+  if (!image) return;
+  const CGFloat block = MosaicBlock(item.mosaicSize);
+  const int radius = MosaicRadius(item.mosaicSize);
+  const int steps = std::max(
+      1, static_cast<int>(std::ceil(std::hypot(to.x - from.x, to.y - from.y) / block)));
+  for (int i = 0; i <= steps; ++i) {
+    const CGFloat t = static_cast<CGFloat>(i) / steps;
+    const int cx = static_cast<int>(std::floor((from.x + (to.x - from.x) * t) / block));
+    const int cy = static_cast<int>(std::floor((from.y + (to.y - from.y) * t) / block));
+    for (int gx = cx - radius; gx <= cx + radius; ++gx) {
+      for (int gy = cy - radius; gy <= cy + radius; ++gy) {
+        auto [cell, inserted] = item.cells.try_emplace({gx, gy}, nil);
+        if (!inserted) continue;
+        cell->second = SampleCell(image, viewSize, NSMakeRect(gx * block, gy * block, block, block))
+                           ?: [NSColor colorWithWhite:0.7 alpha:1.0];
+      }
+    }
+  }
+}
 
 enum class DragKind {
   None,
@@ -1327,10 +1467,7 @@ enum class DragKind {
   DrawAnnotation,
 };
 
-static void DrawSingleAnnotation(const YDAnnotationItem& item,
-                                 CGImageRef screenImage,
-                                 NSSize viewSize,
-                                 NSPoint originOffset) {
+static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOffset) {
   auto shift = [&](NSPoint p) {
     return NSMakePoint(p.x - originOffset.x, p.y - originOffset.y);
   };
@@ -1408,40 +1545,11 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
       break;
     }
     case AnnotationTool::Mosaic: {
-      if (!screenImage || item.points.empty()) break;
-      const CGFloat img_w = static_cast<CGFloat>(CGImageGetWidth(screenImage));
-      const CGFloat img_h = static_cast<CGFloat>(CGImageGetHeight(screenImage));
-      const CGFloat sx = img_w / std::max<CGFloat>(1.0, viewSize.width);
-      const CGFloat sy = img_h / std::max<CGFloat>(1.0, viewSize.height);
-      const CGFloat block = (item.mosaicSize == 0) ? 8.0 : ((item.mosaicSize == 2) ? 20.0 : 14.0);
-      const int radius = (item.mosaicSize == 0) ? 1 : ((item.mosaicSize == 2) ? 2 : 1);
-      for (const NSPoint& pt : item.points) {
-        CGFloat gx = std::floor(pt.x / block) * block;
-        CGFloat gy = std::floor(pt.y / block) * block;
-        for (int dx = -radius; dx <= radius; ++dx) {
-          for (int dy = -radius; dy <= radius; ++dy) {
-            CGFloat bx = gx + dx * block;
-            CGFloat by = gy + dy * block;
-            int parity = ((int)(bx / block) + (int)(by / block)) & 1;
-            NSColor* cell = parity
-                ? [NSColor colorWithCalibratedWhite:0.82 alpha:0.96]
-                : [NSColor colorWithCalibratedWhite:0.64 alpha:0.96];
-            CGRect sample = CGRectMake(bx * sx, (viewSize.height - by - block) * sy,
-                                       std::max<CGFloat>(1.0, block * sx),
-                                       std::max<CGFloat>(1.0, block * sy));
-            CGImageRef tile = CGImageCreateWithImageInRect(screenImage, sample);
-            if (tile) {
-              NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:tile];
-              CGImageRelease(tile);
-              if (rep && rep.pixelsWide > 0 && rep.pixelsHigh > 0) {
-                NSColor* sampled = [rep colorAtX:rep.pixelsWide / 2 y:rep.pixelsHigh / 2];
-                if (sampled) cell = sampled;
-              }
-            }
-            [cell setFill];
-            NSRectFill(NSMakeRect(bx - originOffset.x, by - originOffset.y, block, block));
-          }
-        }
+      const CGFloat block = MosaicBlock(item.mosaicSize);
+      for (const auto& [cell, color] : item.cells) {
+        [color setFill];
+        NSRectFill(NSMakeRect(cell.first * block - originOffset.x,
+                              cell.second * block - originOffset.y, block, block));
       }
       break;
     }
@@ -1485,6 +1593,12 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   BOOL hasDraft_;
   NSTextField* activeTextField_;
   NSPoint activeTextPoint_;
+
+  // What a new selection replaces; a click without a drag brings it back.
+  BOOL hasReplaced_;
+  NSRect replacedRect_;
+  std::vector<YDAnnotationItem> replacedAnnotations_;
+  AnnotationTool replacedTool_;
 }
 @property(nonatomic, copy) void (^onAction)(SelectionAction action, NSRect localRect, CGImageRef annotatedCrop);
 - (instancetype)initWithFrame:(NSRect)frame
@@ -1531,7 +1645,7 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
 
 - (BOOL)acceptsFirstResponder { return YES; }
 
-// Feishu-style top center dark translucent pill: [截图] 滚动截图 录屏 提取文字 翻译
+// Feishu-style top center pill: [截图] 滚动截图 录屏 提取文字 翻译
 - (void)buildTopModeBar {
   struct ModeTab {
     NSString* title;
@@ -1550,15 +1664,9 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   for (const auto& t : tabs) total_w += t.width + gap;
   total_w -= gap;
 
-  NSView* bar = [[NSView alloc]
-      initWithFrame:NSMakeRect(std::round((self.bounds.size.width - total_w) / 2.0),
-                               self.bounds.size.height - h - 22.0, total_w, h)];
-  bar.wantsLayer = YES;
-  bar.layer.backgroundColor =
-      [[NSColor colorWithCalibratedRed:0.13 green:0.14 blue:0.17 alpha:0.86] CGColor];
-  bar.layer.cornerRadius = 10.0;
-  bar.layer.borderWidth = 1.0;
-  bar.layer.borderColor = [[NSColor colorWithWhite:1.0 alpha:0.14] CGColor];
+  NSView* bar = style::MakePanelBackground(
+      NSMakeRect(std::round((self.bounds.size.width - total_w) / 2.0),
+                 self.bounds.size.height - h - 22.0, total_w, h));
 
   NSMutableArray<NSButton*>* btns = [NSMutableArray array];
   CGFloat cx = pad;
@@ -1585,14 +1693,17 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   for (NSButton* btn in topModeButtons_) {
     const BOOL selected = (btn.tag == static_cast<NSInteger>(mode_));
     btn.layer.backgroundColor = selected
-        ? [[NSColor colorWithCalibratedWhite:0.97 alpha:1.0] CGColor]
+        ? style::Accent().CGColor
         : [[NSColor clearColor] CGColor];
+    NSMutableParagraphStyle* centered = [[NSMutableParagraphStyle alloc] init];
+    centered.alignment = NSTextAlignmentCenter;
     NSDictionary* attrs = @{
+      NSParagraphStyleAttributeName : centered,
       NSFontAttributeName : [NSFont systemFontOfSize:13.5
                                               weight:selected ? NSFontWeightSemibold : NSFontWeightMedium],
       NSForegroundColorAttributeName : selected
-          ? [NSColor colorWithCalibratedRed:0.10 green:0.12 blue:0.16 alpha:1.0]
-          : [NSColor colorWithCalibratedWhite:0.92 alpha:1.0],
+          ? NSColor.whiteColor
+          : style::Text(),
     };
     btn.attributedTitle = [[NSAttributedString alloc] initWithString:btn.title attributes:attrs];
   }
@@ -1677,7 +1788,7 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   // Scale context to logical points so annotations render crisply at Retina resolution
   CGContextScaleCTM(cg, scale_x, scale_y);
   for (const auto& item : annotations_) {
-    DrawSingleAnnotation(item, screenImage_, self.bounds.size, selectionRect_.origin);
+    DrawSingleAnnotation(item, selectionRect_.origin);
   }
   [NSGraphicsContext restoreGraphicsState];
 
@@ -1704,38 +1815,22 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
     CGContextSaveGState(ctx);
     [[NSBezierPath bezierPathWithRect:selectionRect_] addClip];
     for (const auto& item : annotations_) {
-      DrawSingleAnnotation(item, screenImage_, self.bounds.size, NSZeroPoint);
+      DrawSingleAnnotation(item, NSZeroPoint);
     }
     if (hasDraft_) {
-      DrawSingleAnnotation(activeDraft_, screenImage_, self.bounds.size, NSZeroPoint);
+      DrawSingleAnnotation(activeDraft_, NSZeroPoint);
     }
     CGContextRestoreGState(ctx);
 
-    // Feishu-style bright blue selection border
-    NSBezierPath* border = [NSBezierPath bezierPathWithRect:selectionRect_];
-    border.lineWidth = 2.0;
-    [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:1.0] setStroke];
-    [border stroke];
+    [self drawSelectionFrame];
 
-    // 8 white-filled blue-ring resize handles (larger for easy secondary resizing)
-    const CGFloat hs = 9.0;
-    const CGFloat xs[3] = {NSMinX(selectionRect_), NSMidX(selectionRect_), NSMaxX(selectionRect_)};
-    const CGFloat ys[3] = {NSMinY(selectionRect_), NSMidY(selectionRect_), NSMaxY(selectionRect_)};
-    for (int i = 0; i < 3; ++i) {
-      for (int j = 0; j < 3; ++j) {
-        if (i == 1 && j == 1) continue;
-        NSRect hr = NSMakeRect(xs[i] - hs / 2.0, ys[j] - hs / 2.0, hs, hs);
-        [[NSColor whiteColor] setFill];
-        [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:1.0] setStroke];
-        NSBezierPath* hp = [NSBezierPath bezierPathWithOvalInRect:hr];
-        hp.lineWidth = 1.5;
-        [hp fill];
-        [hp stroke];
-      }
+    if (activeTool_ == AnnotationTool::Mosaic && bottomToolbar_ &&
+        NSPointInRect(currentCursor_, selectionRect_)) {
+      [self drawMosaicBrush];
     }
 
     // Feishu-style crisp white dimension badge ("410 x 227") above top-left
-    NSString* dimText = [NSString stringWithFormat:@"%d x %d",
+    NSString* dimText = [NSString stringWithFormat:@"%d × %d",
                                                    (int)std::round(selectionRect_.size.width),
                                                    (int)std::round(selectionRect_.size.height)];
     NSDictionary* dimAttrs = @{
@@ -1775,13 +1870,26 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
         (self.bounds.size.height - currentCursor_.y - sample_pts / 2.0) * sy,
         sample_pts * sx, sample_pts * sy);
 
-    CGImageRef zoomed = CGImageCreateWithImageInRect(screenImage_, srcRect);
+    // Near a screen edge only part of the sample exists. Place that part where it
+    // belongs instead of stretching it over the loupe, which moved the crosshair
+    // off the real cursor position.
+    const CGRect visible = CGRectIntersection(srcRect, CGRectMake(0, 0, img_w, img_h));
+    CGImageRef zoomed = CGRectIsEmpty(visible)
+        ? nullptr : CGImageCreateWithImageInRect(screenImage_, visible);
     if (zoomed) {
+      const CGFloat zx = loupe / srcRect.size.width;
+      const CGFloat zy = loupe / srcRect.size.height;
+      const CGRect target = CGRectMake(
+          loupeRect.origin.x + (visible.origin.x - srcRect.origin.x) * zx,
+          loupeRect.origin.y + (CGRectGetMaxY(srcRect) - CGRectGetMaxY(visible)) * zy,
+          visible.size.width * zx, visible.size.height * zy);
       CGContextSaveGState(ctx);
       NSBezierPath* clip = [NSBezierPath bezierPathWithRoundedRect:loupeRect xRadius:10 yRadius:10];
       [clip addClip];
       CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
-      CGContextDrawImage(ctx, NSRectToCGRect(loupeRect), zoomed);
+      [[NSColor blackColor] setFill];
+      NSRectFill(loupeRect);
+      CGContextDrawImage(ctx, target, zoomed);
       CGContextRestoreGState(ctx);
       CGImageRelease(zoomed);
 
@@ -1802,10 +1910,88 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   }
 }
 
+// Border and handles sit just outside the selected pixels. The white halo keeps
+// them visible on any background.
+- (void)drawSelectionFrame {
+  const NSRect r = selectionRect_;
+  NSBezierPath* halo = [NSBezierPath bezierPathWithRect:NSInsetRect(r, -1.5, -1.5)];
+  halo.lineWidth = 3.0;
+  [[NSColor colorWithWhite:1.0 alpha:0.9] setStroke];
+  [halo stroke];
+  NSBezierPath* border = [NSBezierPath bezierPathWithRect:NSInsetRect(r, -1.0, -1.0)];
+  border.lineWidth = 2.0;
+  [style::Accent() setStroke];
+  [border stroke];
+
+  [NSGraphicsContext saveGraphicsState];
+  NSShadow* shadow = [[NSShadow alloc] init];
+  shadow.shadowBlurRadius = 3.0;
+  shadow.shadowColor = [NSColor colorWithWhite:0.0 alpha:0.35];
+  shadow.shadowOffset = NSMakeSize(0, -1);
+  [shadow set];
+  auto handle = [](CGFloat cx, CGFloat cy, CGFloat w, CGFloat h) {
+    const NSRect box = NSMakeRect(cx - w / 2.0, cy - h / 2.0, w, h);
+    const CGFloat radius = std::min(w, h) / 2.0;
+    [style::Accent() setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:box xRadius:radius yRadius:radius] fill];
+  };
+  auto core = [](CGFloat cx, CGFloat cy, CGFloat w, CGFloat h) {
+    const NSRect box = NSMakeRect(cx - w / 2.0 + 2.0, cy - h / 2.0 + 2.0, w - 4.0, h - 4.0);
+    const CGFloat radius = std::min(w, h) / 2.0 - 2.0;
+    [NSColor.whiteColor setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:box xRadius:radius yRadius:radius] fill];
+  };
+  // Round corner handles, bar-shaped edge handles; the bars only when they fit.
+  struct Handle { CGFloat x, y, w, h; };
+  std::vector<Handle> handles = {
+      {NSMinX(r), NSMinY(r), 12, 12}, {NSMaxX(r), NSMinY(r), 12, 12},
+      {NSMinX(r), NSMaxY(r), 12, 12}, {NSMaxX(r), NSMaxY(r), 12, 12}};
+  if (r.size.width >= 64.0) {
+    handles.push_back({NSMidX(r), NSMinY(r), 26, 9});
+    handles.push_back({NSMidX(r), NSMaxY(r), 26, 9});
+  }
+  if (r.size.height >= 64.0) {
+    handles.push_back({NSMinX(r), NSMidY(r), 9, 26});
+    handles.push_back({NSMaxX(r), NSMidY(r), 9, 26});
+  }
+  for (const auto& h : handles) handle(h.x, h.y, h.w, h.h);
+  [NSGraphicsContext restoreGraphicsState];
+  for (const auto& h : handles) core(h.x, h.y, h.w, h.h);
+}
+
+// Outline of the mosaic brush, so its size is visible before painting.
+- (void)drawMosaicBrush {
+  const CGFloat block = MosaicBlock(brushSizeIndex_);
+  const CGFloat side = block * (2 * MosaicRadius(brushSizeIndex_) + 1);
+  const NSRect box = NSMakeRect(currentCursor_.x - side / 2.0, currentCursor_.y - side / 2.0,
+                                side, side);
+  NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:box xRadius:3 yRadius:3];
+  path.lineWidth = 3.0;
+  [[NSColor colorWithWhite:1.0 alpha:0.9] setStroke];
+  [path stroke];
+  path.lineWidth = 1.5;
+  [style::Accent() setStroke];
+  [path stroke];
+}
+
 - (void)hideBottomToolbar {
   if (bottomToolbar_) { [bottomToolbar_ removeFromSuperview]; bottomToolbar_ = nil; }
   if (colorBar_) { [colorBar_ removeFromSuperview]; colorBar_ = nil; }
   [toolButtons_ removeAllObjects];
+}
+
+// Applying a second configuration replaces the first one, so size and color are
+// always set together. Setting the color alone shrank the tool icons.
+- (NSImage*)symbolImage:(NSString*)name tooltip:(NSString*)tooltip tint:(NSColor*)tint {
+  NSImage* image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:tooltip];
+  if (!image) return nil;
+  NSImageSymbolConfiguration* size =
+      [NSImageSymbolConfiguration configurationWithPointSize:16.0 weight:NSFontWeightSemibold];
+  NSImageSymbolConfiguration* color =
+      [NSImageSymbolConfiguration configurationWithPaletteColors:@[ tint, tint, tint ]];
+  image = [image imageWithSymbolConfiguration:[size configurationByApplyingConfiguration:color]];
+  [image setTemplate:NO];
+  return image;
 }
 
 - (NSButton*)makeIconBtn:(NSString*)sfSymbol
@@ -1825,15 +2011,9 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   btn.tag = tag;
   btn.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
 
-  NSColor* finalTint = tint ?: [NSColor colorWithCalibratedRed:0.08 green:0.10 blue:0.14 alpha:1.0];
-  NSImage* img = [NSImage imageWithSystemSymbolName:sfSymbol accessibilityDescription:tooltip];
+  btn.identifier = sfSymbol;
+  NSImage* img = [self symbolImage:sfSymbol tooltip:tooltip tint:tint ?: style::Text()];
   if (img) {
-    NSImageSymbolConfiguration* sizeCfg =
-        [NSImageSymbolConfiguration configurationWithPointSize:16.0 weight:NSFontWeightSemibold];
-    NSImageSymbolConfiguration* colorCfg =
-        [NSImageSymbolConfiguration configurationWithHierarchicalColor:finalTint];
-    img = [img imageWithSymbolConfiguration:[sizeCfg configurationByApplyingConfiguration:colorCfg]];
-    [img setTemplate:NO];
     btn.image = img;
     btn.imagePosition = NSImageOnly;
   } else {
@@ -1957,15 +2137,10 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
     btn.layer.backgroundColor = active
         ? [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:0.22] CGColor]
         : [[NSColor clearColor] CGColor];
-    NSColor* tint = active
-        ? [NSColor colorWithCalibratedRed:0.08 green:0.44 blue:0.96 alpha:1.0]
-        : [NSColor colorWithCalibratedRed:0.08 green:0.10 blue:0.14 alpha:1.0];
     if (btn.image) {
-      NSImageSymbolConfiguration* colorCfg =
-          [NSImageSymbolConfiguration configurationWithHierarchicalColor:tint];
-      NSImage* tinted = [btn.image imageWithSymbolConfiguration:colorCfg];
-      [tinted setTemplate:NO];
-      btn.image = tinted;
+      btn.image = [self symbolImage:btn.identifier
+                            tooltip:btn.toolTip
+                               tint:active ? style::Accent() : style::Text()];
     }
   }
 
@@ -1992,13 +2167,10 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
       NSArray<NSString*>* sizeLabels = isMosaic ? @[ @"小", @"中", @"大" ] : @[ @"细", @"中", @"粗" ];
       for (int i = 0; i < 3; ++i) {
         const BOOL sel = (brushSizeIndex_ == i);
-        NSButton* sb = crossdesk::MakePillButton(
-            sizeLabels[i],
-            sel ? [NSColor colorWithCalibratedRed:0.15 green:0.52 blue:0.98 alpha:1.0]
-                : [NSColor colorWithCalibratedWhite:0.92 alpha:1.0],
-            sel ? [NSColor whiteColor]
-                : [NSColor colorWithCalibratedWhite:0.14 alpha:1.0],
-            self, @selector(selectSizeClicked:), NSMakeRect(xOff, 5, 36, 24));
+        NSButton* sb = style::MakePillButton(
+            sizeLabels[i], sel ? style::Accent() : style::Neutral(),
+            sel ? NSColor.whiteColor : style::Text(), self, @selector(selectSizeClicked:),
+            NSMakeRect(xOff, 5, 36, 24));
         sb.tag = i;
         [cb addSubview:sb];
         xOff += 40.0;
@@ -2054,6 +2226,7 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   AnnotationTool clicked = static_cast<AnnotationTool>([(NSButton*)sender tag]);
   activeTool_ = (activeTool_ == clicked) ? AnnotationTool::None : clicked;
   [self refreshToolHighlights];
+  [self setNeedsDisplay:YES];
 }
 
 - (void)selectColorClicked:(id)sender {
@@ -2068,29 +2241,57 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   NSInteger idx = [(NSButton*)sender tag];
   if (idx >= 0 && idx < (NSInteger)palette.count) {
     activeColor_ = palette[idx];
+    activeTextField_.textColor = activeColor_;
     [self refreshToolHighlights];
   }
 }
 
-- (void)commitActiveTextField {
-  if (!activeTextField_) return;
-  std::string text = crossdesk::FromNS(activeTextField_.stringValue);
-  [activeTextField_ removeFromSuperview];
+// Ends text input and hands the keyboard back to the overlay, so Esc, Enter and
+// the ⌘ shortcuts keep working. Returns what was typed.
+- (std::string)closeActiveTextField {
+  NSTextField* field = activeTextField_;
+  if (!field) return {};
+  std::string text = crossdesk::FromNS(field.stringValue);
+  // Cleared first: ending the edit calls controlTextDidEndEditing:, which would
+  // otherwise come back here and add the same text twice.
   activeTextField_ = nil;
-  if (!text.empty()) {
-    YDAnnotationItem item;
-    item.tool = AnnotationTool::Text;
-    item.color = activeColor_;
-    item.start = activeTextPoint_;
-    item.text = std::move(text);
-    annotations_.push_back(std::move(item));
-    [self setNeedsDisplay:YES];
-  }
+  [self.window makeFirstResponder:self];
+  [field removeFromSuperview];
+  return text;
+}
+
+- (void)commitActiveTextField {
+  std::string text = [self closeActiveTextField];
+  if (text.empty()) return;
+  YDAnnotationItem item;
+  item.tool = AnnotationTool::Text;
+  item.color = activeColor_;
+  item.start = activeTextPoint_;
+  item.text = std::move(text);
+  annotations_.push_back(std::move(item));
+  [self setNeedsDisplay:YES];
 }
 
 - (void)controlTextDidEndEditing:(NSNotification*)obj {
-  (void)obj;
+  if (obj.object != activeTextField_) return;
   [self commitActiveTextField];
+  // On Enter, AppKit is still finishing the edit here and takes the first
+  // responder back once this returns.
+  __weak YDSelectionOverlayView* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    YDSelectionOverlayView* view = weakSelf;
+    if (view && !view->activeTextField_) [view.window makeFirstResponder:view];
+  });
+}
+
+- (BOOL)control:(NSControl*)control
+               textView:(NSTextView*)textView
+    doCommandBySelector:(SEL)command {
+  (void)control;
+  (void)textView;
+  if (command != @selector(cancelOperation:)) return NO;
+  [self closeActiveTextField];
+  return YES;
 }
 
 - (void)actUndo:(id)sender {
@@ -2159,6 +2360,7 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
     [self setNeedsDisplay:YES];
     return;
   }
+  if (activeTool_ == AnnotationTool::Mosaic) [self setNeedsDisplay:YES];
   if ((topModeBar_ && NSPointInRect(currentCursor_, topModeBar_.frame)) ||
       (bottomToolbar_ && NSPointInRect(currentCursor_, bottomToolbar_.frame)) ||
       (colorBar_ && NSPointInRect(currentCursor_, colorBar_.frame))) {
@@ -2234,8 +2436,9 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
     activeDraft_.mosaicSize = brushSizeIndex_;
     activeDraft_.start = pt;
     activeDraft_.end = pt;
-    if (activeTool_ == AnnotationTool::Freehand || activeTool_ == AnnotationTool::Mosaic) {
-      activeDraft_.points.push_back(pt);
+    if (activeTool_ == AnnotationTool::Freehand) activeDraft_.points.push_back(pt);
+    if (activeTool_ == AnnotationTool::Mosaic) {
+      AddMosaicStroke(activeDraft_, pt, pt, screenImage_, self.bounds.size);
     }
     hasDraft_ = YES;
     [self setNeedsDisplay:YES];
@@ -2248,6 +2451,12 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   currentCursor_ = pt;
 
   if (hit == DragKind::NewSelection) {
+    hasReplaced_ = hasSelection_ && bottomToolbar_;
+    if (hasReplaced_) {
+      replacedRect_ = selectionRect_;
+      replacedAnnotations_ = std::move(annotations_);
+      replacedTool_ = activeTool_;
+    }
     [self hideBottomToolbar];
     annotations_.clear();
     activeTool_ = AnnotationTool::None;
@@ -2262,11 +2471,12 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   currentCursor_ = pt;
 
   if (dragKind_ == DragKind::DrawAnnotation && hasDraft_) {
-    activeDraft_.end = pt;
-    if (activeDraft_.tool == AnnotationTool::Freehand ||
-        activeDraft_.tool == AnnotationTool::Mosaic) {
+    if (activeDraft_.tool == AnnotationTool::Mosaic) {
+      AddMosaicStroke(activeDraft_, activeDraft_.end, pt, screenImage_, self.bounds.size);
+    } else if (activeDraft_.tool == AnnotationTool::Freehand) {
       activeDraft_.points.push_back(pt);
     }
+    activeDraft_.end = pt;
     [self setNeedsDisplay:YES];
     return;
   }
@@ -2320,7 +2530,14 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   if (dragKind_ == DragKind::DrawAnnotation) {
     dragKind_ = DragKind::None;
     if (hasDraft_) {
-      annotations_.push_back(std::move(activeDraft_));
+      // A click without a drag draws nothing; keeping it would make the next undo
+      // appear to do nothing.
+      const bool visible =
+          activeDraft_.tool == AnnotationTool::Mosaic ||
+          std::hypot(activeDraft_.end.x - activeDraft_.start.x,
+                     activeDraft_.end.y - activeDraft_.start.y) >= 2.0 ||
+          activeDraft_.points.size() > 2;
+      if (visible) annotations_.push_back(std::move(activeDraft_));
       hasDraft_ = NO;
       [self setNeedsDisplay:YES];
     }
@@ -2331,12 +2548,28 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   dragKind_ = DragKind::None;
   if (finished == DragKind::None) return;
 
+  const BOOL replaced = hasReplaced_;
+  hasReplaced_ = NO;
   if (selectionRect_.size.width < 10.0 || selectionRect_.size.height < 10.0) {
-    hasSelection_ = NO;
-    selectionRect_ = NSZeroRect;
+    if (finished != DragKind::NewSelection) {
+      // Resized against the screen edge until nothing was left: undo the drag.
+      selectionRect_ = dragOrigRect_;
+      [self showBottomToolbar];
+    } else if (replaced) {
+      // A stray click next to the selection must not throw the work away.
+      selectionRect_ = replacedRect_;
+      annotations_ = std::move(replacedAnnotations_);
+      activeTool_ = replacedTool_;
+      [self showBottomToolbar];
+    } else {
+      hasSelection_ = NO;
+      selectionRect_ = NSZeroRect;
+    }
+    replacedAnnotations_.clear();
     [self setNeedsDisplay:YES];
     return;
   }
+  replacedAnnotations_.clear();
 
   if (finished == DragKind::NewSelection) {
     switch (mode_) {
@@ -2435,59 +2668,68 @@ struct CaptureToolkit::Impl {
   YDRegionVideoRecorder* video_recorder = nil;
   YDScrollCaptureSession* scroll_session = nil;
   YDShortcutSettingsWindow* settings_window = nil;
-  std::atomic<bool> active{false};
+
+  // Screen capture answers asynchronously. Only the latest request may open an
+  // overlay; two of them would leave one covering the screen for good.
+  uint64_t capture_request = 0;
+  // Expires with this object. Everything here runs on the main thread, so blocks
+  // that check it first never touch a destroyed toolkit.
+  std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+
+  static constexpr OSType kHotKeySignature = 'YDCK';
 
   static OSStatus HotKeyCallback(EventHandlerCallRef next_handler,
                                  EventRef event, void* user_data) {
     (void)next_handler;
     auto* self = static_cast<Impl*>(user_data);
-    if (!self) return noErr;
     EventHotKeyID hk_id{};
-    if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID,
-                          nullptr, sizeof(hk_id), nullptr, &hk_id) != noErr) {
-      return noErr;
+    if (!self ||
+        GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, nullptr,
+                          sizeof(hk_id), nullptr, &hk_id) != noErr ||
+        hk_id.signature != kHotKeySignature) {
+      return eventNotHandledErr;
     }
-    const uint32_t id = hk_id.id;
+    std::weak_ptr<bool> token = self->alive;
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (id == 1) {
-        if (self->video_recorder && [self->video_recorder isRecording]) {
-          [self->video_recorder stopRecording];
-        } else {
-          self->Trigger(CaptureMode::Screenshot);
-        }
+      if (token.expired()) return;
+      if (self->video_recorder && [self->video_recorder isRecording]) {
+        [self->video_recorder stopRecording];
+      } else {
+        self->Trigger(CaptureMode::Screenshot);
       }
     });
     return noErr;
   }
 
-  void RegisterHotkeys() {
+  // Returns false when a shortcut is configured but could not be registered.
+  bool RegisterHotkeys() {
     UnregisterHotkeys();
+    // Single unified global shortcut that opens the full Feishu-style toolbar
+    // (Screenshot / Long Screenshot / Screen Record / OCR / Translate).
+    UInt32 keycode = 0;
+    UInt32 mods = 0;
+    if (!ParseHotkeySpec(hotkey_config.screenshot, keycode, mods)) {
+      return hotkey_config.screenshot.empty();
+    }
     EventTypeSpec spec{};
     spec.eventClass = kEventClassKeyboard;
     spec.eventKind = kEventHotKeyPressed;
     if (InstallApplicationEventHandler(&Impl::HotKeyCallback, 1, &spec, this,
                                        &hotkey_handler) != noErr) {
       LOG_WARN("CaptureToolkit: failed to install Carbon hotkey handler");
-      return;
+      return false;
     }
-
-    // Single unified global shortcut that opens the full Feishu-style toolbar
-    // (Screenshot / Long Screenshot / Screen Record / OCR / Translate).
-    UInt32 keycode = 0;
-    UInt32 mods = 0;
-    if (ParseHotkeySpec(hotkey_config.screenshot, keycode, mods)) {
-      EventHotKeyID hk_id{};
-      hk_id.signature = 'YDCK';
-      hk_id.id = 1;
-      EventHotKeyRef ref = nullptr;
-      if (RegisterEventHotKey(keycode, mods, hk_id,
-                              GetApplicationEventTarget(), 0, &ref) == noErr &&
-          ref) {
-        hotkeys.push_back(ref);
-      } else {
-        LOG_WARN("CaptureToolkit: failed to register hotkey '{}'", hotkey_config.screenshot);
-      }
+    EventHotKeyID hk_id{};
+    hk_id.signature = kHotKeySignature;
+    hk_id.id = 1;
+    EventHotKeyRef ref = nullptr;
+    if (RegisterEventHotKey(keycode, mods, hk_id, GetApplicationEventTarget(), 0,
+                            &ref) != noErr || !ref) {
+      LOG_WARN("CaptureToolkit: failed to register hotkey '{}'", hotkey_config.screenshot);
+      return false;
     }
+    hotkeys.push_back(ref);
+    return true;
   }
 
   void UnregisterHotkeys() {
@@ -2502,30 +2744,48 @@ struct CaptureToolkit::Impl {
   }
 
   void DismissSelectionOverlay() {
-    if (overlay_window) {
-      [overlay_window orderOut:nil];
-      overlay_window = nil;
-    }
+    // The overlay's view calls this from its own mouse and key handlers.
+    RetireWindow(overlay_window);
+    overlay_window = nil;
+  }
+
+  bool IsActive() const {
+    return overlay_window || (video_recorder && [video_recorder isRecording]) ||
+           (scroll_session && [scroll_session isActive]);
   }
 
   void ShowShortcutSettings() {
+    std::weak_ptr<bool> token = alive;
     dispatch_async(dispatch_get_main_queue(), ^{
+      if (token.expired()) return;
       @autoreleasepool {
         if (settings_window) {
           [NSApp activateIgnoringOtherApps:YES];
           [settings_window makeKeyAndOrderFront:nil];
           return;
         }
+        // While the panel is open the current shortcut must reach it as a key
+        // press. Registered, it would start a capture instead.
+        UnregisterHotkeys();
         YDShortcutSettingsWindow* win =
             [[YDShortcutSettingsWindow alloc] initWithHotkeys:hotkey_config];
         win.onApply = ^(const CaptureHotkeys& updated) {
           hotkey_config = updated;
-          SaveHotkeysToDisk(config_dir, hotkey_config);
-          RegisterHotkeys();
-          capture::ShowCaptureToast("快捷键已保存并生效");
+          const bool saved = SaveHotkeysToDisk(config_dir, hotkey_config);
+          if (!RegisterHotkeys()) {
+            capture::ShowCaptureToast("快捷键无法启用", "可能被其他应用占用，请换一个组合");
+          } else if (!saved) {
+            capture::ShowCaptureToast("快捷键已生效，但保存失败", "重启后会恢复原来的设置");
+          } else if (hotkey_config.screenshot.empty()) {
+            capture::ShowCaptureToast("已保存，全局快捷键已关闭");
+          } else {
+            capture::ShowCaptureToast("快捷键已保存并生效");
+          }
         };
         win.onClose = ^{
+          ReleaseWindowLater(settings_window);
           settings_window = nil;
+          if (hotkeys.empty()) RegisterHotkeys();
         };
         settings_window = win;
         [NSApp activateIgnoringOtherApps:YES];
@@ -2543,7 +2803,9 @@ struct CaptureToolkit::Impl {
   }
 
   void Trigger(CaptureMode mode) {
+    std::weak_ptr<bool> token = alive;
     dispatch_async(dispatch_get_main_queue(), ^{
+      if (token.expired()) return;
       @autoreleasepool {
         if (mode == CaptureMode::ScreenRecord && video_recorder &&
             [video_recorder isRecording]) {
@@ -2558,7 +2820,11 @@ struct CaptureToolkit::Impl {
         NSScreen* screen = ScreenUnderCursor();
         if (!screen) return;
 
-        CaptureScreenWithSCK(screen, [this, screen, mode](CGImageRef screenShot) {
+        const uint64_t request = ++capture_request;
+        CaptureScreenWithSCK(screen, [this, token, request, screen, mode](CGImageRef captured) {
+          // Owns the image: the overlay may go away without reporting an action.
+          std::shared_ptr<CGImage> screenShot(captured, CGImageRelease);
+          if (token.expired() || request != capture_request) return;
           if (!screenShot) {
             capture::ShowCaptureToast(
                 "无法捕获屏幕画面",
@@ -2568,7 +2834,10 @@ struct CaptureToolkit::Impl {
 
           YDSelectionOverlayWindow* win = [[YDSelectionOverlayWindow alloc]
               initWithContentRect:screen.frame
-                        styleMask:NSWindowStyleMaskBorderless
+                        // Takes key input without activating YunDesk. Activating
+                        // would raise the main window over the area being recorded
+                        // and leave the focus there afterwards.
+                        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                           backing:NSBackingStoreBuffered
                             defer:NO];
           win.level = NSScreenSaverWindowLevel;
@@ -2581,67 +2850,51 @@ struct CaptureToolkit::Impl {
 
           YDSelectionOverlayView* view = [[YDSelectionOverlayView alloc]
               initWithFrame:NSMakeRect(0, 0, screen.frame.size.width, screen.frame.size.height)
-                screenImage:screenShot
+                screenImage:screenShot.get()
                        mode:mode];
 
-          CGImageRetain(screenShot);
           view.onAction = ^(SelectionAction action, NSRect localRect, CGImageRef annotatedCrop) {
             DismissSelectionOverlay();
-            if (action == SelectionAction::Cancel) {
-              CGImageRelease(screenShot);
-              active.store(false, std::memory_order_release);
-              return;
-            }
+            if (action == SelectionAction::Cancel) return;
 
             if (action == SelectionAction::RecordVideo) {
-              CGImageRelease(screenShot);
-              if (!video_recorder) {
-                video_recorder = [[YDRegionVideoRecorder alloc] init];
-                video_recorder.onStopped = ^{
-                  active.store(false, std::memory_order_release);
-                };
+              if (!video_recorder) video_recorder = [[YDRegionVideoRecorder alloc] init];
+              if ([video_recorder isRecording]) {
+                capture::ShowCaptureToast("正在录制中，请先停止当前录制");
+                return;
               }
-              active.store(true, std::memory_order_release);
-              if (![video_recorder startRecordingScreen:screen
-                                          localCropRect:localRect
-                                                saveDir:save_dir]) {
-                active.store(false, std::memory_order_release);
-              }
+              [video_recorder startRecordingScreen:screen localCropRect:localRect saveDir:save_dir];
               return;
             }
 
             if (action == SelectionAction::LongScreenshot) {
-              CGImageRelease(screenShot);
-              if (!scroll_session) {
-                scroll_session = [[YDScrollCaptureSession alloc] init];
-              }
-              scroll_session.onFinished = ^{
-                active.store(false, std::memory_order_release);
-              };
-              active.store(true, std::memory_order_release);
-              [scroll_session startWithScreen:screen
-                                localCropRect:localRect
-                                      saveDir:save_dir];
+              if (!scroll_session) scroll_session = [[YDScrollCaptureSession alloc] init];
+              [scroll_session startWithScreen:screen localCropRect:localRect saveDir:save_dir];
               return;
             }
 
             CGImageRef finalImg = annotatedCrop
                 ? CGImageRetain(annotatedCrop)
-                : CropScreenCGImage(screenShot, screen, localRect);
-            CGImageRelease(screenShot);
-            active.store(false, std::memory_order_release);
-            if (!finalImg) return;
+                : CropScreenCGImage(screenShot.get(), screen, localRect);
+            if (!finalImg) {
+              capture::ShowCaptureToast("截图失败，请重试");
+              return;
+            }
 
             switch (action) {
               case SelectionAction::Copy:
                 if (CopyCGImageToPasteboard(finalImg)) {
                   capture::ShowCaptureToast("截图已复制到剪贴板");
+                } else {
+                  capture::ShowCaptureToast("截图复制失败，请重试");
                 }
                 break;
               case SelectionAction::Save: {
-                std::string path = MakeTimestampPath(save_dir, "screenshot", "png");
+                std::string path = capture::MakeCapturePath(save_dir, "screenshot", "png");
                 if (SaveCGImageToPng(finalImg, path)) {
                   capture::ShowCaptureToast("截图已保存", path, path);
+                } else {
+                  ShowSaveFailedToast(save_dir);
                 }
                 break;
               }
@@ -2670,11 +2923,8 @@ struct CaptureToolkit::Impl {
             CGImageRelease(finalImg);
           };
 
-          CGImageRelease(screenShot);
           win.contentView = view;
           overlay_window = win;
-          active.store(true, std::memory_order_release);
-          [NSApp activateIgnoringOtherApps:YES];
           [win makeKeyAndOrderFront:nil];
           [win makeFirstResponder:view];
         });
@@ -2699,19 +2949,16 @@ bool CaptureToolkit::Initialize(const std::string& save_dir,
 
 void CaptureToolkit::Shutdown() {
   if (!impl_) return;
-  impl_->UnregisterHotkeys();
+  impl_->alive.reset();
   impl_->DismissSelectionOverlay();
-  if (impl_->settings_window) {
-    [impl_->settings_window close];
-    impl_->settings_window = nil;
-  }
-  if (impl_->video_recorder && [impl_->video_recorder isRecording]) {
-    [impl_->video_recorder stopRecording];
-  }
+  // Closing the settings panel registers the shortcut again, so unregister last.
+  [impl_->settings_window close];
+  impl_->UnregisterHotkeys();
+  // Quitting must not leave a truncated, unplayable recording behind.
+  [impl_->video_recorder stopRecordingAndWait];
   if (impl_->scroll_session && [impl_->scroll_session isActive]) {
     [impl_->scroll_session cancel];
   }
-  impl_->active.store(false, std::memory_order_release);
 }
 
 void CaptureToolkit::Trigger(CaptureMode mode) {
@@ -2731,7 +2978,7 @@ bool CaptureToolkit::IsRecording() const {
 }
 
 bool CaptureToolkit::IsActive() const {
-  return impl_ && impl_->active.load(std::memory_order_acquire);
+  return impl_ && impl_->IsActive();
 }
 
 CaptureHotkeys CaptureToolkit::Hotkeys() const {
@@ -2741,9 +2988,8 @@ CaptureHotkeys CaptureToolkit::Hotkeys() const {
 bool CaptureToolkit::SetHotkeys(const CaptureHotkeys& hotkeys) {
   if (!impl_) return false;
   impl_->hotkey_config = hotkeys;
-  SaveHotkeysToDisk(impl_->config_dir, impl_->hotkey_config);
-  impl_->RegisterHotkeys();
-  return true;
+  const bool saved = SaveHotkeysToDisk(impl_->config_dir, impl_->hotkey_config);
+  return impl_->RegisterHotkeys() && saved;
 }
 
 std::string CaptureToolkit::HotkeyDisplayLabel(CaptureMode mode) const {

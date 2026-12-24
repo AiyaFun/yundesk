@@ -2680,6 +2680,7 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
       config_center_->IsEnablePrivacyScreen());
   main->set_privacy_local_unlock_allowed(config_center_->IsPrivacyLocalUnlockAllowed());
 #ifdef __APPLE__
+  main->set_capture_toolkit_available(true);
   main->set_auto_virtual_display_available(true);
   main->set_auto_virtual_display(config_center_->IsAutoVirtualDisplay());
   main->set_immersive_fullscreen_available(true);

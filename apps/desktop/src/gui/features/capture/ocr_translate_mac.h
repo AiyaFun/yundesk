@@ -8,17 +8,10 @@
 #include <string>
 #include <vector>
 
+#include "features/capture/ocr_layout.h"
+
 namespace crossdesk {
 namespace capture {
-
-struct OcrBlock {
-  std::string text;
-  // Normalized [0, 1] coordinates in top-left origin space.
-  double x = 0.0;
-  double y = 0.0;
-  double w = 0.0;
-  double h = 0.0;
-};
 
 // Detects default target language ("en" if mostly CJK, otherwise "zh-CN").
 std::string DetectDefaultTargetLanguage(const std::string& utf8_text);

@@ -6,13 +6,12 @@
 #import <Vision/Vision.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <ctime>
 #include <filesystem>
-#include <iomanip>
 #include <sstream>
 
+#include "features/capture/capture_paths.h"
+#include "features/capture/capture_style_mac.h"
 #include "filesystem_utf8.h"
 #include "rd_log.h"
 
@@ -33,16 +32,6 @@ std::string FromNSString(NSString* ns) {
   if (!ns) return {};
   const char* utf8 = [ns UTF8String];
   return utf8 ? std::string(utf8) : std::string();
-}
-
-std::string TimestampFilename(const std::string& prefix, const std::string& ext) {
-  auto now = std::chrono::system_clock::now();
-  std::time_t tt = std::chrono::system_clock::to_time_t(now);
-  std::tm tm_buf{};
-  localtime_r(&tt, &tm_buf);
-  std::ostringstream oss;
-  oss << prefix << "_" << std::put_time(&tm_buf, "%Y%m%d_%H%M%S") << "." << ext;
-  return oss.str();
 }
 
 bool SaveNSImageToPng(NSImage* image, const std::string& path) {
@@ -184,6 +173,13 @@ bool ParseMyMemoryJson(NSData* data, std::string& out_translated) {
   NSError* err = nil;
   id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&err];
   if (err || ![json isKindOfClass:[NSDictionary class]]) return false;
+  // Failures (quota, over 500 characters) still arrive as HTTP 200 with the
+  // error message in translatedText; only responseStatus tells them apart. It is
+  // a number on success and may be a string on failure.
+  id status = ((NSDictionary*)json)[@"responseStatus"];
+  if (![status respondsToSelector:@selector(integerValue)] || [status integerValue] != 200) {
+    return false;
+  }
   id resp = ((NSDictionary*)json)[@"responseData"];
   if (![resp isKindOfClass:[NSDictionary class]]) return false;
   id text = ((NSDictionary*)resp)[@"translatedText"];
@@ -203,32 +199,41 @@ void TranslateSingleStringAsync(
   }
 
   NSString* ns_text = ToNSString(text);
-  NSString* encoded =
-      [ns_text stringByAddingPercentEncodingWithAllowedCharacters:
-                   [NSCharacterSet URLQueryAllowedCharacterSet]];
   // Also escape '&', '+', '=' inside the query value.
   NSMutableCharacterSet* strict =
       [[NSCharacterSet URLQueryAllowedCharacterSet] mutableCopy];
   [strict removeCharactersInString:@"&+=#%"];
-  encoded = [ns_text stringByAddingPercentEncodingWithAllowedCharacters:strict];
+  NSString* encoded = [ns_text stringByAddingPercentEncodingWithAllowedCharacters:strict];
 
-  NSString* url_str = [NSString
-      stringWithFormat:
-          @"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=%@&dt=t&q=%@",
-          ToNSString(target_lang), encoded ? encoded : @""];
-  NSURL* url = [NSURL URLWithString:url_str];
+  // The text goes in the body: a full page of Chinese is nine bytes per
+  // character once escaped and does not fit in a URL.
+  NSMutableURLRequest* request = [NSMutableURLRequest
+      requestWithURL:[NSURL URLWithString:
+                                [NSString stringWithFormat:
+                                              @"https://translate.googleapis.com/translate_a/"
+                                              @"single?client=gtx&sl=auto&tl=%@&dt=t",
+                                              ToNSString(target_lang)]]];
+  request.HTTPMethod = @"POST";
+  [request setValue:@"application/x-www-form-urlencoded;charset=UTF-8"
+      forHTTPHeaderField:@"Content-Type"];
+  request.HTTPBody = [[@"q=" stringByAppendingString:encoded ?: @""]
+      dataUsingEncoding:NSUTF8StringEncoding];
 
-  NSURLSessionConfiguration* cfg =
-      [NSURLSessionConfiguration ephemeralSessionConfiguration];
-  cfg.timeoutIntervalForRequest = 10.0;
-  cfg.timeoutIntervalForResource = 15.0;
-  NSURLSession* session = [NSURLSession sessionWithConfiguration:cfg];
+  // A session is never freed until it is invalidated, so all requests share one.
+  static NSURLSession* session = nil;
+  static dispatch_once_t session_once;
+  dispatch_once(&session_once, ^{
+    NSURLSessionConfiguration* cfg =
+        [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    cfg.timeoutIntervalForRequest = 10.0;
+    cfg.timeoutIntervalForResource = 15.0;
+    session = [NSURLSession sessionWithConfiguration:cfg];
+  });
 
   auto cb_copy = callback;
-  std::string text_copy = text;
   std::string lang_copy = target_lang;
 
-  [[session dataTaskWithURL:url
+  [[session dataTaskWithRequest:request
           completionHandler:^(NSData* data, NSURLResponse* response, NSError* error) {
             std::string translated;
             if (!error && ParseGoogleTranslateJson(data, translated)) {
@@ -238,12 +243,11 @@ void TranslateSingleStringAsync(
               return;
             }
 
-            // Fallback: MyMemory free API.
-            std::string src_lang = (lang_copy == "en") ? "zh-CN" : "en";
+            // Fallback: MyMemory free API (limited to 500 characters).
             NSString* fallback_url_str = [NSString
-                stringWithFormat:
-                    @"https://api.mymemory.translated.net/get?q=%@&langpair=%@|%@",
-                    encoded ? encoded : @"", ToNSString(src_lang), ToNSString(lang_copy)];
+                stringWithFormat:@"https://api.mymemory.translated.net/get?q=%@"
+                                 @"&langpair=Autodetect%%7C%@",
+                                 encoded ? encoded : @"", ToNSString(lang_copy)];
             NSURL* fb_url = [NSURL URLWithString:fallback_url_str];
             [[session dataTaskWithURL:fb_url
                     completionHandler:^(NSData* fb_data, NSURLResponse* fb_resp,
@@ -277,22 +281,37 @@ NSMutableArray<NSWindow*>* ActivePanels() {
   return panels;
 }
 
+// Called from windowWillClose:, where AppKit is still using the window. Dropping
+// the last reference there would free it in the middle of -close.
+void ReleasePanelLater(NSWindow* panel) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [ActivePanels() removeObject:panel];
+  });
+}
+
 }  // namespace
 
 std::string DetectDefaultTargetLanguage(const std::string& utf8_text) {
   NSString* ns = ToNSString(utf8_text);
   NSUInteger cjk_count = 0;
+  NSUInteger kana_hangul_count = 0;
   NSUInteger letter_count = 0;
   for (NSUInteger i = 0; i < ns.length; ++i) {
     unichar ch = [ns characterAtIndex:i];
     if ((ch >= 0x4E00 && ch <= 0x9FFF) || (ch >= 0x3400 && ch <= 0x4DBF)) {
       ++cjk_count;
       ++letter_count;
+    } else if ((ch >= 0x3041 && ch <= 0x30FA) || (ch >= 0xAC00 && ch <= 0xD7A3)) {
+      ++kana_hangul_count;
+      ++letter_count;
     } else if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
       ++letter_count;
     }
   }
-  if (letter_count > 0 && static_cast<double>(cjk_count) / letter_count >= 0.25) {
+  // Japanese and Korean text mixes in Han characters; that does not make it
+  // Chinese, so it still gets translated into Chinese.
+  if (kana_hangul_count * 5 >= letter_count) return "zh-CN";
+  if (static_cast<double>(cjk_count) / letter_count >= 0.25) {
     return "en";
   }
   return "zh-CN";
@@ -353,25 +372,7 @@ void RunVisionOcrAsync(
 
       CGImageRelease(image);
 
-      // Sort blocks top-to-bottom, left-to-right (grouping nearly same Y lines).
-      std::sort(blocks.begin(), blocks.end(),
-                [](const OcrBlock& a, const OcrBlock& b) {
-                  if (std::abs(a.y - b.y) > 0.015) return a.y < b.y;
-                  return a.x < b.x;
-                });
-
-      std::string full_text;
-      for (size_t i = 0; i < blocks.size(); ++i) {
-        if (i > 0) {
-          // Same line? join with space; new line? join with newline.
-          if (std::abs(blocks[i].y - blocks[i - 1].y) <= 0.015) {
-            full_text += " ";
-          } else {
-            full_text += "\n";
-          }
-        }
-        full_text += blocks[i].text;
-      }
+      __block std::string full_text = ArrangeOcrBlocks(blocks);
 
       dispatch_async(dispatch_get_main_queue(), ^{
         if (callback) callback(std::move(blocks), std::move(full_text), std::move(err_msg));
@@ -463,7 +464,12 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
       NSRect sf = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
       const bool has_reveal = (nsReveal.length > 0);
       const bool has_sub = (nsSubtitle.length > 0);
-      const CGFloat w = has_reveal ? 390.0 : 290.0;
+      NSFont* title_font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightSemibold];
+      const CGFloat title_w =
+          [nsTitle sizeWithAttributes:@{NSFontAttributeName : title_font}].width;
+      const CGFloat side_w = has_reveal ? 122.0 : 32.0;
+      const CGFloat w = std::clamp<CGFloat>(std::ceil(title_w) + side_w + 8.0,
+                                            has_reveal ? 390.0 : 290.0, 560.0);
       const CGFloat h = !has_sub ? 46.0 : 64.0;
       NSRect frame = NSMakeRect(NSMidX(sf) - w / 2.0, NSMaxY(sf) - h - 24.0, w, h);
 
@@ -480,18 +486,12 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
           NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorTransient;
       panel.revealPath = nsReveal;
 
-      NSView* root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
-      root.wantsLayer = YES;
-      root.layer.backgroundColor =
-          [[NSColor colorWithCalibratedRed:0.11 green:0.13 blue:0.18 alpha:0.96] CGColor];
-      root.layer.cornerRadius = 12.0;
-      root.layer.borderWidth = 1.0;
-      root.layer.borderColor = [[NSColor colorWithWhite:1.0 alpha:0.20] CGColor];
+      NSView* root = style::MakePanelBackground(NSMakeRect(0, 0, w, h), 12.0);
 
-      const CGFloat text_w = has_reveal ? (w - 122.0) : (w - 28.0);
+      const CGFloat text_w = w - side_w;
       NSTextField* title_lbl = [NSTextField labelWithString:nsTitle];
-      title_lbl.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightSemibold];
-      title_lbl.textColor = [NSColor whiteColor];
+      title_lbl.font = title_font;
+      title_lbl.textColor = style::Text();
       title_lbl.lineBreakMode = NSLineBreakByTruncatingTail;
       title_lbl.frame =
           NSMakeRect(16, !has_sub ? 13 : 34, text_w, 18);
@@ -500,27 +500,15 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
       if (has_sub) {
         NSTextField* sub_lbl = [NSTextField labelWithString:nsSubtitle];
         sub_lbl.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightRegular];
-        sub_lbl.textColor = [NSColor colorWithWhite:0.86 alpha:1.0];
+        sub_lbl.textColor = style::SecondaryText();
         sub_lbl.lineBreakMode = NSLineBreakByTruncatingMiddle;
         sub_lbl.frame = NSMakeRect(16, 12, text_w, 16);
         [root addSubview:sub_lbl];
       }
 
       if (has_reveal) {
-        NSButton* btn = [[NSButton alloc] initWithFrame:NSMakeRect(w - 100, (h - 28) / 2.0, 88, 28)];
-        btn.bordered = NO;
-        btn.wantsLayer = YES;
-        btn.layer.backgroundColor =
-            [[NSColor colorWithCalibratedRed:0.15 green:0.52 blue:0.98 alpha:1.0] CGColor];
-        btn.layer.cornerRadius = 6.0;
-        btn.attributedTitle = [[NSAttributedString alloc]
-            initWithString:@"访达中显示"
-                attributes:@{
-                  NSFontAttributeName : [NSFont systemFontOfSize:12.0 weight:NSFontWeightSemibold],
-                  NSForegroundColorAttributeName : [NSColor whiteColor],
-                }];
-        btn.target = panel;
-        btn.action = @selector(revealFile:);
+        NSButton* btn = style::MakePrimaryButton(@"访达中显示", panel, @selector(revealFile:),
+                                                 NSMakeRect(w - 100, (h - 28) / 2.0, 88, 28));
         [root addSubview:btn];
       }
 
@@ -572,6 +560,7 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
     saveDir_ = dir;
     self.title = @"YunDesk · 截图文字提取 (OCR)";
     self.level = NSFloatingWindowLevel;
+    self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     self.delegate = self;
     self.releasedWhenClosed = NO;
 
@@ -580,7 +569,7 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
 
     self.statusLabel = [NSTextField labelWithString:@"正在使用 Apple Vision 离线识别文字..."];
     self.statusLabel.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium];
-    self.statusLabel.textColor = [NSColor secondaryLabelColor];
+    self.statusLabel.textColor = crossdesk::capture::style::SecondaryText();
     self.statusLabel.frame = NSMakeRect(16, h - 32, w - 32, 18);
     self.statusLabel.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
     [content addSubview:self.statusLabel];
@@ -600,20 +589,14 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
     scroll.documentView = self.textView;
     [content addSubview:scroll];
 
-    NSButton* copyBtn = [NSButton buttonWithTitle:@"复制全文"
-                                           target:self
-                                           action:@selector(copyAll:)];
-    copyBtn.bezelStyle = NSBezelStyleRounded;
+    NSButton* copyBtn = crossdesk::capture::style::MakePrimaryButton(
+        @"复制全文", self, @selector(copyAll:), NSMakeRect(w - 110, 14, 94, 28));
     copyBtn.keyEquivalent = @"\r";
-    copyBtn.frame = NSMakeRect(w - 110, 14, 94, 28);
     copyBtn.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
     [content addSubview:copyBtn];
 
-    NSButton* trBtn = [NSButton buttonWithTitle:@"直接翻译"
-                                         target:self
-                                         action:@selector(openTranslate:)];
-    trBtn.bezelStyle = NSBezelStyleRounded;
-    trBtn.frame = NSMakeRect(w - 212, 14, 94, 28);
+    NSButton* trBtn = crossdesk::capture::style::MakeSecondaryButton(
+        @"直接翻译", self, @selector(openTranslate:), NSMakeRect(w - 212, 14, 94, 28));
     trBtn.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
     [content addSubview:trBtn];
 
@@ -670,7 +653,7 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
 
 - (void)windowWillClose:(NSNotification*)notification {
   (void)notification;
-  [crossdesk::capture::ActivePanels() removeObject:self];
+  crossdesk::capture::ReleasePanelLater(self);
 }
 
 @end
@@ -684,10 +667,13 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
   std::vector<crossdesk::capture::OcrBlock> ocrBlocks_;
   std::vector<std::string> translatedBlocks_;
   std::string targetLang_;
+  BOOL userPickedLanguage_;
+  NSUInteger translateRequest_;
 }
 @property(nonatomic, strong) NSTextField* statusLabel;
 @property(nonatomic, strong) NSPopUpButton* langPopup;
 @property(nonatomic, strong) NSSegmentedControl* modeSegment;
+@property(nonatomic, strong) NSSplitView* textSplit;
 @property(nonatomic, strong) NSScrollView* origScroll;
 @property(nonatomic, strong) NSTextView* origTextView;
 @property(nonatomic, strong) NSScrollView* transScroll;
@@ -717,6 +703,7 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
     targetLang_ = "zh-CN";
     self.title = @"YunDesk · 截图直接翻译";
     self.level = NSFloatingWindowLevel;
+    self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     self.delegate = self;
     self.releasedWhenClosed = NO;
 
@@ -726,7 +713,7 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
     // Top bar: status + view mode toggle + target language picker
     self.statusLabel = [NSTextField labelWithString:@"正在识别文字并翻译..."];
     self.statusLabel.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium];
-    self.statusLabel.textColor = [NSColor secondaryLabelColor];
+    self.statusLabel.textColor = crossdesk::capture::style::SecondaryText();
     self.statusLabel.frame = NSMakeRect(16, h - 34, 240, 18);
     self.statusLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
     [content addSubview:self.statusLabel];
@@ -754,8 +741,16 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
     const CGFloat body_h = h - 102;
     const CGFloat half_h = (body_h - 10) / 2.0;
 
+    // The split view shares extra height between both halves on resize. With
+    // plain autoresizing each half grew by the full amount and they overlapped.
+    self.textSplit = [[NSSplitView alloc] initWithFrame:NSMakeRect(16, 54, w - 32, body_h)];
+    self.textSplit.vertical = NO;
+    self.textSplit.dividerStyle = NSSplitViewDividerStylePaneSplitter;
+    self.textSplit.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [content addSubview:self.textSplit];
+
     self.origScroll = [[NSScrollView alloc]
-        initWithFrame:NSMakeRect(16, 54 + half_h + 10, w - 32, half_h)];
+        initWithFrame:NSMakeRect(0, 0, w - 32, half_h)];
     self.origScroll.hasVerticalScroller = YES;
     self.origScroll.borderType = NSBezelBorder;
     self.origScroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -766,10 +761,10 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
     self.origTextView.textContainerInset = NSMakeSize(8, 8);
     self.origTextView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     self.origScroll.documentView = self.origTextView;
-    [content addSubview:self.origScroll];
+    [self.textSplit addSubview:self.origScroll];
 
     self.transScroll = [[NSScrollView alloc]
-        initWithFrame:NSMakeRect(16, 54, w - 32, half_h)];
+        initWithFrame:NSMakeRect(0, 0, w - 32, half_h)];
     self.transScroll.hasVerticalScroller = YES;
     self.transScroll.borderType = NSBezelBorder;
     self.transScroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -780,7 +775,8 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
     self.transTextView.textContainerInset = NSMakeSize(8, 8);
     self.transTextView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     self.transScroll.documentView = self.transTextView;
-    [content addSubview:self.transScroll];
+    [self.textSplit addSubview:self.transScroll];
+    [self.textSplit adjustSubviews];
 
     // Overlay image view (hidden by default until user switches to "译图覆盖")
     self.overlayImageView =
@@ -792,28 +788,19 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
     [content addSubview:self.overlayImageView];
 
     // Bottom buttons
-    NSButton* copyTextBtn = [NSButton buttonWithTitle:@"复制译文"
-                                               target:self
-                                               action:@selector(copyTranslatedText:)];
-    copyTextBtn.bezelStyle = NSBezelStyleRounded;
+    NSButton* copyTextBtn = crossdesk::capture::style::MakePrimaryButton(
+        @"复制译文", self, @selector(copyTranslatedText:), NSMakeRect(w - 110, 14, 94, 28));
     copyTextBtn.keyEquivalent = @"\r";
-    copyTextBtn.frame = NSMakeRect(w - 110, 14, 94, 28);
     copyTextBtn.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
     [content addSubview:copyTextBtn];
 
-    NSButton* copyImgBtn = [NSButton buttonWithTitle:@"复制译图"
-                                              target:self
-                                              action:@selector(copyOverlayImage:)];
-    copyImgBtn.bezelStyle = NSBezelStyleRounded;
-    copyImgBtn.frame = NSMakeRect(w - 212, 14, 94, 28);
+    NSButton* copyImgBtn = crossdesk::capture::style::MakeSecondaryButton(
+        @"复制译图", self, @selector(copyOverlayImage:), NSMakeRect(w - 212, 14, 94, 28));
     copyImgBtn.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
     [content addSubview:copyImgBtn];
 
-    NSButton* saveImgBtn = [NSButton buttonWithTitle:@"保存译图"
-                                              target:self
-                                              action:@selector(saveOverlayImage:)];
-    saveImgBtn.bezelStyle = NSBezelStyleRounded;
-    saveImgBtn.frame = NSMakeRect(w - 314, 14, 94, 28);
+    NSButton* saveImgBtn = crossdesk::capture::style::MakeSecondaryButton(
+        @"保存译图", self, @selector(saveOverlayImage:), NSMakeRect(w - 314, 14, 94, 28));
     saveImgBtn.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
     [content addSubview:saveImgBtn];
 
@@ -851,12 +838,11 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
         s->ocrBlocks_ = std::move(blocks);
         s.origTextView.string = crossdesk::capture::ToNSString(full_text);
 
-        // Auto-select target language: Chinese -> English, otherwise -> Chinese.
-        s->targetLang_ = crossdesk::capture::DetectDefaultTargetLanguage(full_text);
-        if (s->targetLang_ == "en") {
-          [s.langPopup selectItemAtIndex:1];
-        } else {
-          [s.langPopup selectItemAtIndex:0];
+        // Auto-select target language: Chinese -> English, otherwise -> Chinese,
+        // unless the user already chose one while the text was being recognized.
+        if (!s->userPickedLanguage_) {
+          s->targetLang_ = crossdesk::capture::DetectDefaultTargetLanguage(full_text);
+          [s.langPopup selectItemAtIndex:s->targetLang_ == "en" ? 1 : 0];
         }
         [s runTranslateOnly];
       });
@@ -865,13 +851,15 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
 - (void)runTranslateOnly {
   if (ocrBlocks_.empty()) return;
   self.statusLabel.stringValue = @"正在翻译...";
+  const NSUInteger request = ++translateRequest_;
   __weak YDTranslateResultWindow* weakSelf = self;
   crossdesk::capture::RunTranslateBlocksAsync(
       ocrBlocks_, targetLang_,
-      [weakSelf](std::vector<std::string> translated_blocks,
-                 std::string full_translated, std::string error) {
+      [weakSelf, request](std::vector<std::string> translated_blocks,
+                          std::string full_translated, std::string error) {
         YDTranslateResultWindow* s = weakSelf;
-        if (!s) return;
+        // The language was changed again; a newer request is on its way.
+        if (!s || s->translateRequest_ != request) return;
         if (!error.empty()) {
           s.statusLabel.stringValue = crossdesk::capture::ToNSString(error);
           return;
@@ -889,13 +877,13 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
 - (void)modeChanged:(id)sender {
   (void)sender;
   const bool show_overlay = (self.modeSegment.selectedSegment == 1);
-  self.origScroll.hidden = show_overlay;
-  self.transScroll.hidden = show_overlay;
+  self.textSplit.hidden = show_overlay;
   self.overlayImageView.hidden = !show_overlay;
 }
 
 - (void)languageChanged:(id)sender {
   (void)sender;
+  userPickedLanguage_ = YES;
   switch (self.langPopup.indexOfSelectedItem) {
     case 0: targetLang_ = "zh-CN"; break;
     case 1: targetLang_ = "en"; break;
@@ -923,15 +911,17 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
 - (void)saveOverlayImage:(id)sender {
   (void)sender;
   if (!self.renderedOverlay) return;
-  std::string file = saveDir_ + "/" + crossdesk::capture::TimestampFilename("translate", "png");
+  std::string file = crossdesk::capture::MakeCapturePath(saveDir_, "translate", "png");
   if (crossdesk::capture::SaveNSImageToPng(self.renderedOverlay, file)) {
     crossdesk::capture::ShowCaptureToast("译图已保存", file, file);
+  } else {
+    crossdesk::capture::ShowCaptureToast("译图保存失败", "请检查保存目录的权限：" + saveDir_);
   }
 }
 
 - (void)windowWillClose:(NSNotification*)notification {
   (void)notification;
-  [crossdesk::capture::ActivePanels() removeObject:self];
+  crossdesk::capture::ReleasePanelLater(self);
 }
 
 @end

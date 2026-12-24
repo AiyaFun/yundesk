@@ -177,6 +177,20 @@ function setup_targets()
         add_includedirs("apps/desktop/src/platform/macos/input")
         add_files("apps/desktop/tests/macos_keyboard_modifier_state_test.cpp")
 
+    target("scroll_stitcher_test")
+        set_kind("binary")
+        set_default(false)
+        add_includedirs("apps/desktop/src/gui")
+        add_files("apps/desktop/tests/scroll_stitcher_test.cpp",
+            "apps/desktop/src/gui/features/capture/scroll_stitcher.cpp")
+
+    target("ocr_layout_test")
+        set_kind("binary")
+        set_default(false)
+        add_includedirs("apps/desktop/src/gui")
+        add_files("apps/desktop/tests/ocr_layout_test.cpp",
+            "apps/desktop/src/gui/features/capture/ocr_layout.cpp")
+
     target("input_stability_test")
         set_kind("binary")
         set_default(false)
@@ -852,6 +866,7 @@ function setup_targets()
                 "apps/desktop/src/platform/macos/gui/native_cursor_mac.mm",
                 "apps/desktop/src/gui/features/chat/video_recorder_mac.mm",
                 "apps/desktop/src/gui/features/capture/capture_toolkit_mac.mm",
+                "apps/desktop/src/gui/features/capture/ocr_layout.cpp",
                 "apps/desktop/src/gui/features/capture/ocr_translate_mac.mm")
             add_mxxflags("-fobjc-arc")
             add_frameworks("Security", "UniformTypeIdentifiers", "Vision", "Carbon", "ScreenCaptureKit", {public = true})

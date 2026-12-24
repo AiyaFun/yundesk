@@ -1,3 +1,5 @@
+// Release builds define NDEBUG; the checks below must run regardless.
+#undef NDEBUG
 #include <cassert>
 #include <cstdint>
 #include <iostream>
@@ -50,6 +52,82 @@ std::vector<uint8_t> SliceViewport(const std::vector<uint8_t>& page, int w,
   return frame;
 }
 
+void FillRow(std::vector<uint8_t>& img, int w, int y, int x0, int x1, uint8_t v) {
+  for (int x = x0; x < x1; ++x) {
+    const size_t p = (static_cast<size_t>(y) * w + x) * 4;
+    img[p] = img[p + 1] = img[p + 2] = v;
+  }
+}
+
+// The height limit must cut the bottom of the page, not a strip in the middle.
+void TestHeightLimitKeepsRowsContiguous() {
+  const int w = 400, view_h = 300;
+  const auto page = MakeSyntheticPage(w, 700);
+  crossdesk::ScrollStitcher::Config config;
+  config.max_height = view_h + 50;
+  crossdesk::ScrollStitcher stitcher(config);
+  const auto f0 = SliceViewport(page, w, view_h, 0);
+  const auto f1 = SliceViewport(page, w, view_h, 120);
+  assert(stitcher.AppendFrame(f0.data(), w, view_h, w * 4));
+  assert(stitcher.AppendFrame(f1.data(), w, view_h, w * 4));
+  assert(stitcher.Height() == config.max_height);
+  assert(stitcher.Full());
+  for (int y = 0; y < stitcher.Height(); ++y) {
+    const size_t p = (static_cast<size_t>(y) * w + 50) * 4;
+    assert(stitcher.RgbaPixels()[p] == page[p]);
+  }
+}
+
+// A page whose lower part is blank, or only has vertical rules, looks the same
+// at every offset there. The offset has to come from the text above it.
+void TestBlankLowerPart(bool vertical_rules) {
+  const int w = 400, view_h = 300, page_h = 700;
+  std::vector<uint8_t> page(static_cast<size_t>(w) * page_h * 4, 255);
+  if (vertical_rules) {
+    for (int y = 0; y < page_h; ++y) {
+      for (int x = 40; x < w; x += 60) FillRow(page, w, y, x, x + 4, 0);
+    }
+  }
+  const auto text = MakeSyntheticPage(w, 95);
+  std::copy(text.begin(), text.end(), page.begin());
+  crossdesk::ScrollStitcher stitcher;
+  const auto f0 = SliceViewport(page, w, view_h, 0);
+  const auto f1 = SliceViewport(page, w, view_h, 30);
+  assert(stitcher.AppendFrame(f0.data(), w, view_h, w * 4));
+  assert(stitcher.AppendFrame(f1.data(), w, view_h, w * 4));
+  std::cout << "Blank lower part: " << stitcher.Height() << " (expected "
+            << view_h + 30 << ")\n";
+  assert(stitcher.Height() == view_h + 30);
+}
+
+// Nothing to align on: refuse instead of inventing an offset.
+void TestNothingToAlign() {
+  const int w = 400, view_h = 300;
+  std::vector<uint8_t> white(static_cast<size_t>(w) * view_h * 4, 255);
+  std::vector<uint8_t> grey(static_cast<size_t>(w) * view_h * 4, 200);
+  crossdesk::ScrollStitcher stitcher;
+  assert(stitcher.AppendFrame(white.data(), w, view_h, w * 4));
+  assert(!stitcher.AppendFrame(grey.data(), w, view_h, w * 4));
+  assert(stitcher.Unmatched());
+  assert(stitcher.Height() == view_h);
+}
+
+// Every size a user can select must be handled without touching memory outside
+// the frame; run under ASan to make this meaningful.
+void TestSmallFrames() {
+  const int w = 60;
+  const auto page = MakeSyntheticPage(w, 400);
+  for (int h = 2; h < 130; ++h) {
+    crossdesk::ScrollStitcher stitcher;
+    std::vector<uint8_t> f0(page.begin(), page.begin() + static_cast<size_t>(w) * h * 4);
+    std::vector<uint8_t> f1(page.begin() + static_cast<size_t>(w) * 10 * 4,
+                            page.begin() + static_cast<size_t>(w) * (10 + h) * 4);
+    const bool usable = h >= crossdesk::ScrollStitcher::kMinFrameHeight;
+    assert(stitcher.AppendFrame(f0.data(), w, h, w * 4) == usable);
+    stitcher.AppendFrame(f1.data(), w, h, w * 4);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -95,6 +173,12 @@ int main() {
       assert(canvas[idx + 2] == page[idx + 2]);
     }
   }
+
+  TestHeightLimitKeepsRowsContiguous();
+  TestBlankLowerPart(false);
+  TestBlankLowerPart(true);
+  TestNothingToAlign();
+  TestSmallFrames();
 
   std::cout << "ScrollStitcher test PASSED!\n";
   return 0;

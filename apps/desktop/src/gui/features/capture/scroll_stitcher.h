@@ -21,6 +21,9 @@ class ScrollStitcher {
     double max_match_mad = 11.0;
     // Minimum vertical scroll step (pixels) to commit an append.
     int min_scroll_px = 4;
+    // Minimum mean row-to-row luma change of the matched band. Blank areas and
+    // vertical rules look the same at every offset and cannot be aligned.
+    double min_row_detail = 0.25;
   };
 
   ScrollStitcher();
@@ -32,7 +35,14 @@ class ScrollStitcher {
   // stitched onto the canvas, false if unchanged or rejected.
   bool AppendFrame(const uint8_t* rgba, int width, int height, int bytes_per_row);
 
+  // Smallest frame height that leaves room for a match band.
+  static constexpr int kMinFrameHeight = 64;
+
   bool Empty() const { return canvas_.empty(); }
+  bool Full() const { return height_ >= config_.max_height; }
+  // True when the last frame had moved but could not be joined to the canvas
+  // (scrolled too far, scrolled up, or nothing to align on).
+  bool Unmatched() const { return unmatched_; }
   int Width() const { return width_; }
   int Height() const { return height_; }
   int FrameCount() const { return frame_count_; }
@@ -47,12 +57,11 @@ class ScrollStitcher {
   int width_ = 0;
   int height_ = 0;
   int frame_count_ = 0;
+  bool unmatched_ = false;
   std::vector<uint8_t> canvas_;
 
-  // Previous raw frame (full resolution RGBA) and downsampled luma for fast
-  // overlap estimation.
+  // Downsampled luma of the last stitched frame, for overlap estimation.
   int prev_height_ = 0;
-  std::vector<uint8_t> prev_rgba_;
   int prev_luma_w_ = 0;
   int prev_luma_h_ = 0;
   std::vector<uint8_t> prev_luma_;

@@ -1141,6 +1141,7 @@ export component MainWindow inherits Window {
     callback start-record-voice-shortcut();
     callback record-voice-shortcut(int, string);
     callback reset-voice-shortcut();
+    in property <bool> capture-toolkit-available: false;
     callback capture-toolkit-action(int);
     callback open-capture-shortcut-settings();
     private property <bool> saved-swap-macos-ctrl-cmd: false;
@@ -4191,33 +4192,33 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
-                    SettingsGroup {
+                    if root.capture-toolkit-available: SettingsGroup {
                         title: "截图、录屏与 OCR 翻译（无需远程即可使用）";
                         rows: 2;
                         SettingsRow {
                             label: "快捷启动"; divider: true;
                             SettingsButton {
-                                x: parent.width - 282px; y: 5px; width: 48px; height: 28px;
+                                x: parent.width - 318px; y: 5px; width: 56px; height: 28px;
                                 text: "截图";
                                 clicked => { root.capture-toolkit-action(0); }
                             }
                             SettingsButton {
-                                x: parent.width - 228px; y: 5px; width: 48px; height: 28px;
+                                x: parent.width - 256px; y: 5px; width: 56px; height: 28px;
                                 text: "录屏";
                                 clicked => { root.capture-toolkit-action(1); }
                             }
                             SettingsButton {
-                                x: parent.width - 174px; y: 5px; width: 48px; height: 28px;
+                                x: parent.width - 194px; y: 5px; width: 56px; height: 28px;
                                 text: "长图";
                                 clicked => { root.capture-toolkit-action(2); }
                             }
                             SettingsButton {
-                                x: parent.width - 120px; y: 5px; width: 52px; height: 28px;
+                                x: parent.width - 132px; y: 5px; width: 56px; height: 28px;
                                 text: "OCR";
                                 clicked => { root.capture-toolkit-action(3); }
                             }
                             SettingsButton {
-                                x: parent.width - 62px; y: 5px; width: 48px; height: 28px;
+                                x: parent.width - 70px; y: 5px; width: 56px; height: 28px;
                                 text: "翻译";
                                 clicked => { root.capture-toolkit-action(4); }
                             }
@@ -5740,33 +5741,33 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
-                        SettingsGroup {
+                        if root.capture-toolkit-available: SettingsGroup {
                             title: "截图、录屏与 OCR 翻译（无需远程即可使用）";
                             rows: 2;
                             SettingsRow {
                                 label: "快捷启动"; divider: true;
                                 SettingsButton {
-                                    x: parent.width - 282px; y: 4px; width: 48px; height: 28px;
+                                    x: parent.width - 318px; y: 4px; width: 56px; height: 28px;
                                     text: "截图";
                                     clicked => { root.capture-toolkit-action(0); }
                                 }
                                 SettingsButton {
-                                    x: parent.width - 228px; y: 4px; width: 48px; height: 28px;
+                                    x: parent.width - 256px; y: 4px; width: 56px; height: 28px;
                                     text: "录屏";
                                     clicked => { root.capture-toolkit-action(1); }
                                 }
                                 SettingsButton {
-                                    x: parent.width - 174px; y: 4px; width: 48px; height: 28px;
+                                    x: parent.width - 194px; y: 4px; width: 56px; height: 28px;
                                     text: "长图";
                                     clicked => { root.capture-toolkit-action(2); }
                                 }
                                 SettingsButton {
-                                    x: parent.width - 120px; y: 4px; width: 52px; height: 28px;
+                                    x: parent.width - 132px; y: 4px; width: 56px; height: 28px;
                                     text: "OCR";
                                     clicked => { root.capture-toolkit-action(3); }
                                 }
                                 SettingsButton {
-                                    x: parent.width - 62px; y: 4px; width: 48px; height: 28px;
+                                    x: parent.width - 70px; y: 4px; width: 56px; height: 28px;
                                     text: "翻译";
                                     clicked => { root.capture-toolkit-action(4); }
                                 }
