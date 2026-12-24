@@ -151,37 +151,26 @@ struct MacTrayImpl {
     if (trigger_capture) {
       const bool zh = (language_index == 0);
       const bool recording = is_recording && is_recording();
-      struct CaptureItemSpec {
-        const char *zh_title;
-        const char *en_title;
-        int mode;
-      };
-      const CaptureItemSpec capture_items[] = {
-          {"快速截图", "Quick Screenshot", 0},
-          {recording ? "停止录制" : "录制视频",
-           recording ? "Stop Recording" : "Record Video", 1},
-          {"滚动截长图", "Scrolling Long Screenshot", 2},
-          {"截图提取文字 (OCR)", "Screenshot OCR", 3},
-          {"截图直接翻译", "Screenshot Translate", 4},
-      };
-      for (const auto &spec : capture_items) {
-        std::string label = zh ? spec.zh_title : spec.en_title;
-        if (shortcut_label) {
-          std::string hk = shortcut_label(spec.mode);
-          if (!hk.empty() && hk != "未设置") {
-            label += "  " + hk;
-          }
-        }
-        NSString *title = NSStringFromUtf8(label);
-        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title
-                                                      action:@selector(captureAction:)
-                                               keyEquivalent:@""];
-        [item setTag:spec.mode];
-        [item setTarget:target];
-        [menu addItem:item];
+      std::string hk;
+      if (shortcut_label) {
+        hk = shortcut_label(0);
+        if (hk == "未设置") hk.clear();
       }
+      std::string main_label = recording
+          ? (zh ? "停止录制" : "Stop Recording")
+          : (zh ? "截图 / 录屏 / 翻译" : "Screenshot / Record / Translate");
+      if (!hk.empty()) main_label += "  " + hk;
+
+      NSMenuItem *capture_item = [[NSMenuItem alloc]
+          initWithTitle:NSStringFromUtf8(main_label)
+                 action:@selector(captureAction:)
+          keyEquivalent:@""];
+      [capture_item setTag:recording ? 1 : 0];
+      [capture_item setTarget:target];
+      [menu addItem:capture_item];
+
       if (open_shortcut_settings) {
-        NSString *sc_title = NSStringFromUtf8(zh ? "自定义快捷键..." : "Customize Shortcuts...");
+        NSString *sc_title = NSStringFromUtf8(zh ? "自定义快捷键..." : "Customize Shortcut...");
         NSMenuItem *sc_item = [[NSMenuItem alloc] initWithTitle:sc_title
                                                          action:@selector(openCaptureShortcuts:)
                                                   keyEquivalent:@""];

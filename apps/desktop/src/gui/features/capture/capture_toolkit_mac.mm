@@ -1083,7 +1083,7 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   NSScreen* screen = [NSScreen mainScreen];
   NSRect sf = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
   const CGFloat w = 440.0;
-  const CGFloat h = 326.0;
+  const CGFloat h = 166.0;
   NSRect frame = NSMakeRect(NSMidX(sf) - w / 2.0, NSMidY(sf) - h / 2.0, w, h);
 
   self = [super initWithContentRect:frame
@@ -1101,35 +1101,27 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
     NSView* content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
 
     NSTextField* tip =
-        [NSTextField labelWithString:@"点击右侧按钮后按下新快捷键（Esc 取消，Delete 清除）"];
+        [NSTextField labelWithString:@"一个快捷键即可呼出全部功能（截图/录屏/长图/OCR/翻译）"];
     tip.font = [NSFont systemFontOfSize:12.0];
     tip.textColor = [NSColor secondaryLabelColor];
     tip.frame = NSMakeRect(20, h - 34, w - 40, 18);
     [content addSubview:tip];
 
-    const char* labels[5] = {
-        "快速截图", "录制屏幕 / 停止录制", "滚动截长图",
-        "截图提取文字 (OCR)", "截图直接翻译",
-    };
+    NSMutableArray<NSButton*>* btns = [NSMutableArray arrayWithCapacity:1];
+    const CGFloat row_y = h - 84;
+    NSTextField* lbl = [NSTextField labelWithString:@"全局唤起快捷键"];
+    lbl.font = [NSFont systemFontOfSize:13.5 weight:NSFontWeightMedium];
+    lbl.frame = NSMakeRect(20, row_y + 4, 180, 20);
+    [content addSubview:lbl];
 
-    NSMutableArray<NSButton*>* btns = [NSMutableArray arrayWithCapacity:5];
-    CGFloat row_y = h - 76;
-    for (int i = 0; i < 5; ++i) {
-      NSTextField* lbl = [NSTextField labelWithString:crossdesk::ToNS(labels[i])];
-      lbl.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium];
-      lbl.frame = NSMakeRect(20, row_y + 4, 200, 20);
-      [content addSubview:lbl];
-
-      NSButton* btn = [NSButton buttonWithTitle:@""
-                                         target:self
-                                         action:@selector(recordButtonClicked:)];
-      btn.bezelStyle = NSBezelStyleRounded;
-      btn.tag = i;
-      btn.frame = NSMakeRect(w - 196, row_y, 176, 28);
-      [content addSubview:btn];
-      [btns addObject:btn];
-      row_y -= 42;
-    }
+    NSButton* btn = [NSButton buttonWithTitle:@""
+                                       target:self
+                                       action:@selector(recordButtonClicked:)];
+    btn.bezelStyle = NSBezelStyleRounded;
+    btn.tag = 0;
+    btn.frame = NSMakeRect(w - 204, row_y, 184, 28);
+    [content addSubview:btn];
+    [btns addObject:btn];
     keyButtons_ = btns;
     [self refreshButtonTitles];
 
@@ -1211,12 +1203,12 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
 }
 
 - (void)refreshButtonTitles {
-  for (int i = 0; i < 5; ++i) {
+  for (NSUInteger i = 0; i < keyButtons_.count; ++i) {
     NSButton* btn = keyButtons_[i];
-    if (i == recordingIndex_) {
+    if (static_cast<int>(i) == recordingIndex_) {
       btn.title = @"请按下新快捷键...";
     } else {
-      btn.title = crossdesk::ToNS(crossdesk::FormatHotkeyDisplay([self specForIndex:i]));
+      btn.title = crossdesk::ToNS(crossdesk::FormatHotkeyDisplay([self specForIndex:static_cast<int>(i)]));
     }
   }
 }
@@ -1667,7 +1659,8 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
     CGContextDrawImage(ctx, NSRectToCGRect(self.bounds), screenImage_);
   }
 
-  [[NSColor colorWithCalibratedWhite:0.0 alpha:0.38] setFill];
+  // Lighter scrim so screen contents remain clearly visible while selecting.
+  [[NSColor colorWithCalibratedWhite:0.0 alpha:0.26] setFill];
   if (hasSelection_ && selectionRect_.size.width > 1 && selectionRect_.size.height > 1) {
     NSBezierPath* scrim = [NSBezierPath bezierPathWithRect:self.bounds];
     [scrim appendBezierPathWithRect:selectionRect_];
@@ -1797,18 +1790,22 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   btn.target = self;
   btn.action = action;
   btn.tag = tag;
+  btn.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
 
+  NSColor* finalTint = tint ?: [NSColor colorWithCalibratedRed:0.12 green:0.14 blue:0.18 alpha:1.0];
   NSImage* img = [NSImage imageWithSystemSymbolName:sfSymbol accessibilityDescription:tooltip];
   if (img) {
-    NSImageSymbolConfiguration* cfg =
-        [NSImageSymbolConfiguration configurationWithPointSize:15.0 weight:NSFontWeightRegular];
-    img = [img imageWithSymbolConfiguration:cfg];
+    NSImageSymbolConfiguration* sizeCfg =
+        [NSImageSymbolConfiguration configurationWithPointSize:16.0 weight:NSFontWeightMedium];
+    NSImageSymbolConfiguration* colorCfg =
+        [NSImageSymbolConfiguration configurationWithPaletteColors:@[ finalTint ]];
+    img = [img imageWithSymbolConfiguration:[sizeCfg configurationByApplyingConfiguration:colorCfg]];
     btn.image = img;
     btn.imagePosition = NSImageOnly;
-    btn.contentTintColor = tint ?: [NSColor colorWithCalibratedWhite:0.20 alpha:1.0];
+    btn.contentTintColor = finalTint;
   } else {
     btn.title = fallback;
-    btn.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium];
+    btn.font = [NSFont systemFontOfSize:13.5 weight:NSFontWeightSemibold];
   }
   return btn;
 }
@@ -1830,11 +1827,12 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   if (y + h > self.bounds.size.height - 74.0) y = NSMinY(selectionRect_) + 12.0;
 
   NSView* bar = [[NSView alloc] initWithFrame:NSMakeRect(x, y, total_w, h)];
+  bar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
   bar.wantsLayer = YES;
-  bar.layer.backgroundColor = [[NSColor colorWithCalibratedWhite:0.99 alpha:0.97] CGColor];
+  bar.layer.backgroundColor = [[NSColor colorWithCalibratedWhite:1.0 alpha:0.98] CGColor];
   bar.layer.cornerRadius = 10.0;
   bar.layer.borderWidth = 1.0;
-  bar.layer.borderColor = [[NSColor colorWithCalibratedWhite:0.0 alpha:0.10] CGColor];
+  bar.layer.borderColor = [[NSColor colorWithCalibratedWhite:0.0 alpha:0.14] CGColor];
   bar.shadow = [[NSShadow alloc] init];
   bar.shadow.shadowBlurRadius = 12.0;
   bar.shadow.shadowColor = [NSColor colorWithCalibratedWhite:0.0 alpha:0.22];
@@ -1924,11 +1922,17 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
     NSButton* btn = toolButtons_[key];
     const BOOL active = (key.integerValue == static_cast<NSInteger>(activeTool_));
     btn.layer.backgroundColor = active
-        ? [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:0.16] CGColor]
+        ? [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:0.20] CGColor]
         : [[NSColor clearColor] CGColor];
-    btn.contentTintColor = active
-        ? [NSColor colorWithCalibratedRed:0.12 green:0.48 blue:0.95 alpha:1.0]
-        : [NSColor colorWithCalibratedWhite:0.20 alpha:1.0];
+    NSColor* tint = active
+        ? [NSColor colorWithCalibratedRed:0.08 green:0.44 blue:0.96 alpha:1.0]
+        : [NSColor colorWithCalibratedRed:0.12 green:0.14 blue:0.18 alpha:1.0];
+    btn.contentTintColor = tint;
+    if (btn.image) {
+      NSImageSymbolConfiguration* colorCfg =
+          [NSImageSymbolConfiguration configurationWithPaletteColors:@[ tint ]];
+      btn.image = [btn.image imageWithSymbolConfiguration:colorCfg];
+    }
   }
 
   if (colorBar_) { [colorBar_ removeFromSuperview]; colorBar_ = nil; }
@@ -1939,8 +1943,9 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
     if (cy < 8.0) cy = NSMaxY(bottomToolbar_.frame) + 6.0;
 
     NSView* cb = [[NSView alloc] initWithFrame:NSMakeRect(cx, cy, cw, ch)];
+    cb.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     cb.wantsLayer = YES;
-    cb.layer.backgroundColor = [[NSColor colorWithCalibratedWhite:0.99 alpha:0.97] CGColor];
+    cb.layer.backgroundColor = [[NSColor colorWithCalibratedWhite:1.0 alpha:0.98] CGColor];
     cb.layer.cornerRadius = 8.0;
     cb.layer.borderWidth = 1.0;
     cb.layer.borderColor = [[NSColor colorWithCalibratedWhite:0.0 alpha:0.10] CGColor];
@@ -2330,13 +2335,12 @@ struct CaptureToolkit::Impl {
     }
     const uint32_t id = hk_id.id;
     dispatch_async(dispatch_get_main_queue(), ^{
-      switch (id) {
-        case 1: self->Trigger(CaptureMode::Screenshot); break;
-        case 2: self->ToggleRecording(); break;
-        case 3: self->Trigger(CaptureMode::LongScreenshot); break;
-        case 4: self->Trigger(CaptureMode::OcrExtract); break;
-        case 5: self->Trigger(CaptureMode::Translate); break;
-        default: break;
+      if (id == 1) {
+        if (self->video_recorder && [self->video_recorder isRecording]) {
+          [self->video_recorder stopRecording];
+        } else {
+          self->Trigger(CaptureMode::Screenshot);
+        }
       }
     });
     return noErr;
@@ -2353,27 +2357,21 @@ struct CaptureToolkit::Impl {
       return;
     }
 
-    const std::pair<uint32_t, std::string> bindings[] = {
-        {1, hotkey_config.screenshot},
-        {2, hotkey_config.screen_record},
-        {3, hotkey_config.long_screenshot},
-        {4, hotkey_config.ocr_extract},
-        {5, hotkey_config.translate},
-    };
-    for (const auto& [id, spec_str] : bindings) {
-      UInt32 keycode = 0;
-      UInt32 mods = 0;
-      if (!ParseHotkeySpec(spec_str, keycode, mods)) continue;
+    // Single unified global shortcut that opens the full Feishu-style toolbar
+    // (Screenshot / Long Screenshot / Screen Record / OCR / Translate).
+    UInt32 keycode = 0;
+    UInt32 mods = 0;
+    if (ParseHotkeySpec(hotkey_config.screenshot, keycode, mods)) {
       EventHotKeyID hk_id{};
       hk_id.signature = 'YDCK';
-      hk_id.id = id;
+      hk_id.id = 1;
       EventHotKeyRef ref = nullptr;
       if (RegisterEventHotKey(keycode, mods, hk_id,
                               GetApplicationEventTarget(), 0, &ref) == noErr &&
           ref) {
         hotkeys.push_back(ref);
       } else {
-        LOG_WARN("CaptureToolkit: failed to register hotkey '{}' (id={})", spec_str, id);
+        LOG_WARN("CaptureToolkit: failed to register hotkey '{}'", hotkey_config.screenshot);
       }
     }
   }
