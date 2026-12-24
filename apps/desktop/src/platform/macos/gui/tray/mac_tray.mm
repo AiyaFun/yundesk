@@ -14,6 +14,8 @@
 @interface CrossDeskMacTrayTarget : NSObject
 - (instancetype)initWithOwner:(crossdesk::MacTrayImpl *)owner;
 - (void)statusItemClicked:(id)sender;
+- (void)captureAction:(id)sender;
+- (void)openCaptureShortcuts:(id)sender;
 - (void)showMainWindow:(id)sender;
 - (void)openSettings:(id)sender;
 - (void)exitApplication:(id)sender;
@@ -146,6 +148,49 @@ struct MacTrayImpl {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"YunDesk"];
     [menu setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
 
+    if (trigger_capture) {
+      const bool zh = (language_index == 0);
+      const bool recording = is_recording && is_recording();
+      struct CaptureItemSpec {
+        const char *zh_title;
+        const char *en_title;
+        int mode;
+      };
+      const CaptureItemSpec capture_items[] = {
+          {"快速截图", "Quick Screenshot", 0},
+          {recording ? "停止录制" : "录制视频",
+           recording ? "Stop Recording" : "Record Video", 1},
+          {"滚动截长图", "Scrolling Long Screenshot", 2},
+          {"截图提取文字 (OCR)", "Screenshot OCR", 3},
+          {"截图直接翻译", "Screenshot Translate", 4},
+      };
+      for (const auto &spec : capture_items) {
+        std::string label = zh ? spec.zh_title : spec.en_title;
+        if (shortcut_label) {
+          std::string hk = shortcut_label(spec.mode);
+          if (!hk.empty() && hk != "未设置") {
+            label += "  " + hk;
+          }
+        }
+        NSString *title = NSStringFromUtf8(label);
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title
+                                                      action:@selector(captureAction:)
+                                               keyEquivalent:@""];
+        [item setTag:spec.mode];
+        [item setTarget:target];
+        [menu addItem:item];
+      }
+      if (open_shortcut_settings) {
+        NSString *sc_title = NSStringFromUtf8(zh ? "自定义快捷键..." : "Customize Shortcuts...");
+        NSMenuItem *sc_item = [[NSMenuItem alloc] initWithTitle:sc_title
+                                                         action:@selector(openCaptureShortcuts:)
+                                                  keyEquivalent:@""];
+        [sc_item setTarget:target];
+        [menu addItem:sc_item];
+      }
+      [menu addItem:[NSMenuItem separatorItem]];
+    }
+
     NSString *show_main_window_title =
         NSStringFromUtf8(localization::show_main_window
                              [localization::detail::ClampLanguageIndex(
@@ -188,6 +233,28 @@ struct MacTrayImpl {
     [menu popUpMenuPositioningItem:nil
                         atLocation:NSMakePoint(NSMinX(bounds), NSMinY(bounds))
                             inView:button];
+  }
+
+  void SetCaptureActions(std::function<void(int)> trigger_mode,
+                         std::function<bool()> is_recording_fn,
+                         std::function<std::string(int)> shortcut_label_fn,
+                         std::function<void()> open_shortcuts_fn) {
+    trigger_capture = std::move(trigger_mode);
+    is_recording = std::move(is_recording_fn);
+    shortcut_label = std::move(shortcut_label_fn);
+    open_shortcut_settings = std::move(open_shortcuts_fn);
+  }
+
+  void TriggerCapture(int mode) {
+    if (trigger_capture) {
+      trigger_capture(mode);
+    }
+  }
+
+  void OpenCaptureShortcuts() {
+    if (open_shortcut_settings) {
+      open_shortcut_settings();
+    }
   }
 
   void RequestExit() {
@@ -288,6 +355,10 @@ struct MacTrayImpl {
   std::function<void()> hide_window;
   std::function<void()> open_settings;
   std::function<void()> exit_app;
+  std::function<void(int)> trigger_capture;
+  std::function<bool()> is_recording;
+  std::function<std::string(int)> shortcut_label;
+  std::function<void()> open_shortcut_settings;
   std::string tooltip;
   int language_index = 0;
   NSStatusItem *status_item = nil;
@@ -349,6 +420,15 @@ void MacTray::RemoveTrayIcon() { impl_->RemoveTrayIcon(); }
 
 MacTray::ReopenRequest MacTray::TakeReopenRequest() { return impl_->TakeReopenRequest(); }
 
+void MacTray::SetCaptureActions(std::function<void(int)> trigger_mode,
+                                std::function<bool()> is_recording,
+                                std::function<std::string(int)> shortcut_label,
+                                std::function<void()> open_shortcut_settings) {
+  impl_->SetCaptureActions(std::move(trigger_mode), std::move(is_recording),
+                           std::move(shortcut_label),
+                           std::move(open_shortcut_settings));
+}
+
 }  // namespace crossdesk
 
 @implementation CrossDeskMacTrayTarget {
@@ -369,6 +449,20 @@ MacTray::ReopenRequest MacTray::TakeReopenRequest() { return impl_->TakeReopenRe
     return;
   }
   owner_->ShowMenu();
+}
+
+- (void)captureAction:(id)sender {
+  if (!owner_ || ![sender isKindOfClass:[NSMenuItem class]]) {
+    return;
+  }
+  owner_->TriggerCapture(static_cast<int>([(NSMenuItem *)sender tag]));
+}
+
+- (void)openCaptureShortcuts:(id)sender {
+  (void)sender;
+  if (owner_) {
+    owner_->OpenCaptureShortcuts();
+  }
 }
 
 - (void)reopenApplication:(NSAppleEventDescriptor *)event

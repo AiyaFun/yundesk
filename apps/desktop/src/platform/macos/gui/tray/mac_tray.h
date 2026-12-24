@@ -39,6 +39,12 @@ class MacTray {
   void RemoveTrayIcon();
   ReopenRequest TakeReopenRequest();
 
+  // Optional screen capture toolkit menu actions (mode index matches CaptureMode).
+  void SetCaptureActions(std::function<void(int)> trigger_mode,
+                         std::function<bool()> is_recording,
+                         std::function<std::string(int)> shortcut_label = {},
+                         std::function<void()> open_shortcut_settings = {});
+
  private:
   std::unique_ptr<MacTrayImpl> impl_;
 };

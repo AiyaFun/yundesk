@@ -71,6 +71,7 @@ bool IsMacSleepingOrClamshellClosed();
 #include "crossdesk_ui.h"
 #include "fa_solid_900.h"
 #include "features/about/about_catalog.h"
+#include "features/capture/capture_toolkit.h"
 #include "features/feedback/diagnostic_export.h"
 #include "features/file_transfer/transfer_notification_layout.h"
 #include "features/file_transfer/transfer_notification_state.h"
@@ -1663,6 +1664,7 @@ struct GuiApplication::SlintUi {
 #ifndef __OHOS__
   std::unique_ptr<platform::InstanceActivationReceiver> activation_receiver;
 #endif
+  std::unique_ptr<CaptureToolkit> capture_toolkit;
 #if _WIN32
   std::unique_ptr<WinTray> tray;
   WindowFullscreenShortcut window_shortcut;
@@ -2544,6 +2546,30 @@ void GuiApplication::InitializeSystemTray() {
   ui_->tray = std::make_unique<MacTray>(
       std::move(show_window), std::move(hide_window), std::move(open_settings),
       std::move(exit_app), "YunDesk", localization_language_index_);
+  ui_->capture_toolkit = std::make_unique<CaptureToolkit>();
+  ui_->capture_toolkit->Initialize(
+      {}, path_manager_ ? PathUtf8(path_manager_->GetConfigPath()) : std::string());
+  ui_->tray->SetCaptureActions(
+      [this](int mode) {
+        if (!ui_ || !ui_->capture_toolkit) return;
+        if (mode == static_cast<int>(CaptureMode::ScreenRecord)) {
+          ui_->capture_toolkit->ToggleRecording();
+        } else {
+          ui_->capture_toolkit->Trigger(static_cast<CaptureMode>(mode));
+        }
+      },
+      [this]() {
+        return ui_ && ui_->capture_toolkit && ui_->capture_toolkit->IsRecording();
+      },
+      [this](int mode) -> std::string {
+        if (!ui_ || !ui_->capture_toolkit) return {};
+        return ui_->capture_toolkit->HotkeyDisplayLabel(static_cast<CaptureMode>(mode));
+      },
+      [this]() {
+        if (ui_ && ui_->capture_toolkit) {
+          ui_->capture_toolkit->ShowShortcutSettings();
+        }
+      });
 #elif defined(__OHOS__)
   ui_->tray = std::make_unique<HarmonyTray>(
       std::move(show_window), std::move(hide_window), std::move(open_settings),

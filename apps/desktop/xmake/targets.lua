@@ -788,6 +788,7 @@ function setup_targets()
             "apps/desktop/src/gui/rendering/*.cpp",
             "apps/desktop/src/gui/runtime/*.cpp",
             "apps/desktop/src/gui/features/about/*.cpp",
+            "apps/desktop/src/gui/features/capture/scroll_stitcher.cpp",
             "apps/desktop/src/gui/features/feedback/*.cpp",
             "apps/desktop/src/platform/common/gui/service_status_runtime.cpp",
             "apps/desktop/src/gui/features/devices/*.cpp", "apps/desktop/src/gui/features/input/*.cpp",
@@ -809,7 +810,8 @@ function setup_targets()
             add_files("apps/desktop/src/platform/windows/gui/application/local_host_application.cpp",
                 "apps/desktop/src/platform/windows/service/local_host_channel.cpp")
             add_files("apps/desktop/src/platform/windows/unlock/windows_unlock.cpp")
-            add_files("apps/desktop/src/gui/features/chat/video_recorder_win.cpp")
+            add_files("apps/desktop/src/gui/features/chat/video_recorder_win.cpp",
+                "apps/desktop/src/gui/features/capture/capture_toolkit_stub.cpp")
             add_syslinks("Mfplat", "Mfreadwrite", "Mfuuid", {public = true})
             add_syslinks("Credui", "Crypt32", {public = true})
             add_syslinks("Wtsapi32", "Shell32", "Ole32")
@@ -848,9 +850,11 @@ function setup_targets()
                 "apps/desktop/src/platform/macos/gui/video_renderer_factory_metal.mm")
             add_files("apps/desktop/src/platform/macos/gui/window_drag_mac.mm",
                 "apps/desktop/src/platform/macos/gui/native_cursor_mac.mm",
-                "apps/desktop/src/gui/features/chat/video_recorder_mac.mm")
+                "apps/desktop/src/gui/features/chat/video_recorder_mac.mm",
+                "apps/desktop/src/gui/features/capture/capture_toolkit_mac.mm",
+                "apps/desktop/src/gui/features/capture/ocr_translate_mac.mm")
             add_mxxflags("-fobjc-arc")
-            add_frameworks("Security", "UniformTypeIdentifiers", {public = true})
+            add_frameworks("Security", "UniformTypeIdentifiers", "Vision", "Carbon", "ScreenCaptureKit", {public = true})
             add_includedirs("apps/desktop/src/platform/macos/gui",
                 "apps/desktop/src/platform/macos/gui/tray")
         elseif is_os("linux") then
@@ -858,7 +862,8 @@ function setup_targets()
             add_syslinks("fribidi", {public = true})
             add_deps("headless_console")
             add_files("apps/desktop/src/platform/linux/linux_unlock.cpp",
-                "apps/desktop/src/gui/features/chat/video_recorder_stub.cpp")
+                "apps/desktop/src/gui/features/chat/video_recorder_stub.cpp",
+                "apps/desktop/src/gui/features/capture/capture_toolkit_stub.cpp")
             add_syslinks("systemd", {public = true})
             remove_files("apps/desktop/src/gui/features/devices/virtual_microphone.cpp")
             add_files("apps/desktop/src/platform/linux/virtual_microphone/crossdesk_microphone.cpp",

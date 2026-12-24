@@ -1,0 +1,85 @@
+#ifndef CROSSDESK_GUI_FEATURES_CAPTURE_CAPTURE_TOOLKIT_H_
+#define CROSSDESK_GUI_FEATURES_CAPTURE_CAPTURE_TOOLKIT_H_
+
+#include <functional>
+#include <memory>
+#include <string>
+
+namespace crossdesk {
+
+enum class CaptureMode {
+  Screenshot = 0,
+  ScreenRecord = 1,
+  LongScreenshot = 2,
+  OcrExtract = 3,
+  Translate = 4,
+};
+
+struct CaptureHotkeys {
+  std::string screenshot = "Cmd+Shift+A";
+  std::string screen_record = "Cmd+Shift+R";
+  std::string long_screenshot = "Cmd+Shift+L";
+  std::string ocr_extract = "Cmd+Shift+O";
+  std::string translate = "Cmd+Shift+T";
+
+  std::string ForMode(CaptureMode mode) const {
+    switch (mode) {
+      case CaptureMode::Screenshot: return screenshot;
+      case CaptureMode::ScreenRecord: return screen_record;
+      case CaptureMode::LongScreenshot: return long_screenshot;
+      case CaptureMode::OcrExtract: return ocr_extract;
+      case CaptureMode::Translate: return translate;
+    }
+    return {};
+  }
+};
+
+// Cross-platform screen capture toolkit integrated into YunDesk desktop:
+// - Quick region screenshot with floating toolbar
+// - Region / fullscreen H.264 MP4 video recording
+// - Scrolling long screenshot with automatic vertical stitching
+// - Offline OCR text extraction (Apple Vision on macOS)
+// - Direct screenshot translation (text comparison + in-place image overlay)
+// - Customizable persistent global hotkeys
+class CaptureToolkit {
+ public:
+  CaptureToolkit();
+  ~CaptureToolkit();
+
+  CaptureToolkit(const CaptureToolkit&) = delete;
+  CaptureToolkit& operator=(const CaptureToolkit&) = delete;
+
+  // Initializes global hotkeys (loading saved custom bindings from config_dir)
+  // and prepares the capture output directory.
+  bool Initialize(const std::string& save_dir = {},
+                  const std::string& config_dir = {});
+  void Shutdown();
+
+  // Triggers an interactive capture flow on the main/UI thread.
+  void Trigger(CaptureMode mode);
+
+  // Starts region selection for video recording, or stops if already recording.
+  void ToggleRecording();
+
+  // Opens the interactive shortcut customization panel.
+  void ShowShortcutSettings();
+
+  bool IsRecording() const;
+  bool IsActive() const;
+
+  CaptureHotkeys Hotkeys() const;
+  bool SetHotkeys(const CaptureHotkeys& hotkeys);
+  // Human-readable display label (e.g. "⌘⇧A") for a mode's current shortcut.
+  std::string HotkeyDisplayLabel(CaptureMode mode) const;
+
+  void SetSaveDirectory(const std::string& dir);
+  std::string SaveDirectory() const;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace crossdesk
+
+#endif  // CROSSDESK_GUI_FEATURES_CAPTURE_CAPTURE_TOOLKIT_H_
