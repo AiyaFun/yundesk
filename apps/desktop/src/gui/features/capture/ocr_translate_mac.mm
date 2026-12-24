@@ -22,7 +22,10 @@ namespace capture {
 namespace {
 
 NSString* ToNSString(const std::string& s) {
-  NSString* ns = [NSString stringWithUTF8String:s.c_str()];
+  if (s.empty()) return @"";
+  NSString* ns = [[NSString alloc] initWithBytes:s.data()
+                                          length:s.size()
+                                        encoding:NSUTF8StringEncoding];
   return ns ? ns : @"";
 }
 
@@ -451,13 +454,17 @@ namespace capture {
 
 void ShowCaptureToast(const std::string& title, const std::string& subtitle,
                       const std::string& reveal_file_path) {
+  NSString* nsTitle = ToNSString(title);
+  NSString* nsSubtitle = ToNSString(subtitle);
+  NSString* nsReveal = ToNSString(reveal_file_path);
   dispatch_async(dispatch_get_main_queue(), ^{
     @autoreleasepool {
       NSScreen* screen = [NSScreen mainScreen];
       NSRect sf = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
-      const bool has_reveal = !reveal_file_path.empty();
-      const CGFloat w = has_reveal ? 380.0 : 280.0;
-      const CGFloat h = subtitle.empty() ? 46.0 : 62.0;
+      const bool has_reveal = (nsReveal.length > 0);
+      const bool has_sub = (nsSubtitle.length > 0);
+      const CGFloat w = has_reveal ? 390.0 : 290.0;
+      const CGFloat h = !has_sub ? 46.0 : 64.0;
       NSRect frame = NSMakeRect(NSMidX(sf) - w / 2.0, NSMaxY(sf) - h - 24.0, w, h);
 
       YDCaptureToastPanel* panel = [[YDCaptureToastPanel alloc]
@@ -471,41 +478,49 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
       panel.hasShadow = YES;
       panel.collectionBehavior =
           NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorTransient;
-      panel.revealPath = ToNSString(reveal_file_path);
+      panel.revealPath = nsReveal;
 
       NSView* root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
       root.wantsLayer = YES;
       root.layer.backgroundColor =
-          [[NSColor colorWithCalibratedRed:0.10 green:0.12 blue:0.16 alpha:0.94] CGColor];
+          [[NSColor colorWithCalibratedRed:0.11 green:0.13 blue:0.18 alpha:0.96] CGColor];
       root.layer.cornerRadius = 12.0;
       root.layer.borderWidth = 1.0;
-      root.layer.borderColor = [[NSColor colorWithWhite:1.0 alpha:0.14] CGColor];
+      root.layer.borderColor = [[NSColor colorWithWhite:1.0 alpha:0.20] CGColor];
 
-      const CGFloat text_w = has_reveal ? (w - 118.0) : (w - 28.0);
-      NSTextField* title_lbl = [NSTextField labelWithString:ToNSString(title)];
+      const CGFloat text_w = has_reveal ? (w - 122.0) : (w - 28.0);
+      NSTextField* title_lbl = [NSTextField labelWithString:nsTitle];
       title_lbl.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightSemibold];
       title_lbl.textColor = [NSColor whiteColor];
       title_lbl.lineBreakMode = NSLineBreakByTruncatingTail;
       title_lbl.frame =
-          NSMakeRect(16, subtitle.empty() ? 13 : 32, text_w, 18);
+          NSMakeRect(16, !has_sub ? 13 : 34, text_w, 18);
       [root addSubview:title_lbl];
 
-      if (!subtitle.empty()) {
-        NSTextField* sub_lbl = [NSTextField labelWithString:ToNSString(subtitle)];
+      if (has_sub) {
+        NSTextField* sub_lbl = [NSTextField labelWithString:nsSubtitle];
         sub_lbl.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightRegular];
-        sub_lbl.textColor = [NSColor colorWithWhite:0.78 alpha:1.0];
+        sub_lbl.textColor = [NSColor colorWithWhite:0.86 alpha:1.0];
         sub_lbl.lineBreakMode = NSLineBreakByTruncatingMiddle;
-        sub_lbl.frame = NSMakeRect(16, 11, text_w, 16);
+        sub_lbl.frame = NSMakeRect(16, 12, text_w, 16);
         [root addSubview:sub_lbl];
       }
 
       if (has_reveal) {
-        NSButton* btn = [NSButton buttonWithTitle:@"访达中显示"
-                                           target:panel
-                                           action:@selector(revealFile:)];
-        btn.bezelStyle = NSBezelStyleRounded;
-        btn.controlSize = NSControlSizeSmall;
-        btn.frame = NSMakeRect(w - 96, (h - 24) / 2.0, 84, 24);
+        NSButton* btn = [[NSButton alloc] initWithFrame:NSMakeRect(w - 100, (h - 28) / 2.0, 88, 28)];
+        btn.bordered = NO;
+        btn.wantsLayer = YES;
+        btn.layer.backgroundColor =
+            [[NSColor colorWithCalibratedRed:0.15 green:0.52 blue:0.98 alpha:1.0] CGColor];
+        btn.layer.cornerRadius = 6.0;
+        btn.attributedTitle = [[NSAttributedString alloc]
+            initWithString:@"访达中显示"
+                attributes:@{
+                  NSFontAttributeName : [NSFont systemFontOfSize:12.0 weight:NSFontWeightSemibold],
+                  NSForegroundColorAttributeName : [NSColor whiteColor],
+                }];
+        btn.target = panel;
+        btn.action = @selector(revealFile:);
         [root addSubview:btn];
       }
 
@@ -927,10 +942,11 @@ namespace capture {
 void ShowOcrResultWindow(CGImageRef image, const std::string& save_dir) {
   if (!image) return;
   CGImageRetain(image);
+  std::string dir_copy = save_dir;
   dispatch_async(dispatch_get_main_queue(), ^{
     @autoreleasepool {
       YDOcrResultWindow* win =
-          [[YDOcrResultWindow alloc] initWithImage:image saveDir:save_dir];
+          [[YDOcrResultWindow alloc] initWithImage:image saveDir:dir_copy];
       CGImageRelease(image);
       [ActivePanels() addObject:win];
       [NSApp activateIgnoringOtherApps:YES];
@@ -942,10 +958,11 @@ void ShowOcrResultWindow(CGImageRef image, const std::string& save_dir) {
 void ShowTranslateResultWindow(CGImageRef image, const std::string& save_dir) {
   if (!image) return;
   CGImageRetain(image);
+  std::string dir_copy = save_dir;
   dispatch_async(dispatch_get_main_queue(), ^{
     @autoreleasepool {
       YDTranslateResultWindow* win =
-          [[YDTranslateResultWindow alloc] initWithImage:image saveDir:save_dir];
+          [[YDTranslateResultWindow alloc] initWithImage:image saveDir:dir_copy];
       CGImageRelease(image);
       [ActivePanels() addObject:win];
       [NSApp activateIgnoringOtherApps:YES];

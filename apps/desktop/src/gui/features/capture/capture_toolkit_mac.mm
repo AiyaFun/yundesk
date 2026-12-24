@@ -31,8 +31,29 @@ namespace crossdesk {
 namespace {
 
 NSString* ToNS(const std::string& s) {
-  NSString* ns = [NSString stringWithUTF8String:s.c_str()];
+  if (s.empty()) return @"";
+  NSString* ns = [[NSString alloc] initWithBytes:s.data()
+                                          length:s.size()
+                                        encoding:NSUTF8StringEncoding];
   return ns ? ns : @"";
+}
+
+NSButton* MakePillButton(NSString* title, NSColor* bgColor, NSColor* textColor,
+                         id target, SEL action, NSRect frame) {
+  NSButton* btn = [[NSButton alloc] initWithFrame:frame];
+  btn.bordered = NO;
+  btn.wantsLayer = YES;
+  btn.layer.backgroundColor = [bgColor CGColor];
+  btn.layer.cornerRadius = 6.0;
+  btn.attributedTitle = [[NSAttributedString alloc]
+      initWithString:title
+          attributes:@{
+            NSFontAttributeName : [NSFont systemFontOfSize:12.0 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName : textColor,
+          }];
+  btn.target = target;
+  btn.action = action;
+  return btn;
 }
 
 std::string FromNS(NSString* ns) {
@@ -674,7 +695,11 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   if (localRect.size.width >= 16 && localRect.size.height >= 16 &&
       (localRect.size.width < screen.frame.size.width - 2 ||
        localRect.size.height < screen.frame.size.height - 2)) {
-    input.cropRect = NSRectToCGRect(localRect);
+    CGRect bounds = CGRectMake(0, 0, screen.frame.size.width, screen.frame.size.height);
+    CGRect crop = CGRectIntersection(bounds, CGRectIntegral(NSRectToCGRect(localRect)));
+    if (crop.size.width >= 16 && crop.size.height >= 16) {
+      input.cropRect = crop;
+    }
   }
 
   if (![session canAddInput:input]) {
@@ -781,12 +806,11 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   timerLabel_.frame = NSMakeRect(34, 11, 104, 20);
   [bg addSubview:timerLabel_];
 
-  NSButton* stopBtn = [NSButton buttonWithTitle:@"停止录制"
-                                         target:self
-                                         action:@selector(stopButtonClicked:)];
-  stopBtn.bezelStyle = NSBezelStyleRounded;
-  stopBtn.controlSize = NSControlSizeSmall;
-  stopBtn.frame = NSMakeRect(w - 84, 9, 74, 24);
+  NSButton* stopBtn = crossdesk::MakePillButton(
+      @"停止录制",
+      [NSColor colorWithCalibratedRed:0.92 green:0.24 blue:0.24 alpha:1.0],
+      [NSColor whiteColor], self, @selector(stopButtonClicked:),
+      NSMakeRect(w - 86, 8, 76, 26));
   [bg addSubview:stopBtn];
 
   hudPanel_.contentView = bg;
@@ -915,22 +939,25 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
   statusLabel_.frame = NSMakeRect(14, 13, 210, 18);
   [bg addSubview:statusLabel_];
 
-  NSButton* copyBtn = [NSButton buttonWithTitle:@"复制长图" target:self action:@selector(copyClicked:)];
-  copyBtn.bezelStyle = NSBezelStyleRounded;
-  copyBtn.controlSize = NSControlSizeSmall;
-  copyBtn.frame = NSMakeRect(228, 10, 68, 24);
+  NSButton* copyBtn = crossdesk::MakePillButton(
+      @"复制长图",
+      [NSColor colorWithCalibratedRed:0.15 green:0.52 blue:0.98 alpha:1.0],
+      [NSColor whiteColor], self, @selector(copyClicked:),
+      NSMakeRect(226, 9, 70, 26));
   [bg addSubview:copyBtn];
 
-  NSButton* saveBtn = [NSButton buttonWithTitle:@"保存长图" target:self action:@selector(saveClicked:)];
-  saveBtn.bezelStyle = NSBezelStyleRounded;
-  saveBtn.controlSize = NSControlSizeSmall;
-  saveBtn.frame = NSMakeRect(302, 10, 68, 24);
+  NSButton* saveBtn = crossdesk::MakePillButton(
+      @"保存长图",
+      [NSColor colorWithCalibratedRed:0.13 green:0.70 blue:0.38 alpha:1.0],
+      [NSColor whiteColor], self, @selector(saveClicked:),
+      NSMakeRect(302, 9, 70, 26));
   [bg addSubview:saveBtn];
 
-  NSButton* cancelBtn = [NSButton buttonWithTitle:@"取消" target:self action:@selector(cancelClicked:)];
-  cancelBtn.bezelStyle = NSBezelStyleRounded;
-  cancelBtn.controlSize = NSControlSizeSmall;
-  cancelBtn.frame = NSMakeRect(376, 10, 52, 24);
+  NSButton* cancelBtn = crossdesk::MakePillButton(
+      @"取消",
+      [NSColor colorWithCalibratedWhite:0.90 alpha:1.0],
+      [NSColor colorWithCalibratedWhite:0.12 alpha:1.0], self, @selector(cancelClicked:),
+      NSMakeRect(378, 9, 50, 26));
   [bg addSubview:cancelBtn];
 
   hudPanel_.contentView = bg;
@@ -938,10 +965,13 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
 
   const CGDirectDisplayID target_id = crossdesk::DisplayIDForScreen(screen);
   const CGFloat scale = screen.backingScaleFactor > 0 ? screen.backingScaleFactor : 2.0;
-  const CGRect source_rect = CGRectMake(
-      localRect.origin.x,
-      screen.frame.size.height - (localRect.origin.y + localRect.size.height),
-      localRect.size.width, localRect.size.height);
+  const CGRect display_bounds = CGRectMake(0, 0, screen.frame.size.width, screen.frame.size.height);
+  const CGRect source_rect = CGRectIntersection(
+      display_bounds,
+      CGRectIntegral(CGRectMake(
+          localRect.origin.x,
+          screen.frame.size.height - (localRect.origin.y + localRect.size.height),
+          localRect.size.width, localRect.size.height)));
   const size_t px_w = std::max<size_t>(16, static_cast<size_t>(std::round(source_rect.size.width * scale)));
   const size_t px_h = std::max<size_t>(32, static_cast<size_t>(std::round(source_rect.size.height * scale)));
 
@@ -1015,6 +1045,7 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
 
 - (void)copyClicked:(id)sender {
   (void)sender;
+  if (stitcher_.Empty()) { [self cleanup]; return; }
   CGImageRef img = crossdesk::CreateCGImageFromRgba(
       stitcher_.RgbaPixels().data(), stitcher_.Width(), stitcher_.Height());
   [self cleanup];
@@ -1027,6 +1058,7 @@ NSMutableArray<NSWindow*>* PinnedWindows() {
 
 - (void)saveClicked:(id)sender {
   (void)sender;
+  if (stitcher_.Empty()) { [self cleanup]; return; }
   CGImageRef img = crossdesk::CreateCGImageFromRgba(
       stitcher_.RgbaPixels().data(), stitcher_.Width(), stitcher_.Height());
   [self cleanup];
@@ -1278,6 +1310,7 @@ struct YDAnnotationItem {
   AnnotationTool tool = AnnotationTool::None;
   NSColor* color = nil;
   CGFloat lineWidth = 2.5;
+  int mosaicSize = 1;  // 0 = small (8px), 1 = medium (14px), 2 = large (22px)
   NSPoint start = NSZeroPoint;
   NSPoint end = NSZeroPoint;
   std::vector<NSPoint> points;
@@ -1380,21 +1413,19 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
       const CGFloat img_h = static_cast<CGFloat>(CGImageGetHeight(screenImage));
       const CGFloat sx = img_w / std::max<CGFloat>(1.0, viewSize.width);
       const CGFloat sy = img_h / std::max<CGFloat>(1.0, viewSize.height);
-      const CGFloat block = 12.0;
-      // Paint clean frosted mosaic blocks along brushed path.
+      const CGFloat block = (item.mosaicSize == 0) ? 8.0 : ((item.mosaicSize == 2) ? 20.0 : 14.0);
+      const int radius = (item.mosaicSize == 0) ? 1 : ((item.mosaicSize == 2) ? 2 : 1);
       for (const NSPoint& pt : item.points) {
         CGFloat gx = std::floor(pt.x / block) * block;
         CGFloat gy = std::floor(pt.y / block) * block;
-        for (int dx = -1; dx <= 1; ++dx) {
-          for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -radius; dx <= radius; ++dx) {
+          for (int dy = -radius; dy <= radius; ++dy) {
             CGFloat bx = gx + dx * block;
             CGFloat by = gy + dy * block;
-            // Deterministic pixel-grid checkerboard tint blended over screen area
             int parity = ((int)(bx / block) + (int)(by / block)) & 1;
             NSColor* cell = parity
                 ? [NSColor colorWithCalibratedWhite:0.82 alpha:0.96]
                 : [NSColor colorWithCalibratedWhite:0.64 alpha:0.96];
-            // Sample 1x1 from screenImage for realistic mosaic color when in bounds
             CGRect sample = CGRectMake(bx * sx, (viewSize.height - by - block) * sy,
                                        std::max<CGFloat>(1.0, block * sx),
                                        std::max<CGFloat>(1.0, block * sy));
@@ -1448,6 +1479,7 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   // Annotations
   AnnotationTool activeTool_;
   NSColor* activeColor_;
+  int brushSizeIndex_;  // 0 = small, 1 = medium, 2 = large
   std::vector<YDAnnotationItem> annotations_;
   YDAnnotationItem activeDraft_;
   BOOL hasDraft_;
@@ -1475,6 +1507,7 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
     currentCursor_ = NSMakePoint(NSMidX(frame), NSMidY(frame));
     activeTool_ = AnnotationTool::None;
     activeColor_ = [NSColor colorWithCalibratedRed:0.94 green:0.27 blue:0.27 alpha:1.0];
+    brushSizeIndex_ = 1;
     hasDraft_ = NO;
     toolButtons_ = [NSMutableDictionary dictionary];
 
@@ -1684,8 +1717,8 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
     [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:1.0] setStroke];
     [border stroke];
 
-    // 8 white-filled blue-ring resize handles
-    const CGFloat hs = 7.0;
+    // 8 white-filled blue-ring resize handles (larger for easy secondary resizing)
+    const CGFloat hs = 9.0;
     const CGFloat xs[3] = {NSMinX(selectionRect_), NSMidX(selectionRect_), NSMaxX(selectionRect_)};
     const CGFloat ys[3] = {NSMinY(selectionRect_), NSMidY(selectionRect_), NSMaxY(selectionRect_)};
     for (int i = 0; i < 3; ++i) {
@@ -1792,17 +1825,17 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
   btn.tag = tag;
   btn.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
 
-  NSColor* finalTint = tint ?: [NSColor colorWithCalibratedRed:0.12 green:0.14 blue:0.18 alpha:1.0];
+  NSColor* finalTint = tint ?: [NSColor colorWithCalibratedRed:0.08 green:0.10 blue:0.14 alpha:1.0];
   NSImage* img = [NSImage imageWithSystemSymbolName:sfSymbol accessibilityDescription:tooltip];
   if (img) {
     NSImageSymbolConfiguration* sizeCfg =
-        [NSImageSymbolConfiguration configurationWithPointSize:16.0 weight:NSFontWeightMedium];
+        [NSImageSymbolConfiguration configurationWithPointSize:16.0 weight:NSFontWeightSemibold];
     NSImageSymbolConfiguration* colorCfg =
-        [NSImageSymbolConfiguration configurationWithPaletteColors:@[ finalTint ]];
+        [NSImageSymbolConfiguration configurationWithHierarchicalColor:finalTint];
     img = [img imageWithSymbolConfiguration:[sizeCfg configurationByApplyingConfiguration:colorCfg]];
+    [img setTemplate:NO];
     btn.image = img;
     btn.imagePosition = NSImageOnly;
-    btn.contentTintColor = finalTint;
   } else {
     btn.title = fallback;
     btn.font = [NSFont systemFontOfSize:13.5 weight:NSFontWeightSemibold];
@@ -1922,22 +1955,26 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
     NSButton* btn = toolButtons_[key];
     const BOOL active = (key.integerValue == static_cast<NSInteger>(activeTool_));
     btn.layer.backgroundColor = active
-        ? [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:0.20] CGColor]
+        ? [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:0.22] CGColor]
         : [[NSColor clearColor] CGColor];
     NSColor* tint = active
         ? [NSColor colorWithCalibratedRed:0.08 green:0.44 blue:0.96 alpha:1.0]
-        : [NSColor colorWithCalibratedRed:0.12 green:0.14 blue:0.18 alpha:1.0];
-    btn.contentTintColor = tint;
+        : [NSColor colorWithCalibratedRed:0.08 green:0.10 blue:0.14 alpha:1.0];
     if (btn.image) {
       NSImageSymbolConfiguration* colorCfg =
-          [NSImageSymbolConfiguration configurationWithPaletteColors:@[ tint ]];
-      btn.image = [btn.image imageWithSymbolConfiguration:colorCfg];
+          [NSImageSymbolConfiguration configurationWithHierarchicalColor:tint];
+      NSImage* tinted = [btn.image imageWithSymbolConfiguration:colorCfg];
+      [tinted setTemplate:NO];
+      btn.image = tinted;
     }
   }
 
   if (colorBar_) { [colorBar_ removeFromSuperview]; colorBar_ = nil; }
-  if (activeTool_ != AnnotationTool::None && activeTool_ != AnnotationTool::Mosaic && bottomToolbar_) {
-    const CGFloat cw = 188.0, ch = 32.0;
+  if (activeTool_ != AnnotationTool::None && bottomToolbar_) {
+    const BOOL isMosaic = (activeTool_ == AnnotationTool::Mosaic);
+    const BOOL isText = (activeTool_ == AnnotationTool::Text);
+    const CGFloat cw = isMosaic ? 142.0 : (isText ? 188.0 : 292.0);
+    const CGFloat ch = 34.0;
     CGFloat cx = bottomToolbar_.frame.origin.x;
     CGFloat cy = bottomToolbar_.frame.origin.y - ch - 6.0;
     if (cy < 8.0) cy = NSMaxY(bottomToolbar_.frame) + 6.0;
@@ -1948,36 +1985,68 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
     cb.layer.backgroundColor = [[NSColor colorWithCalibratedWhite:1.0 alpha:0.98] CGColor];
     cb.layer.cornerRadius = 8.0;
     cb.layer.borderWidth = 1.0;
-    cb.layer.borderColor = [[NSColor colorWithCalibratedWhite:0.0 alpha:0.10] CGColor];
+    cb.layer.borderColor = [[NSColor colorWithCalibratedWhite:0.0 alpha:0.14] CGColor];
 
-    NSArray<NSColor*>* palette = @[
-      [NSColor colorWithCalibratedRed:0.94 green:0.27 blue:0.27 alpha:1.0],
-      [NSColor colorWithCalibratedRed:0.96 green:0.62 blue:0.04 alpha:1.0],
-      [NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:1.0],
-      [NSColor colorWithCalibratedRed:0.13 green:0.77 blue:0.37 alpha:1.0],
-      [NSColor colorWithCalibratedWhite:0.12 alpha:1.0],
-      [NSColor colorWithCalibratedWhite:1.0 alpha:1.0],
-    ];
-    for (NSUInteger i = 0; i < palette.count; ++i) {
-      NSButton* dot = [[NSButton alloc] initWithFrame:NSMakeRect(12 + i * 28, 6, 20, 20)];
-      dot.bordered = NO;
-      dot.title = @"";
-      dot.wantsLayer = YES;
-      dot.layer.backgroundColor = [palette[i] CGColor];
-      dot.layer.cornerRadius = 10.0;
-      const BOOL isSel = [palette[i] isEqual:activeColor_];
-      dot.layer.borderWidth = isSel ? 2.5 : 1.0;
-      dot.layer.borderColor = isSel
-          ? [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:1.0] CGColor]
-          : [[NSColor colorWithCalibratedWhite:0.0 alpha:0.22] CGColor];
-      dot.tag = static_cast<NSInteger>(i);
-      dot.target = self;
-      dot.action = @selector(selectColorClicked:);
-      [cb addSubview:dot];
+    CGFloat xOff = 10.0;
+    if (!isText) {
+      NSArray<NSString*>* sizeLabels = isMosaic ? @[ @"小", @"中", @"大" ] : @[ @"细", @"中", @"粗" ];
+      for (int i = 0; i < 3; ++i) {
+        const BOOL sel = (brushSizeIndex_ == i);
+        NSButton* sb = crossdesk::MakePillButton(
+            sizeLabels[i],
+            sel ? [NSColor colorWithCalibratedRed:0.15 green:0.52 blue:0.98 alpha:1.0]
+                : [NSColor colorWithCalibratedWhite:0.92 alpha:1.0],
+            sel ? [NSColor whiteColor]
+                : [NSColor colorWithCalibratedWhite:0.14 alpha:1.0],
+            self, @selector(selectSizeClicked:), NSMakeRect(xOff, 5, 36, 24));
+        sb.tag = i;
+        [cb addSubview:sb];
+        xOff += 40.0;
+      }
+      if (!isMosaic) {
+        NSView* div = [[NSView alloc] initWithFrame:NSMakeRect(xOff + 2, 8, 1, 18)];
+        div.wantsLayer = YES;
+        div.layer.backgroundColor = [[NSColor colorWithCalibratedWhite:0.84 alpha:1.0] CGColor];
+        [cb addSubview:div];
+        xOff += 10.0;
+      }
+    }
+
+    if (!isMosaic) {
+      NSArray<NSColor*>* palette = @[
+        [NSColor colorWithCalibratedRed:0.94 green:0.27 blue:0.27 alpha:1.0],
+        [NSColor colorWithCalibratedRed:0.96 green:0.62 blue:0.04 alpha:1.0],
+        [NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:1.0],
+        [NSColor colorWithCalibratedRed:0.13 green:0.77 blue:0.37 alpha:1.0],
+        [NSColor colorWithCalibratedWhite:0.12 alpha:1.0],
+        [NSColor colorWithCalibratedWhite:1.0 alpha:1.0],
+      ];
+      for (NSUInteger i = 0; i < palette.count; ++i) {
+        NSButton* dot = [[NSButton alloc] initWithFrame:NSMakeRect(xOff + i * 26, 7, 20, 20)];
+        dot.bordered = NO;
+        dot.title = @"";
+        dot.wantsLayer = YES;
+        dot.layer.backgroundColor = [palette[i] CGColor];
+        dot.layer.cornerRadius = 10.0;
+        const BOOL isSel = [palette[i] isEqual:activeColor_];
+        dot.layer.borderWidth = isSel ? 2.5 : 1.0;
+        dot.layer.borderColor = isSel
+            ? [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:1.0] CGColor]
+            : [[NSColor colorWithCalibratedWhite:0.0 alpha:0.24] CGColor];
+        dot.tag = static_cast<NSInteger>(i);
+        dot.target = self;
+        dot.action = @selector(selectColorClicked:);
+        [cb addSubview:dot];
+      }
     }
     colorBar_ = cb;
     [self addSubview:colorBar_];
   }
+}
+
+- (void)selectSizeClicked:(id)sender {
+  brushSizeIndex_ = static_cast<int>([(NSButton*)sender tag]);
+  [self refreshToolHighlights];
 }
 
 - (void)selectToolClicked:(id)sender {
@@ -2060,20 +2129,25 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
 
 - (DragKind)hitTestSelection:(NSPoint)pt {
   if (!hasSelection_) return DragKind::NewSelection;
-  const CGFloat tol = 9.0;
+  const CGFloat tol = 14.0;
   const CGFloat x0 = NSMinX(selectionRect_), xm = NSMidX(selectionRect_), x1 = NSMaxX(selectionRect_);
   const CGFloat y0 = NSMinY(selectionRect_), ym = NSMidY(selectionRect_), y1 = NSMaxY(selectionRect_);
   auto near = [&](CGFloat ax, CGFloat ay) {
     return std::abs(pt.x - ax) <= tol && std::abs(pt.y - ay) <= tol;
   };
   if (near(x0, y1)) return DragKind::ResizeNW;
-  if (near(xm, y1)) return DragKind::ResizeN;
   if (near(x1, y1)) return DragKind::ResizeNE;
+  if (near(x0, y0)) return DragKind::ResizeSW;
+  if (near(x1, y0)) return DragKind::ResizeSE;
+  // Also allow grabbing anywhere along the 4 border edges for effortless resizing!
+  if (std::abs(pt.y - y1) <= 7.0 && pt.x >= x0 - tol && pt.x <= x1 + tol) return DragKind::ResizeN;
+  if (std::abs(pt.y - y0) <= 7.0 && pt.x >= x0 - tol && pt.x <= x1 + tol) return DragKind::ResizeS;
+  if (std::abs(pt.x - x0) <= 7.0 && pt.y >= y0 - tol && pt.y <= y1 + tol) return DragKind::ResizeW;
+  if (std::abs(pt.x - x1) <= 7.0 && pt.y >= y0 - tol && pt.y <= y1 + tol) return DragKind::ResizeE;
+  if (near(xm, y1)) return DragKind::ResizeN;
   if (near(x0, ym)) return DragKind::ResizeW;
   if (near(x1, ym)) return DragKind::ResizeE;
-  if (near(x0, y0)) return DragKind::ResizeSW;
   if (near(xm, y0)) return DragKind::ResizeS;
-  if (near(x1, y0)) return DragKind::ResizeSE;
   if (NSPointInRect(pt, selectionRect_)) return DragKind::MoveSelection;
   return DragKind::NewSelection;
 }
@@ -2081,7 +2155,42 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
 - (void)mouseMoved:(NSEvent*)event {
   currentCursor_ = [self convertPoint:event.locationInWindow fromView:nil];
   if (!bottomToolbar_) {
+    [[NSCursor crosshairCursor] set];
     [self setNeedsDisplay:YES];
+    return;
+  }
+  if ((topModeBar_ && NSPointInRect(currentCursor_, topModeBar_.frame)) ||
+      (bottomToolbar_ && NSPointInRect(currentCursor_, bottomToolbar_.frame)) ||
+      (colorBar_ && NSPointInRect(currentCursor_, colorBar_.frame))) {
+    [[NSCursor arrowCursor] set];
+    return;
+  }
+  DragKind hit = [self hitTestSelection:currentCursor_];
+  switch (hit) {
+    case DragKind::ResizeN:
+    case DragKind::ResizeS:
+      [[NSCursor resizeUpDownCursor] set];
+      break;
+    case DragKind::ResizeW:
+    case DragKind::ResizeE:
+      [[NSCursor resizeLeftRightCursor] set];
+      break;
+    case DragKind::ResizeNW:
+    case DragKind::ResizeNE:
+    case DragKind::ResizeSW:
+    case DragKind::ResizeSE:
+      [[NSCursor crosshairCursor] set];
+      break;
+    case DragKind::MoveSelection:
+      if (activeTool_ == AnnotationTool::None) {
+        [[NSCursor openHandCursor] set];
+      } else {
+        [[NSCursor crosshairCursor] set];
+      }
+      break;
+    default:
+      [[NSCursor crosshairCursor] set];
+      break;
   }
 }
 
@@ -2096,14 +2205,19 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
 
   [self commitActiveTextField];
 
-  // If an annotation tool is active and click is inside selectionRect_
-  if (hasSelection_ && activeTool_ != AnnotationTool::None && NSPointInRect(pt, selectionRect_)) {
+  // Always allow grabbing any of the 8 handles/edges to resize the selection!
+  DragKind hit = [self hitTestSelection:pt];
+  const BOOL isResizeHit = (hit >= DragKind::ResizeNW && hit <= DragKind::ResizeSE);
+
+  // If an annotation tool is active and click is strictly inside selectionRect_ (not on resize handle)
+  if (!isResizeHit && hasSelection_ && activeTool_ != AnnotationTool::None &&
+      NSPointInRect(pt, selectionRect_)) {
     if (activeTool_ == AnnotationTool::Text) {
       activeTextPoint_ = pt;
       NSTextField* tf = [[NSTextField alloc] initWithFrame:NSMakeRect(pt.x, pt.y - 4, 220, 26)];
       tf.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightSemibold];
       tf.textColor = activeColor_;
-      tf.backgroundColor = [NSColor colorWithCalibratedWhite:1.0 alpha:0.85];
+      tf.backgroundColor = [NSColor colorWithCalibratedWhite:1.0 alpha:0.88];
       tf.bordered = YES;
       tf.focusRingType = NSFocusRingTypeNone;
       tf.delegate = self;
@@ -2116,7 +2230,8 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
     activeDraft_ = YDAnnotationItem{};
     activeDraft_.tool = activeTool_;
     activeDraft_.color = activeColor_;
-    activeDraft_.lineWidth = (activeTool_ == AnnotationTool::Freehand) ? 3.0 : 2.5;
+    activeDraft_.lineWidth = (brushSizeIndex_ == 0) ? 2.0 : ((brushSizeIndex_ == 2) ? 6.0 : 3.5);
+    activeDraft_.mosaicSize = brushSizeIndex_;
     activeDraft_.start = pt;
     activeDraft_.end = pt;
     if (activeTool_ == AnnotationTool::Freehand || activeTool_ == AnnotationTool::Mosaic) {
@@ -2127,7 +2242,6 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item,
     return;
   }
 
-  DragKind hit = [self hitTestSelection:pt];
   dragKind_ = hit;
   dragStart_ = pt;
   dragOrigRect_ = selectionRect_;
