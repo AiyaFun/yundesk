@@ -35,6 +35,12 @@ NSString* ToNS(const std::string& s) {
   return ns ? ns : @"";
 }
 
+std::string FromNS(NSString* ns) {
+  if (!ns) return {};
+  const char* utf8 = [ns UTF8String];
+  return utf8 ? std::string(utf8) : std::string();
+}
+
 std::string DefaultSaveDirectory() {
   const char* home = std::getenv("HOME");
   if (home && *home) {
@@ -234,9 +240,6 @@ void LogCaptureError(const char* msg) {
   LOG_ERROR("{}", msg);
 }
 
-// Captures a full display image via ScreenCaptureKit (macOS 14.0+).
-// Callback runs on the main queue with a retained CGImageRef (or nullptr on error);
-// caller must CGImageRelease it when non-null.
 void CaptureScreenWithSCK(NSScreen* screen, std::function<void(CGImageRef)> callback) {
   if (!screen) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -318,8 +321,6 @@ bool SaveCGImageToPng(CGImageRef cg_image, const std::string& path) {
   return [png writeToFile:ToNS(path) atomically:YES];
 }
 
-// Crop a screen-local AppKit rect (origin at bottom-left of screen.frame)
-// from a CGImage captured at full screen resolution.
 CGImageRef CropScreenCGImage(CGImageRef screen_img, NSScreen* screen,
                              NSRect local_rect) {
   if (!screen_img || !screen) return nullptr;
@@ -328,7 +329,6 @@ CGImageRef CropScreenCGImage(CGImageRef screen_img, NSScreen* screen,
   const CGFloat scale_x = img_w / std::max<CGFloat>(1.0, screen.frame.size.width);
   const CGFloat scale_y = img_h / std::max<CGFloat>(1.0, screen.frame.size.height);
 
-  // CGImage coordinates have top-left origin.
   const CGFloat cx = std::round(local_rect.origin.x * scale_x);
   const CGFloat cy = std::round(
       (screen.frame.size.height - (local_rect.origin.y + local_rect.size.height)) *
@@ -359,8 +359,7 @@ CGImageRef CreateCGImageFromRgba(const uint8_t* rgba, int width, int height) {
       bytes_per_row, cs,
       static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) |
           static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Big),
-      provider,
-      nullptr, false, kCGRenderingIntentDefault);
+      provider, nullptr, false, kCGRenderingIntentDefault);
   CGColorSpaceRelease(cs);
   CGDataProviderRelease(provider);
   return img;
@@ -387,8 +386,158 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
   return true;
 }
 
+// Keep pinned floating screenshots alive until closed by the user.
+NSMutableArray<NSWindow*>* PinnedWindows() {
+  static NSMutableArray<NSWindow*>* arr = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ arr = [NSMutableArray array]; });
+  return arr;
+}
+
 }  // namespace
 }  // namespace crossdesk
+
+// ============================================================================
+// Pin-to-Screen Floating Image Window (像飞书/Snipaste 贴图置顶)
+// ============================================================================
+@interface YDPinnedImageWindow : NSPanel <NSWindowDelegate> {
+  CGImageRef image_;
+  std::string saveDir_;
+  CGFloat zoomScale_;
+  NSSize baseSize_;
+}
+- (instancetype)initWithCGImage:(CGImageRef)img
+                     globalRect:(NSRect)globalRect
+                        saveDir:(const std::string&)dir;
+@end
+
+@implementation YDPinnedImageWindow
+
+- (instancetype)initWithCGImage:(CGImageRef)img
+                     globalRect:(NSRect)globalRect
+                        saveDir:(const std::string&)dir {
+  self = [super initWithContentRect:globalRect
+                          styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                            backing:NSBackingStoreBuffered
+                              defer:NO];
+  if (self) {
+    image_ = CGImageRetain(img);
+    saveDir_ = dir;
+    zoomScale_ = 1.0;
+    baseSize_ = globalRect.size;
+
+    self.level = NSFloatingWindowLevel + 4;
+    self.opaque = NO;
+    self.backgroundColor = [NSColor clearColor];
+    self.hasShadow = YES;
+    self.movableByWindowBackground = YES;
+    self.releasedWhenClosed = NO;
+    self.delegate = self;
+    self.collectionBehavior =
+        NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+
+    NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:image_];
+    NSImage* nsImg = [[NSImage alloc] initWithSize:baseSize_];
+    [nsImg addRepresentation:rep];
+
+    NSImageView* iv = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, baseSize_.width, baseSize_.height)];
+    iv.image = nsImg;
+    iv.imageScaling = NSImageScaleAxesIndependently;
+    iv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    iv.wantsLayer = YES;
+    iv.layer.borderWidth = 1.5;
+    iv.layer.borderColor = [[NSColor colorWithCalibratedRed:0.23 green:0.51 blue:0.96 alpha:0.85] CGColor];
+    iv.layer.cornerRadius = 4.0;
+    iv.layer.masksToBounds = YES;
+    self.contentView = iv;
+  }
+  return self;
+}
+
+- (void)dealloc {
+  if (image_) {
+    CGImageRelease(image_);
+    image_ = nullptr;
+  }
+}
+
+- (BOOL)canBecomeKeyWindow { return YES; }
+
+- (void)scrollWheel:(NSEvent*)event {
+  CGFloat delta = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.004 : 0.04);
+  zoomScale_ = std::clamp<CGFloat>(zoomScale_ + delta, 0.25, 3.0);
+  NSRect f = self.frame;
+  CGFloat cx = NSMidX(f), cy = NSMidY(f);
+  CGFloat nw = std::round(baseSize_.width * zoomScale_);
+  CGFloat nh = std::round(baseSize_.height * zoomScale_);
+  [self setFrame:NSMakeRect(cx - nw / 2.0, cy - nh / 2.0, nw, nh) display:YES];
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  if (event.clickCount == 2) {
+    [self closePinned];
+    return;
+  }
+  [super mouseDown:event];
+}
+
+- (void)rightMouseDown:(NSEvent*)event {
+  NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Pin"];
+  NSMenuItem* copyItem = [[NSMenuItem alloc] initWithTitle:@"复制图片" action:@selector(copyPinned:) keyEquivalent:@""];
+  copyItem.target = self;
+  [menu addItem:copyItem];
+
+  NSMenuItem* saveItem = [[NSMenuItem alloc] initWithTitle:@"保存为 PNG" action:@selector(savePinned:) keyEquivalent:@""];
+  saveItem.target = self;
+  [menu addItem:saveItem];
+
+  [menu addItem:[NSMenuItem separatorItem]];
+  NSMenuItem* closeItem = [[NSMenuItem alloc] initWithTitle:@"关闭贴图 (Esc)" action:@selector(closePinnedAction:) keyEquivalent:@""];
+  closeItem.target = self;
+  [menu addItem:closeItem];
+
+  [NSMenu popUpContextMenu:menu withEvent:event forView:self.contentView];
+}
+
+- (void)keyDown:(NSEvent*)event {
+  if (event.keyCode == kVK_Escape) {
+    [self closePinned];
+    return;
+  }
+  const NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+  if (event.keyCode == kVK_ANSI_C && (mods & NSEventModifierFlagCommand)) {
+    [self copyPinned:nil];
+    return;
+  }
+  if (event.keyCode == kVK_ANSI_S && (mods & NSEventModifierFlagCommand)) {
+    [self savePinned:nil];
+    return;
+  }
+}
+
+- (void)copyPinned:(id)sender {
+  (void)sender;
+  if (crossdesk::CopyCGImageToPasteboard(image_)) {
+    crossdesk::capture::ShowCaptureToast("贴图已复制到剪贴板");
+  }
+}
+
+- (void)savePinned:(id)sender {
+  (void)sender;
+  std::string path = crossdesk::MakeTimestampPath(saveDir_, "pinned", "png");
+  if (crossdesk::SaveCGImageToPng(image_, path)) {
+    crossdesk::capture::ShowCaptureToast("贴图已保存", path, path);
+  }
+}
+
+- (void)closePinnedAction:(id)sender { (void)sender; [self closePinned]; }
+
+- (void)closePinned {
+  [self orderOut:nil];
+  [crossdesk::PinnedWindows() removeObject:self];
+}
+
+@end
 
 // ============================================================================
 // Click-Through Border Frame Window (for Video Recording & Scroll Capture)
@@ -494,9 +643,7 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
 
 @implementation YDRegionVideoRecorder
 
-- (BOOL)isRecording {
-  return recording_;
-}
+- (BOOL)isRecording { return recording_; }
 
 - (BOOL)startRecordingScreen:(NSScreen*)screen
                localCropRect:(NSRect)localRect
@@ -598,12 +745,8 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
                                   NSMinX(screen.visibleFrame) + 12.0,
                                   NSMaxX(screen.visibleFrame) - w - 12.0);
   CGFloat y = NSMinY(globalRect) - h - 14.0;
-  if (y < NSMinY(screen.visibleFrame) + 12.0) {
-    y = NSMaxY(globalRect) + 14.0;
-  }
-  if (y + h > NSMaxY(screen.visibleFrame) - 8.0) {
-    y = NSMaxY(screen.visibleFrame) - h - 16.0;
-  }
+  if (y < NSMinY(screen.visibleFrame) + 12.0) y = NSMaxY(globalRect) + 14.0;
+  if (y + h > NSMaxY(screen.visibleFrame) - 8.0) y = NSMaxY(screen.visibleFrame) - h - 16.0;
 
   hudPanel_ = [[NSPanel alloc]
       initWithContentRect:NSMakeRect(x, y, w, h)
@@ -666,10 +809,7 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
       [NSString stringWithFormat:@"录制中 %02d:%02d", elapsed / 60, elapsed % 60];
 }
 
-- (void)stopButtonClicked:(id)sender {
-  (void)sender;
-  [self stopRecording];
-}
+- (void)stopButtonClicked:(id)sender { (void)sender; [self stopRecording]; }
 
 - (void)dismissOverlays {
   [tickTimer_ invalidate];
@@ -682,17 +822,10 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
 }
 
 - (void)stopRecording {
-  if (!recording_) {
-    [self dismissOverlays];
-    return;
-  }
+  if (!recording_) { [self dismissOverlays]; return; }
   [self dismissOverlays];
-  if (output_ && output_.isRecording) {
-    [output_ stopRecording];
-  }
-  if (session_ && session_.isRunning) {
-    [session_ stopRunning];
-  }
+  if (output_ && output_.isRecording) [output_ stopRecording];
+  if (session_ && session_.isRunning) [session_ stopRunning];
   session_ = nil;
   output_ = nil;
   recording_ = NO;
@@ -725,9 +858,7 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
 
 @implementation YDScrollCaptureSession
 
-- (BOOL)isActive {
-  return active_;
-}
+- (BOOL)isActive { return active_; }
 
 - (void)startWithScreen:(NSScreen*)screen
           localCropRect:(NSRect)localRect
@@ -754,12 +885,8 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
                                   NSMinX(screen.visibleFrame) + 12.0,
                                   NSMaxX(screen.visibleFrame) - w - 12.0);
   CGFloat y = NSMinY(globalRect) - h - 14.0;
-  if (y < NSMinY(screen.visibleFrame) + 12.0) {
-    y = NSMaxY(globalRect) + 14.0;
-  }
-  if (y + h > NSMaxY(screen.visibleFrame) - 8.0) {
-    y = NSMaxY(screen.visibleFrame) - h - 16.0;
-  }
+  if (y < NSMinY(screen.visibleFrame) + 12.0) y = NSMaxY(globalRect) + 14.0;
+  if (y + h > NSMaxY(screen.visibleFrame) - 8.0) y = NSMaxY(screen.visibleFrame) - h - 16.0;
 
   hudPanel_ = [[NSPanel alloc]
       initWithContentRect:NSMakeRect(x, y, w, h)
@@ -788,25 +915,19 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
   statusLabel_.frame = NSMakeRect(14, 13, 210, 18);
   [bg addSubview:statusLabel_];
 
-  NSButton* copyBtn = [NSButton buttonWithTitle:@"复制长图"
-                                         target:self
-                                         action:@selector(copyClicked:)];
+  NSButton* copyBtn = [NSButton buttonWithTitle:@"复制长图" target:self action:@selector(copyClicked:)];
   copyBtn.bezelStyle = NSBezelStyleRounded;
   copyBtn.controlSize = NSControlSizeSmall;
   copyBtn.frame = NSMakeRect(228, 10, 68, 24);
   [bg addSubview:copyBtn];
 
-  NSButton* saveBtn = [NSButton buttonWithTitle:@"保存长图"
-                                         target:self
-                                         action:@selector(saveClicked:)];
+  NSButton* saveBtn = [NSButton buttonWithTitle:@"保存长图" target:self action:@selector(saveClicked:)];
   saveBtn.bezelStyle = NSBezelStyleRounded;
   saveBtn.controlSize = NSControlSizeSmall;
   saveBtn.frame = NSMakeRect(302, 10, 68, 24);
   [bg addSubview:saveBtn];
 
-  NSButton* cancelBtn = [NSButton buttonWithTitle:@"取消"
-                                           target:self
-                                           action:@selector(cancelClicked:)];
+  NSButton* cancelBtn = [NSButton buttonWithTitle:@"取消" target:self action:@selector(cancelClicked:)];
   cancelBtn.bezelStyle = NSBezelStyleRounded;
   cancelBtn.controlSize = NSControlSizeSmall;
   cancelBtn.frame = NSMakeRect(376, 10, 52, 24);
@@ -815,7 +936,6 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
   hudPanel_.contentView = bg;
   [hudPanel_ orderFrontRegardless];
 
-  // Prepare reusable ScreenCaptureKit filter & sourceRect (display-local top-left points).
   const CGDirectDisplayID target_id = crossdesk::DisplayIDForScreen(screen);
   const CGFloat scale = screen.backingScaleFactor > 0 ? screen.backingScaleFactor : 2.0;
   const CGRect source_rect = CGRectMake(
@@ -840,18 +960,11 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
                                    }
                                    SCDisplay* target = nil;
                                    for (SCDisplay* d in content.displays) {
-                                     if (d.displayID == target_id) {
-                                       target = d;
-                                       break;
-                                     }
+                                     if (d.displayID == target_id) { target = d; break; }
                                    }
                                    if (!target) target = content.displays.firstObject;
-                                   if (!target) {
-                                     [s cleanup];
-                                     return;
-                                   }
-                                   s->scFilter_ = [[SCContentFilter alloc] initWithDisplay:target
-                                                                          excludingWindows:@[]];
+                                   if (!target) { [s cleanup]; return; }
+                                   s->scFilter_ = [[SCContentFilter alloc] initWithDisplay:target excludingWindows:@[]];
                                    s->scConfig_ = [[SCStreamConfiguration alloc] init];
                                    s->scConfig_.sourceRect = source_rect;
                                    s->scConfig_.width = px_w;
@@ -883,15 +996,9 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
              if (shot) CGImageRetain(shot);
              dispatch_async(dispatch_get_main_queue(), ^{
                YDScrollCaptureSession* s = weakSelf;
-               if (!s) {
-                 if (shot) CGImageRelease(shot);
-                 return;
-               }
+               if (!s) { if (shot) CGImageRelease(shot); return; }
                s->captureInFlight_ = NO;
-               if (!s->active_ || !shot) {
-                 if (shot) CGImageRelease(shot);
-                 return;
-               }
+               if (!s->active_ || !shot) { if (shot) CGImageRelease(shot); return; }
                std::vector<uint8_t> rgba;
                int w = 0, h = 0;
                bool ok = crossdesk::CGImageToRgbaBuffer(shot, rgba, w, h);
@@ -932,14 +1039,8 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
   }
 }
 
-- (void)cancelClicked:(id)sender {
-  (void)sender;
-  [self cancel];
-}
-
-- (void)cancel {
-  [self cleanup];
-}
+- (void)cancelClicked:(id)sender { (void)sender; [self cancel]; }
+- (void)cancel { [self cleanup]; }
 
 - (void)cleanup {
   [sampleTimer_ invalidate];
@@ -1032,23 +1133,17 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
     keyButtons_ = btns;
     [self refreshButtonTitles];
 
-    NSButton* resetBtn = [NSButton buttonWithTitle:@"恢复默认"
-                                            target:self
-                                            action:@selector(resetDefaults:)];
+    NSButton* resetBtn = [NSButton buttonWithTitle:@"恢复默认" target:self action:@selector(resetDefaults:)];
     resetBtn.bezelStyle = NSBezelStyleRounded;
     resetBtn.frame = NSMakeRect(20, 16, 92, 28);
     [content addSubview:resetBtn];
 
-    NSButton* cancelBtn = [NSButton buttonWithTitle:@"取消"
-                                             target:self
-                                             action:@selector(cancelClicked:)];
+    NSButton* cancelBtn = [NSButton buttonWithTitle:@"取消" target:self action:@selector(cancelClicked:)];
     cancelBtn.bezelStyle = NSBezelStyleRounded;
     cancelBtn.frame = NSMakeRect(w - 208, 16, 82, 28);
     [content addSubview:cancelBtn];
 
-    NSButton* saveBtn = [NSButton buttonWithTitle:@"保存并生效"
-                                           target:self
-                                           action:@selector(saveClicked:)];
+    NSButton* saveBtn = [NSButton buttonWithTitle:@"保存并生效" target:self action:@selector(saveClicked:)];
     saveBtn.bezelStyle = NSBezelStyleRounded;
     saveBtn.keyEquivalent = @"\r";
     saveBtn.frame = NSMakeRect(w - 118, 16, 98, 28);
@@ -1061,16 +1156,13 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
         addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
                                      handler:^NSEvent*(NSEvent* event) {
                                        YDShortcutSettingsWindow* s = weakSelf;
-                                       if (!s || s->recordingIndex_ < 0 || !s.isKeyWindow) {
-                                         return event;
-                                       }
+                                       if (!s || s->recordingIndex_ < 0 || !s.isKeyWindow) return event;
                                        if (event.keyCode == kVK_Escape) {
                                          s->recordingIndex_ = -1;
                                          [s refreshButtonTitles];
                                          return nil;
                                        }
-                                       if (event.keyCode == kVK_Delete ||
-                                           event.keyCode == kVK_ForwardDelete) {
+                                       if (event.keyCode == kVK_Delete || event.keyCode == kVK_ForwardDelete) {
                                          [s setSpec:"" forIndex:s->recordingIndex_];
                                          s->recordingIndex_ = -1;
                                          [s refreshButtonTitles];
@@ -1124,15 +1216,13 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
     if (i == recordingIndex_) {
       btn.title = @"请按下新快捷键...";
     } else {
-      std::string display = crossdesk::FormatHotkeyDisplay([self specForIndex:i]);
-      btn.title = crossdesk::ToNS(display);
+      btn.title = crossdesk::ToNS(crossdesk::FormatHotkeyDisplay([self specForIndex:i]));
     }
   }
 }
 
 - (void)recordButtonClicked:(id)sender {
-  NSButton* btn = (NSButton*)sender;
-  recordingIndex_ = static_cast<int>(btn.tag);
+  recordingIndex_ = static_cast<int>([(NSButton*)sender tag]);
   [self refreshButtonTitles];
 }
 
@@ -1143,17 +1233,12 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
   [self refreshButtonTitles];
 }
 
-- (void)cancelClicked:(id)sender {
-  (void)sender;
-  [self close];
-}
+- (void)cancelClicked:(id)sender { (void)sender; [self close]; }
 
 - (void)saveClicked:(id)sender {
   (void)sender;
   recordingIndex_ = -1;
-  if (self.onApply) {
-    self.onApply(draft_);
-  }
+  if (self.onApply) self.onApply(draft_);
   [self close];
 }
 
@@ -1173,29 +1258,211 @@ bool CGImageToRgbaBuffer(CGImageRef img, std::vector<uint8_t>& out_rgba,
 @end
 
 // ============================================================================
-// Interactive Fullscreen Selection Overlay + Floating Action Toolbar
+// Feishu-Style Fullscreen Selection Overlay + Top Mode Tabs + Annotation Bar
 // ============================================================================
 enum class SelectionAction {
   Cancel,
   Copy,
   Save,
+  Pin,
   Ocr,
   Translate,
   LongScreenshot,
   RecordVideo,
 };
 
-@interface YDSelectionOverlayView : NSView {
+enum class AnnotationTool {
+  None = 0,
+  Rect,
+  Ellipse,
+  Line,
+  Arrow,
+  Freehand,
+  Text,
+  Mosaic,
+};
+
+struct YDAnnotationItem {
+  AnnotationTool tool = AnnotationTool::None;
+  NSColor* color = nil;
+  CGFloat lineWidth = 2.5;
+  NSPoint start = NSZeroPoint;
+  NSPoint end = NSZeroPoint;
+  std::vector<NSPoint> points;
+  std::string text;
+};
+
+enum class DragKind {
+  None,
+  NewSelection,
+  MoveSelection,
+  ResizeNW, ResizeN, ResizeNE,
+  ResizeW,           ResizeE,
+  ResizeSW, ResizeS, ResizeSE,
+  DrawAnnotation,
+};
+
+static void DrawSingleAnnotation(const YDAnnotationItem& item,
+                                 CGImageRef screenImage,
+                                 NSSize viewSize,
+                                 NSPoint originOffset) {
+  auto shift = [&](NSPoint p) {
+    return NSMakePoint(p.x - originOffset.x, p.y - originOffset.y);
+  };
+  NSColor* col = item.color ?: [NSColor systemRedColor];
+  [col setStroke];
+  [col setFill];
+
+  switch (item.tool) {
+    case AnnotationTool::Rect: {
+      NSPoint a = shift(item.start), b = shift(item.end);
+      NSRect r = NSMakeRect(std::min(a.x, b.x), std::min(a.y, b.y),
+                            std::abs(b.x - a.x), std::abs(b.y - a.y));
+      NSBezierPath* p = [NSBezierPath bezierPathWithRect:r];
+      p.lineWidth = item.lineWidth;
+      [p stroke];
+      break;
+    }
+    case AnnotationTool::Ellipse: {
+      NSPoint a = shift(item.start), b = shift(item.end);
+      NSRect r = NSMakeRect(std::min(a.x, b.x), std::min(a.y, b.y),
+                            std::abs(b.x - a.x), std::abs(b.y - a.y));
+      NSBezierPath* p = [NSBezierPath bezierPathWithOvalInRect:r];
+      p.lineWidth = item.lineWidth;
+      [p stroke];
+      break;
+    }
+    case AnnotationTool::Line: {
+      NSBezierPath* p = [NSBezierPath bezierPath];
+      p.lineWidth = item.lineWidth;
+      p.lineCapStyle = NSLineCapStyleRound;
+      [p moveToPoint:shift(item.start)];
+      [p lineToPoint:shift(item.end)];
+      [p stroke];
+      break;
+    }
+    case AnnotationTool::Arrow: {
+      NSPoint a = shift(item.start), b = shift(item.end);
+      NSBezierPath* shaft = [NSBezierPath bezierPath];
+      shaft.lineWidth = item.lineWidth;
+      shaft.lineCapStyle = NSLineCapStyleRound;
+      [shaft moveToPoint:a];
+      [shaft lineToPoint:b];
+      [shaft stroke];
+
+      const CGFloat dx = b.x - a.x, dy = b.y - a.y;
+      const CGFloat len = std::hypot(dx, dy);
+      if (len >= 6.0) {
+        const CGFloat head = std::min<CGFloat>(16.0, len * 0.45);
+        const CGFloat ang = std::atan2(dy, dx);
+        const CGFloat spread = 0.48;
+        NSPoint p1 = NSMakePoint(b.x - head * std::cos(ang - spread),
+                                 b.y - head * std::sin(ang - spread));
+        NSPoint p2 = NSMakePoint(b.x - head * std::cos(ang + spread),
+                                 b.y - head * std::sin(ang + spread));
+        NSBezierPath* tri = [NSBezierPath bezierPath];
+        [tri moveToPoint:b];
+        [tri lineToPoint:p1];
+        [tri lineToPoint:p2];
+        [tri closePath];
+        [tri fill];
+      }
+      break;
+    }
+    case AnnotationTool::Freehand: {
+      if (item.points.size() < 2) break;
+      NSBezierPath* p = [NSBezierPath bezierPath];
+      p.lineWidth = item.lineWidth;
+      p.lineCapStyle = NSLineCapStyleRound;
+      p.lineJoinStyle = NSLineJoinStyleRound;
+      [p moveToPoint:shift(item.points[0])];
+      for (size_t i = 1; i < item.points.size(); ++i) {
+        [p lineToPoint:shift(item.points[i])];
+      }
+      [p stroke];
+      break;
+    }
+    case AnnotationTool::Mosaic: {
+      if (!screenImage || item.points.empty()) break;
+      const CGFloat img_w = static_cast<CGFloat>(CGImageGetWidth(screenImage));
+      const CGFloat img_h = static_cast<CGFloat>(CGImageGetHeight(screenImage));
+      const CGFloat sx = img_w / std::max<CGFloat>(1.0, viewSize.width);
+      const CGFloat sy = img_h / std::max<CGFloat>(1.0, viewSize.height);
+      const CGFloat block = 12.0;
+      // Paint clean frosted mosaic blocks along brushed path.
+      for (const NSPoint& pt : item.points) {
+        CGFloat gx = std::floor(pt.x / block) * block;
+        CGFloat gy = std::floor(pt.y / block) * block;
+        for (int dx = -1; dx <= 1; ++dx) {
+          for (int dy = -1; dy <= 1; ++dy) {
+            CGFloat bx = gx + dx * block;
+            CGFloat by = gy + dy * block;
+            // Deterministic pixel-grid checkerboard tint blended over screen area
+            int parity = ((int)(bx / block) + (int)(by / block)) & 1;
+            NSColor* cell = parity
+                ? [NSColor colorWithCalibratedWhite:0.82 alpha:0.96]
+                : [NSColor colorWithCalibratedWhite:0.64 alpha:0.96];
+            // Sample 1x1 from screenImage for realistic mosaic color when in bounds
+            CGRect sample = CGRectMake(bx * sx, (viewSize.height - by - block) * sy,
+                                       std::max<CGFloat>(1.0, block * sx),
+                                       std::max<CGFloat>(1.0, block * sy));
+            CGImageRef tile = CGImageCreateWithImageInRect(screenImage, sample);
+            if (tile) {
+              NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:tile];
+              CGImageRelease(tile);
+              if (rep && rep.pixelsWide > 0 && rep.pixelsHigh > 0) {
+                NSColor* sampled = [rep colorAtX:rep.pixelsWide / 2 y:rep.pixelsHigh / 2];
+                if (sampled) cell = sampled;
+              }
+            }
+            [cell setFill];
+            NSRectFill(NSMakeRect(bx - originOffset.x, by - originOffset.y, block, block));
+          }
+        }
+      }
+      break;
+    }
+    case AnnotationTool::Text: {
+      if (item.text.empty()) break;
+      NSDictionary* attrs = @{
+        NSFontAttributeName : [NSFont systemFontOfSize:16.0 weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName : col,
+      };
+      [crossdesk::ToNS(item.text) drawAtPoint:shift(item.start) withAttributes:attrs];
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+@interface YDSelectionOverlayView : NSView <NSTextFieldDelegate> {
   CGImageRef screenImage_;
   crossdesk::CaptureMode mode_;
-  BOOL isDragging_;
+  DragKind dragKind_;
   BOOL hasSelection_;
   NSPoint dragStart_;
+  NSRect dragOrigRect_;
   NSPoint currentCursor_;
   NSRect selectionRect_;
-  NSView* toolbar_;
+
+  // Feishu-style UI bars
+  NSView* topModeBar_;
+  NSArray<NSButton*>* topModeButtons_;
+  NSView* bottomToolbar_;
+  NSView* colorBar_;
+  NSMutableDictionary<NSNumber*, NSButton*>* toolButtons_;
+
+  // Annotations
+  AnnotationTool activeTool_;
+  NSColor* activeColor_;
+  std::vector<YDAnnotationItem> annotations_;
+  YDAnnotationItem activeDraft_;
+  BOOL hasDraft_;
+  NSTextField* activeTextField_;
+  NSPoint activeTextPoint_;
 }
-@property(nonatomic, copy) void (^onAction)(SelectionAction action, NSRect localRect);
+@property(nonatomic, copy) void (^onAction)(SelectionAction action, NSRect localRect, CGImageRef annotatedCrop);
 - (instancetype)initWithFrame:(NSRect)frame
                   screenImage:(CGImageRef)image
                          mode:(crossdesk::CaptureMode)mode;
@@ -1210,10 +1477,14 @@ enum class SelectionAction {
   if (self) {
     screenImage_ = CGImageRetain(image);
     mode_ = mode;
-    isDragging_ = NO;
+    dragKind_ = DragKind::None;
     hasSelection_ = NO;
     selectionRect_ = NSZeroRect;
     currentCursor_ = NSMakePoint(NSMidX(frame), NSMidY(frame));
+    activeTool_ = AnnotationTool::None;
+    activeColor_ = [NSColor colorWithCalibratedRed:0.94 green:0.27 blue:0.27 alpha:1.0];
+    hasDraft_ = NO;
+    toolButtons_ = [NSMutableDictionary dictionary];
 
     NSTrackingArea* area = [[NSTrackingArea alloc]
         initWithRect:self.bounds
@@ -1221,6 +1492,7 @@ enum class SelectionAction {
                owner:self
             userInfo:nil];
     [self addTrackingArea:area];
+    [self buildTopModeBar];
   }
   return self;
 }
@@ -1232,24 +1504,160 @@ enum class SelectionAction {
   }
 }
 
-- (BOOL)acceptsFirstResponder {
-  return YES;
+- (BOOL)acceptsFirstResponder { return YES; }
+
+// Feishu-style top center dark translucent pill: [截图] 滚动截图 录屏 提取文字 翻译
+- (void)buildTopModeBar {
+  struct ModeTab {
+    NSString* title;
+    crossdesk::CaptureMode mode;
+    CGFloat width;
+  };
+  const ModeTab tabs[] = {
+      {@"截图", crossdesk::CaptureMode::Screenshot, 64},
+      {@"滚动截图", crossdesk::CaptureMode::LongScreenshot, 84},
+      {@"录屏", crossdesk::CaptureMode::ScreenRecord, 64},
+      {@"提取文字", crossdesk::CaptureMode::OcrExtract, 84},
+      {@"翻译", crossdesk::CaptureMode::Translate, 64},
+  };
+  const CGFloat pad = 8.0, gap = 4.0, h = 40.0;
+  CGFloat total_w = pad * 2.0;
+  for (const auto& t : tabs) total_w += t.width + gap;
+  total_w -= gap;
+
+  NSView* bar = [[NSView alloc]
+      initWithFrame:NSMakeRect(std::round((self.bounds.size.width - total_w) / 2.0),
+                               self.bounds.size.height - h - 22.0, total_w, h)];
+  bar.wantsLayer = YES;
+  bar.layer.backgroundColor =
+      [[NSColor colorWithCalibratedRed:0.13 green:0.14 blue:0.17 alpha:0.86] CGColor];
+  bar.layer.cornerRadius = 10.0;
+  bar.layer.borderWidth = 1.0;
+  bar.layer.borderColor = [[NSColor colorWithWhite:1.0 alpha:0.14] CGColor];
+
+  NSMutableArray<NSButton*>* btns = [NSMutableArray array];
+  CGFloat cx = pad;
+  for (const auto& t : tabs) {
+    NSButton* btn = [[NSButton alloc] initWithFrame:NSMakeRect(cx, 5.0, t.width, 30.0)];
+    btn.bordered = NO;
+    btn.wantsLayer = YES;
+    btn.layer.cornerRadius = 7.0;
+    btn.title = t.title;
+    btn.tag = static_cast<NSInteger>(t.mode);
+    btn.target = self;
+    btn.action = @selector(topModeClicked:);
+    [bar addSubview:btn];
+    [btns addObject:btn];
+    cx += t.width + gap;
+  }
+  topModeBar_ = bar;
+  topModeButtons_ = btns;
+  [self addSubview:topModeBar_];
+  [self refreshTopModeBar];
 }
 
-- (NSString*)modeBannerText {
-  switch (mode_) {
-    case crossdesk::CaptureMode::Screenshot:
-      return @"快速截图 · 拖拽框选区域 · Space 全屏 · Esc 取消";
-    case crossdesk::CaptureMode::ScreenRecord:
-      return @"录制视频 · 拖拽框选录制区域 · Space 全屏录制 · Esc 取消";
-    case crossdesk::CaptureMode::LongScreenshot:
-      return @"滚动截长图 · 拖拽框选可滚动区域 · Esc 取消";
-    case crossdesk::CaptureMode::OcrExtract:
-      return @"提取文字 (OCR) · 拖拽框选文字区域 · Esc 取消";
-    case crossdesk::CaptureMode::Translate:
-      return @"截图直接翻译 · 拖拽框选要翻译的区域 · Esc 取消";
+- (void)refreshTopModeBar {
+  for (NSButton* btn in topModeButtons_) {
+    const BOOL selected = (btn.tag == static_cast<NSInteger>(mode_));
+    btn.layer.backgroundColor = selected
+        ? [[NSColor colorWithCalibratedWhite:0.97 alpha:1.0] CGColor]
+        : [[NSColor clearColor] CGColor];
+    NSDictionary* attrs = @{
+      NSFontAttributeName : [NSFont systemFontOfSize:13.5
+                                              weight:selected ? NSFontWeightSemibold : NSFontWeightMedium],
+      NSForegroundColorAttributeName : selected
+          ? [NSColor colorWithCalibratedRed:0.10 green:0.12 blue:0.16 alpha:1.0]
+          : [NSColor colorWithCalibratedWhite:0.92 alpha:1.0],
+    };
+    btn.attributedTitle = [[NSAttributedString alloc] initWithString:btn.title attributes:attrs];
   }
-  return @"拖拽框选区域 · Esc 取消";
+}
+
+- (void)topModeClicked:(id)sender {
+  NSButton* btn = (NSButton*)sender;
+  mode_ = static_cast<crossdesk::CaptureMode>(btn.tag);
+  [self refreshTopModeBar];
+  if (hasSelection_ && selectionRect_.size.width >= 10.0 && selectionRect_.size.height >= 10.0) {
+    switch (mode_) {
+      case crossdesk::CaptureMode::LongScreenshot:
+        [self emitAction:SelectionAction::LongScreenshot];
+        return;
+      case crossdesk::CaptureMode::ScreenRecord:
+        [self emitAction:SelectionAction::RecordVideo];
+        return;
+      case crossdesk::CaptureMode::OcrExtract:
+        [self emitAction:SelectionAction::Ocr];
+        return;
+      case crossdesk::CaptureMode::Translate:
+        [self emitAction:SelectionAction::Translate];
+        return;
+      case crossdesk::CaptureMode::Screenshot:
+        [self showBottomToolbar];
+        break;
+    }
+  }
+}
+
+// Render the cropped region + all annotations at full Retina resolution!
+- (CGImageRef)renderAnnotatedCropCF {
+  if (!screenImage_ || !hasSelection_) return nullptr;
+  const CGFloat img_w = static_cast<CGFloat>(CGImageGetWidth(screenImage_));
+  const CGFloat img_h = static_cast<CGFloat>(CGImageGetHeight(screenImage_));
+  const CGFloat scale_x = img_w / std::max<CGFloat>(1.0, self.bounds.size.width);
+  const CGFloat scale_y = img_h / std::max<CGFloat>(1.0, self.bounds.size.height);
+
+  const size_t px_w = std::max<size_t>(2, static_cast<size_t>(std::round(selectionRect_.size.width * scale_x)));
+  const size_t px_h = std::max<size_t>(2, static_cast<size_t>(std::round(selectionRect_.size.height * scale_y)));
+
+  // If no annotations, fast-path direct crop.
+  if (annotations_.empty()) {
+    CGRect crop = CGRectIntersection(
+        CGRectMake(0, 0, img_w, img_h),
+        CGRectMake(std::round(selectionRect_.origin.x * scale_x),
+                   std::round((self.bounds.size.height - NSMaxY(selectionRect_)) * scale_y),
+                   px_w, px_h));
+    return CGImageCreateWithImageInRect(screenImage_, crop);
+  }
+
+  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc]
+      initWithBitmapDataPlanes:nullptr
+                    pixelsWide:static_cast<NSInteger>(px_w)
+                    pixelsHigh:static_cast<NSInteger>(px_h)
+                 bitsPerSample:8
+               samplesPerPixel:4
+                      hasAlpha:YES
+                      isPlanar:NO
+                colorSpaceName:NSCalibratedRGBColorSpace
+                   bytesPerRow:0
+                  bitsPerPixel:0];
+  if (!rep) return nullptr;
+
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext* gctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+  [NSGraphicsContext setCurrentContext:gctx];
+  CGContextRef cg = [gctx CGContext];
+
+  // Draw cropped base image
+  CGRect crop = CGRectIntersection(
+      CGRectMake(0, 0, img_w, img_h),
+      CGRectMake(std::round(selectionRect_.origin.x * scale_x),
+                 std::round((self.bounds.size.height - NSMaxY(selectionRect_)) * scale_y),
+                 px_w, px_h));
+  CGImageRef base = CGImageCreateWithImageInRect(screenImage_, crop);
+  if (base) {
+    CGContextDrawImage(cg, CGRectMake(0, 0, px_w, px_h), base);
+    CGImageRelease(base);
+  }
+
+  // Scale context to logical points so annotations render crisply at Retina resolution
+  CGContextScaleCTM(cg, scale_x, scale_y);
+  for (const auto& item : annotations_) {
+    DrawSingleAnnotation(item, screenImage_, self.bounds.size, selectionRect_.origin);
+  }
+  [NSGraphicsContext restoreGraphicsState];
+
+  CGImageRef out = [rep CGImage];
+  return out ? CGImageRetain(out) : nullptr;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -1259,19 +1667,32 @@ enum class SelectionAction {
     CGContextDrawImage(ctx, NSRectToCGRect(self.bounds), screenImage_);
   }
 
-  [[NSColor colorWithCalibratedWhite:0.0 alpha:0.42] setFill];
+  [[NSColor colorWithCalibratedWhite:0.0 alpha:0.38] setFill];
   if (hasSelection_ && selectionRect_.size.width > 1 && selectionRect_.size.height > 1) {
     NSBezierPath* scrim = [NSBezierPath bezierPathWithRect:self.bounds];
     [scrim appendBezierPathWithRect:selectionRect_];
     scrim.windingRule = NSWindingRuleEvenOdd;
     [scrim fill];
 
+    // Clip and render all committed + in-progress annotations inside selectionRect_
+    CGContextSaveGState(ctx);
+    [[NSBezierPath bezierPathWithRect:selectionRect_] addClip];
+    for (const auto& item : annotations_) {
+      DrawSingleAnnotation(item, screenImage_, self.bounds.size, NSZeroPoint);
+    }
+    if (hasDraft_) {
+      DrawSingleAnnotation(activeDraft_, screenImage_, self.bounds.size, NSZeroPoint);
+    }
+    CGContextRestoreGState(ctx);
+
+    // Feishu-style bright blue selection border
     NSBezierPath* border = [NSBezierPath bezierPathWithRect:selectionRect_];
     border.lineWidth = 2.0;
-    [[NSColor colorWithCalibratedRed:0.23 green:0.51 blue:0.96 alpha:1.0] setStroke];
+    [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:1.0] setStroke];
     [border stroke];
 
-    const CGFloat hs = 6.0;
+    // 8 white-filled blue-ring resize handles
+    const CGFloat hs = 7.0;
     const CGFloat xs[3] = {NSMinX(selectionRect_), NSMidX(selectionRect_), NSMaxX(selectionRect_)};
     const CGFloat ys[3] = {NSMinY(selectionRect_), NSMidY(selectionRect_), NSMaxY(selectionRect_)};
     for (int i = 0; i < 3; ++i) {
@@ -1279,19 +1700,21 @@ enum class SelectionAction {
         if (i == 1 && j == 1) continue;
         NSRect hr = NSMakeRect(xs[i] - hs / 2.0, ys[j] - hs / 2.0, hs, hs);
         [[NSColor whiteColor] setFill];
-        [[NSColor colorWithCalibratedRed:0.23 green:0.51 blue:0.96 alpha:1.0] setStroke];
+        [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:1.0] setStroke];
         NSBezierPath* hp = [NSBezierPath bezierPathWithOvalInRect:hr];
+        hp.lineWidth = 1.5;
         [hp fill];
         [hp stroke];
       }
     }
 
-    NSString* dimText = [NSString stringWithFormat:@"%d × %d",
+    // Feishu-style crisp white dimension badge ("410 x 227") above top-left
+    NSString* dimText = [NSString stringWithFormat:@"%d x %d",
                                                    (int)std::round(selectionRect_.size.width),
                                                    (int)std::round(selectionRect_.size.height)];
     NSDictionary* dimAttrs = @{
       NSFontAttributeName : [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightMedium],
-      NSForegroundColorAttributeName : [NSColor whiteColor],
+      NSForegroundColorAttributeName : [NSColor colorWithCalibratedWhite:0.18 alpha:1.0],
     };
     NSSize dimSize = [dimText sizeWithAttributes:dimAttrs];
     CGFloat bx = NSMinX(selectionRect_);
@@ -1299,29 +1722,16 @@ enum class SelectionAction {
     if (by + dimSize.height + 10.0 > NSMaxY(self.bounds)) {
       by = NSMaxY(selectionRect_) - dimSize.height - 12.0;
     }
-    NSRect badgeRect = NSMakeRect(bx, by, dimSize.width + 16.0, dimSize.height + 8.0);
-    [[NSColor colorWithCalibratedRed:0.10 green:0.12 blue:0.16 alpha:0.88] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:badgeRect xRadius:6 yRadius:6] fill];
-    [dimText drawAtPoint:NSMakePoint(bx + 8.0, by + 4.0) withAttributes:dimAttrs];
+    NSRect badgeRect = NSMakeRect(bx, by, dimSize.width + 18.0, dimSize.height + 8.0);
+    [[NSColor colorWithCalibratedWhite:0.98 alpha:0.95] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:badgeRect xRadius:5 yRadius:5] fill];
+    [dimText drawAtPoint:NSMakePoint(bx + 9.0, by + 4.0) withAttributes:dimAttrs];
   } else {
     NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
   }
 
-  if (!toolbar_) {
-    NSString* hint = [self modeBannerText];
-    NSDictionary* attrs = @{
-      NSFontAttributeName : [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium],
-      NSForegroundColorAttributeName : [NSColor whiteColor],
-    };
-    NSSize ts = [hint sizeWithAttributes:attrs];
-    NSRect pill = NSMakeRect(NSMidX(self.bounds) - (ts.width + 32.0) / 2.0,
-                             NSMaxY(self.bounds) - 58.0, ts.width + 32.0, 34.0);
-    [[NSColor colorWithCalibratedRed:0.10 green:0.12 blue:0.16 alpha:0.90] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:17 yRadius:17] fill];
-    [hint drawAtPoint:NSMakePoint(pill.origin.x + 16.0, pill.origin.y + 8.0) withAttributes:attrs];
-  }
-
-  if (screenImage_ && !toolbar_) {
+  // Pixel magnifier loupe only while choosing initial selection
+  if (screenImage_ && !bottomToolbar_ && dragKind_ != DragKind::DrawAnnotation) {
     const CGFloat loupe = 112.0;
     CGFloat lx = currentCursor_.x + 22.0;
     CGFloat ly = currentCursor_.y - loupe - 22.0;
@@ -1349,7 +1759,7 @@ enum class SelectionAction {
       CGContextRestoreGState(ctx);
       CGImageRelease(zoomed);
 
-      [[NSColor colorWithCalibratedRed:0.23 green:0.51 blue:0.96 alpha:0.9] setStroke];
+      [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:0.9] setStroke];
       NSBezierPath* ch = [NSBezierPath bezierPath];
       ch.lineWidth = 1.0;
       [ch moveToPoint:NSMakePoint(NSMidX(loupeRect), NSMinY(loupeRect))];
@@ -1366,123 +1776,442 @@ enum class SelectionAction {
   }
 }
 
-- (void)hideToolbar {
-  if (toolbar_) {
-    [toolbar_ removeFromSuperview];
-    toolbar_ = nil;
-  }
+- (void)hideBottomToolbar {
+  if (bottomToolbar_) { [bottomToolbar_ removeFromSuperview]; bottomToolbar_ = nil; }
+  if (colorBar_) { [colorBar_ removeFromSuperview]; colorBar_ = nil; }
+  [toolButtons_ removeAllObjects];
 }
 
-- (void)showToolbar {
-  [self hideToolbar];
-  struct BtnSpec {
-    NSString* title;
-    SEL action;
-    CGFloat width;
-  };
-  const BtnSpec specs[] = {
-      {@"复制", @selector(actCopy:), 54},
-      {@"保存", @selector(actSave:), 54},
-      {@"提取文字", @selector(actOcr:), 72},
-      {@"翻译", @selector(actTranslate:), 54},
-      {@"截长图", @selector(actLongShot:), 64},
-      {@"录屏", @selector(actRecord:), 54},
-      {@"取消", @selector(actCancel:), 54},
-  };
+- (NSButton*)makeIconBtn:(NSString*)sfSymbol
+                fallback:(NSString*)fallback
+                 tooltip:(NSString*)tooltip
+                   tint:(NSColor*)tint
+                 action:(SEL)action
+                    tag:(NSInteger)tag
+                  frame:(NSRect)frame {
+  NSButton* btn = [[NSButton alloc] initWithFrame:frame];
+  btn.bordered = NO;
+  btn.wantsLayer = YES;
+  btn.layer.cornerRadius = 6.0;
+  btn.toolTip = tooltip;
+  btn.target = self;
+  btn.action = action;
+  btn.tag = tag;
 
-  const CGFloat pad = 8.0;
-  const CGFloat gap = 6.0;
-  CGFloat total_w = pad * 2.0;
-  for (const auto& s : specs) total_w += s.width + gap;
-  total_w -= gap;
-  const CGFloat h = 38.0;
+  NSImage* img = [NSImage imageWithSystemSymbolName:sfSymbol accessibilityDescription:tooltip];
+  if (img) {
+    NSImageSymbolConfiguration* cfg =
+        [NSImageSymbolConfiguration configurationWithPointSize:15.0 weight:NSFontWeightRegular];
+    img = [img imageWithSymbolConfiguration:cfg];
+    btn.image = img;
+    btn.imagePosition = NSImageOnly;
+    btn.contentTintColor = tint ?: [NSColor colorWithCalibratedWhite:0.20 alpha:1.0];
+  } else {
+    btn.title = fallback;
+    btn.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium];
+  }
+  return btn;
+}
+
+// Feishu-style white floating icon toolbar below selection
+- (void)showBottomToolbar {
+  [self hideBottomToolbar];
+
+  const CGFloat pad = 10.0;
+  const CGFloat bw = 32.0, bh = 30.0, gap = 3.0, sep_w = 11.0;
+  // 7 annotation tools | 5 capture/pin tools | 4 finish actions (undo, save, cancel, ok)
+  const CGFloat total_w = pad * 2 + 16 * bw + 15 * gap + 2 * sep_w;
+  const CGFloat h = 42.0;
 
   CGFloat x = std::clamp<CGFloat>(NSMaxX(selectionRect_) - total_w,
                                   12.0, self.bounds.size.width - total_w - 12.0);
   CGFloat y = NSMinY(selectionRect_) - h - 10.0;
-  if (y < 12.0) {
-    y = NSMaxY(selectionRect_) + 10.0;
-  }
-  if (y + h > self.bounds.size.height - 12.0) {
-    y = NSMinY(selectionRect_) + 12.0;
-  }
+  if (y < 12.0) y = NSMaxY(selectionRect_) + 10.0;
+  if (y + h > self.bounds.size.height - 74.0) y = NSMinY(selectionRect_) + 12.0;
 
   NSView* bar = [[NSView alloc] initWithFrame:NSMakeRect(x, y, total_w, h)];
   bar.wantsLayer = YES;
-  bar.layer.backgroundColor =
-      [[NSColor colorWithCalibratedRed:0.10 green:0.12 blue:0.16 alpha:0.95] CGColor];
+  bar.layer.backgroundColor = [[NSColor colorWithCalibratedWhite:0.99 alpha:0.97] CGColor];
   bar.layer.cornerRadius = 10.0;
   bar.layer.borderWidth = 1.0;
-  bar.layer.borderColor = [[NSColor colorWithWhite:1.0 alpha:0.16] CGColor];
+  bar.layer.borderColor = [[NSColor colorWithCalibratedWhite:0.0 alpha:0.10] CGColor];
+  bar.shadow = [[NSShadow alloc] init];
+  bar.shadow.shadowBlurRadius = 12.0;
+  bar.shadow.shadowColor = [NSColor colorWithCalibratedWhite:0.0 alpha:0.22];
+  bar.shadow.shadowOffset = NSMakeSize(0, -2);
 
   CGFloat cx = pad;
-  for (const auto& s : specs) {
-    NSButton* btn = [NSButton buttonWithTitle:s.title target:self action:s.action];
-    btn.bezelStyle = NSBezelStyleRounded;
-    btn.controlSize = NSControlSizeSmall;
-    btn.frame = NSMakeRect(cx, 7.0, s.width, 24.0);
+  auto addSep = [&]() {
+    NSView* sep = [[NSView alloc] initWithFrame:NSMakeRect(cx + 4.0, 11.0, 1.0, 20.0)];
+    sep.wantsLayer = YES;
+    sep.layer.backgroundColor = [[NSColor colorWithCalibratedWhite:0.84 alpha:1.0] CGColor];
+    [bar addSubview:sep];
+    cx += sep_w;
+  };
+
+  struct ToolSpec {
+    NSString* sym;
+    NSString* fb;
+    NSString* tip;
+    AnnotationTool tool;
+  };
+  const ToolSpec tools[] = {
+      {@"square", @"□", @"矩形标注", AnnotationTool::Rect},
+      {@"circle", @"○", @"圆形标注", AnnotationTool::Ellipse},
+      {@"line.diagonal", @"/", @"直线标注", AnnotationTool::Line},
+      {@"arrow.up.right", @"↗", @"箭头标注", AnnotationTool::Arrow},
+      {@"scribble.variable", @"✎", @"画笔涂鸦", AnnotationTool::Freehand},
+      {@"textformat", @"T", @"添加文字", AnnotationTool::Text},
+      {@"checkerboard.rectangle", @"▦", @"马赛克", AnnotationTool::Mosaic},
+  };
+  for (const auto& t : tools) {
+    NSButton* btn = [self makeIconBtn:t.sym fallback:t.fb tooltip:t.tip tint:nil
+                               action:@selector(selectToolClicked:)
+                                  tag:static_cast<NSInteger>(t.tool)
+                                frame:NSMakeRect(cx, 6.0, bw, bh)];
+    toolButtons_[@(static_cast<NSInteger>(t.tool))] = btn;
     [bar addSubview:btn];
-    cx += s.width + gap;
+    cx += bw + gap;
   }
 
-  toolbar_ = bar;
-  [self addSubview:toolbar_];
+  addSep();
+
+  struct ActionSpec {
+    NSString* sym;
+    NSString* fb;
+    NSString* tip;
+    SEL sel;
+    NSColor* tint;
+  };
+  const ActionSpec mid[] = {
+      {@"pin", @"钉", @"贴图置顶", @selector(actPin:), nil},
+      {@"character.bubble", @"译", @"截图直接翻译", @selector(actTranslate:), nil},
+      {@"text.viewfinder", @"文", @"提取文字 (OCR)", @selector(actOcr:), nil},
+      {@"arrow.up.and.down.text.horizontal", @"长", @"滚动截长图", @selector(actLongShot:), nil},
+      {@"video", @"录", @"录制此区域", @selector(actRecord:), nil},
+  };
+  for (const auto& m : mid) {
+    NSButton* btn = [self makeIconBtn:m.sym fallback:m.fb tooltip:m.tip tint:m.tint
+                               action:m.sel tag:0 frame:NSMakeRect(cx, 6.0, bw, bh)];
+    [bar addSubview:btn];
+    cx += bw + gap;
+  }
+
+  addSep();
+
+  const ActionSpec tail[] = {
+      {@"arrow.uturn.backward", @"↶", @"撤销 (⌘Z)", @selector(actUndo:), nil},
+      {@"arrow.down.to.line", @"↓", @"保存 PNG (⌘S)", @selector(actSave:), nil},
+      {@"xmark", @"✕", @"取消 (Esc)", @selector(actCancel:),
+       [NSColor colorWithCalibratedRed:0.90 green:0.25 blue:0.25 alpha:1.0]},
+      {@"checkmark", @"✓", @"完成并复制 (Enter)", @selector(actCopy:),
+       [NSColor colorWithCalibratedRed:0.13 green:0.68 blue:0.36 alpha:1.0]},
+  };
+  for (const auto& t : tail) {
+    NSButton* btn = [self makeIconBtn:t.sym fallback:t.fb tooltip:t.tip tint:t.tint
+                               action:t.sel tag:0 frame:NSMakeRect(cx, 6.0, bw, bh)];
+    [bar addSubview:btn];
+    cx += bw + gap;
+  }
+
+  bottomToolbar_ = bar;
+  [self addSubview:bottomToolbar_];
+  [self refreshToolHighlights];
+}
+
+- (void)refreshToolHighlights {
+  for (NSNumber* key in toolButtons_) {
+    NSButton* btn = toolButtons_[key];
+    const BOOL active = (key.integerValue == static_cast<NSInteger>(activeTool_));
+    btn.layer.backgroundColor = active
+        ? [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:0.16] CGColor]
+        : [[NSColor clearColor] CGColor];
+    btn.contentTintColor = active
+        ? [NSColor colorWithCalibratedRed:0.12 green:0.48 blue:0.95 alpha:1.0]
+        : [NSColor colorWithCalibratedWhite:0.20 alpha:1.0];
+  }
+
+  if (colorBar_) { [colorBar_ removeFromSuperview]; colorBar_ = nil; }
+  if (activeTool_ != AnnotationTool::None && activeTool_ != AnnotationTool::Mosaic && bottomToolbar_) {
+    const CGFloat cw = 188.0, ch = 32.0;
+    CGFloat cx = bottomToolbar_.frame.origin.x;
+    CGFloat cy = bottomToolbar_.frame.origin.y - ch - 6.0;
+    if (cy < 8.0) cy = NSMaxY(bottomToolbar_.frame) + 6.0;
+
+    NSView* cb = [[NSView alloc] initWithFrame:NSMakeRect(cx, cy, cw, ch)];
+    cb.wantsLayer = YES;
+    cb.layer.backgroundColor = [[NSColor colorWithCalibratedWhite:0.99 alpha:0.97] CGColor];
+    cb.layer.cornerRadius = 8.0;
+    cb.layer.borderWidth = 1.0;
+    cb.layer.borderColor = [[NSColor colorWithCalibratedWhite:0.0 alpha:0.10] CGColor];
+
+    NSArray<NSColor*>* palette = @[
+      [NSColor colorWithCalibratedRed:0.94 green:0.27 blue:0.27 alpha:1.0],
+      [NSColor colorWithCalibratedRed:0.96 green:0.62 blue:0.04 alpha:1.0],
+      [NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:1.0],
+      [NSColor colorWithCalibratedRed:0.13 green:0.77 blue:0.37 alpha:1.0],
+      [NSColor colorWithCalibratedWhite:0.12 alpha:1.0],
+      [NSColor colorWithCalibratedWhite:1.0 alpha:1.0],
+    ];
+    for (NSUInteger i = 0; i < palette.count; ++i) {
+      NSButton* dot = [[NSButton alloc] initWithFrame:NSMakeRect(12 + i * 28, 6, 20, 20)];
+      dot.bordered = NO;
+      dot.title = @"";
+      dot.wantsLayer = YES;
+      dot.layer.backgroundColor = [palette[i] CGColor];
+      dot.layer.cornerRadius = 10.0;
+      const BOOL isSel = [palette[i] isEqual:activeColor_];
+      dot.layer.borderWidth = isSel ? 2.5 : 1.0;
+      dot.layer.borderColor = isSel
+          ? [[NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:1.0] CGColor]
+          : [[NSColor colorWithCalibratedWhite:0.0 alpha:0.22] CGColor];
+      dot.tag = static_cast<NSInteger>(i);
+      dot.target = self;
+      dot.action = @selector(selectColorClicked:);
+      [cb addSubview:dot];
+    }
+    colorBar_ = cb;
+    [self addSubview:colorBar_];
+  }
+}
+
+- (void)selectToolClicked:(id)sender {
+  [self commitActiveTextField];
+  AnnotationTool clicked = static_cast<AnnotationTool>([(NSButton*)sender tag]);
+  activeTool_ = (activeTool_ == clicked) ? AnnotationTool::None : clicked;
+  [self refreshToolHighlights];
+}
+
+- (void)selectColorClicked:(id)sender {
+  NSArray<NSColor*>* palette = @[
+    [NSColor colorWithCalibratedRed:0.94 green:0.27 blue:0.27 alpha:1.0],
+    [NSColor colorWithCalibratedRed:0.96 green:0.62 blue:0.04 alpha:1.0],
+    [NSColor colorWithCalibratedRed:0.15 green:0.56 blue:0.98 alpha:1.0],
+    [NSColor colorWithCalibratedRed:0.13 green:0.77 blue:0.37 alpha:1.0],
+    [NSColor colorWithCalibratedWhite:0.12 alpha:1.0],
+    [NSColor colorWithCalibratedWhite:1.0 alpha:1.0],
+  ];
+  NSInteger idx = [(NSButton*)sender tag];
+  if (idx >= 0 && idx < (NSInteger)palette.count) {
+    activeColor_ = palette[idx];
+    [self refreshToolHighlights];
+  }
+}
+
+- (void)commitActiveTextField {
+  if (!activeTextField_) return;
+  std::string text = crossdesk::FromNS(activeTextField_.stringValue);
+  [activeTextField_ removeFromSuperview];
+  activeTextField_ = nil;
+  if (!text.empty()) {
+    YDAnnotationItem item;
+    item.tool = AnnotationTool::Text;
+    item.color = activeColor_;
+    item.start = activeTextPoint_;
+    item.text = std::move(text);
+    annotations_.push_back(std::move(item));
+    [self setNeedsDisplay:YES];
+  }
+}
+
+- (void)controlTextDidEndEditing:(NSNotification*)obj {
+  (void)obj;
+  [self commitActiveTextField];
+}
+
+- (void)actUndo:(id)sender {
+  (void)sender;
+  [self commitActiveTextField];
+  if (!annotations_.empty()) {
+    annotations_.pop_back();
+    [self setNeedsDisplay:YES];
+  }
 }
 
 - (void)emitAction:(SelectionAction)action {
+  [self commitActiveTextField];
   if (self.onAction) {
+    CGImageRef annotated = nullptr;
+    if (action == SelectionAction::Copy || action == SelectionAction::Save ||
+        action == SelectionAction::Pin || action == SelectionAction::Ocr ||
+        action == SelectionAction::Translate) {
+      annotated = [self renderAnnotatedCropCF];
+    }
     auto cb = self.onAction;
     self.onAction = nil;
-    cb(action, selectionRect_);
+    cb(action, selectionRect_, annotated);
+    if (annotated) CGImageRelease(annotated);
   }
 }
 
 - (void)actCopy:(id)sender { (void)sender; [self emitAction:SelectionAction::Copy]; }
 - (void)actSave:(id)sender { (void)sender; [self emitAction:SelectionAction::Save]; }
+- (void)actPin:(id)sender { (void)sender; [self emitAction:SelectionAction::Pin]; }
 - (void)actOcr:(id)sender { (void)sender; [self emitAction:SelectionAction::Ocr]; }
 - (void)actTranslate:(id)sender { (void)sender; [self emitAction:SelectionAction::Translate]; }
 - (void)actLongShot:(id)sender { (void)sender; [self emitAction:SelectionAction::LongScreenshot]; }
 - (void)actRecord:(id)sender { (void)sender; [self emitAction:SelectionAction::RecordVideo]; }
 - (void)actCancel:(id)sender { (void)sender; [self emitAction:SelectionAction::Cancel]; }
 
+- (DragKind)hitTestSelection:(NSPoint)pt {
+  if (!hasSelection_) return DragKind::NewSelection;
+  const CGFloat tol = 9.0;
+  const CGFloat x0 = NSMinX(selectionRect_), xm = NSMidX(selectionRect_), x1 = NSMaxX(selectionRect_);
+  const CGFloat y0 = NSMinY(selectionRect_), ym = NSMidY(selectionRect_), y1 = NSMaxY(selectionRect_);
+  auto near = [&](CGFloat ax, CGFloat ay) {
+    return std::abs(pt.x - ax) <= tol && std::abs(pt.y - ay) <= tol;
+  };
+  if (near(x0, y1)) return DragKind::ResizeNW;
+  if (near(xm, y1)) return DragKind::ResizeN;
+  if (near(x1, y1)) return DragKind::ResizeNE;
+  if (near(x0, ym)) return DragKind::ResizeW;
+  if (near(x1, ym)) return DragKind::ResizeE;
+  if (near(x0, y0)) return DragKind::ResizeSW;
+  if (near(xm, y0)) return DragKind::ResizeS;
+  if (near(x1, y0)) return DragKind::ResizeSE;
+  if (NSPointInRect(pt, selectionRect_)) return DragKind::MoveSelection;
+  return DragKind::NewSelection;
+}
+
 - (void)mouseMoved:(NSEvent*)event {
   currentCursor_ = [self convertPoint:event.locationInWindow fromView:nil];
-  if (!toolbar_) {
+  if (!bottomToolbar_) {
     [self setNeedsDisplay:YES];
   }
 }
 
 - (void)mouseDown:(NSEvent*)event {
   NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
-  if (toolbar_ && NSPointInRect(pt, toolbar_.frame)) {
+  if ((topModeBar_ && NSPointInRect(pt, topModeBar_.frame)) ||
+      (bottomToolbar_ && NSPointInRect(pt, bottomToolbar_.frame)) ||
+      (colorBar_ && NSPointInRect(pt, colorBar_.frame))) {
     [super mouseDown:event];
     return;
   }
-  [self hideToolbar];
-  isDragging_ = YES;
-  hasSelection_ = YES;
+
+  [self commitActiveTextField];
+
+  // If an annotation tool is active and click is inside selectionRect_
+  if (hasSelection_ && activeTool_ != AnnotationTool::None && NSPointInRect(pt, selectionRect_)) {
+    if (activeTool_ == AnnotationTool::Text) {
+      activeTextPoint_ = pt;
+      NSTextField* tf = [[NSTextField alloc] initWithFrame:NSMakeRect(pt.x, pt.y - 4, 220, 26)];
+      tf.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightSemibold];
+      tf.textColor = activeColor_;
+      tf.backgroundColor = [NSColor colorWithCalibratedWhite:1.0 alpha:0.85];
+      tf.bordered = YES;
+      tf.focusRingType = NSFocusRingTypeNone;
+      tf.delegate = self;
+      [self addSubview:tf];
+      [self.window makeFirstResponder:tf];
+      activeTextField_ = tf;
+      return;
+    }
+    dragKind_ = DragKind::DrawAnnotation;
+    activeDraft_ = YDAnnotationItem{};
+    activeDraft_.tool = activeTool_;
+    activeDraft_.color = activeColor_;
+    activeDraft_.lineWidth = (activeTool_ == AnnotationTool::Freehand) ? 3.0 : 2.5;
+    activeDraft_.start = pt;
+    activeDraft_.end = pt;
+    if (activeTool_ == AnnotationTool::Freehand || activeTool_ == AnnotationTool::Mosaic) {
+      activeDraft_.points.push_back(pt);
+    }
+    hasDraft_ = YES;
+    [self setNeedsDisplay:YES];
+    return;
+  }
+
+  DragKind hit = [self hitTestSelection:pt];
+  dragKind_ = hit;
   dragStart_ = pt;
+  dragOrigRect_ = selectionRect_;
   currentCursor_ = pt;
-  selectionRect_ = NSMakeRect(pt.x, pt.y, 0, 0);
+
+  if (hit == DragKind::NewSelection) {
+    [self hideBottomToolbar];
+    annotations_.clear();
+    activeTool_ = AnnotationTool::None;
+    hasSelection_ = YES;
+    selectionRect_ = NSMakeRect(pt.x, pt.y, 0, 0);
+  }
   [self setNeedsDisplay:YES];
 }
 
 - (void)mouseDragged:(NSEvent*)event {
-  if (!isDragging_) return;
   NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
   currentCursor_ = pt;
-  CGFloat x = std::min(dragStart_.x, pt.x);
-  CGFloat y = std::min(dragStart_.y, pt.y);
-  CGFloat w = std::abs(pt.x - dragStart_.x);
-  CGFloat h = std::abs(pt.y - dragStart_.y);
-  selectionRect_ = NSIntersectionRect(self.bounds, NSMakeRect(x, y, w, h));
+
+  if (dragKind_ == DragKind::DrawAnnotation && hasDraft_) {
+    activeDraft_.end = pt;
+    if (activeDraft_.tool == AnnotationTool::Freehand ||
+        activeDraft_.tool == AnnotationTool::Mosaic) {
+      activeDraft_.points.push_back(pt);
+    }
+    [self setNeedsDisplay:YES];
+    return;
+  }
+
+  if (dragKind_ == DragKind::NewSelection) {
+    CGFloat x = std::min(dragStart_.x, pt.x);
+    CGFloat y = std::min(dragStart_.y, pt.y);
+    selectionRect_ = NSIntersectionRect(
+        self.bounds, NSMakeRect(x, y, std::abs(pt.x - dragStart_.x), std::abs(pt.y - dragStart_.y)));
+    [self setNeedsDisplay:YES];
+    return;
+  }
+
+  if (dragKind_ == DragKind::MoveSelection) {
+    CGFloat dx = pt.x - dragStart_.x;
+    CGFloat dy = pt.y - dragStart_.y;
+    CGFloat nx = std::clamp<CGFloat>(dragOrigRect_.origin.x + dx, 0.0,
+                                     self.bounds.size.width - dragOrigRect_.size.width);
+    CGFloat ny = std::clamp<CGFloat>(dragOrigRect_.origin.y + dy, 0.0,
+                                     self.bounds.size.height - dragOrigRect_.size.height);
+    selectionRect_ = NSMakeRect(nx, ny, dragOrigRect_.size.width, dragOrigRect_.size.height);
+    if (bottomToolbar_) [self showBottomToolbar];
+    [self setNeedsDisplay:YES];
+    return;
+  }
+
+  // 8-handle resize
+  CGFloat x0 = NSMinX(dragOrigRect_), y0 = NSMinY(dragOrigRect_);
+  CGFloat x1 = NSMaxX(dragOrigRect_), y1 = NSMaxY(dragOrigRect_);
+  switch (dragKind_) {
+    case DragKind::ResizeNW: x0 = pt.x; y1 = pt.y; break;
+    case DragKind::ResizeN:  y1 = pt.y; break;
+    case DragKind::ResizeNE: x1 = pt.x; y1 = pt.y; break;
+    case DragKind::ResizeW:  x0 = pt.x; break;
+    case DragKind::ResizeE:  x1 = pt.x; break;
+    case DragKind::ResizeSW: x0 = pt.x; y0 = pt.y; break;
+    case DragKind::ResizeS:  y0 = pt.y; break;
+    case DragKind::ResizeSE: x1 = pt.x; y0 = pt.y; break;
+    default: return;
+  }
+  selectionRect_ = NSIntersectionRect(
+      self.bounds, NSMakeRect(std::min(x0, x1), std::min(y0, y1),
+                              std::max<CGFloat>(12.0, std::abs(x1 - x0)),
+                              std::max<CGFloat>(12.0, std::abs(y1 - y0))));
+  if (bottomToolbar_) [self showBottomToolbar];
   [self setNeedsDisplay:YES];
 }
 
 - (void)mouseUp:(NSEvent*)event {
   (void)event;
-  if (!isDragging_) return;
-  isDragging_ = NO;
+  if (dragKind_ == DragKind::DrawAnnotation) {
+    dragKind_ = DragKind::None;
+    if (hasDraft_) {
+      annotations_.push_back(std::move(activeDraft_));
+      hasDraft_ = NO;
+      [self setNeedsDisplay:YES];
+    }
+    return;
+  }
+
+  const DragKind finished = dragKind_;
+  dragKind_ = DragKind::None;
+  if (finished == DragKind::None) return;
+
   if (selectionRect_.size.width < 10.0 || selectionRect_.size.height < 10.0) {
     hasSelection_ = NO;
     selectionRect_ = NSZeroRect;
@@ -1490,23 +2219,28 @@ enum class SelectionAction {
     return;
   }
 
-  switch (mode_) {
-    case crossdesk::CaptureMode::OcrExtract:
-      [self emitAction:SelectionAction::Ocr];
-      return;
-    case crossdesk::CaptureMode::Translate:
-      [self emitAction:SelectionAction::Translate];
-      return;
-    case crossdesk::CaptureMode::ScreenRecord:
-      [self emitAction:SelectionAction::RecordVideo];
-      return;
-    case crossdesk::CaptureMode::LongScreenshot:
-      [self emitAction:SelectionAction::LongScreenshot];
-      return;
-    case crossdesk::CaptureMode::Screenshot:
-      [self showToolbar];
-      [self setNeedsDisplay:YES];
-      return;
+  if (finished == DragKind::NewSelection) {
+    switch (mode_) {
+      case crossdesk::CaptureMode::OcrExtract:
+        [self emitAction:SelectionAction::Ocr];
+        return;
+      case crossdesk::CaptureMode::Translate:
+        [self emitAction:SelectionAction::Translate];
+        return;
+      case crossdesk::CaptureMode::ScreenRecord:
+        [self emitAction:SelectionAction::RecordVideo];
+        return;
+      case crossdesk::CaptureMode::LongScreenshot:
+        [self emitAction:SelectionAction::LongScreenshot];
+        return;
+      case crossdesk::CaptureMode::Screenshot:
+        [self showBottomToolbar];
+        [self setNeedsDisplay:YES];
+        return;
+    }
+  } else {
+    [self showBottomToolbar];
+    [self setNeedsDisplay:YES];
   }
 }
 
@@ -1522,6 +2256,10 @@ enum class SelectionAction {
     [self emitAction:SelectionAction::Cancel];
     return;
   }
+  if (kc == kVK_ANSI_Z && (mods & NSEventModifierFlagCommand)) {
+    [self actUndo:nil];
+    return;
+  }
   if (kc == kVK_Space) {
     selectionRect_ = self.bounds;
     hasSelection_ = YES;
@@ -1534,7 +2272,7 @@ enum class SelectionAction {
     } else if (mode_ == crossdesk::CaptureMode::LongScreenshot) {
       [self emitAction:SelectionAction::LongScreenshot];
     } else {
-      [self showToolbar];
+      [self showBottomToolbar];
       [self setNeedsDisplay:YES];
     }
     return;
@@ -1735,7 +2473,7 @@ struct CaptureToolkit::Impl {
                        mode:mode];
 
           CGImageRetain(screenShot);
-          view.onAction = ^(SelectionAction action, NSRect localRect) {
+          view.onAction = ^(SelectionAction action, NSRect localRect, CGImageRef annotatedCrop) {
             DismissSelectionOverlay();
             if (action == SelectionAction::Cancel) {
               CGImageRelease(screenShot);
@@ -1775,34 +2513,49 @@ struct CaptureToolkit::Impl {
               return;
             }
 
-            CGImageRef cropped = CropScreenCGImage(screenShot, screen, localRect);
+            CGImageRef finalImg = annotatedCrop
+                ? CGImageRetain(annotatedCrop)
+                : CropScreenCGImage(screenShot, screen, localRect);
             CGImageRelease(screenShot);
             active.store(false, std::memory_order_release);
-            if (!cropped) return;
+            if (!finalImg) return;
 
             switch (action) {
               case SelectionAction::Copy:
-                if (CopyCGImageToPasteboard(cropped)) {
+                if (CopyCGImageToPasteboard(finalImg)) {
                   capture::ShowCaptureToast("截图已复制到剪贴板");
                 }
                 break;
               case SelectionAction::Save: {
                 std::string path = MakeTimestampPath(save_dir, "screenshot", "png");
-                if (SaveCGImageToPng(cropped, path)) {
+                if (SaveCGImageToPng(finalImg, path)) {
                   capture::ShowCaptureToast("截图已保存", path, path);
                 }
                 break;
               }
+              case SelectionAction::Pin: {
+                NSRect globalRect = NSMakeRect(screen.frame.origin.x + localRect.origin.x,
+                                               screen.frame.origin.y + localRect.origin.y,
+                                               localRect.size.width, localRect.size.height);
+                YDPinnedImageWindow* pinWin =
+                    [[YDPinnedImageWindow alloc] initWithCGImage:finalImg
+                                                      globalRect:globalRect
+                                                         saveDir:save_dir];
+                [PinnedWindows() addObject:pinWin];
+                [pinWin orderFrontRegardless];
+                capture::ShowCaptureToast("已贴图置顶（双击或按 Esc 关闭，滚轮缩放）");
+                break;
+              }
               case SelectionAction::Ocr:
-                capture::ShowOcrResultWindow(cropped, save_dir);
+                capture::ShowOcrResultWindow(finalImg, save_dir);
                 break;
               case SelectionAction::Translate:
-                capture::ShowTranslateResultWindow(cropped, save_dir);
+                capture::ShowTranslateResultWindow(finalImg, save_dir);
                 break;
               default:
                 break;
             }
-            CGImageRelease(cropped);
+            CGImageRelease(finalImg);
           };
 
           CGImageRelease(screenShot);
