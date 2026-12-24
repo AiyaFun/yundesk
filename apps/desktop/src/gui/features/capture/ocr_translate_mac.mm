@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <map>
 #include <sstream>
 
 #include "features/capture/capture_paths.h"
@@ -60,90 +61,6 @@ void CopyImageToPasteboard(NSImage* image) {
   [pb writeObjects:@[ image ]];
 }
 
-// Render the original screenshot with clean frosted boxes and translated text
-// painted directly over each OCR bounding box.
-NSImage* RenderTranslatedOverlayImage(
-    CGImageRef source, const std::vector<OcrBlock>& blocks,
-    const std::vector<std::string>& translated_blocks) {
-  if (!source) return nil;
-  const size_t w = CGImageGetWidth(source);
-  const size_t h = CGImageGetHeight(source);
-  if (w == 0 || h == 0) return nil;
-
-  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc]
-      initWithBitmapDataPlanes:nullptr
-                    pixelsWide:static_cast<NSInteger>(w)
-                    pixelsHigh:static_cast<NSInteger>(h)
-                 bitsPerSample:8
-               samplesPerPixel:4
-                      hasAlpha:YES
-                      isPlanar:NO
-                colorSpaceName:NSCalibratedRGBColorSpace
-                   bytesPerRow:0
-                  bitsPerPixel:0];
-  if (!rep) return nil;
-
-  [NSGraphicsContext saveGraphicsState];
-  NSGraphicsContext* ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
-  [NSGraphicsContext setCurrentContext:ctx];
-
-  CGContextRef cg_ctx = [ctx CGContext];
-  CGContextDrawImage(cg_ctx, CGRectMake(0, 0, w, h), source);
-
-  const size_t count = std::min(blocks.size(), translated_blocks.size());
-  for (size_t i = 0; i < count; ++i) {
-    const auto& b = blocks[i];
-    const auto& tr = translated_blocks[i];
-    if (tr.empty()) continue;
-
-    // Convert normalized top-left coordinates to bottom-left pixel coordinates.
-    const CGFloat pad = std::max<CGFloat>(3.0, std::round(b.h * h * 0.12));
-    CGFloat rx = std::max<CGFloat>(0.0, b.x * w - pad);
-    CGFloat ry = std::max<CGFloat>(0.0, (1.0 - b.y - b.h) * h - pad);
-    CGFloat rw = std::min<CGFloat>(w - rx, b.w * w + pad * 2.0);
-    CGFloat rh = std::min<CGFloat>(h - ry, b.h * h + pad * 2.0);
-    CGRect box = CGRectMake(rx, ry, rw, rh);
-
-    // Draw clean translucent dark-slate pill so white translated text is crisp.
-    NSBezierPath* pill = [NSBezierPath bezierPathWithRoundedRect:box xRadius:4.0 yRadius:4.0];
-    [[NSColor colorWithCalibratedRed:0.09 green:0.11 blue:0.16 alpha:0.88] setFill];
-    [pill fill];
-
-    // Pick font size that fits height & width cleanly.
-    NSString* ns_tr = ToNSString(tr);
-    CGFloat font_size = std::clamp<CGFloat>(b.h * h * 0.72, 11.0, 44.0);
-    NSMutableParagraphStyle* style = [[NSMutableParagraphStyle alloc] init];
-    style.lineBreakMode = NSLineBreakByWordWrapping;
-    style.alignment = NSTextAlignmentLeft;
-
-    NSDictionary* attrs = nil;
-    NSRect text_rect = NSInsetRect(box, 4.0, 2.0);
-    while (font_size >= 10.0) {
-      NSFont* font = [NSFont systemFontOfSize:font_size weight:NSFontWeightMedium];
-      attrs = @{
-        NSFontAttributeName : font,
-        NSForegroundColorAttributeName : [NSColor whiteColor],
-        NSParagraphStyleAttributeName : style,
-      };
-      NSRect needed = [ns_tr
-          boundingRectWithSize:NSMakeSize(text_rect.size.width, CGFLOAT_MAX)
-                       options:NSStringDrawingUsesLineFragmentOrigin
-                    attributes:attrs];
-      if (needed.size.height <= text_rect.size.height * 1.15) {
-        break;
-      }
-      font_size -= 2.0;
-    }
-    [ns_tr drawInRect:text_rect withAttributes:attrs];
-  }
-
-  [NSGraphicsContext restoreGraphicsState];
-
-  NSImage* result = [[NSImage alloc] initWithSize:NSMakeSize(w, h)];
-  [result addRepresentation:rep];
-  return result;
-}
-
 // Parse Google Translate `translate_a/single` JSON response:
 // [[["translated chunk","orig",null,null,10], ...], null, "en", ...]
 bool ParseGoogleTranslateJson(NSData* data, std::string& out_translated) {
@@ -188,7 +105,9 @@ bool ParseMyMemoryJson(NSData* data, std::string& out_translated) {
   return !out_translated.empty();
 }
 
-void TranslateSingleStringAsync(
+}  // namespace
+
+void TranslateTextAsync(
     const std::string& text, const std::string& target_lang,
     std::function<void(std::string translated, std::string error)> callback) {
   if (text.empty()) {
@@ -271,6 +190,214 @@ void TranslateSingleStringAsync(
           }] resume];
 }
 
+namespace {
+
+struct RgbaImage {
+  int width = 0;
+  int height = 0;
+  std::vector<uint8_t> pixels;  // top row first
+};
+
+RgbaImage ReadPixels(CGImageRef image) {
+  RgbaImage out;
+  out.width = static_cast<int>(CGImageGetWidth(image));
+  out.height = static_cast<int>(CGImageGetHeight(image));
+  out.pixels.resize(static_cast<size_t>(out.width) * out.height * 4);
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate(
+      out.pixels.data(), out.width, out.height, 8, static_cast<size_t>(out.width) * 4, space,
+      static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) |
+          static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Big));
+  CGColorSpaceRelease(space);
+  if (!ctx) return {};
+  CGContextDrawImage(ctx, CGRectMake(0, 0, out.width, out.height), image);
+  CGContextRelease(ctx);
+  return out;
+}
+
+struct Color {
+  int r = 255, g = 255, b = 255;
+  int Distance(const Color& o) const {
+    return std::abs(r - o.r) + std::abs(g - o.g) + std::abs(b - o.b);
+  }
+  double Luma() const { return 0.299 * r + 0.587 * g + 0.114 * b; }
+  NSColor* ToNS() const { return style::Rgb(r / 255.0, g / 255.0, b / 255.0); }
+};
+
+struct TextColors {
+  Color background;
+  Color text;
+};
+
+// Background: the most common color on the rim of the box, where there is no
+// text. Text: the average of the pixels inside that differ most from it.
+TextColors SampleTextColors(const RgbaImage& image, int x0, int y0, int x1, int y1) {
+  x0 = std::clamp(x0, 0, image.width - 1);
+  x1 = std::clamp(x1, x0, image.width - 1);
+  y0 = std::clamp(y0, 0, image.height - 1);
+  y1 = std::clamp(y1, y0, image.height - 1);
+  const auto at = [&](int x, int y) {
+    const uint8_t* p = image.pixels.data() + (static_cast<size_t>(y) * image.width + x) * 4;
+    return Color{p[0], p[1], p[2]};
+  };
+  struct Bin { int n = 0, r = 0, g = 0, b = 0; };
+  std::map<int, Bin> bins;
+  const auto add = [&](const Color& c) {
+    Bin& bin = bins[(c.r >> 4) << 8 | (c.g >> 4) << 4 | (c.b >> 4)];
+    ++bin.n; bin.r += c.r; bin.g += c.g; bin.b += c.b;
+  };
+  for (int x = x0; x <= x1; ++x) { add(at(x, y0)); add(at(x, y1)); }
+  for (int y = y0; y <= y1; ++y) { add(at(x0, y)); add(at(x1, y)); }
+  const Bin* common = nullptr;
+  for (const auto& [_, bin] : bins)
+    if (!common || bin.n > common->n) common = &bin;
+  TextColors colors;
+  colors.background = {common->r / common->n, common->g / common->n, common->b / common->n};
+
+  const int step = std::max(1, (y1 - y0) / 60);
+  int farthest = 0;
+  for (int y = y0; y <= y1; y += step)
+    for (int x = x0; x <= x1; x += step)
+      farthest = std::max(farthest, at(x, y).Distance(colors.background));
+  long n = 0, r = 0, g = 0, b = 0;
+  for (int y = y0; y <= y1; y += step) {
+    for (int x = x0; x <= x1; x += step) {
+      const Color c = at(x, y);
+      if (c.Distance(colors.background) < farthest * 0.75) continue;
+      ++n; r += c.r; g += c.g; b += c.b;
+    }
+  }
+  if (n > 0) colors.text = {int(r / n), int(g / n), int(b / n)};
+  // Anti-aliased thin text comes out too pale; never paint something unreadable.
+  if (std::abs(colors.text.Luma() - colors.background.Luma()) < 70.0) {
+    colors.text = colors.background.Luma() > 140.0 ? Color{25, 28, 35} : Color{255, 255, 255};
+  }
+  return colors;
+}
+
+// First column right of `x` whose pixels are not plain background any more: the
+// edge of a button, an icon, other text.
+int FreeSpaceEnd(const RgbaImage& image, int x, int y0, int y1, const Color& background) {
+  y0 = std::clamp(y0, 0, image.height - 1);
+  y1 = std::clamp(y1, y0, image.height - 1);
+  for (x = std::max(x, 0); x < image.width; ++x) {
+    for (int y = y0; y <= y1; ++y) {
+      const uint8_t* p = image.pixels.data() + (static_cast<size_t>(y) * image.width + x) * 4;
+      if (Color{p[0], p[1], p[2]}.Distance(background) > 40) return x;
+    }
+  }
+  return image.width;
+}
+
+}  // namespace
+
+CGImageRef CreateTranslatedImage(CGImageRef source, const std::vector<OcrBlock>& blocks,
+                                 const std::vector<std::string>& translated_blocks) {
+  if (!source) return nullptr;
+  const RgbaImage pixels = ReadPixels(source);
+  if (pixels.pixels.empty()) return nullptr;
+  const CGFloat w = pixels.width;
+  const CGFloat h = pixels.height;
+
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate(
+      nullptr, pixels.width, pixels.height, 8, 0, space,
+      static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast));
+  CGColorSpaceRelease(space);
+  if (!ctx) return nullptr;
+  CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), source);
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO];
+
+  struct Item {
+    NSRect box;
+    NSAttributedString* text;
+    NSColor* background;
+    CGFloat pad;
+  };
+  std::vector<Item> items;
+  const size_t count = std::min(blocks.size(), translated_blocks.size());
+  for (size_t i = 0; i < count; ++i) {
+    const OcrBlock& b = blocks[i];
+    if (translated_blocks[i].empty() || b.w <= 0.0 || b.h <= 0.0) continue;
+    const int lines = std::max(1, b.lines);
+    const CGFloat line_h = b.h * h / lines;
+    const CGFloat pad = std::max<CGFloat>(2.0, std::round(line_h * 0.12));
+    const CGFloat left = std::max<CGFloat>(0.0, b.x * w - pad);
+    const CGFloat top = std::max<CGFloat>(0.0, b.y * h - pad);
+    CGFloat right = std::min<CGFloat>(w, (b.x + b.w) * w + pad);
+    const CGFloat bottom = std::min<CGFloat>(h, (b.y + b.h) * h + pad);
+
+    const TextColors colors = SampleTextColors(
+        pixels, static_cast<int>(left), static_cast<int>(top), static_cast<int>(right) - 1,
+        static_cast<int>(bottom) - 1);
+    // A longer translation may use the empty space on the right.
+    const CGFloat free_end = FreeSpaceEnd(pixels, static_cast<int>(right), static_cast<int>(top),
+                                          static_cast<int>(bottom) - 1, colors.background);
+    const CGFloat limit = std::max<CGFloat>(
+        right, std::min<CGFloat>(free_end - 2.0 * pad, left + (right - left) * 2.5)) - left;
+
+    NSMutableParagraphStyle* paragraph = [[NSMutableParagraphStyle alloc] init];
+    paragraph.lineBreakMode = NSLineBreakByWordWrapping;
+    const NSStringDrawingOptions options =
+        NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
+
+    // Start at the original size and shrink until it fits. One line stays one line
+    // as long as it is readable; only then may it wrap.
+    const CGFloat height = bottom - top;
+    const CGFloat smallest = std::max<CGFloat>(8.0, line_h * 0.45);
+    NSString* string = ToNSString(translated_blocks[i]);
+    NSAttributedString* text = nil;
+    NSSize size = NSZeroSize;
+    CGFloat width = right - left;
+    for (CGFloat font_size = std::max(smallest, line_h * 0.88);; font_size *= 0.94) {
+      text = [[NSAttributedString alloc]
+          initWithString:string
+              attributes:@{
+                NSFontAttributeName : [NSFont systemFontOfSize:font_size],
+                NSForegroundColorAttributeName : colors.text.ToNS(),
+                NSParagraphStyleAttributeName : paragraph,
+              }];
+      const CGFloat natural = std::ceil(text.size.width) + 2.0 * pad + 1.0;
+      width = std::clamp<CGFloat>(natural, right - left, limit);
+      size = [text boundingRectWithSize:NSMakeSize(width - 2.0 * pad, CGFLOAT_MAX)
+                                options:options].size;
+      const bool fits = lines == 1 ? natural <= limit : size.height <= height;
+      if (fits || font_size * 0.94 < smallest) break;
+    }
+    // Still too tall at the smallest size: grow downwards rather than cut it off.
+    // A single line only needs its glyphs covered, not the font's full leading.
+    const bool one_line = lines == 1 && size.height < line_h * 1.7;
+    const CGFloat box_h = one_line
+        ? height : std::min<CGFloat>(std::max(height, std::ceil(size.height)), h - top);
+    items.push_back({NSMakeRect(left, h - top - box_h, width, box_h), text,
+                     colors.background.ToNS(), pad});
+  }
+  // All backgrounds first, so no box covers the text of its neighbour.
+  for (const Item& item : items) {
+    [item.background setFill];
+    NSRectFill(item.box);
+  }
+  for (const Item& item : items) {
+    const NSRect inner = NSInsetRect(item.box, item.pad, 0.0);
+    const NSSize size = [item.text
+        boundingRectWithSize:NSMakeSize(inner.size.width, CGFLOAT_MAX)
+                     options:NSStringDrawingUsesLineFragmentOrigin |
+                             NSStringDrawingUsesFontLeading].size;
+    // Centered vertically; the rectangle must be tall enough for all lines.
+    [item.text drawWithRect:NSMakeRect(inner.origin.x, NSMidY(inner) - size.height / 2.0,
+                                       inner.size.width, size.height)
+                    options:NSStringDrawingUsesLineFragmentOrigin |
+                            NSStringDrawingUsesFontLeading];
+  }
+  [NSGraphicsContext restoreGraphicsState];
+  CGImageRef out = CGBitmapContextCreateImage(ctx);
+  CGContextRelease(ctx);
+  return out;
+}
+
+namespace {
+
 // Track active floating result panels so they aren't deallocated prematurely.
 NSMutableArray<NSWindow*>* ActivePanels() {
   static NSMutableArray<NSWindow*>* panels = nil;
@@ -290,6 +417,49 @@ void ReleasePanelLater(NSWindow* panel) {
 }
 
 }  // namespace
+
+const std::vector<TranslateLanguage>& TranslateLanguages() {
+  static const std::vector<TranslateLanguage> languages = {
+      {kAutoLanguage, "自动（中文 ↔ 英文）", "自动"},
+      {"zh-CN", "简体中文", "简中"},
+      {"zh-TW", "繁體中文", "繁中"},
+      {"en", "English", "英"},
+      {"ja", "日本語", "日"},
+      {"ko", "한국어", "韩"},
+      {"ms", "Bahasa Melayu", "马来"},
+      {"th", "ไทย", "泰"},
+      {"vi", "Tiếng Việt", "越"},
+      {"fr", "Français", "法"},
+      {"de", "Deutsch", "德"},
+      {"es", "Español", "西"},
+      {"ru", "Русский", "俄"},
+  };
+  return languages;
+}
+
+std::string TranslateLanguageName(const std::string& code) {
+  for (const auto& language : TranslateLanguages())
+    if (code == language.code) return language.name;
+  return code;
+}
+
+static NSString* const kTargetLanguageKey = @"CaptureTranslateTargetLanguage";
+
+std::string PreferredTargetLanguage() {
+  const std::string saved =
+      FromNSString([NSUserDefaults.standardUserDefaults stringForKey:kTargetLanguageKey]);
+  for (const auto& language : TranslateLanguages())
+    if (saved == language.code) return saved;
+  return kAutoLanguage;
+}
+
+void SetPreferredTargetLanguage(const std::string& code) {
+  [NSUserDefaults.standardUserDefaults setObject:ToNSString(code) forKey:kTargetLanguageKey];
+}
+
+std::string ResolveTargetLanguage(const std::string& preferred, const std::string& utf8_text) {
+  return preferred == kAutoLanguage ? DetectDefaultTargetLanguage(utf8_text) : preferred;
+}
 
 std::string DetectDefaultTargetLanguage(const std::string& utf8_text) {
   NSString* ns = ToNSString(utf8_text);
@@ -405,7 +575,7 @@ void RunTranslateBlocksAsync(
   }
 
   const size_t expected_count = blocks.size();
-  TranslateSingleStringAsync(
+  TranslateTextAsync(
       joined, target_lang,
       [expected_count, callback = std::move(callback)](std::string translated,
                                                        std::string error) {
@@ -669,8 +839,7 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
   std::string saveDir_;
   std::vector<crossdesk::capture::OcrBlock> ocrBlocks_;
   std::vector<std::string> translatedBlocks_;
-  std::string targetLang_;
-  BOOL userPickedLanguage_;
+  std::string originalText_;
   NSUInteger translateRequest_;
 }
 @property(nonatomic, strong) NSTextField* statusLabel;
@@ -703,7 +872,6 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
   if (self) {
     sourceImage_ = CGImageRetain(image);
     saveDir_ = dir;
-    targetLang_ = "zh-CN";
     self.title = @"YunDesk · 截图直接翻译";
     self.level = NSFloatingWindowLevel;
     self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
@@ -720,7 +888,7 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
     self.statusLabel = [NSTextField labelWithString:@"正在识别文字并翻译..."];
     self.statusLabel.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium];
     self.statusLabel.textColor = crossdesk::capture::style::SecondaryText();
-    self.statusLabel.frame = NSMakeRect(16, h - 34, 240, 18);
+    self.statusLabel.frame = NSMakeRect(16, h - 34, 300, 18);
     self.statusLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
     [content addSubview:self.statusLabel];
 
@@ -730,14 +898,17 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
                             target:self
                             action:@selector(modeChanged:)];
     self.modeSegment.selectedSegment = 0;
-    self.modeSegment.frame = NSMakeRect(w - 310, h - 38, 160, 24);
+    self.modeSegment.frame = NSMakeRect(w - 354, h - 38, 160, 24);
     self.modeSegment.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
     [content addSubview:self.modeSegment];
 
-    self.langPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(w - 140, h - 38, 124, 24)
+    self.langPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(w - 184, h - 38, 168, 24)
                                                 pullsDown:NO];
-    [self.langPopup addItemsWithTitles:@[ @"目标：简体中文", @"目标：English",
-                                          @"目标：日本語", @"目标：한국어" ]];
+    const std::string preferred = crossdesk::capture::PreferredTargetLanguage();
+    for (const auto& language : crossdesk::capture::TranslateLanguages()) {
+      [self.langPopup addItemWithTitle:crossdesk::capture::ToNSString(language.name)];
+      if (preferred == language.code) [self.langPopup selectItem:self.langPopup.lastItem];
+    }
     self.langPopup.target = self;
     self.langPopup.action = @selector(languageChanged:);
     self.langPopup.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
@@ -841,15 +1012,11 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
           s.statusLabel.stringValue = @"未检测到可翻译的文字";
           return;
         }
-        s->ocrBlocks_ = std::move(blocks);
+        const double aspect = static_cast<double>(CGImageGetWidth(s->sourceImage_)) /
+                              std::max<size_t>(1, CGImageGetHeight(s->sourceImage_));
+        s->ocrBlocks_ = crossdesk::capture::MergeParagraphs(blocks, aspect);
+        s->originalText_ = full_text;
         s.origTextView.string = crossdesk::capture::ToNSString(full_text);
-
-        // Auto-select target language: Chinese -> English, otherwise -> Chinese,
-        // unless the user already chose one while the text was being recognized.
-        if (!s->userPickedLanguage_) {
-          s->targetLang_ = crossdesk::capture::DetectDefaultTargetLanguage(full_text);
-          [s.langPopup selectItemAtIndex:s->targetLang_ == "en" ? 1 : 0];
-        }
         [s runTranslateOnly];
       });
 }
@@ -860,7 +1027,9 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
   const NSUInteger request = ++translateRequest_;
   __weak YDTranslateResultWindow* weakSelf = self;
   crossdesk::capture::RunTranslateBlocksAsync(
-      ocrBlocks_, targetLang_,
+      ocrBlocks_,
+      crossdesk::capture::ResolveTargetLanguage(
+          crossdesk::capture::PreferredTargetLanguage(), originalText_),
       [weakSelf, request](std::vector<std::string> translated_blocks,
                           std::string full_translated, std::string error) {
         YDTranslateResultWindow* s = weakSelf;
@@ -872,8 +1041,13 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
         }
         s->translatedBlocks_ = std::move(translated_blocks);
         s.transTextView.string = crossdesk::capture::ToNSString(full_translated);
-        s.renderedOverlay = crossdesk::capture::RenderTranslatedOverlayImage(
-            s->sourceImage_, s->ocrBlocks_, s->translatedBlocks_);
+        if (CGImageRef image = crossdesk::capture::CreateTranslatedImage(
+                s->sourceImage_, s->ocrBlocks_, s->translatedBlocks_)) {
+          s.renderedOverlay = [[NSImage alloc]
+              initWithCGImage:image
+                         size:NSMakeSize(CGImageGetWidth(image), CGImageGetHeight(image))];
+          CGImageRelease(image);
+        }
         s.overlayImageView.image = s.renderedOverlay;
         s.statusLabel.stringValue =
             [NSString stringWithFormat:@"翻译完成 · %zu 处文本块", s->ocrBlocks_.size()];
@@ -889,14 +1063,10 @@ void ShowCaptureToast(const std::string& title, const std::string& subtitle,
 
 - (void)languageChanged:(id)sender {
   (void)sender;
-  userPickedLanguage_ = YES;
-  switch (self.langPopup.indexOfSelectedItem) {
-    case 0: targetLang_ = "zh-CN"; break;
-    case 1: targetLang_ = "en"; break;
-    case 2: targetLang_ = "ja"; break;
-    case 3: targetLang_ = "ko"; break;
-    default: targetLang_ = "zh-CN"; break;
-  }
+  const auto& languages = crossdesk::capture::TranslateLanguages();
+  const NSInteger index = self.langPopup.indexOfSelectedItem;
+  if (index < 0 || index >= static_cast<NSInteger>(languages.size())) return;
+  crossdesk::capture::SetPreferredTargetLanguage(languages[index].code);
   [self runTranslateOnly];
 }
 

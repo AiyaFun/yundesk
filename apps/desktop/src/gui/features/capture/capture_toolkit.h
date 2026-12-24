@@ -13,6 +13,8 @@ enum class CaptureMode {
   LongScreenshot = 2,
   OcrExtract = 3,
   Translate = 4,
+  // Not a screen capture: translates the text selected in the active application.
+  TranslateSelection = 5,
 };
 
 struct CaptureHotkeys {
@@ -21,6 +23,7 @@ struct CaptureHotkeys {
   std::string long_screenshot = "Cmd+Shift+L";
   std::string ocr_extract = "Cmd+Shift+O";
   std::string translate = "Cmd+Shift+T";
+  std::string translate_selection = "Opt+D";
 
   std::string ForMode(CaptureMode mode) const {
     switch (mode) {
@@ -29,6 +32,7 @@ struct CaptureHotkeys {
       case CaptureMode::LongScreenshot: return long_screenshot;
       case CaptureMode::OcrExtract: return ocr_extract;
       case CaptureMode::Translate: return translate;
+      case CaptureMode::TranslateSelection: return translate_selection;
     }
     return {};
   }
@@ -39,7 +43,8 @@ struct CaptureHotkeys {
 // - Region / fullscreen H.264 MP4 video recording
 // - Scrolling long screenshot with automatic vertical stitching
 // - Offline OCR text extraction (Apple Vision on macOS)
-// - Direct screenshot translation (text comparison + in-place image overlay)
+// - Direct screenshot translation (in place on the screenshot, or as text)
+// - Translation of the text selected in any application
 // - Customizable persistent global hotkeys
 class CaptureToolkit {
  public:
@@ -54,6 +59,10 @@ class CaptureToolkit {
   bool Initialize(const std::string& save_dir = {},
                   const std::string& config_dir = {});
   void Shutdown();
+
+  // Called on the main thread right before the clipboard is borrowed to read a
+  // selection, so clipboard sync can ignore the change.
+  void SetClipboardGuard(std::function<void()> before_clipboard_use);
 
   // Triggers an interactive capture flow on the main/UI thread.
   void Trigger(CaptureMode mode);

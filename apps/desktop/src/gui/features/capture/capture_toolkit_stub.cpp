@@ -18,6 +18,8 @@ bool CaptureToolkit::Initialize(const std::string& save_dir,
 
 void CaptureToolkit::Shutdown() {}
 
+void CaptureToolkit::SetClipboardGuard(std::function<void()>) {}
+
 void CaptureToolkit::Trigger(CaptureMode) {}
 
 void CaptureToolkit::ToggleRecording() {}

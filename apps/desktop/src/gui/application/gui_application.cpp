@@ -2562,6 +2562,9 @@ void GuiApplication::InitializeSystemTray() {
       std::move(show_window), std::move(hide_window), std::move(open_settings),
       std::move(exit_app), "YunDesk", localization_language_index_);
   ui_->capture_toolkit = std::make_unique<CaptureToolkit>();
+  // Reading a selection may copy and restore the clipboard within a second.
+  ui_->capture_toolkit->SetClipboardGuard(
+      [this]() { clipboard_.SuppressLocalSyncFor(std::chrono::milliseconds(1500)); });
   ui_->capture_toolkit->Initialize(
       {}, path_manager_ ? PathUtf8(path_manager_->GetConfigPath()) : std::string());
   ui_->tray->SetCaptureActions(

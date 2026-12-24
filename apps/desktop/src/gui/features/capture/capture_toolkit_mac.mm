@@ -24,6 +24,7 @@
 #include "features/capture/capture_style_mac.h"
 #include "features/capture/ocr_translate_mac.h"
 #include "features/capture/scroll_stitcher.h"
+#include "features/capture/selection_translate_mac.h"
 #include "filesystem_utf8.h"
 #include "rd_log.h"
 
@@ -208,6 +209,8 @@ void LoadHotkeysFromDisk(const std::string& config_dir, CaptureHotkeys& hotkeys)
       hotkeys.ocr_extract = j["ocr_extract"].get<std::string>();
     if (j.contains("translate") && j["translate"].is_string())
       hotkeys.translate = j["translate"].get<std::string>();
+    if (j.contains("translate_selection") && j["translate_selection"].is_string())
+      hotkeys.translate_selection = j["translate_selection"].get<std::string>();
   } catch (...) {
   }
 }
@@ -224,6 +227,7 @@ bool SaveHotkeysToDisk(const std::string& config_dir, const CaptureHotkeys& hotk
       {"long_screenshot", hotkeys.long_screenshot},
       {"ocr_extract", hotkeys.ocr_extract},
       {"translate", hotkeys.translate},
+      {"translate_selection", hotkeys.translate_selection},
   };
   out << j.dump(2);
   out.close();
@@ -1191,7 +1195,8 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
 @interface YDShortcutSettingsWindow : NSPanel <NSWindowDelegate> {
   crossdesk::CaptureHotkeys draft_;
   int recordingIndex_;
-  NSArray<NSButton*>* keyButtons_;
+  NSArray<NSButton*>* keyButtons_;  // tag = CaptureMode
+  NSTextField* tipLabel_;
   id localKeyMonitor_;
 }
 @property(nonatomic, copy) void (^onApply)(const crossdesk::CaptureHotkeys& hotkeys);
@@ -1208,7 +1213,7 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
   NSScreen* screen = [NSScreen mainScreen];
   NSRect sf = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
   const CGFloat w = 440.0;
-  const CGFloat h = 166.0;
+  const CGFloat h = 206.0;
   NSRect frame = NSMakeRect(NSMidX(sf) - w / 2.0, NSMidY(sf) - h / 2.0, w, h);
 
   self = [super initWithContentRect:frame
@@ -1228,27 +1233,39 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
     NSView* content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
 
     NSTextField* tip =
-        [NSTextField labelWithString:@"一个快捷键即可呼出全部功能（截图/录屏/长图/OCR/翻译）"];
+        [NSTextField labelWithString:@"点右侧按钮后按下新的组合键，按 Delete 关闭该快捷键"];
     tip.font = [NSFont systemFontOfSize:12.0];
     tip.textColor = style::SecondaryText();
     tip.frame = NSMakeRect(20, h - 34, w - 40, 18);
     [content addSubview:tip];
+    tipLabel_ = tip;
 
-    NSMutableArray<NSButton*>* btns = [NSMutableArray arrayWithCapacity:1];
-    const CGFloat row_y = h - 84;
-    NSTextField* lbl = [NSTextField labelWithString:@"全局唤起快捷键"];
-    lbl.font = [NSFont systemFontOfSize:13.5 weight:NSFontWeightMedium];
-    lbl.frame = NSMakeRect(20, row_y + 4, 180, 20);
-    [content addSubview:lbl];
+    NSMutableArray<NSButton*>* btns = [NSMutableArray arrayWithCapacity:2];
+    struct Row {
+      NSString* title;
+      crossdesk::CaptureMode mode;
+    };
+    const Row rows[] = {
+        {@"截图工具（截图/录屏/长图/翻译）", crossdesk::CaptureMode::Screenshot},
+        {@"划词翻译（先选中文字）", crossdesk::CaptureMode::TranslateSelection},
+    };
+    CGFloat row_y = h - 80;
+    for (const Row& row : rows) {
+      NSTextField* lbl = [NSTextField labelWithString:row.title];
+      lbl.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium];
+      lbl.frame = NSMakeRect(20, row_y + 4, 230, 20);
+      [content addSubview:lbl];
 
-    NSButton* btn = [NSButton buttonWithTitle:@""
-                                       target:self
-                                       action:@selector(recordButtonClicked:)];
-    btn.bezelStyle = NSBezelStyleRounded;
-    btn.tag = 0;
-    btn.frame = NSMakeRect(w - 204, row_y, 184, 28);
-    [content addSubview:btn];
-    [btns addObject:btn];
+      NSButton* btn = [NSButton buttonWithTitle:@""
+                                         target:self
+                                         action:@selector(recordButtonClicked:)];
+      btn.bezelStyle = NSBezelStyleRounded;
+      btn.tag = static_cast<NSInteger>(row.mode);
+      btn.frame = NSMakeRect(w - 184, row_y, 164, 28);
+      [content addSubview:btn];
+      [btns addObject:btn];
+      row_y -= 40;
+    }
     keyButtons_ = btns;
     [self refreshButtonTitles];
 
@@ -1308,6 +1325,7 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
     case 2: return draft_.long_screenshot;
     case 3: return draft_.ocr_extract;
     case 4: return draft_.translate;
+    case 5: return draft_.translate_selection;
     default: return {};
   }
 }
@@ -1319,18 +1337,17 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
     case 2: draft_.long_screenshot = spec; break;
     case 3: draft_.ocr_extract = spec; break;
     case 4: draft_.translate = spec; break;
+    case 5: draft_.translate_selection = spec; break;
     default: break;
   }
 }
 
 - (void)refreshButtonTitles {
-  for (NSUInteger i = 0; i < keyButtons_.count; ++i) {
-    NSButton* btn = keyButtons_[i];
-    if (static_cast<int>(i) == recordingIndex_) {
-      btn.title = @"请按下新快捷键...";
-    } else {
-      btn.title = crossdesk::ToNS(crossdesk::FormatHotkeyDisplay([self specForIndex:static_cast<int>(i)]));
-    }
+  for (NSButton* btn in keyButtons_) {
+    const int mode = static_cast<int>(btn.tag);
+    btn.title = mode == recordingIndex_
+        ? @"请按下新快捷键..."
+        : crossdesk::ToNS(crossdesk::FormatHotkeyDisplay([self specForIndex:mode]));
   }
 }
 
@@ -1362,6 +1379,13 @@ static void RewrapMovieAsMp4(NSString* movPath, void (^completion)(NSString* pat
 - (void)saveClicked:(id)sender {
   (void)sender;
   [self setRecordingIndex:-1];
+  if (!draft_.screenshot.empty() &&
+      crossdesk::FormatHotkeyDisplay(draft_.screenshot) ==
+          crossdesk::FormatHotkeyDisplay(draft_.translate_selection)) {
+    tipLabel_.stringValue = @"两个快捷键不能相同，请改掉其中一个";
+    tipLabel_.textColor = style::Red();
+    return;
+  }
   if (self.onApply) self.onApply(draft_);
   [self close];
 }
@@ -1612,6 +1636,18 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
   NSRect replacedRect_;
   std::vector<YDAnnotationItem> replacedAnnotations_;
   AnnotationTool replacedTool_;
+
+  // Translation drawn in place over the selection.
+  BOOL translating_;
+  NSUInteger translateRequest_;
+  CGImageRef translatedImage_;
+  NSRect translatedRect_;  // selection the image belongs to
+  NSRect recognizedRect_;  // selection the paragraphs belong to
+  std::vector<crossdesk::capture::OcrBlock> paragraphs_;
+  std::string recognizedText_;
+  std::string translateStatus_;
+  BOOL translatePending_;
+  NSView* translateBar_;
 }
 @property(nonatomic, copy) void (^onAction)(SelectionAction action, NSRect localRect, CGImageRef annotatedCrop);
 - (instancetype)initWithFrame:(NSRect)frame
@@ -1654,6 +1690,7 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
     CGImageRelease(screenImage_);
     screenImage_ = nullptr;
   }
+  CGImageRelease(translatedImage_);
 }
 
 - (BOOL)acceptsFirstResponder { return YES; }
@@ -1726,6 +1763,7 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
   NSButton* btn = (NSButton*)sender;
   mode_ = static_cast<crossdesk::CaptureMode>(btn.tag);
   [self refreshTopModeBar];
+  if (mode_ != crossdesk::CaptureMode::Translate) [self setTranslating:NO];
   if (hasSelection_ && selectionRect_.size.width >= 10.0 && selectionRect_.size.height >= 10.0) {
     switch (mode_) {
       case crossdesk::CaptureMode::LongScreenshot:
@@ -1738,9 +1776,10 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
         [self emitAction:SelectionAction::Ocr];
         return;
       case crossdesk::CaptureMode::Translate:
-        [self emitAction:SelectionAction::Translate];
+        [self setTranslating:YES];
         return;
       case crossdesk::CaptureMode::Screenshot:
+      case crossdesk::CaptureMode::TranslateSelection:
         [self showBottomToolbar];
         break;
     }
@@ -1749,7 +1788,17 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
 
 // Render the cropped region + all annotations at full Retina resolution!
 - (CGImageRef)renderAnnotatedCropCF {
+  return [self renderCropTranslated:YES annotations:annotations_];
+}
+
+- (BOOL)showsTranslation {
+  return translating_ && translatedImage_ && NSEqualRects(translatedRect_, selectionRect_);
+}
+
+- (CGImageRef)renderCropTranslated:(BOOL)translated
+                       annotations:(const std::vector<YDAnnotationItem>&)items {
   if (!screenImage_ || !hasSelection_) return nullptr;
+  CGImageRef translation = translated && [self showsTranslation] ? translatedImage_ : nullptr;
   const CGFloat img_w = static_cast<CGFloat>(CGImageGetWidth(screenImage_));
   const CGFloat img_h = static_cast<CGFloat>(CGImageGetHeight(screenImage_));
   const CGFloat scale_x = img_w / std::max<CGFloat>(1.0, self.bounds.size.width);
@@ -1759,7 +1808,8 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
   const size_t px_h = std::max<size_t>(2, static_cast<size_t>(std::round(selectionRect_.size.height * scale_y)));
 
   // If no annotations, fast-path direct crop.
-  if (annotations_.empty()) {
+  if (items.empty() && translation) return CGImageRetain(translation);
+  if (items.empty()) {
     CGRect crop = CGRectIntersection(
         CGRectMake(0, 0, img_w, img_h),
         CGRectMake(std::round(selectionRect_.origin.x * scale_x),
@@ -1792,7 +1842,8 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
       CGRectMake(std::round(selectionRect_.origin.x * scale_x),
                  std::round((self.bounds.size.height - NSMaxY(selectionRect_)) * scale_y),
                  px_w, px_h));
-  CGImageRef base = CGImageCreateWithImageInRect(screenImage_, crop);
+  CGImageRef base = translation ? CGImageRetain(translation)
+                                : CGImageCreateWithImageInRect(screenImage_, crop);
   if (base) {
     CGContextDrawImage(cg, CGRectMake(0, 0, px_w, px_h), base);
     CGImageRelease(base);
@@ -1800,7 +1851,7 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
 
   // Scale context to logical points so annotations render crisply at Retina resolution
   CGContextScaleCTM(cg, scale_x, scale_y);
-  for (const auto& item : annotations_) {
+  for (const auto& item : items) {
     DrawSingleAnnotation(item, selectionRect_.origin);
   }
   [NSGraphicsContext restoreGraphicsState];
@@ -1827,6 +1878,9 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
     // Clip and render all committed + in-progress annotations inside selectionRect_
     CGContextSaveGState(ctx);
     [[NSBezierPath bezierPathWithRect:selectionRect_] addClip];
+    if ([self showsTranslation]) {
+      CGContextDrawImage(ctx, NSRectToCGRect(selectionRect_), translatedImage_);
+    }
     for (const auto& item : annotations_) {
       DrawSingleAnnotation(item, NSZeroPoint);
     }
@@ -1987,8 +2041,141 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
   [path stroke];
 }
 
+- (void)setTranslating:(BOOL)on {
+  if (!on && !translating_) return;
+  translating_ = on;
+  ++translateRequest_;
+  translatePending_ = NO;
+  translateStatus_.clear();
+  if (on || bottomToolbar_) [self showBottomToolbar];
+  if (on) [self startTranslation];
+  [self setNeedsDisplay:YES];
+}
+
+- (void)setTranslateStatus:(const std::string&)status pending:(BOOL)pending {
+  translateStatus_ = status;
+  translatePending_ = pending;
+  if (bottomToolbar_ && dragKind_ == DragKind::None) [self layoutOptionBars];
+  [self setNeedsDisplay:YES];
+}
+
+// Recognizes and translates the current selection. The text is recognized again
+// only when the selection has changed, not when just the language has.
+- (void)startTranslation {
+  const NSUInteger request = ++translateRequest_;
+  if (!paragraphs_.empty() && NSEqualRects(recognizedRect_, selectionRect_)) {
+    [self translateParagraphs:request];
+    return;
+  }
+  // Mosaics are applied first: what the user has covered must not be sent out.
+  std::vector<YDAnnotationItem> covers;
+  for (const auto& item : annotations_)
+    if (item.tool == AnnotationTool::Mosaic) covers.push_back(item);
+  CGImageRef crop = [self renderCropTranslated:NO annotations:covers];
+  if (!crop) {
+    [self setTranslateStatus:"截图失败，请重新框选" pending:NO];
+    return;
+  }
+  [self setTranslateStatus:"正在识别文字…" pending:YES];
+  const double aspect = static_cast<double>(CGImageGetWidth(crop)) /
+                        std::max<size_t>(1, CGImageGetHeight(crop));
+  const NSRect rect = selectionRect_;
+  __weak YDSelectionOverlayView* weakSelf = self;
+  crossdesk::capture::RunVisionOcrAsync(
+      crop, [weakSelf, request, rect, aspect](std::vector<crossdesk::capture::OcrBlock> blocks,
+                                              std::string text, std::string error) {
+        YDSelectionOverlayView* view = weakSelf;
+        if (!view || view->translateRequest_ != request) return;
+        if (!error.empty() || blocks.empty()) {
+          [view setTranslateStatus:error.empty() ? "没有识别到文字" : "文字识别失败，请重试"
+                           pending:NO];
+          return;
+        }
+        view->paragraphs_ = crossdesk::capture::MergeParagraphs(blocks, aspect);
+        view->recognizedText_ = text;
+        view->recognizedRect_ = rect;
+        [view translateParagraphs:request];
+      });
+  CGImageRelease(crop);
+}
+
+- (void)translateParagraphs:(NSUInteger)request {
+  const std::string target = crossdesk::capture::ResolveTargetLanguage(
+      crossdesk::capture::PreferredTargetLanguage(), recognizedText_);
+  [self setTranslateStatus:"正在翻译…" pending:YES];
+  __weak YDSelectionOverlayView* weakSelf = self;
+  crossdesk::capture::RunTranslateBlocksAsync(
+      paragraphs_, target,
+      [weakSelf, request, target](std::vector<std::string> translated, std::string,
+                                  std::string error) {
+        YDSelectionOverlayView* view = weakSelf;
+        if (!view || view->translateRequest_ != request) return;
+        // The selection is being dragged; releasing it starts over.
+        if (!NSEqualRects(view->recognizedRect_, view->selectionRect_)) return;
+        if (!error.empty()) {
+          [view setTranslateStatus:"翻译失败，请检查网络" pending:NO];
+          return;
+        }
+        CGImageRef source = [view renderCropTranslated:NO annotations:{}];
+        CGImageRef image = crossdesk::capture::CreateTranslatedImage(source, view->paragraphs_,
+                                                                     translated);
+        CGImageRelease(source);
+        CGImageRelease(view->translatedImage_);
+        view->translatedImage_ = image;
+        view->translatedRect_ = view->recognizedRect_;
+        [view setTranslateStatus:image ? "已译为 " + crossdesk::capture::TranslateLanguageName(target)
+                                       : "译图生成失败"
+                         pending:NO];
+      });
+}
+
+- (void)selectLanguageClicked:(id)sender {
+  const auto& languages = crossdesk::capture::TranslateLanguages();
+  const NSInteger index = [(NSButton*)sender tag];
+  if (index < 0 || index >= static_cast<NSInteger>(languages.size())) return;
+  crossdesk::capture::SetPreferredTargetLanguage(languages[index].code);
+  [self startTranslation];
+}
+
+// Status, target languages and the text window. Buttons instead of a pop-up
+// menu: menus open below the level of this full-screen window.
+- (NSView*)makeTranslateBar {
+  const auto& languages = crossdesk::capture::TranslateLanguages();
+  const std::string preferred = crossdesk::capture::PreferredTargetLanguage();
+  const CGFloat h = 34.0;
+  NSView* bar = style::MakePanelBackground(NSMakeRect(0, 0, 10, h), 8.0);
+  NSTextField* status = [NSTextField labelWithString:crossdesk::ToNS(translateStatus_)];
+  status.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium];
+  status.textColor = style::Text();
+  status.lineBreakMode = NSLineBreakByTruncatingTail;
+  status.frame = NSMakeRect(12, 9, 146, 16);
+  [bar addSubview:status];
+  CGFloat x = 162.0;
+  for (size_t i = 0; i < languages.size(); ++i) {
+    NSString* title = crossdesk::ToNS(languages[i].short_name);
+    const CGFloat width = title.length > 1 ? 38.0 : 27.0;
+    const bool selected = preferred == languages[i].code;
+    NSButton* button = style::MakePillButton(
+        title, selected ? style::Accent() : style::Neutral(),
+        selected ? NSColor.whiteColor : style::Text(), self, @selector(selectLanguageClicked:),
+        NSMakeRect(x, 5, width, 24));
+    button.tag = static_cast<NSInteger>(i);
+    button.toolTip = crossdesk::ToNS(languages[i].name);
+    [bar addSubview:button];
+    x += width + 4.0;
+  }
+  NSButton* text = style::MakeSecondaryButton(@"看文字", self, @selector(actTranslateText:),
+                                              NSMakeRect(x + 6.0, 5, 52, 24));
+  text.toolTip = @"在窗口里对照原文和译文";
+  [bar addSubview:text];
+  [bar setFrameSize:NSMakeSize(x + 6.0 + 52.0 + 10.0, h)];
+  return bar;
+}
+
 - (void)hideBottomToolbar {
   if (bottomToolbar_) { [bottomToolbar_ removeFromSuperview]; bottomToolbar_ = nil; }
+  [translateBar_ removeFromSuperview];
+  translateBar_ = nil;
   if (colorBar_) { [colorBar_ removeFromSuperview]; colorBar_ = nil; }
   [toolButtons_ removeAllObjects];
 }
@@ -2109,7 +2296,8 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
   };
   const ActionSpec mid[] = {
       {@"pin", @"钉", @"贴图置顶", @selector(actPin:), nil},
-      {@"character.bubble", @"译", @"截图直接翻译", @selector(actTranslate:), nil},
+      {@"character.bubble", @"译", @"在截图上直接翻译", @selector(actTranslate:),
+       translating_ ? style::Accent() : nil},
       {@"text.viewfinder", @"文", @"提取文字 (OCR)", @selector(actOcr:), nil},
       {@"arrow.up.and.down.text.horizontal", @"长", @"滚动截长图", @selector(actLongShot:), nil},
       {@"video", @"录", @"录制此区域", @selector(actRecord:), nil},
@@ -2117,6 +2305,9 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
   for (const auto& m : mid) {
     NSButton* btn = [self makeIconBtn:m.sym fallback:m.fb tooltip:m.tip tint:m.tint
                                action:m.sel tag:0 frame:NSMakeRect(cx, 6.0, bw, bh)];
+    if (translating_ && m.sel == @selector(actTranslate:)) {
+      btn.layer.backgroundColor = [style::Accent() colorWithAlphaComponent:0.2].CGColor;
+    }
     [bar addSubview:btn];
     cx += bw + gap;
   }
@@ -2157,6 +2348,13 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
     }
   }
 
+  [self layoutOptionBars];
+}
+
+// Bars that belong to the toolbar, stacked next to it on the side with room.
+- (void)layoutOptionBars {
+  [translateBar_ removeFromSuperview];
+  translateBar_ = nil;
   if (colorBar_) { [colorBar_ removeFromSuperview]; colorBar_ = nil; }
   if (activeTool_ != AnnotationTool::None && bottomToolbar_) {
     const BOOL isMosaic = (activeTool_ == AnnotationTool::Mosaic);
@@ -2226,6 +2424,18 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
     }
     colorBar_ = cb;
     [self addSubview:colorBar_];
+  }
+  if (translating_ && bottomToolbar_) {
+    translateBar_ = [self makeTranslateBar];
+    const NSSize size = translateBar_.frame.size;
+    const NSRect tools = bottomToolbar_.frame;
+    const CGFloat below = std::min(NSMinY(tools), colorBar_ ? NSMinY(colorBar_.frame) : 1e9);
+    const CGFloat above = std::max(NSMaxY(tools), colorBar_ ? NSMaxY(colorBar_.frame) : 0.0);
+    const CGFloat y = below - size.height - 6.0 >= 8.0 ? below - size.height - 6.0 : above + 6.0;
+    const CGFloat x = std::max<CGFloat>(
+        12.0, std::min(NSMaxX(tools) - size.width, self.bounds.size.width - size.width - 12.0));
+    [translateBar_ setFrameOrigin:NSMakePoint(x, y)];
+    [self addSubview:translateBar_];
   }
 }
 
@@ -2318,12 +2528,21 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
 
 - (void)emitAction:(SelectionAction)action {
   [self commitActiveTextField];
+  if (translating_ && translatePending_ &&
+      (action == SelectionAction::Copy || action == SelectionAction::Save ||
+       action == SelectionAction::Pin)) {
+    // The result would still be the untranslated picture.
+    NSBeep();
+    return;
+  }
   if (self.onAction) {
     CGImageRef annotated = nullptr;
     if (action == SelectionAction::Copy || action == SelectionAction::Save ||
-        action == SelectionAction::Pin || action == SelectionAction::Ocr ||
-        action == SelectionAction::Translate) {
+        action == SelectionAction::Pin) {
       annotated = [self renderAnnotatedCropCF];
+    } else if (action == SelectionAction::Ocr || action == SelectionAction::Translate) {
+      // Text is read from the original picture, not from its translation.
+      annotated = [self renderCropTranslated:NO annotations:annotations_];
     }
     auto cb = self.onAction;
     self.onAction = nil;
@@ -2336,7 +2555,8 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
 - (void)actSave:(id)sender { (void)sender; [self emitAction:SelectionAction::Save]; }
 - (void)actPin:(id)sender { (void)sender; [self emitAction:SelectionAction::Pin]; }
 - (void)actOcr:(id)sender { (void)sender; [self emitAction:SelectionAction::Ocr]; }
-- (void)actTranslate:(id)sender { (void)sender; [self emitAction:SelectionAction::Translate]; }
+- (void)actTranslate:(id)sender { (void)sender; [self setTranslating:!translating_]; }
+- (void)actTranslateText:(id)sender { (void)sender; [self emitAction:SelectionAction::Translate]; }
 - (void)actLongShot:(id)sender { (void)sender; [self emitAction:SelectionAction::LongScreenshot]; }
 - (void)actRecord:(id)sender { (void)sender; [self emitAction:SelectionAction::RecordVideo]; }
 - (void)actCancel:(id)sender { (void)sender; [self emitAction:SelectionAction::Cancel]; }
@@ -2376,6 +2596,7 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
   if (activeTool_ == AnnotationTool::Mosaic) [self setNeedsDisplay:YES];
   if ((topModeBar_ && NSPointInRect(currentCursor_, topModeBar_.frame)) ||
       (bottomToolbar_ && NSPointInRect(currentCursor_, bottomToolbar_.frame)) ||
+      (translateBar_ && NSPointInRect(currentCursor_, translateBar_.frame)) ||
       (colorBar_ && NSPointInRect(currentCursor_, colorBar_.frame))) {
     [[NSCursor arrowCursor] set];
     return;
@@ -2413,6 +2634,7 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
   NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
   if ((topModeBar_ && NSPointInRect(pt, topModeBar_.frame)) ||
       (bottomToolbar_ && NSPointInRect(pt, bottomToolbar_.frame)) ||
+      (translateBar_ && NSPointInRect(pt, translateBar_.frame)) ||
       (colorBar_ && NSPointInRect(pt, colorBar_.frame))) {
     [super mouseDown:event];
     return;
@@ -2590,7 +2812,8 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
         [self emitAction:SelectionAction::Ocr];
         return;
       case crossdesk::CaptureMode::Translate:
-        [self emitAction:SelectionAction::Translate];
+        [self showBottomToolbar];
+        [self setTranslating:YES];
         return;
       case crossdesk::CaptureMode::ScreenRecord:
         [self emitAction:SelectionAction::RecordVideo];
@@ -2599,12 +2822,15 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
         [self emitAction:SelectionAction::LongScreenshot];
         return;
       case crossdesk::CaptureMode::Screenshot:
+      case crossdesk::CaptureMode::TranslateSelection:
+        [self setTranslating:NO];
         [self showBottomToolbar];
         [self setNeedsDisplay:YES];
         return;
     }
   } else {
     [self showBottomToolbar];
+    if (translating_ && ![self showsTranslation]) [self startTranslation];
     [self setNeedsDisplay:YES];
   }
 }
@@ -2633,7 +2859,8 @@ static void DrawSingleAnnotation(const YDAnnotationItem& item, NSPoint originOff
     } else if (mode_ == crossdesk::CaptureMode::OcrExtract) {
       [self emitAction:SelectionAction::Ocr];
     } else if (mode_ == crossdesk::CaptureMode::Translate) {
-      [self emitAction:SelectionAction::Translate];
+      [self showBottomToolbar];
+      [self setTranslating:YES];
     } else if (mode_ == crossdesk::CaptureMode::LongScreenshot) {
       [self emitAction:SelectionAction::LongScreenshot];
     } else {
@@ -2674,6 +2901,7 @@ struct CaptureToolkit::Impl {
   std::string save_dir;
   std::string config_dir;
   CaptureHotkeys hotkey_config;
+  std::function<void()> clipboard_guard;
   EventHandlerRef hotkey_handler = nullptr;
   std::vector<EventHotKeyRef> hotkeys;
 
@@ -2703,9 +2931,12 @@ struct CaptureToolkit::Impl {
       return eventNotHandledErr;
     }
     std::weak_ptr<bool> token = self->alive;
+    const auto mode = static_cast<CaptureMode>(hk_id.id);
     dispatch_async(dispatch_get_main_queue(), ^{
       if (token.expired()) return;
-      if (self->video_recorder && [self->video_recorder isRecording]) {
+      if (mode == CaptureMode::TranslateSelection) {
+        self->TranslateSelection();
+      } else if (self->video_recorder && [self->video_recorder isRecording]) {
         [self->video_recorder stopRecording];
       } else {
         self->Trigger(CaptureMode::Screenshot);
@@ -2714,35 +2945,39 @@ struct CaptureToolkit::Impl {
     return noErr;
   }
 
-  // Returns false when a shortcut is configured but could not be registered.
-  bool RegisterHotkeys() {
+  // Two global shortcuts: one opens the full Feishu-style toolbar (Screenshot /
+  // Long Screenshot / Screen Record / OCR / Translate), one translates the text
+  // selected in the active application. Returns the shortcuts that are configured
+  // but could not be registered.
+  std::vector<std::string> RegisterHotkeys() {
     UnregisterHotkeys();
-    // Single unified global shortcut that opens the full Feishu-style toolbar
-    // (Screenshot / Long Screenshot / Screen Record / OCR / Translate).
-    UInt32 keycode = 0;
-    UInt32 mods = 0;
-    if (!ParseHotkeySpec(hotkey_config.screenshot, keycode, mods)) {
-      return hotkey_config.screenshot.empty();
-    }
+    std::vector<std::string> failed;
     EventTypeSpec spec{};
     spec.eventClass = kEventClassKeyboard;
     spec.eventKind = kEventHotKeyPressed;
-    if (InstallApplicationEventHandler(&Impl::HotKeyCallback, 1, &spec, this,
-                                       &hotkey_handler) != noErr) {
-      LOG_WARN("CaptureToolkit: failed to install Carbon hotkey handler");
-      return false;
+    const bool installed =
+        InstallApplicationEventHandler(&Impl::HotKeyCallback, 1, &spec, this,
+                                       &hotkey_handler) == noErr;
+    if (!installed) LOG_WARN("CaptureToolkit: failed to install Carbon hotkey handler");
+    for (const CaptureMode mode : {CaptureMode::Screenshot, CaptureMode::TranslateSelection}) {
+      const std::string shortcut = hotkey_config.ForMode(mode);
+      if (shortcut.empty()) continue;
+      UInt32 keycode = 0;
+      UInt32 mods = 0;
+      EventHotKeyID hk_id{};
+      hk_id.signature = kHotKeySignature;
+      hk_id.id = static_cast<UInt32>(mode);
+      EventHotKeyRef ref = nullptr;
+      if (installed && ParseHotkeySpec(shortcut, keycode, mods) &&
+          RegisterEventHotKey(keycode, mods, hk_id, GetApplicationEventTarget(), 0,
+                              &ref) == noErr && ref) {
+        hotkeys.push_back(ref);
+      } else {
+        LOG_WARN("CaptureToolkit: failed to register hotkey '{}'", shortcut);
+        failed.push_back(FormatHotkeyDisplay(shortcut));
+      }
     }
-    EventHotKeyID hk_id{};
-    hk_id.signature = kHotKeySignature;
-    hk_id.id = 1;
-    EventHotKeyRef ref = nullptr;
-    if (RegisterEventHotKey(keycode, mods, hk_id, GetApplicationEventTarget(), 0,
-                            &ref) != noErr || !ref) {
-      LOG_WARN("CaptureToolkit: failed to register hotkey '{}'", hotkey_config.screenshot);
-      return false;
-    }
-    hotkeys.push_back(ref);
-    return true;
+    return failed;
   }
 
   void UnregisterHotkeys() {
@@ -2782,12 +3017,12 @@ struct CaptureToolkit::Impl {
         win.onApply = ^(const CaptureHotkeys& updated) {
           hotkey_config = updated;
           const bool saved = SaveHotkeysToDisk(config_dir, hotkey_config);
-          if (!RegisterHotkeys()) {
-            capture::ShowCaptureToast("快捷键无法启用", "可能被其他应用占用，请换一个组合");
+          const std::vector<std::string> failed = RegisterHotkeys();
+          if (!failed.empty()) {
+            capture::ShowCaptureToast("快捷键无法启用：" + failed.front(),
+                                      "可能被其他应用占用，请换一个组合");
           } else if (!saved) {
             capture::ShowCaptureToast("快捷键已生效，但保存失败", "重启后会恢复原来的设置");
-          } else if (hotkey_config.screenshot.empty()) {
-            capture::ShowCaptureToast("已保存，全局快捷键已关闭");
           } else {
             capture::ShowCaptureToast("快捷键已保存并生效");
           }
@@ -2818,10 +3053,21 @@ struct CaptureToolkit::Impl {
     Trigger(CaptureMode::ScreenRecord);
   }
 
+  void TranslateSelection() {
+    std::weak_ptr<bool> token = alive;
+    capture::TranslateSelectedText([this, token]() {
+      if (!token.expired() && clipboard_guard) clipboard_guard();
+    });
+  }
+
   void Trigger(CaptureMode mode) {
     std::weak_ptr<bool> token = alive;
     dispatch_async(dispatch_get_main_queue(), ^{
       if (token.expired()) return;
+      if (mode == CaptureMode::TranslateSelection) {
+        TranslateSelection();
+        return;
+      }
       @autoreleasepool {
         if (mode == CaptureMode::ScreenRecord && video_recorder &&
             [video_recorder isRecording]) {
@@ -2977,6 +3223,10 @@ void CaptureToolkit::Shutdown() {
   }
 }
 
+void CaptureToolkit::SetClipboardGuard(std::function<void()> before_clipboard_use) {
+  if (impl_) impl_->clipboard_guard = std::move(before_clipboard_use);
+}
+
 void CaptureToolkit::Trigger(CaptureMode mode) {
   if (impl_) impl_->Trigger(mode);
 }
@@ -3005,7 +3255,7 @@ bool CaptureToolkit::SetHotkeys(const CaptureHotkeys& hotkeys) {
   if (!impl_) return false;
   impl_->hotkey_config = hotkeys;
   const bool saved = SaveHotkeysToDisk(impl_->config_dir, impl_->hotkey_config);
-  return impl_->RegisterHotkeys() && saved;
+  return impl_->RegisterHotkeys().empty() && saved;
 }
 
 std::string CaptureToolkit::HotkeyDisplayLabel(CaptureMode mode) const {

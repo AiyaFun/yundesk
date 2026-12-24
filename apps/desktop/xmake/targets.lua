@@ -867,7 +867,8 @@ function setup_targets()
                 "apps/desktop/src/gui/features/chat/video_recorder_mac.mm",
                 "apps/desktop/src/gui/features/capture/capture_toolkit_mac.mm",
                 "apps/desktop/src/gui/features/capture/ocr_layout.cpp",
-                "apps/desktop/src/gui/features/capture/ocr_translate_mac.mm")
+                "apps/desktop/src/gui/features/capture/ocr_translate_mac.mm",
+                "apps/desktop/src/gui/features/capture/selection_translate_mac.mm")
             add_mxxflags("-fobjc-arc")
             add_frameworks("Security", "UniformTypeIdentifiers", "Vision", "Carbon", "ScreenCaptureKit", {public = true})
             add_includedirs("apps/desktop/src/platform/macos/gui",

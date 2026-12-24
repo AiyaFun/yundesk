@@ -169,6 +169,20 @@ struct MacTrayImpl {
       [capture_item setTarget:target];
       [menu addItem:capture_item];
 
+      // 5 = CaptureMode::TranslateSelection
+      std::string translate_label = zh ? "翻译选中的文字" : "Translate Selected Text";
+      if (shortcut_label) {
+        const std::string key = shortcut_label(5);
+        if (!key.empty() && key != "未设置") translate_label += "  " + key;
+      }
+      NSMenuItem *translate_item = [[NSMenuItem alloc]
+          initWithTitle:NSStringFromUtf8(translate_label)
+                 action:@selector(captureAction:)
+          keyEquivalent:@""];
+      [translate_item setTag:5];
+      [translate_item setTarget:target];
+      [menu addItem:translate_item];
+
       if (open_shortcut_settings) {
         NSString *sc_title = NSStringFromUtf8(zh ? "自定义快捷键..." : "Customize Shortcut...");
         NSMenuItem *sc_item = [[NSMenuItem alloc] initWithTitle:sc_title

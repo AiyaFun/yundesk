@@ -13,8 +13,35 @@
 namespace crossdesk {
 namespace capture {
 
+struct TranslateLanguage {
+  const char* code;
+  const char* name;
+  const char* short_name;
+};
+// Selectable target languages; the first one is kAutoLanguage.
+inline constexpr char kAutoLanguage[] = "auto";
+const std::vector<TranslateLanguage>& TranslateLanguages();
+std::string TranslateLanguageName(const std::string& code);
+
+// The language chosen last, shared by every translation surface and remembered
+// across launches. kAutoLanguage until the user picks one.
+std::string PreferredTargetLanguage();
+void SetPreferredTargetLanguage(const std::string& code);
+
 // Detects default target language ("en" if mostly CJK, otherwise "zh-CN").
 std::string DetectDefaultTargetLanguage(const std::string& utf8_text);
+// `preferred`, or the detected language when that is kAutoLanguage.
+std::string ResolveTargetLanguage(const std::string& preferred, const std::string& utf8_text);
+
+// Translates plain text, keeping line breaks. Callback runs on the main queue.
+void TranslateTextAsync(const std::string& text, const std::string& target_lang,
+                        std::function<void(std::string translated, std::string error)>
+                            callback);
+
+// Returns `source` with each block's text replaced by its translation, using the
+// colors found around and inside the original text. The caller releases it.
+CGImageRef CreateTranslatedImage(CGImageRef source, const std::vector<OcrBlock>& blocks,
+                                 const std::vector<std::string>& translated_blocks);
 
 // Runs macOS Apple Vision offline OCR asynchronously on a background queue.
 // Retains `image` internally until completion; callback runs on the main queue.
