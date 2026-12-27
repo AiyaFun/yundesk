@@ -164,10 +164,7 @@ final class NativeSession implements AutoCloseable {
             try {
                 boolean controllerOnly = !remote.isEmpty();
                 identity = controllerOnly ? "" : secrets.get(scope);
-                File trustFile = new File(context.getNoBackupFilesDir(), "trusted-roots.pem");
-                String certificates = (!trustFile.isFile() || trustFile.length() == 0)
-                        ? exportTrustStatic(context).getAbsolutePath()
-                        : trustFile.getAbsolutePath();
+                String certificates = trustFile(context).getAbsolutePath();
                 File logs = new File(context.getNoBackupFilesDir(), "logs");
                 if (!logs.isDirectory() && !logs.mkdirs()) throw new IllegalStateException("Log directory unavailable");
                 handle = nCreate(this, host, port, identity, logs.getAbsolutePath(), certificates, trustKey(context), controllerOnly);
@@ -236,7 +233,7 @@ final class NativeSession implements AutoCloseable {
     }
     // Called only on RTC/AUX, shared by every foreground/background session and UI export.
     // This key belongs to the installation, not to a signaling server or login ID.
-    private static String trustKey(Context context) throws Exception {
+    static String trustKey(Context context) throws Exception {
         String cached = cachedTrustKey;
         if (cached != null && !cached.isEmpty()) return cached;
         synchronized (NativeSession.class) {
@@ -275,6 +272,11 @@ final class NativeSession implements AutoCloseable {
         // Only expose the public device ID, never the identity's @password suffix.
         String deviceId = identity.split("@", 2)[0];
         ui(() -> listener.signaling(state, deviceId));
+    }
+    /** The roots that this phone trusts, for native code. Not on the main thread. */
+    static synchronized File trustFile(Context context) throws Exception {
+        File file = new File(context.getNoBackupFilesDir(), "trusted-roots.pem");
+        return file.isFile() && file.length() > 0 ? file : exportTrustStatic(context);
     }
     private static File exportTrustStatic(Context ctx) throws Exception {
         TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());

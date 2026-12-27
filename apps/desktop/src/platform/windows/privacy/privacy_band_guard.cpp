@@ -162,6 +162,10 @@ bool PrivacyBandGuard::Start(const PrivacyScreenText& text,
                            text.locked_hint.c_str(), -1, shared_->locked_hint,
                            static_cast<int>(std::size(shared_->locked_hint))))
     return Failed("Encode locked privacy screen text", error);
+  if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                           (" " + text.brand).c_str(), -1, shared_->brand,
+                           static_cast<int>(std::size(shared_->brand))))
+    return Failed("Encode privacy screen brand", error);
   shared_->cover_style = static_cast<LONG>(CoverStyle(text));
   shared_->parent_pid = GetCurrentProcessId();
   HANDLE handles[] = {parent.value, stop_, ready_, mapping_};

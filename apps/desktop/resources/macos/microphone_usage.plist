@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <!-- A translation model of the user may run on this Mac or in the local network, without a certificate. -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>NSAppleEventsUsageDescription</key>
     <string>拖入文件时，YunDesk 需要向访达读取目标窗口的文件夹位置。</string>
     <key>NSAudioCaptureUsageDescription</key>

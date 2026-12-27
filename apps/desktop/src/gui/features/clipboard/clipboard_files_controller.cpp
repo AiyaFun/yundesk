@@ -188,7 +188,10 @@ void ClipboardController::SendLocalFiles(bool changed) {
     }
     const auto viewer = session->viewer.lock();
     if (session->controlling && (!viewer || !viewer->clipboard_sync_enabled_)) continue;
-    if (!local_files_ || last_files_.empty()) {
+    // The sync between the user's own devices brings them, without a limit.
+    const bool covered = local_files_ && !last_files_.empty() && owner_.clip_sync_.Covers(remote);
+    if (covered) any_file_sent = true;
+    if (!local_files_ || last_files_.empty() || covered) {
       if (changed) session->transfer->Copy({});
       continue;
     }
@@ -250,6 +253,7 @@ void ClipboardController::SendLocalFiles(bool changed) {
       }
     }
     for (const auto& id : mobile_targets) {
+      if (owner_.clip_sync_.Covers(id)) continue;
       for (const auto& path : last_files_) {
         const std::string key = id + "\n" + path;
         {
@@ -303,7 +307,7 @@ void ClipboardController::ApplyPendingFiles() {
         LOG_INFO("Clipboard materialized {} remote file(s) onto local clipboard",
                  ready->files->paths.size());
         materialized_files_ = ready->files;
-        sampled_change_ = Clipboard::ChangeCount();
+        sampled_change_ = last_write_ = Clipboard::ChangeCount();
         last_files_ = ready->files->paths;
         last_text_.clear();
         local_files_ = false;

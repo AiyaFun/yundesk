@@ -77,6 +77,59 @@ app is in front, restoration, pause/resume, close, lock/unlock, and disconnectio
 is active. Also verify the system setting that disables automatic PiP. A build
 or simulator check alone does not establish long-duration background behavior.
 
+## Clipboard sync
+
+**Settings → Copy and paste across devices** keeps the clipboard the same as on
+the user's computers, without a remote session. It is off until it is turned on.
+The design is in [clipboard-sync-design.md](../../docs/clipboard-sync-design.md),
+the engine in `libs/clipsync`, shared with the desktop. Contents go directly over
+the local network. Devices of the same account need no pairing, others compare
+six digits. A device that cannot be discovered, for example over a VPN, is
+paired by its address.
+
+iOS suspends the app in the background, so it works while the app is open:
+
+- Opening it fetches the latest copy from the last ten minutes. An older one is
+  listed and fetched on a tap, like videos, files and pictures over 64 MB.
+- What was copied in another app meanwhile is sent once a computer is connected.
+  iOS does not say when that was. If a computer has something new too, the app
+  asks which of the two to use and changes neither before.
+- What it writes is marked as local, so Universal Clipboard does not pass it on.
+- **Stay connected in the background** plays silent audio. It is off by default
+  and costs battery. Whether iOS lets the app write the clipboard then has to be
+  checked on a device; otherwise it is written when the app is opened.
+
+Three more ways in, each of which reaches the computers by itself:
+
+- The **YunDesk keyboard** pastes the latest text into any app, long ones piece by
+  piece. A picture goes to the clipboard, because a keyboard can insert only text.
+  It needs full access.
+- **Share → YunDesk** sends photos, videos, files, texts and links. Files are read
+  in place where the system allows it. A computer fetches files over 256 MB only
+  when they are pasted or opened there, so the sheet has to stay open until then.
+- The shortcuts **Send clipboard to computer** and **Get clipboard from computer**.
+
+The keyboard and the share sheet use the app's signing identity, through the
+keychain group that the app already has, and its list of devices, through an App
+Group. They change neither. The group is named only in
+[Config/YunDesk.xcconfig](Config/YunDesk.xcconfig). If the provisioning profile
+has none, set `YUNDESK_USES_APP_GROUP = NO` there: the app then signs with its
+previous entitlements, and only the two extensions report that they cannot work.
+The same happens when a finished app is signed again without the group. An
+identity that an older version stored outside that keychain group is not moved;
+the extensions then cannot read it either. The extensions have bundle identifiers
+of their own, `cn.iyunci.yundesk.keyboard` and `cn.iyunci.yundesk.share`.
+
+`apps/ios/tests/clipsync_test.py` runs the app's controller and engine against a
+computer in another process. `tests/clipsync/clip_peer.cpp` is that computer and
+can also be started by hand, to try the app in a simulator:
+
+```sh
+clip_peer 52911 /tmp/clip-peer   # then type: pair, same, text hello, files <path>
+```
+
+In the app, open **Pair a new device** and enter `127.0.0.1:52911`.
+
 ## Requirements
 
 - Xcode 16 or newer

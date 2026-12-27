@@ -6,7 +6,9 @@
 #ifndef _LOCALIZATION_H_
 #define _LOCALIZATION_H_
 
+#include <atomic>
 #include <cstddef>
+#include <initializer_list>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -84,6 +86,45 @@ inline const std::string& GetTranslatedText(const std::string& key, int language
 
 inline const std::string& Literal(const std::string& key, int language) {
   return detail::GetLiteralText(key, language);
+}
+
+// For messages that may also come from a server or a peer: known text is
+// translated, anything else is shown as received.
+inline const std::string& Translate(const std::string& message, int language) {
+  const std::string& text = Literal(message, language);
+  return text.empty() ? message : text;
+}
+
+// Replaces {0}, {1}... in a translated text. Each language places them freely.
+inline std::string Format(const std::string& key, int language,
+                          std::initializer_list<std::string> values) {
+  const std::string& text = Translate(key, language);
+  std::string result;
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == '{' && i + 2 < text.size() && text[i + 2] == '}' &&
+        text[i + 1] >= '0' && text[i + 1] <= '9') {
+      const size_t index = static_cast<size_t>(text[i + 1] - '0');
+      if (index < values.size()) result += *(values.begin() + index);
+      i += 2;
+    } else {
+      result += text[i];
+    }
+  }
+  return result;
+}
+
+// Language of the running interface, for features without a language setting of
+// their own (picture tools, terminal, sign-in page). Set by the application.
+inline std::atomic<int>& CurrentLanguage() {
+  static std::atomic<int> language{kSystemLanguage};
+  return language;
+}
+inline const std::string& Tr(const std::string& key) {
+  return Translate(key, CurrentLanguage().load(std::memory_order_relaxed));
+}
+inline std::string Tr(const std::string& key,
+                      std::initializer_list<std::string> values) {
+  return Format(key, CurrentLanguage().load(std::memory_order_relaxed), values);
 }
 
 inline const std::string& LocalizedString::operator[](

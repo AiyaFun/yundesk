@@ -3,6 +3,8 @@
 #include <AppKit/AppKit.h>
 #include <CoreServices/CoreServices.h>
 #include <copyfile.h>
+#include <sys/clonefile.h>
+#include <sys/param.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -60,17 +62,29 @@ bool WriteFile(int directory, const std::string& source, const std::string& toke
   const auto native_name = path.filename().u8string();
   const std::string name(native_name.begin(), native_name.end());
   const std::string staging = ".crossdesk-receiving-" + token + "-" + std::to_string(index);
-  const int input = open(source.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-  if (input < 0) return false;
-  const int output =
-      openat(directory, staging.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-  if (output < 0) {
+  // On the same volume this takes no time and no space, for folders as well.
+  bool copied = clonefileat(AT_FDCWD, source.c_str(), directory, staging.c_str(), CLONE_NOFOLLOW) == 0;
+  struct stat kind{};
+  const bool folder = lstat(source.c_str(), &kind) == 0 && S_ISDIR(kind.st_mode);
+  if (!copied && folder) {
+    char target[MAXPATHLEN];
+    if (fcntl(directory, F_GETPATH, target) != 0) return false;
+    copied = copyfile(source.c_str(), (std::string(target) + "/" + staging).c_str(), nullptr,
+                      COPYFILE_DATA | COPYFILE_STAT | COPYFILE_RECURSIVE | COPYFILE_NOFOLLOW |
+                          COPYFILE_EXCL) == 0;
+  } else if (!copied) {
+    const int input = open(source.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (input < 0) return false;
+    const int output =
+        openat(directory, staging.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (output < 0) {
+      close(input);
+      return false;
+    }
+    copied = fcopyfile(input, output, nullptr, COPYFILE_DATA) == 0;
     close(input);
-    return false;
+    close(output);
   }
-  const bool copied = fcopyfile(input, output, nullptr, COPYFILE_DATA) == 0;
-  close(input);
-  close(output);
   bool placed = false;
   if (copied) {
     // Never overwrite an existing destination. Reserve a distinct name with an
@@ -90,7 +104,14 @@ bool WriteFile(int directory, const std::string& source, const std::string& toke
       if (errno != EEXIST) break;
     }
   }
-  if (!placed) unlinkat(directory, staging.c_str(), 0);
+  if (!placed && folder) {
+    char target[MAXPATHLEN];
+    std::error_code ec;
+    if (fcntl(directory, F_GETPATH, target) == 0)
+      std::filesystem::remove_all(std::string(target) + "/" + staging, ec);
+  } else if (!placed) {
+    unlinkat(directory, staging.c_str(), 0);
+  }
   return placed;
 }
 

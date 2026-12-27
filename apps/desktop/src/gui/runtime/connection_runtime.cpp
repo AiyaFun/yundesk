@@ -804,7 +804,9 @@ void GuiRuntime::HandleSessionCleanup() {
       std::lock_guard<std::mutex> pw_lock(password_change_mutex_);
       busy_auth = password_change_pending_ || credential_recovery_in_progress_;
     }
+    // Clipboards are kept in sync on the local network without that server.
     if (!IdConnectionsAllowed() || !peer_ || signal_connected_.load() || busy_auth ||
+        clip_sync_.Linked() ||
         signal_status_ == MiniRtcSignalStatus::MiniRtcSignalTlsCertError ||
         CanRegisterDevice()) {
       offline_since = {};

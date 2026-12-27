@@ -7,6 +7,7 @@ import { display, promptAction } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { pasteboard, systemDateTime } from '@kit.BasicServicesKit';
 import { MobileStore, RecentDevice, SessionPreferences } from './MobileStore';
+import { ClipboardSync } from './ClipboardSync';
 import { MobilePlatform, MobileLifecycle, PreparedFile } from './MobilePlatform';
 import { AnnouncementInbox, AnnouncementItem, AnnouncementRequest, AnnouncementResponse } from './AnnouncementInbox';
 import { VideoSettings, VideoValues, NetworkStatistics, NetworkReport, RecentPresence, PresenceMessage, asciiKey } from './ControllerModels';
@@ -141,6 +142,8 @@ export class MobileState {
 export class MobileController {
   state: MobileState = new MobileState();
   store: MobileStore;
+  readonly clip: ClipboardSync;
+  private copyRequestedAt: number = -1;
   platform: MobilePlatform;
   video: VideoSettings = new VideoSettings();
   private resolutions: RemoteDisplayResolutions = new RemoteDisplayResolutions();
@@ -187,6 +190,7 @@ export class MobileController {
   private privacy: string = '';
   constructor(context: common.UIAbilityContext) {
     this.context = context; this.store = new MobileStore(context);
+    this.clip = new ClipboardSync(this.store, (text: string) => this.toast(text));
     this.resolutionStore = new RemoteResolutionStore((key: string) => this.store.text(key, '[]'),
       (key: string, value: string) => this.store.put(key, value));
     this.state.consent = this.store.flag('consent'); this.state.server = this.store.text('server', 'api.crossdesk.cn');
@@ -225,11 +229,11 @@ export class MobileController {
   toast(text: string): void { if (this.foreground) promptAction.showToast({ message: text, duration: 3000 }); else this.state.notice = text; }
   async consent(): Promise<void> {
     if (!this.state.privacyAvailable) { this.state.notice = tr("隐私政策无法读取，请重新安装应用"); return; }
-    try { this.store.put('consent', true); this.state.consent = true; this.state.modal = ''; await this.ensureSignal(); this.checkLocal(); }
+    try { this.store.put('consent', true); this.state.consent = true; this.state.modal = ''; this.clip.resume(); await this.ensureSignal(); this.checkLocal(); }
     catch { this.toast(tr("无法保存联网授权，请重试")); }
   }
   revoke(): void {
-    this.end(''); this.stopSignal(); this.state.consent = false; this.state.previews = false;
+    this.end(''); this.stopSignal(); this.clip.stop(); this.state.consent = false; this.state.previews = false;
     this.store.put('consent', false); this.store.put('previews', false); this.store.clearPreviews(); this.history();
     this.state.update = ''; this.state.updateStatus = ''; this.state.page = 'home'; this.state.modal = 'consent';
   }
@@ -237,6 +241,7 @@ export class MobileController {
     const afterBackground = !this.foreground;
     this.foreground = true; this.platform.resume(); this.syncPrivacy();
     if (this.state.consent) {
+      this.clip.resume();
       if (this.started) this.send({ op: afterBackground ? 'resumeSignaling' : 'verifySignaling', session: this.session });
       else this.ensureSignal();
       this.checkLocal(); this.inbox.connect(this.state.signal === 1);
@@ -244,11 +249,11 @@ export class MobileController {
     else this.state.modal = 'consent';
   }
   background(): void {
-    this.foreground = false; this.uiEpoch++; this.release(); this.platform.background();
+    this.foreground = false; this.uiEpoch++; this.release(); this.platform.background(); this.clip.background();
     this.localVersionRequest = this.remoteVersionRequest = 0; this.checkingLocal = false; this.inbox.connect(false);
     if (!this.state.ready && !this.platform.choosing) { if (this.state.connecting) this.end(''); this.stopSignal(); }
   }
-  destroy(): void { this.foreground = false; this.end(''); this.stopSignal(); this.platform.dispose(); if (this.timer >= 0) clearInterval(this.timer); this.timer = -1; }
+  destroy(): void { this.foreground = false; this.clip.stop(); this.end(''); this.stopSignal(); this.platform.dispose(); if (this.timer >= 0) clearInterval(this.timer); this.timer = -1; }
   private async ensureSignal(): Promise<void> {
     if (!this.foreground || !this.state.consent || this.started || this.starting) return;
     this.starting = true; const session = ++this.session, scope = this.scope();
@@ -594,6 +599,14 @@ export class MobileController {
     if (new util.TextEncoder().encodeInto(text).length > 128 * 1024) { this.toast(tr("文本超过 128 KB")); return; }
     this.send({ op: 'clipboard', session: this.session, connection: this.connection, text: text });
   }
+  /** Copies what is selected on the remote desktop. Its text arrives with the clipboard event. */
+  copySelection(): void { this.copyRequestedAt = Date.now(); this.shortcut(67); }
+  private receiveClipboard(text: string): void {
+    this.state.remoteClipboard = text;
+    const requested = this.copyRequestedAt >= 0 && Date.now() - this.copyRequestedAt <= 3000;
+    this.copyRequestedAt = -1;
+    if (requested && text) this.copyRemote();
+  }
   async copyRemote(): Promise<void> {
     if (this.state.viewOnly) return;
     if (!this.state.remoteClipboard) { this.toast(tr("尚未收到远端文本")); return; }
@@ -703,7 +716,8 @@ export class MobileController {
   private poll(): void {
     try { const events = JSON.parse(bridge.mobilePoll()) as NativeEvent[]; events.forEach((event: NativeEvent) => this.event(event)); }
     catch { this.state.signalText = tr("原生通信库不可用，请重新构建并安装"); }
-    if (++this.seconds % 20 === 0) {
+    if (++this.seconds % 5 === 0) this.clip.poll();
+    if (this.seconds % 20 === 0) {
       if (this.state.ready) this.syncPrivacy();
       this.state.networkTime = this.now(); this.presence.tick(this.state.networkTime); this.history();
     }
@@ -771,7 +785,7 @@ export class MobileController {
         this.previewAttempts++; this.previewPending = true; this.send({ op: 'preview' });
       }
     } else if (e.type === 'network' && e.report) this.network.receive(e.report, this.now());
-    else if (e.type === 'clipboard' && !this.state.viewOnly) this.state.remoteClipboard = e.text ?? '';
+    else if (e.type === 'clipboard' && !this.state.viewOnly) this.receiveClipboard(e.text ?? '');
     else if (e.type === 'clipboardSent') this.toast(e.ok ? tr("已发送，请在远端粘贴") : tr("指令发送失败，请重试"));
     else if (e.type === 'feedback') this.toast(e.text ?? '');
     else if (e.type === 'file') {

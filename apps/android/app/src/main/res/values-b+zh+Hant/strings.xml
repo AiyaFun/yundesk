@@ -449,4 +449,111 @@
     <string name="text_7eb336e42cb5076b" formatted="false">"自動"</string>
     <string name="text_055a6b3a3de7a788" formatted="false">"橫向"</string>
     <string name="text_c35bd83b94b433f4" formatted="false">"直向"</string>
+    <string name="text_ddd2f956f69d5698" formatted="false">"跨裝置複製貼上"</string>
+    <string name="text_9db866c9095bba1b" formatted="false">"其他裝置複製的內容"</string>
+    <string name="text_fd4adea3381322e3" formatted="false">"繼續同步"</string>
+    <string name="text_59f7aebf42e6d1b3" formatted="false">"暫停 1 小時"</string>
+    <string name="text_450d120c805af7ab" formatted="false">"跨裝置複製貼上已停止"</string>
+    <string name="text_0f1eef2da723d6e8" formatted="false">"點按開啟 YunDesk 後繼續"</string>
+    <string name="text_4e5d1b1d205b4303" formatted="false">"來自 {0}"</string>
+    <string name="text_7613a78a258cf4c0" formatted="false">"收到其他裝置複製的內容"</string>
+    <string name="text_4673a23061656125" formatted="false">"下載"</string>
+    <string name="text_52eb0fb9c3d75ae3" formatted="false">"分享到…"</string>
+    <string name="text_84448041cb99d37c" formatted="false">"正在接收 {0}"</string>
+    <string name="text_6a8b3abc8cf393f6" formatted="false">"可以直接貼上了"</string>
+    <string name="text_a83b265a3b0ad39d" formatted="false">"點一下複製，然後就能貼上"</string>
+    <string name="text_be02482744d4900a" formatted="false">"點一下，選擇要傳到哪個 App"</string>
+    <string name="text_6d37848286437629" formatted="false">"可以直接貼上；貼不了就點一下傳送"</string>
+    <string name="text_b5ea19b1e15a534a" formatted="false">"不點通知，直接貼上"</string>
+    <string name="text_de34babf9ec522d4" formatted="false">"收到後自動寫入剪貼簿。要允許「顯示在其他應用程式上層」；正在打字時鍵盤可能閃一下"</string>
+    <string name="text_80df42db8384a48a" formatted="false">"無法寫入剪貼簿，請再試一次"</string>
+    <string name="text_fd5604fb98da8868" formatted="false">"已收到"</string>
+    <string name="text_a53a70aab1ebeb35" formatted="false">"磁碟空間不足"</string>
+    <string name="text_0b85fdec9d5c0077" formatted="false">"接收失敗，對方可能已離線或檔案已變更"</string>
+    <string name="text_f02c9d344740924a" formatted="false">"{0} 已加入跨裝置複製貼上"</string>
+    <string name="text_65e65c754c7f763b" formatted="false">"{0} 的金鑰變更了，已停止與它同步"</string>
+    <string name="text_0c2700463dc1d492" formatted="false">"有 {0} 個項目沒有複製：捷徑或沒有讀取權限"</string>
+    <string name="text_14b69bd6eeb0839b" formatted="false">"文字"</string>
+    <string name="text_d24c10d37db0feea" formatted="false">"圖片"</string>
+    <string name="text_7ec8487372ddd833" formatted="false">"{0} 個檔案"</string>
+    <string name="text_3cffa9757b693b52" formatted="false">"未開啟"</string>
+    <string name="text_eb0c326b60ae897a" formatted="false">"已暫停"</string>
+    <string name="text_d9ec941d9f623ce9" formatted="false">"已連接 {0} 台裝置"</string>
+    <string name="text_a2e1026d0ca0c99d" formatted="false">"帳號服務暫不支援自動識別，請先配對"</string>
+    <string name="text_baf1cde3ecbf6016" formatted="false">"沒有已連接的裝置"</string>
+    <string name="text_897e6ff681bd245d" formatted="false">"在我的裝置之間共用剪貼簿"</string>
+    <string name="text_d8c1cee3427c417c" formatted="false">"暫停，直到我恢復"</string>
+    <string name="text_8d840c0f43a6cb7c" formatted="false">"在一台裝置上複製，在另一台直接貼上。只在區域網路內直接傳輸，不經過伺服器。"</string>
+    <string name="text_1b0a2d14df2d184c" formatted="false">"最近收到"</string>
+    <string name="text_1471ea1628b6b644" formatted="false">"內容已清理，請重新複製"</string>
+    <string name="text_fa906926d9b9c89d" formatted="false">"儲存到下載資料夾"</string>
+    <string name="text_00dbb3aa29897042" formatted="false">"已將 {0} 個檔案儲存到「下載/YunDesk」"</string>
+    <string name="text_e1506406a5bd8f02" formatted="false">"裝置"</string>
+    <string name="text_cb406cc2cdc0c2c5" formatted="false">"是我的裝置"</string>
+    <string name="text_59b47b0be621c90d" formatted="false">"解除配對"</string>
+    <string name="text_4301c2a30a4e6916" formatted="false">"配對新裝置"</string>
+    <string name="text_2b35e54534699380" formatted="false">"找不到裝置？填寫對方的 IP 位址"</string>
+    <string name="text_4031dfc2bb7e3ee8" formatted="false">"同一帳號的裝置會自動出現在這裡，不用配對。"</string>
+    <string name="text_5be0323e8adcaeae" formatted="false">"已連線"</string>
+    <string name="text_c97ace8bc6be8363" formatted="false">"已關閉同步"</string>
+    <string name="text_e9f96218fdade6cc" formatted="false">"金鑰已變更，請確認是不是你的裝置"</string>
+    <string name="text_b4963202843459e4" formatted="false">"手機在背景，開啟 YunDesk 後同步"</string>
+    <string name="text_8be0ea36a9bba286" formatted="false">"正在連線…"</string>
+    <string name="text_1fbae555904de0ad" formatted="false">"連不上帳號服務"</string>
+    <string name="text_43a22c681091ea12" formatted="false">"未找到，可能不在同一網路"</string>
+    <string name="text_d84409f87102dd9b" formatted="false">"在對方裝置上也開啟這裡並點「配對新裝置」，然後在下面選擇它。"</string>
+    <string name="text_b9a4ce0aa83e88f3" formatted="false">"正在尋找附近的裝置…"</string>
+    <string name="text_38b7e5a8613de07f" formatted="false">"等待對方確認…"</string>
+    <string name="text_a0ea9b6632e06368" formatted="false">"兩台裝置顯示的數字一樣嗎？"</string>
+    <string name="text_c891dd70272a7b60" formatted="false">"不一樣"</string>
+    <string name="text_9dc5c0158d9f5359" formatted="false">"一樣"</string>
+    <string name="text_ded30bf229ccfa44" formatted="false">"填寫對方的位址"</string>
+    <string name="text_fb09076b197617ed" formatted="false">"用於 VPN，或禁止裝置互相探索的網路。對方必須已在上方的裝置清單中。"</string>
+    <string name="text_7a8a11ead50742a2" formatted="false">"新增"</string>
+    <string name="text_93950bc60378d797" formatted="false">"同步的內容"</string>
+    <string name="text_241544d3740686b7" formatted="false">"影片和檔案"</string>
+    <string name="text_bb3861bb4e85a250" formatted="false">"收到後點「下載」才傳輸"</string>
+    <string name="text_f402df384379d90c" formatted="false">"收到圖片和檔案時顯示預覽"</string>
+    <string name="text_13b117931ae10dcf" formatted="false">"相簿裡的影片和檔案：在其他 App 裡點「分享」，選擇 YunDesk。"</string>
+    <string name="text_7891f9879d5169a7" formatted="false">"在其他 App 裡複製後"</string>
+    <string name="text_9369085445e569a2" formatted="false">"自動傳給其他裝置"</string>
+    <string name="text_a6928ee6c763f951" formatted="false">"保持在背景執行"</string>
+    <string name="text_f3ed43fb682bd0b4" formatted="false">"不受電池最佳化限制"</string>
+    <string name="text_75d889ac43a261ad" formatted="false">"已允許"</string>
+    <string name="text_59ab1dcd3a985810" formatted="false">"熄屏後也能保持連線"</string>
+    <string name="text_ce7ef28b670ade58" formatted="false">"允許"</string>
+    <string name="text_6120f390043931cb" formatted="false">"自動啟動"</string>
+    <string name="text_b07090be85ee4088" formatted="false">"小米、華為、OPPO、vivo 等手機，要在應用程式資訊裡允許自動啟動和背景執行"</string>
+    <string name="text_93112c231d6a7c6b" formatted="false">"前往設定"</string>
+    <string name="text_4b6ded8a7f181397" formatted="false">"通知"</string>
+    <string name="text_358f566fefccd929" formatted="false">"用來顯示收到的圖片和檔案"</string>
+    <string name="text_4d1900aee4090338" formatted="false">"這部手機無法開啟該設定"</string>
+    <string name="text_32c33b7a3aeb67d6" formatted="false">"你的裝置可以共用剪貼簿了"</string>
+    <string name="text_7934b0844d31634c" formatted="false">"帳號下還有 {0} 台裝置。開啟後，在一台上複製，另一台直接貼上。內容只在區域網路內直接傳輸，密碼管理員裡複製的密碼不會同步。"</string>
+    <string name="text_869e0b7e8fa4efbc" formatted="false">"暫不"</string>
+    <string name="text_8da97ddda990e7c4" formatted="false">"開啟"</string>
+    <string name="text_00f8434e0d5d5ca1" formatted="false">"沒有可以傳送的內容"</string>
+    <string name="text_e171cf9edce337c1" formatted="false">"先開啟跨裝置複製貼上"</string>
+    <string name="text_07c3e915bd2e931c" formatted="false">"前往開啟"</string>
+    <string name="text_d76a446829d5162f" formatted="false">"已傳給 {0} 台裝置"</string>
+    <string name="text_97ed8320ff9f9730" formatted="false">"現在沒有已連線的裝置，10 分鐘內連上就會收到"</string>
+    <string name="text_5807b7018949a37d" formatted="false">"正在準備傳送…"</string>
+    <string name="text_53308c14f64dd46f" formatted="false">"系統沒有允許 YunDesk 存取區域網路，請檢查應用程式權限和 VPN"</string>
+    <string name="text_b181e2b5787f1d11" formatted="false">"檔案較多，一次只能貼上前 {0} 個，共 {1} 個。"</string>
+    <string name="text_e7e3c76eed43c339" formatted="false">"檔案較多，一次只能分享前 {0} 個，共 {1} 個。"</string>
+    <string name="text_42a474d370bb4863" formatted="false">"其餘的可以用「儲存到下載資料夾」取得。"</string>
+    <string name="text_18ecd3ecc1b1b0e4" formatted="false">"傳到電腦"</string>
+    <string name="text_5738f20d49d45f6e" formatted="false">"傳送剪貼簿"</string>
+    <string name="text_80b6d6dad0828078" formatted="false">"這則內容來自你的其他裝置，不用再傳"</string>
+    <string name="text_f443d4ad8f76fb40" formatted="false">"密碼等敏感內容不會傳送"</string>
+    <string name="text_3c68701f21eadeca" formatted="false">"不用授權，點一下就傳"</string>
+    <string name="text_7152f0ecf021e98a" formatted="false">"選取文字，點選單裡的「傳到電腦」。\n已經複製了，點通知裡的「傳送剪貼簿」。"</string>
+    <string name="text_ab7a9853c7847e49" formatted="false">"手機用 5G 也能和電腦同步。先在同一個 Wi-Fi 下連上一次，電腦上也要開啟這一項。"</string>
+    <string name="text_9b1033cb75039de6" formatted="false">"不在同一網路，暫時連不上"</string>
+    <string name="text_14afdf520874e9d7" formatted="false">"不同網路之間也同步"</string>
+    <string name="text_b4a0063fa5b38da3" formatted="false">"已連線（不同網路）"</string>
+    <string name="text_f278e18cbdf0ea33" formatted="false">"暫時連不上伺服器，稍後會自動重試"</string>
+    <string name="text_9d3a12193d700eea" formatted="false">"伺服器沒有接受剪貼簿同步的登入，稍後會自動重試"</string>
+    <string name="text_6a9b75653690dcf3" formatted="false">"官方服務暫不支援不同網路之間同步。使用自己部署的伺服器時可以開啟。"</string>
+    <string name="text_cce28dd1fcdf0c1e" formatted="false">"已複製到剪貼簿"</string>
 </resources>

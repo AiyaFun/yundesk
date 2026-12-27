@@ -449,4 +449,111 @@
     <string name="text_7eb336e42cb5076b" formatted="false">"Automático"</string>
     <string name="text_055a6b3a3de7a788" formatted="false">"Paisagem"</string>
     <string name="text_c35bd83b94b433f4" formatted="false">"Retrato"</string>
+    <string name="text_ddd2f956f69d5698" formatted="false">"Copiar e colar entre dispositivos"</string>
+    <string name="text_9db866c9095bba1b" formatted="false">"Copiado em outros dispositivos"</string>
+    <string name="text_fd4adea3381322e3" formatted="false">"Retomar"</string>
+    <string name="text_59f7aebf42e6d1b3" formatted="false">"Pausar por 1 hora"</string>
+    <string name="text_450d120c805af7ab" formatted="false">"Copiar e colar entre dispositivos parou"</string>
+    <string name="text_0f1eef2da723d6e8" formatted="false">"Toque para abrir o YunDesk e continuar"</string>
+    <string name="text_4e5d1b1d205b4303" formatted="false">"De {0}"</string>
+    <string name="text_7613a78a258cf4c0" formatted="false">"Chegou algo copiado em outro dispositivo"</string>
+    <string name="text_4673a23061656125" formatted="false">"Baixar"</string>
+    <string name="text_52eb0fb9c3d75ae3" formatted="false">"Compartilhar…"</string>
+    <string name="text_84448041cb99d37c" formatted="false">"Recebendo {0}"</string>
+    <string name="text_6a8b3abc8cf393f6" formatted="false">"Pronto para colar"</string>
+    <string name="text_a83b265a3b0ad39d" formatted="false">"Toque para copiar e depois cole"</string>
+    <string name="text_be02482744d4900a" formatted="false">"Toque para escolher o app de destino"</string>
+    <string name="text_6d37848286437629" formatted="false">"Pronto para colar. Se não funcionar, toque para enviar"</string>
+    <string name="text_b5ea19b1e15a534a" formatted="false">"Colar sem tocar na notificação"</string>
+    <string name="text_de34babf9ec522d4" formatted="false">"Coloca sozinho na área de transferência o que chega. Requer “Sobrepor a outros apps”; o teclado pode piscar enquanto você digita"</string>
+    <string name="text_80df42db8384a48a" formatted="false">"Não foi possível gravar na área de transferência. Tente novamente"</string>
+    <string name="text_fd5604fb98da8868" formatted="false">"Recebido"</string>
+    <string name="text_a53a70aab1ebeb35" formatted="false">"Espaço em disco insuficiente"</string>
+    <string name="text_0b85fdec9d5c0077" formatted="false">"Falhou. O outro dispositivo pode estar offline ou o arquivo mudou"</string>
+    <string name="text_f02c9d344740924a" formatted="false">"{0} agora compartilha sua área de transferência"</string>
+    <string name="text_65e65c754c7f763b" formatted="false">"A chave de {0} mudou. O compartilhamento foi interrompido"</string>
+    <string name="text_0c2700463dc1d492" formatted="false">"{0} itens ignorados: links ou sem permissão de leitura"</string>
+    <string name="text_14b69bd6eeb0839b" formatted="false">"Texto"</string>
+    <string name="text_d24c10d37db0feea" formatted="false">"Imagem"</string>
+    <string name="text_7ec8487372ddd833" formatted="false">"{0} arquivos"</string>
+    <string name="text_3cffa9757b693b52" formatted="false">"Desativado"</string>
+    <string name="text_eb0c326b60ae897a" formatted="false">"Em pausa"</string>
+    <string name="text_d9ec941d9f623ce9" formatted="false">"{0} dispositivos conectados"</string>
+    <string name="text_a2e1026d0ca0c99d" formatted="false">"O serviço de conta ainda não reconhece seus dispositivos. Pareie-os"</string>
+    <string name="text_baf1cde3ecbf6016" formatted="false">"Nenhum dispositivo conectado"</string>
+    <string name="text_897e6ff681bd245d" formatted="false">"Compartilhar a área de transferência entre meus dispositivos"</string>
+    <string name="text_d8c1cee3427c417c" formatted="false">"Pausar até eu retomar"</string>
+    <string name="text_8d840c0f43a6cb7c" formatted="false">"Copie em um dispositivo e cole em outro. O conteúdo vai direto pela rede local, nunca por um servidor."</string>
+    <string name="text_1b0a2d14df2d184c" formatted="false">"Recebidos recentemente"</string>
+    <string name="text_1471ea1628b6b644" formatted="false">"O conteúdo já foi removido. Copie novamente"</string>
+    <string name="text_fa906926d9b9c89d" formatted="false">"Salvar em Downloads"</string>
+    <string name="text_00dbb3aa29897042" formatted="false">"{0} arquivos salvos em Downloads/YunDesk"</string>
+    <string name="text_e1506406a5bd8f02" formatted="false">"dispositivo"</string>
+    <string name="text_cb406cc2cdc0c2c5" formatted="false">"É meu"</string>
+    <string name="text_59b47b0be621c90d" formatted="false">"Desparear"</string>
+    <string name="text_4301c2a30a4e6916" formatted="false">"Parear novo dispositivo"</string>
+    <string name="text_2b35e54534699380" formatted="false">"Não encontrou? Digite o endereço IP"</string>
+    <string name="text_4031dfc2bb7e3ee8" formatted="false">"Dispositivos da mesma conta aparecem aqui sozinhos e não precisam de pareamento."</string>
+    <string name="text_5be0323e8adcaeae" formatted="false">"Conectado"</string>
+    <string name="text_c97ace8bc6be8363" formatted="false">"Desativado"</string>
+    <string name="text_e9f96218fdade6cc" formatted="false">"A chave mudou. Ainda é seu dispositivo?"</string>
+    <string name="text_b4963202843459e4" formatted="false">"Em segundo plano, sincroniza ao abrir o YunDesk"</string>
+    <string name="text_8be0ea36a9bba286" formatted="false">"Conectando…"</string>
+    <string name="text_1fbae555904de0ad" formatted="false">"Serviço de conta inacessível"</string>
+    <string name="text_43a22c681091ea12" formatted="false">"Não encontrado, talvez em outra rede"</string>
+    <string name="text_d84409f87102dd9b" formatted="false">"Abra esta página também no outro dispositivo, escolha “Parear novo dispositivo” e selecione-o abaixo."</string>
+    <string name="text_b9a4ce0aa83e88f3" formatted="false">"Procurando dispositivos próximos…"</string>
+    <string name="text_38b7e5a8613de07f" formatted="false">"Aguardando o outro dispositivo…"</string>
+    <string name="text_a0ea9b6632e06368" formatted="false">"Os dois dispositivos mostram os mesmos dígitos?"</string>
+    <string name="text_c891dd70272a7b60" formatted="false">"Diferentes"</string>
+    <string name="text_9dc5c0158d9f5359" formatted="false">"Iguais"</string>
+    <string name="text_ded30bf229ccfa44" formatted="false">"Digite o endereço do outro dispositivo"</string>
+    <string name="text_fb09076b197617ed" formatted="false">"Para VPNs e redes em que os dispositivos não se encontram. O outro dispositivo já deve estar na lista acima."</string>
+    <string name="text_7a8a11ead50742a2" formatted="false">"Adicionar"</string>
+    <string name="text_93950bc60378d797" formatted="false">"O que é compartilhado"</string>
+    <string name="text_241544d3740686b7" formatted="false">"Vídeos e arquivos"</string>
+    <string name="text_bb3861bb4e85a250" formatted="false">"Transferidos só ao tocar em “Baixar”"</string>
+    <string name="text_f402df384379d90c" formatted="false">"Mostrar prévia ao receber imagens ou arquivos"</string>
+    <string name="text_13b117931ae10dcf" formatted="false">"Para enviar vídeos e arquivos, toque em Compartilhar em outro app e escolha YunDesk."</string>
+    <string name="text_7891f9879d5169a7" formatted="false">"Depois de copiar em outros apps"</string>
+    <string name="text_9369085445e569a2" formatted="false">"Enviado automaticamente aos seus dispositivos"</string>
+    <string name="text_a6928ee6c763f951" formatted="false">"Continuar em segundo plano"</string>
+    <string name="text_f3ed43fb682bd0b4" formatted="false">"Sem otimização de bateria"</string>
+    <string name="text_75d889ac43a261ad" formatted="false">"Permitido"</string>
+    <string name="text_59ab1dcd3a985810" formatted="false">"Mantém a conexão com a tela desligada"</string>
+    <string name="text_ce7ef28b670ade58" formatted="false">"Permitir"</string>
+    <string name="text_6120f390043931cb" formatted="false">"Início automático"</string>
+    <string name="text_b07090be85ee4088" formatted="false">"Em Xiaomi, Huawei, OPPO, vivo e similares, permita o início automático e a atividade em segundo plano nas informações do app"</string>
+    <string name="text_93112c231d6a7c6b" formatted="false">"Abrir ajustes"</string>
+    <string name="text_4b6ded8a7f181397" formatted="false">"Notificação"</string>
+    <string name="text_358f566fefccd929" formatted="false">"Mostra as imagens e os arquivos recebidos"</string>
+    <string name="text_4d1900aee4090338" formatted="false">"Não é possível abrir esse ajuste neste celular"</string>
+    <string name="text_32c33b7a3aeb67d6" formatted="false">"Seus dispositivos podem compartilhar a área de transferência"</string>
+    <string name="text_7934b0844d31634c" formatted="false">"Sua conta tem mais {0} dispositivos. Ao ativar, copie em um e cole em outro. O conteúdo vai direto pela rede local e senhas copiadas de um gerenciador não são compartilhadas."</string>
+    <string name="text_869e0b7e8fa4efbc" formatted="false">"Agora não"</string>
+    <string name="text_8da97ddda990e7c4" formatted="false">"Ligar"</string>
+    <string name="text_00f8434e0d5d5ca1" formatted="false">"Não há nada para enviar"</string>
+    <string name="text_e171cf9edce337c1" formatted="false">"Ative primeiro copiar e colar entre dispositivos"</string>
+    <string name="text_07c3e915bd2e931c" formatted="false">"Ativar"</string>
+    <string name="text_d76a446829d5162f" formatted="false">"Enviado para {0} dispositivos"</string>
+    <string name="text_97ed8320ff9f9730" formatted="false">"Nenhum dispositivo conectado. Quem se conectar em 10 minutos receberá"</string>
+    <string name="text_5807b7018949a37d" formatted="false">"Preparando o envio…"</string>
+    <string name="text_53308c14f64dd46f" formatted="false">"O Android não permite que o YunDesk use a rede local. Verifique as permissões do app e a VPN"</string>
+    <string name="text_b181e2b5787f1d11" formatted="false">"Muitos arquivos: só é possível colar de uma vez os primeiros {0} de {1}."</string>
+    <string name="text_e7e3c76eed43c339" formatted="false">"Muitos arquivos: só é possível compartilhar de uma vez os primeiros {0} de {1}."</string>
+    <string name="text_42a474d370bb4863" formatted="false">"O restante pode ser obtido com “Salvar em Downloads”."</string>
+    <string name="text_18ecd3ecc1b1b0e4" formatted="false">"Enviar ao computador"</string>
+    <string name="text_5738f20d49d45f6e" formatted="false">"Enviar área de transferência"</string>
+    <string name="text_80b6d6dad0828078" formatted="false">"Isto veio de outro dispositivo seu e não precisa ser enviado"</string>
+    <string name="text_f443d4ad8f76fb40" formatted="false">"Senhas e outros conteúdos sensíveis não são enviados"</string>
+    <string name="text_3c68701f21eadeca" formatted="false">"Um toque, sem permissão"</string>
+    <string name="text_7152f0ecf021e98a" formatted="false">"Selecione o texto e toque em “Enviar ao computador” no menu.\nSe já copiou, toque em “Enviar área de transferência” na notificação."</string>
+    <string name="text_ab7a9853c7847e49" formatted="false">"Também sincroniza com o computador por dados móveis. Conecte uma vez no mesmo Wi-Fi e ative esta opção também no computador."</string>
+    <string name="text_9b1033cb75039de6" formatted="false">"Em outra rede; não é possível conectar agora"</string>
+    <string name="text_14afdf520874e9d7" formatted="false">"Sincronizar também entre redes diferentes"</string>
+    <string name="text_b4a0063fa5b38da3" formatted="false">"Conectado (outra rede)"</string>
+    <string name="text_f278e18cbdf0ea33" formatted="false">"Não é possível acessar o servidor agora. Uma nova tentativa será feita automaticamente mais tarde"</string>
+    <string name="text_9d3a12193d700eea" formatted="false">"O servidor não aceitou o login da sincronização da área de transferência. Uma nova tentativa será feita automaticamente mais tarde"</string>
+    <string name="text_6a9b75653690dcf3" formatted="false">"O serviço oficial ainda não oferece sincronização entre redes. Ela pode ser ativada com um servidor próprio."</string>
+    <string name="text_cce28dd1fcdf0c1e" formatted="false">"Copiado para a área de transferência"</string>
 </resources>

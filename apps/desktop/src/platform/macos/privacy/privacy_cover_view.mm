@@ -108,6 +108,7 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
 @interface CrossDeskPrivacyCoverView : NSView
 @property(nonatomic, strong) NSImage* logo;
 @property(nonatomic, copy) NSString* unlockHint;
+@property(nonatomic, copy) NSString* brand;
 @property(nonatomic) BOOL allowLocalUnlock;
 @property(nonatomic) BOOL blackScreen;
 @end
@@ -125,7 +126,7 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
   // AppKit coordinates are points; Retina backing scale is applied by AppKit.
   const CGFloat scale = std::min({CGFloat(1), width / 960, height / 280});
   const CGFloat margin = 32 * scale, brand_gap = 8 * scale;
-  NSAttributedString* brand = Text(@" YunDesk 远程控制中", 29 * scale,
+  NSAttributedString* brand = Text([@" " stringByAppendingString:self.brand], 29 * scale,
                                    NSFontWeightSemibold, NSColor.whiteColor);
   const CGFloat logo_size = 60 * scale;
   const CGFloat brand_text_width = std::ceil(brand.size.width);
@@ -147,23 +148,24 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
 @end
 
 namespace crossdesk {
-bool UpdateMacPrivacyCoverView(NSView* view, NSString* hint, bool allow_local_unlock,
-                               bool black_screen) {
+bool UpdateMacPrivacyCoverView(NSView* view, NSString* brand, NSString* hint,
+                               bool allow_local_unlock, bool black_screen) {
   auto* cover = static_cast<CrossDeskPrivacyCoverView*>(view);
   if (!black_screen && !cover.logo) {
     cover.logo = LoadPrivacyLogo();
     if (!cover.logo) return false;
   }
   cover.unlockHint = hint ?: @"To turn off the privacy screen, press";
+  cover.brand = brand ?: @"YunDesk";
   cover.allowLocalUnlock = allow_local_unlock;
   cover.blackScreen = black_screen;
   cover.needsDisplay = YES;
   return true;
 }
-NSView* CreateMacPrivacyCoverView(NSRect frame, NSString* unlock_hint, bool allow_local_unlock,
-                                  bool black_screen) {
+NSView* CreateMacPrivacyCoverView(NSRect frame, NSString* brand, NSString* unlock_hint,
+                                  bool allow_local_unlock, bool black_screen) {
   auto* view = [[CrossDeskPrivacyCoverView alloc] initWithFrame:frame];
-  if (!UpdateMacPrivacyCoverView(view, unlock_hint, allow_local_unlock, black_screen)) return nil;
+  if (!UpdateMacPrivacyCoverView(view, brand, unlock_hint, allow_local_unlock, black_screen)) return nil;
   view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   return view;
 }

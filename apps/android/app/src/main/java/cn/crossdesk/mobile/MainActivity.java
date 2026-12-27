@@ -131,6 +131,17 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private AlertDialog accountModeDialog;
     private Runnable accountDialogRefresh;
     private PublicAccountManager publicAccount;
+    private final Runnable accountChanged = this::accountChanged;
+    private void accountChanged() {
+        if (accountDialogRefresh != null) accountDialogRefresh.run();
+        renderSignaling();
+        if ("home".equals(page) && cloudDevicesBox != null) renderCloudDevices();
+        offerClipSync();
+    }
+    /** Opens the page of clipboard sync, from its notification and from the share window. */
+    static final String OPEN_CLIP_SYNC = "cn.crossdesk.mobile.OPEN_CLIP_SYNC";
+    private ClipSyncPage clipSyncPage;
+    private AlertDialog clipSyncOffer;
     private final Runnable publicHeartbeatTick = new Runnable() {
         @Override public void run() {
             boolean keepForHost = hostModeActive || AndroidScreenHostService.isRunning();
@@ -190,12 +201,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }
         preferences=getSharedPreferences("settings",MODE_PRIVATE);if(!preferences.getBoolean("networkConsent",false))preferences.edit().putBoolean("networkConsent",true).apply();
         loadEncryptedServerConfig();
-        publicAccount = new PublicAccountManager(this);
-        publicAccount.setOnChange(() -> {
-            if (accountDialogRefresh != null) accountDialogRefresh.run();
-            renderSignaling();
-            if ("home".equals(page) && cloudDevicesBox != null) renderCloudDevices();
-        });
+        publicAccount = PublicAccountManager.get(this);
+        publicAccount.addOnChange(accountChanged);
         if (!publicAccount.isSignedIn()) {
             publicAccount.probeCrossAppSso();
         }
@@ -211,6 +218,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         announcementInbox.sender=(request,id)->{if(signaling!=null&&!signaling.isClosed())signaling.announcementRequest(request,id);else announcementInbox.failed(id);};
         announcementInbox.changed=this::renderAnnouncements;
         home("");
+        openClipSync(getIntent());
     }
     private int dp(float value){return ui.dp(value);}
     private LinearLayout column(){return ui.column();}
@@ -763,16 +771,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private java.util.List<Uri> extractClipboardUris(ClipData clip) {
         java.util.List<Uri> result = new java.util.ArrayList<>();
         if (clip == null) return result;
-        String internalAuthority = getPackageName() + ".updateprovider";
         for (int i = 0; i < clip.getItemCount(); i++) {
             Uri uri = clip.getItemAt(i).getUri();
-            if (uri != null) {
-                String auth = uri.getAuthority();
-                if (auth != null && (auth.equalsIgnoreCase(internalAuthority) || auth.endsWith(".updateprovider"))) {
-                    continue;
-                }
-                result.add(uri);
-            }
+            // What YunDesk itself has received must not go back to where it came from.
+            if (uri != null && (!"content".equals(uri.getScheme()) || ClipFiles.isForeign(this, uri))) result.add(uri);
         }
         return result;
     }
@@ -1774,6 +1776,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private long lastRemoteTapMs = 0;
     private void maybeAutoOpenKeyboard() {
         if (session == null || session.isViewOnly() || controls == null || !ready) return;
+        if (video != null && video.selectingText()) return;
         if (session.cursorShape == 7) {
             controls.openSystemKeyboard();
         }
@@ -2395,7 +2398,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if (svc != null) svc.handleClipboardText(text);
     }
 
-    private void settings(){
+    void settings(){
         LinearLayout content=formPage("settings",L10n.tr("设置"),()->home(""));
         sessionSettings(content, preferences);
         ui.gap(content, 12);
@@ -2410,6 +2413,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 ? (publicAccount.isSignedIn() ? publicAccount.signedInEmail() : L10n.tr("官方公共 · 未登录"))
                 : (publicAccount.isSignedIn() ? L10n.tr("自有部署 · ") + publicAccount.signedInEmail() : L10n.tr("自有部署（免登录）"));
         link(acctCard, L10n.tr("账号与服务模式"), acctDetail, () -> showAccountAndModeDialog(this::settings));
+        ui.divider(acctCard);
+        link(acctCard, L10n.tr("跨设备复制粘贴"), ClipSync.get(this).status(), this::clipSyncPage);
         ui.gap(content, 12);
         LinearLayout trust=section(content,"",MobileUi.SETTINGS_CARD_RADIUS);
         link(trust,L10n.tr("本机配对指纹"),"",this::showPairingInfo);
@@ -2418,6 +2423,39 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         try { appVer = "v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) {}
         link(trust,L10n.tr("关于 YunDesk · 开源与打赏"),appVer,this::showAboutDialog);
         identitySummary=text("",12,false);identitySummary.setTextColor(SECONDARY);identitySummary.setGravity(Gravity.CENTER);identitySummary.setPadding(dp(16),dp(12),dp(16),dp(12));identitySummary.setTextIsSelectable(true);content.addView(identitySummary);renderSignaling();
+    }
+
+    private void clipSyncPage() {
+        if (clipSyncPage == null) clipSyncPage = new ClipSyncPage(this, ui);
+        clipSyncPage.show();
+    }
+    private void openClipSync(Intent intent) {
+        if (intent == null || !OPEN_CLIP_SYNC.equals(intent.getAction())) return;
+        // A rotation or a return to the app must not open it again.
+        setIntent(new Intent(Intent.ACTION_MAIN));
+        if (!"session".equals(page)) clipSyncPage();
+    }
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        openClipSync(intent);
+    }
+    /** Once, as soon as the account has another device to share with. */
+    private void offerClipSync() {
+        ClipSync sync = ClipSync.get(this);
+        if (!foreground || !"home".equals(page) || sync.enabled() || sync.asked() || clipSyncOffer != null
+                || !publicAccount.isSignedIn() || accountModeDialog != null && accountModeDialog.isShowing()) return;
+        int others = 0;
+        String own = publicAccount.localAndroidHostDeviceKey();
+        for (PublicAccountManager.CloudDevice device : publicAccount.cloudDevices())
+            if (!device.deviceKey.startsWith("saved-") && !device.deviceKey.equals(own)) ++others;
+        if (others == 0) return;
+        clipSyncOffer = ui.showConfirmCard(this, "clipboard", false, L10n.tr("你的设备可以共用剪贴板了"),
+                L10n.format("账号下还有 {0} 台设备。开启后，在一台上复制，另一台直接粘贴。内容只在局域网内直接传输，密码管理器里复制的密码不会同步。", others),
+                null, null, L10n.tr("暂不"), null, L10n.tr("开启"), () -> {
+                    sync.setEnabled(true);
+                    clipSyncPage();
+                });
+        clipSyncOffer.setOnDismissListener(closed -> { clipSyncOffer = null; sync.setAsked(); });
     }
 
     private void showAboutDialog() {
@@ -2693,7 +2731,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void privacyPage(){
         LinearLayout content=formPage("privacy",L10n.tr("隐私与授权"),this::settings);LinearLayout card=section(content,"");boolean consent=preferences.getBoolean("networkConsent",false);link(card,L10n.tr("授权状态"),consent?L10n.tr("已授权"):L10n.tr("未授权"),()->{});ui.divider(card);link(card,L10n.tr("隐私政策"),"",this::privacyPolicyPage);
         footer(content,L10n.tr("设备身份及选择保存的访问密码使用 Android Keystore 加密。连接记录仅保存在本机，不纳入设备备份。剪贴板内容在结束会话时清除。离开应用后通过画中画或连接通知保持会话，可在应用或通知中断开。"));
-        if(consent)content.addView(ui.action(L10n.tr("撤回联网授权"),RED,()->ui.showConfirmCard(this,"warning",true,L10n.tr("撤回联网授权？"),L10n.tr("撤回后将停止远程连接、关闭画面预览保存并清除已有预览。连接记录和密码会保留，重新连接前需再次授权。"),null,null,L10n.tr("取消"),null,L10n.tr("撤回"),()->{preferences.edit().putBoolean("networkConsent",false).apply();appUpdates.setEnabled(false);previews.setEnabled(false);stopSignaling();announcementInbox.reset();privacyPage();})));else content.addView(ui.primary(L10n.tr("阅读并授权"),()->consent(this::privacyPage)));
+        if(consent)content.addView(ui.action(L10n.tr("撤回联网授权"),RED,()->ui.showConfirmCard(this,"warning",true,L10n.tr("撤回联网授权？"),L10n.tr("撤回后将停止远程连接、关闭画面预览保存并清除已有预览。连接记录和密码会保留，重新连接前需再次授权。"),null,null,L10n.tr("取消"),null,L10n.tr("撤回"),()->{preferences.edit().putBoolean("networkConsent",false).apply();ClipSync.get(this).apply();appUpdates.setEnabled(false);previews.setEnabled(false);stopSignaling();announcementInbox.reset();privacyPage();})));else content.addView(ui.primary(L10n.tr("阅读并授权"),()->consent(this::privacyPage)));
     }
     private void privacyPolicyPage(){
         installRoot("privacy-policy",false);navigation(L10n.tr("隐私政策"),this::privacyPage);
@@ -3760,7 +3798,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             ClipboardManager cm = getSystemService(ClipboardManager.class);
             if (cm != null) {
                 try {
-                    cm.setPrimaryClip(ClipData.newUri(getContentResolver(), name, uri));
+                    cm.setPrimaryClip(ClipSync.fromSession(ClipData.newUri(getContentResolver(), name, uri)));
                 } catch (Exception ignored) {}
             }
             Intent share = new Intent(Intent.ACTION_SEND);
@@ -4242,7 +4280,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 remoteClipboard.isEmpty() ? MobileUi.SURFACE_SUBTLE : MobileUi.BLUE_SOFT,
                 remoteClipboard.isEmpty() ? LINE : MobileUi.BLUE_BORDER, () -> {
                     if (!remoteClipboard.isEmpty() && clipboard != null) {
-                        clipboard.setPrimaryClip(ClipData.newPlainText("YunDesk", remoteClipboard));
+                        clipboard.setPrimaryClip(ClipSync.fromSession(ClipData.newPlainText("YunDesk", remoteClipboard)));
                         toast(L10n.tr("已复制电脑端文本"));
                     }
                 });
@@ -5045,6 +5083,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     @Override public void signaling(int state,String deviceId){
         int prevState=signalState;
         signalState=state;localIdentity=deviceId;signalError="";renderSignaling();
+        ClipSync.get(this).setOwnId(deviceId);
         if(state==1&&inPlaceReconnecting&&waitingForNetworkReconnect){
             waitingForNetworkReconnect=false;
             reconnectAttempts=0;
@@ -5254,6 +5293,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if ("yundesk_text_focus".equals(message.opt("type"))) {
             if (message.optBoolean("focused", false)
                     && controls != null && ready && !session.isViewOnly()
+                    && (video == null || !video.selectingText())
                     && android.os.SystemClock.elapsedRealtime() - lastRemoteTapMs <= 1500) {
                 controls.openSystemKeyboard();
             }
@@ -5342,7 +5382,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                         lastAutoSyncedLocalClip=body;
                         ClipboardManager cm=getSystemService(ClipboardManager.class);
                         if(cm!=null){
-                            try{cm.setPrimaryClip(ClipData.newPlainText("YunDesk",body));}catch(Exception ignored){}
+                            try{cm.setPrimaryClip(ClipSync.fromSession(ClipData.newPlainText("YunDesk",body)));}catch(Exception ignored){}
                         }
                     }
                     toast("收到消息: "+body);
@@ -5450,7 +5490,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             ClipboardManager cm = getSystemService(ClipboardManager.class);
             if (cm != null) {
                 try {
-                    cm.setPrimaryClip(ClipData.newPlainText("YunDesk", value));
+                    cm.setPrimaryClip(ClipSync.fromSession(ClipData.newPlainText("YunDesk", value)));
+                    if (controls != null) controls.clipboardReceived();
                 } catch (Exception ignored) {}
             }
         }
@@ -5573,6 +5614,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
+        ClipSync.get(this).setFocused(focus);
         syncKeyboardCapture();
         if (focus) {
             applySystemBars();
@@ -5738,7 +5780,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         mainHandler.postDelayed(resumeWatchdog, 2500);
     }
 
-    @Override protected void onResume(){super.onResume();resumed=true;verifySignaling();recentPresence.refreshNow(android.os.SystemClock.elapsedRealtime());privacyChanged();if(!isInPictureInPictureMode())enteredPictureInPicture=false;setPictureInPictureUi(isInPictureInPictureMode());updatePictureInPicture();if(ready&&!canUsePictureInPicture())prepareBackgroundSession(true);if(backgroundSession!=null)requestBackgroundNotifications();scheduleResumeHealthCheck();}
+    @Override protected void onResume(){super.onResume();resumed=true;if(clipSyncPage!=null)clipSyncPage.resumed();verifySignaling();recentPresence.refreshNow(android.os.SystemClock.elapsedRealtime());privacyChanged();if(!isInPictureInPictureMode())enteredPictureInPicture=false;setPictureInPictureUi(isInPictureInPictureMode());updatePictureInPicture();if(ready&&!canUsePictureInPicture())prepareBackgroundSession(true);if(backgroundSession!=null)requestBackgroundNotifications();scheduleResumeHealthCheck();}
     // onStart marks a new visit; focus/resume callbacks must not reopen a refused notice.
     @Override protected void onPause(){resumed=false;if(resumeWatchdog!=null){mainHandler.removeCallbacks(resumeWatchdog);resumeWatchdog=null;}if(ready&&session!=null)sessionBackgrounded=true;syncKeyboardCapture();releaseKeys();if(controls!=null)controls.cancelMouseInput();if(video!=null)video.releaseMouse();super.onPause();}
     @Override protected void onStart(){super.onStart();foreground=true;
@@ -5784,7 +5826,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     @Override protected void onDestroy(){
         releaseKeys();
         getSystemService(InputManager.class).unregisterInputDeviceListener(inputDevices);
-        getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(signalingNetwork);dismissPrivacyUnlockDialog();mainHandler.removeCallbacks(documentTimeout);documentSession=null;documentToSave=null;appUpdates.setEnabled(false);pageHost.finish();resetRemoteVersionCheck();cancelVideoSettingsTimeout();cancelDisplayResolutionTimeout();previews.removeListener(previewChanged);if(privacyDialog!=null)privacyDialog.dismiss();if(previewDialog!=null)previewDialog.dismiss();announcementInbox.close();if(disconnectDialog!=null)disconnectDialog.dismiss();if(passwordDialog!=null)passwordDialog.dismiss();if(progressDialog!=null)progressDialog.dismiss();
+        getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(signalingNetwork);dismissPrivacyUnlockDialog();mainHandler.removeCallbacks(documentTimeout);documentSession=null;documentToSave=null;appUpdates.setEnabled(false);pageHost.finish();resetRemoteVersionCheck();cancelVideoSettingsTimeout();cancelDisplayResolutionTimeout();publicAccount.removeOnChange(accountChanged);if(clipSyncPage!=null)clipSyncPage.close();if(clipSyncOffer!=null){clipSyncOffer.setOnDismissListener(null);clipSyncOffer.dismiss();}previews.removeListener(previewChanged);if(privacyDialog!=null)privacyDialog.dismiss();if(previewDialog!=null)previewDialog.dismiss();announcementInbox.close();if(disconnectDialog!=null)disconnectDialog.dismiss();if(passwordDialog!=null)passwordDialog.dismiss();if(progressDialog!=null)progressDialog.dismiss();
         if(connectionDialog!=null)connectionDialog.dismiss();
         if(activeShareDialog!=null){try{activeShareDialog.dismiss();}catch(Exception ignored){}activeShareDialog=null;}
         boolean retained=!isFinishing()&&backgroundSession!=null&&!backgroundSession.ended&&RemoteSessionService.current()==backgroundSession;

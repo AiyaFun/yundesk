@@ -23,6 +23,10 @@
 #include "runtime/cursor_image.h"
 #include "runtime/gui_runtime.h"
 
+namespace slint {
+struct SharedString;
+}
+
 namespace crossdesk {
 
 class UpdateChecker;
@@ -85,8 +89,19 @@ private:
                                 std::string* error_out);
   void SyncPublicAccountGate();
   void PollPublicAccount();
+  void SyncClipDevices();
+  void ConnectClipSync();
+  void SyncClipSyncUi();
+  void OpenClipItem(const std::string& item);
   void SyncCloudDevicesModel();
+  // A message in the interface language. Texts without a translation, such as
+  // those written by a server, are shown as received.
+  slint::SharedString Localized(const std::string& message) const;
   void ReportLocalDeviceToCloud(bool force);
+  // The settings of the capture tools, which both main windows show.
+  void ConnectCaptureSettings();
+  void SyncCaptureSettings();
+  void ApplyTranslationService();
   void ExportDiagnosticLogs();
   void PollDiagnosticExport();
   void ShareLocalCursorState();
@@ -224,6 +239,7 @@ private:
   std::chrono::steady_clock::time_point next_public_account_heartbeat_{};
   std::chrono::steady_clock::time_point next_device_report_at_{};
   std::string last_reported_device_sig_;
+  uint64_t clip_account_revision_ = UINT64_MAX;
   bool account_allow_mutual_control_ = true;
 #if CROSSDESK_HAS_UPDATER
   std::unique_ptr<updater::Controller> updater_;

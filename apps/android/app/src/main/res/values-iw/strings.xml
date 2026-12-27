@@ -449,4 +449,111 @@
     <string name="text_7eb336e42cb5076b" formatted="false">"אוטומטי"</string>
     <string name="text_055a6b3a3de7a788" formatted="false">"לרוחב"</string>
     <string name="text_c35bd83b94b433f4" formatted="false">"לאורך"</string>
+    <string name="text_ddd2f956f69d5698" formatted="false">"העתקה והדבקה בין מכשירים"</string>
+    <string name="text_9db866c9095bba1b" formatted="false">"הועתק במכשירים אחרים"</string>
+    <string name="text_fd4adea3381322e3" formatted="false">"המשך"</string>
+    <string name="text_59f7aebf42e6d1b3" formatted="false">"השהיה לשעה"</string>
+    <string name="text_450d120c805af7ab" formatted="false">"העתקה והדבקה בין מכשירים נעצרה"</string>
+    <string name="text_0f1eef2da723d6e8" formatted="false">"יש להקיש כדי לפתוח את YunDesk ולהמשיך"</string>
+    <string name="text_4e5d1b1d205b4303" formatted="false">"מאת {0}"</string>
+    <string name="text_7613a78a258cf4c0" formatted="false">"התקבל תוכן שהועתק במכשיר אחר"</string>
+    <string name="text_4673a23061656125" formatted="false">"הורדה"</string>
+    <string name="text_52eb0fb9c3d75ae3" formatted="false">"שיתוף…"</string>
+    <string name="text_84448041cb99d37c" formatted="false">"מתקבל {0}"</string>
+    <string name="text_6a8b3abc8cf393f6" formatted="false">"מוכן להדבקה"</string>
+    <string name="text_a83b265a3b0ad39d" formatted="false">"הקישו כדי להעתיק ואז הדביקו"</string>
+    <string name="text_be02482744d4900a" formatted="false">"הקישו כדי לבחור לאיזו אפליקציה לשלוח"</string>
+    <string name="text_6d37848286437629" formatted="false">"אפשר להדביק. אם זה לא עובד, הקישו כדי לשלוח"</string>
+    <string name="text_b5ea19b1e15a534a" formatted="false">"הדבקה בלי להקיש על ההתראה"</string>
+    <string name="text_de34babf9ec522d4" formatted="false">"מה שמתקבל נכנס ללוח מעצמו. נדרשת ההרשאה ”הצגה מעל אפליקציות אחרות“; המקלדת עשויה להבהב בזמן הקלדה"</string>
+    <string name="text_80df42db8384a48a" formatted="false">"לא ניתן לכתוב ללוח העריכה. נסו שוב"</string>
+    <string name="text_fd5604fb98da8868" formatted="false">"התקבל"</string>
+    <string name="text_a53a70aab1ebeb35" formatted="false">"אין מספיק מקום בדיסק"</string>
+    <string name="text_0b85fdec9d5c0077" formatted="false">"נכשל. ייתכן שהמכשיר השני מנותק או שהקובץ השתנה"</string>
+    <string name="text_f02c9d344740924a" formatted="false">"{0} חולק כעת את הלוח שלכם"</string>
+    <string name="text_65e65c754c7f763b" formatted="false">"המפתח של {0} השתנה. השיתוף הופסק"</string>
+    <string name="text_0c2700463dc1d492" formatted="false">"{0} פריטים הושמטו: קישורים או ללא הרשאת קריאה"</string>
+    <string name="text_14b69bd6eeb0839b" formatted="false">"טקסט"</string>
+    <string name="text_d24c10d37db0feea" formatted="false">"תמונה"</string>
+    <string name="text_7ec8487372ddd833" formatted="false">"{0} קבצים"</string>
+    <string name="text_3cffa9757b693b52" formatted="false">"כבוי"</string>
+    <string name="text_eb0c326b60ae897a" formatted="false">"מושהה"</string>
+    <string name="text_d9ec941d9f623ce9" formatted="false">"{0} מכשירים מחוברים"</string>
+    <string name="text_a2e1026d0ca0c99d" formatted="false">"שירות החשבונות עדיין אינו מזהה את המכשירים. צמדו אותם"</string>
+    <string name="text_baf1cde3ecbf6016" formatted="false">"אין מכשיר מחובר"</string>
+    <string name="text_897e6ff681bd245d" formatted="false">"שיתוף הלוח בין המכשירים שלי"</string>
+    <string name="text_d8c1cee3427c417c" formatted="false">"השהיה עד שאחדש"</string>
+    <string name="text_8d840c0f43a6cb7c" formatted="false">"מעתיקים במכשיר אחד ומדביקים באחר. התוכן עובר ישירות ברשת המקומית ולעולם לא דרך שרת."</string>
+    <string name="text_1b0a2d14df2d184c" formatted="false">"התקבלו לאחרונה"</string>
+    <string name="text_1471ea1628b6b644" formatted="false">"התוכן כבר נוקה. יש להעתיק שוב"</string>
+    <string name="text_fa906926d9b9c89d" formatted="false">"שמירה בהורדות"</string>
+    <string name="text_00dbb3aa29897042" formatted="false">"{0} קבצים נשמרו ב״הורדות/YunDesk״"</string>
+    <string name="text_e1506406a5bd8f02" formatted="false">"מכשיר"</string>
+    <string name="text_cb406cc2cdc0c2c5" formatted="false">"זה המכשיר שלי"</string>
+    <string name="text_59b47b0be621c90d" formatted="false">"ביטול צימוד"</string>
+    <string name="text_4301c2a30a4e6916" formatted="false">"צימוד מכשיר חדש"</string>
+    <string name="text_2b35e54534699380" formatted="false">"המכשיר לא נמצא? הזינו את כתובת ה-IP שלו"</string>
+    <string name="text_4031dfc2bb7e3ee8" formatted="false">"מכשירים באותו חשבון מופיעים כאן מעצמם ואינם צריכים צימוד."</string>
+    <string name="text_5be0323e8adcaeae" formatted="false">"מחובר"</string>
+    <string name="text_c97ace8bc6be8363" formatted="false">"כבוי"</string>
+    <string name="text_e9f96218fdade6cc" formatted="false">"המפתח השתנה. האם זה עדיין המכשיר שלכם?"</string>
+    <string name="text_b4963202843459e4" formatted="false">"ברקע, מסתנכרן כשפותחים את YunDesk"</string>
+    <string name="text_8be0ea36a9bba286" formatted="false">"מתחבר…"</string>
+    <string name="text_1fbae555904de0ad" formatted="false">"אין גישה לשירות החשבונות"</string>
+    <string name="text_43a22c681091ea12" formatted="false">"לא נמצא, אולי ברשת אחרת"</string>
+    <string name="text_d84409f87102dd9b" formatted="false">"פתחו את הדף הזה גם במכשיר השני, בחרו ״צימוד מכשיר חדש״ ואז בחרו אותו למטה."</string>
+    <string name="text_b9a4ce0aa83e88f3" formatted="false">"מחפש מכשירים בסביבה…"</string>
+    <string name="text_38b7e5a8613de07f" formatted="false">"ממתין למכשיר השני…"</string>
+    <string name="text_a0ea9b6632e06368" formatted="false">"האם שני המכשירים מציגים אותן ספרות?"</string>
+    <string name="text_c891dd70272a7b60" formatted="false">"שונות"</string>
+    <string name="text_9dc5c0158d9f5359" formatted="false">"זהות"</string>
+    <string name="text_ded30bf229ccfa44" formatted="false">"הזנת הכתובת של המכשיר השני"</string>
+    <string name="text_fb09076b197617ed" formatted="false">"עבור VPN ורשתות שבהן מכשירים אינם מוצאים זה את זה. המכשיר השני כבר צריך להופיע ברשימה שלמעלה."</string>
+    <string name="text_7a8a11ead50742a2" formatted="false">"הוספה"</string>
+    <string name="text_93950bc60378d797" formatted="false">"מה משותף"</string>
+    <string name="text_241544d3740686b7" formatted="false">"סרטונים וקבצים"</string>
+    <string name="text_bb3861bb4e85a250" formatted="false">"מועברים רק לאחר הקשה על ״הורדה״"</string>
+    <string name="text_f402df384379d90c" formatted="false">"הצגת תצוגה מקדימה כשמגיעים תמונות או קבצים"</string>
+    <string name="text_13b117931ae10dcf" formatted="false">"לשליחת סרטונים וקבצים יש להקיש על ״שיתוף״ ביישום אחר ולבחור ב-YunDesk."</string>
+    <string name="text_7891f9879d5169a7" formatted="false">"לאחר העתקה ביישומים אחרים"</string>
+    <string name="text_9369085445e569a2" formatted="false">"נשלח אוטומטית למכשירים שלך"</string>
+    <string name="text_a6928ee6c763f951" formatted="false">"המשך פעולה ברקע"</string>
+    <string name="text_f3ed43fb682bd0b4" formatted="false">"ללא מיטוב סוללה"</string>
+    <string name="text_75d889ac43a261ad" formatted="false">"מאושר"</string>
+    <string name="text_59ab1dcd3a985810" formatted="false">"נשאר מחובר גם כשהמסך כבוי"</string>
+    <string name="text_ce7ef28b670ade58" formatted="false">"אישור"</string>
+    <string name="text_6120f390043931cb" formatted="false">"הפעלה אוטומטית"</string>
+    <string name="text_b07090be85ee4088" formatted="false">"בטלפונים של Xiaomi, Huawei, OPPO, vivo ודומיהם יש לאשר הפעלה אוטומטית ופעילות ברקע בפרטי היישום"</string>
+    <string name="text_93112c231d6a7c6b" formatted="false">"פתיחת ההגדרות"</string>
+    <string name="text_4b6ded8a7f181397" formatted="false">"התראה"</string>
+    <string name="text_358f566fefccd929" formatted="false">"מציג תמונות וקבצים שהתקבלו"</string>
+    <string name="text_4d1900aee4090338" formatted="false">"לא ניתן לפתוח הגדרה זו בטלפון זה"</string>
+    <string name="text_32c33b7a3aeb67d6" formatted="false">"המכשירים שלכם יכולים לחלוק לוח"</string>
+    <string name="text_7934b0844d31634c" formatted="false">"בחשבון יש עוד {0} מכשירים. לאחר ההפעלה מעתיקים באחד ומדביקים באחר. התוכן עובר ישירות ברשת המקומית, וסיסמאות שהועתקו ממנהל סיסמאות אינן מסונכרנות."</string>
+    <string name="text_869e0b7e8fa4efbc" formatted="false">"לא עכשיו"</string>
+    <string name="text_8da97ddda990e7c4" formatted="false">"הפעלה"</string>
+    <string name="text_00f8434e0d5d5ca1" formatted="false">"אין מה לשלוח"</string>
+    <string name="text_e171cf9edce337c1" formatted="false">"יש להפעיל קודם העתקה והדבקה בין מכשירים"</string>
+    <string name="text_07c3e915bd2e931c" formatted="false">"הפעלה"</string>
+    <string name="text_d76a446829d5162f" formatted="false">"נשלח ל-{0} מכשירים"</string>
+    <string name="text_97ed8320ff9f9730" formatted="false">"אין כרגע מכשיר מחובר. מכשיר שיתחבר תוך 10 דקות יקבל זאת"</string>
+    <string name="text_5807b7018949a37d" formatted="false">"מתכוננים לשליחה…"</string>
+    <string name="text_53308c14f64dd46f" formatted="false">"Android אינו מאפשר ל-YunDesk להשתמש ברשת המקומית. יש לבדוק את הרשאות היישום ואת ה-VPN"</string>
+    <string name="text_b181e2b5787f1d11" formatted="false">"יש קבצים רבים: אפשר להדביק בבת אחת רק את {0} הראשונים מתוך {1}."</string>
+    <string name="text_e7e3c76eed43c339" formatted="false">"יש קבצים רבים: אפשר לשתף בבת אחת רק את {0} הראשונים מתוך {1}."</string>
+    <string name="text_42a474d370bb4863" formatted="false">"את השאר אפשר לקבל דרך ”שמירה בהורדות”."</string>
+    <string name="text_18ecd3ecc1b1b0e4" formatted="false">"שליחה למחשב"</string>
+    <string name="text_5738f20d49d45f6e" formatted="false">"שליחת הלוח"</string>
+    <string name="text_80b6d6dad0828078" formatted="false">"התוכן הגיע ממכשיר אחר שלך, אין צורך לשלוח אותו"</string>
+    <string name="text_f443d4ad8f76fb40" formatted="false">"סיסמאות ותוכן רגיש אחר אינם נשלחים"</string>
+    <string name="text_3c68701f21eadeca" formatted="false">"הקשה אחת, ללא הרשאה"</string>
+    <string name="text_7152f0ecf021e98a" formatted="false">"בחרו טקסט והקישו על ״שליחה למחשב״ בתפריט.\nאם כבר העתקתם, הקישו על ״שליחת הלוח״ בהתראה."</string>
+    <string name="text_ab7a9853c7847e49" formatted="false">"מסתנכרן עם המחשב גם ברשת הסלולרית. התחברו קודם פעם אחת באותה רשת Wi-Fi והפעילו זאת גם במחשב."</string>
+    <string name="text_9b1033cb75039de6" formatted="false">"ברשת אחרת, לא ניתן להתחבר כרגע"</string>
+    <string name="text_14afdf520874e9d7" formatted="false">"סנכרון גם בין רשתות שונות"</string>
+    <string name="text_b4a0063fa5b38da3" formatted="false">"מחובר (רשת אחרת)"</string>
+    <string name="text_f278e18cbdf0ea33" formatted="false">"אי אפשר להגיע לשרת כרגע. ייעשה ניסיון נוסף אוטומטית מאוחר יותר"</string>
+    <string name="text_9d3a12193d700eea" formatted="false">"השרת לא קיבל את הכניסה לסנכרון הלוח. ייעשה ניסיון נוסף אוטומטית מאוחר יותר"</string>
+    <string name="text_6a9b75653690dcf3" formatted="false">"השירות הרשמי עדיין לא תומך בסנכרון בין רשתות. אפשר להפעיל אותו עם שרת משלכם."</string>
+    <string name="text_cce28dd1fcdf0c1e" formatted="false">"הועתק ללוח"</string>
 </resources>

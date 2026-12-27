@@ -1,0 +1,17 @@
+# YunDesk
+
+> Free, open-source (GPL-3.0) remote desktop for macOS, Windows, Linux, iOS, iPadOS and Android. The server runs on the user's own Linux machine. Built on CrossDesk by DI JUNKUN (kunkundi).
+
+- Install the server (Linux, 1 CPU core and 1 GB of memory, needs root): `curl -fsSL https://raw.githubusercontent.com/AiyaFun/yundesk/main/server/deploy.sh | sudo bash`
+- Ports: TCP 9099 (signaling), TCP and UDP 3478 (STUN/TURN), UDP 50000-60000 (relay)
+- A one-time code (YD-XXXX-XXXX) connects two computers that use different servers. It lasts 10 minutes and works once. The official public node hands it over.
+- The public node at yundesk-pub.iyunci.cn is speed-limited and meant for trying things out.
+
+## Links
+
+- [Website in English](https://yundesk-pub.iyunci.cn/en.html)
+- [Website in Chinese](https://yundesk-pub.iyunci.cn/)
+- [Source code](https://github.com/AiyaFun/yundesk)
+- [Agent instructions: diagnosis, wake-on-LAN, self-hosting, CLI](https://raw.githubusercontent.com/AiyaFun/yundesk/main/SKILL.md)
+- [Downloads](https://github.com/AiyaFun/yundesk/releases)
+- [App Store](https://apps.apple.com/app/yundesk/id6848494889)

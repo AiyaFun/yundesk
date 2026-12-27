@@ -702,14 +702,14 @@ bool Clipboard::SetImageFile(const std::string& path) {
   return true;
 }
 
-std::optional<std::vector<std::string>> Clipboard::GetFiles() {
+std::optional<std::vector<std::string>> Clipboard::GetFiles(size_t limit) {
   if (!IsClipboardFormatAvailable(CF_HDROP)) return std::vector<std::string>{};
   // Preserve file precedence when another process briefly holds the clipboard.
   if (!OpenClipboardWithRetry(nullptr)) return std::nullopt;
   const auto drop = static_cast<HDROP>(GetClipboardData(CF_HDROP));
   std::vector<std::string> paths;
   const UINT count = drop ? DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0) : 0;
-  if (count <= 128) for (UINT i = 0; i < count; ++i) {
+  if (count <= limit) for (UINT i = 0; i < count; ++i) {
     const UINT size = DragQueryFileW(drop, i, nullptr, 0);
     std::wstring path(size + 1, L'\0');
     if (!size || !DragQueryFileW(drop, i, path.data(), size + 1)) break;
@@ -782,6 +782,31 @@ bool Clipboard::HasImage() {
 }
 
 bool Clipboard::IsRestored() { return false; }
+
+bool Clipboard::IsSensitive() {
+  static const UINT excluded =
+      RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+  static const UINT ignored = RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
+  static const UINT flags[] = {RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"),
+                               RegisterClipboardFormatW(L"CanUploadToCloudClipboard")};
+  if (IsClipboardFormatAvailable(excluded) || IsClipboardFormatAvailable(ignored)) return true;
+  if (!IsClipboardFormatAvailable(flags[0]) && !IsClipboardFormatAvailable(flags[1])) return false;
+  if (!OpenClipboardWithRetry(nullptr)) return true;  // Better one copy too few.
+  bool sensitive = false;
+  for (const UINT flag : flags) {
+    if (!IsClipboardFormatAvailable(flag)) continue;
+    const HANDLE memory = GetClipboardData(flag);
+    if (!memory || GlobalSize(memory) < sizeof(DWORD)) continue;
+    if (const void* data = GlobalLock(memory)) {
+      DWORD allowed = 1;
+      std::memcpy(&allowed, data, sizeof(allowed));
+      sensitive = sensitive || !allowed;
+      GlobalUnlock(memory);
+    }
+  }
+  CloseClipboard();
+  return sensitive;
+}
 
 bool Clipboard::IsRemoteWrite() {
   const UINT remote_fmt = RegisterClipboardFormatA("YunDesk.RemoteWrite");

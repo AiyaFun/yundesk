@@ -278,6 +278,7 @@ NSArray* ObserveOutside(NSPanel* panel, void (^handler)(NSEvent*)) {
 
 void SetUpBubble(NSPanel* panel) {
   panel.level = NSFloatingWindowLevel + 6;
+  panel.animationBehavior = NSWindowAnimationBehaviorNone;
   panel.opaque = NO;
   panel.backgroundColor = NSColor.clearColor;
   panel.hasShadow = YES;
@@ -355,19 +356,20 @@ static const CGFloat kPanelMargin = 14.0;
                                               pullsDown:NO];
   const std::string preferred = capture::PreferredTargetLanguage();
   for (const auto& language : capture::TranslateLanguages()) {
-    [languagePopup_ addItemWithTitle:@(language.name)];
+    [languagePopup_ addItemWithTitle:style::L(language.name)];
     if (preferred == language.code) [languagePopup_ selectItem:languagePopup_.lastItem];
   }
   languagePopup_.target = self;
   languagePopup_.action = @selector(languageChanged:);
   [root addSubview:languagePopup_];
 
-  copyButton_ = style::MakePrimaryButton(@"复制译文", self, @selector(copyResult:),
-                                         NSMakeRect(kPanelWidth - 134, 0, 80, 26));
+  const CGFloat copy_w = style::ButtonWidth(style::L("复制译文"), 80.0);
+  copyButton_ = style::MakePrimaryButton(style::L("复制译文"), self, @selector(copyResult:),
+                                         NSMakeRect(kPanelWidth - 54 - copy_w, 0, copy_w, 26));
   [root addSubview:copyButton_];
   NSButton* close = style::MakeSecondaryButton(@"✕", self, @selector(closeClicked:),
                                                NSMakeRect(kPanelWidth - 46, 0, 32, 26));
-  close.toolTip = @"关闭 (Esc)";
+  close.toolTip = style::L("关闭 (Esc)");
   close.identifier = @"close";
   [root addSubview:close];
 
@@ -407,17 +409,17 @@ static const CGFloat kPanelMargin = 14.0;
   statusLabel_.frame = NSMakeRect(kPanelMargin, 0, inner, 15);
   [root addSubview:statusLabel_];
   if (automatic) {
-    stopButton_ = [NSButton buttonWithTitle:@"关闭自动翻译" target:self action:@selector(stopAutomatic:)];
+    stopButton_ = [NSButton buttonWithTitle:style::L("关闭自动翻译") target:self action:@selector(stopAutomatic:)];
     stopButton_.bordered = NO;
     stopButton_.font = [NSFont systemFontOfSize:11.0];
     stopButton_.contentTintColor = style::Accent();
-    stopButton_.toolTip = @"以后选中文字不再自动弹出，可在菜单栏图标里重新打开";
+    stopButton_.toolTip = style::L("以后选中文字不再自动弹出，可在菜单栏图标里重新打开");
     [stopButton_ sizeToFit];
     [root addSubview:stopButton_];
   }
 
   self.contentView = root;
-  [self showResult:@"" status:@"正在翻译…"];
+  [self showResult:@"" status:style::L("正在翻译…")];
 
   // Esc and a click anywhere else close the bubble. One that came up by itself
   // also makes way for typing, but not for Cmd+C and the like.
@@ -499,7 +501,7 @@ static const CGFloat kPanelMargin = 14.0;
   const std::string text = source_.UTF8String ? source_.UTF8String : "";
   const std::string target =
       capture::ResolveTargetLanguage(capture::PreferredTargetLanguage(), text);
-  [self showResult:@"" status:@"正在翻译…"];
+  [self showResult:@"" status:style::L("正在翻译…")];
   __weak YDSelectionTranslatePanel* weakSelf = self;
   capture::TranslateTextAsync(text, target, [weakSelf, request, target](std::string translated,
                                                                        std::string error) {
@@ -518,12 +520,11 @@ static const CGFloat kPanelMargin = 14.0;
       }
     }
     if (!error.empty()) {
-      [panel showResult:@"" status:@(error.c_str()) ?: @"翻译失败"];
+      [panel showResult:@"" status:@(error.c_str()) ?: style::L("翻译失败")];
       return;
     }
     [panel showResult:@(translated.c_str()) ?: @""
-               status:[NSString stringWithFormat:@"已译为 %@ · 由在线翻译服务提供",
-                                                 @(capture::TranslateLanguageName(target).c_str())]];
+               status:@(capture::TranslatedLabel(target).c_str()) ?: @""];
     if (!panel.visible) [panel orderFrontRegardless];
   });
 }
@@ -542,10 +543,10 @@ static const CGFloat kPanelMargin = 14.0;
   NSPasteboard* pasteboard = NSPasteboard.generalPasteboard;
   [pasteboard clearContents];
   if ([pasteboard setString:resultView_.string forType:NSPasteboardTypeString]) {
-    capture::ShowCaptureToast("已复制译文");
+    capture::ShowCaptureToast(crossdesk::localization::Tr("已复制译文"));
     [self dismiss];
   } else {
-    capture::ShowCaptureToast("复制失败，请重试");
+    capture::ShowCaptureToast(crossdesk::localization::Tr("复制失败，请重试"));
   }
 }
 
@@ -554,7 +555,7 @@ static const CGFloat kPanelMargin = 14.0;
 - (void)stopAutomatic:(id)sender {
   (void)sender;
   capture::SetSelectionAutoTranslateEnabled(false);
-  capture::ShowCaptureToast("已关闭自动翻译", "可以从菜单栏的 YunDesk 图标重新打开");
+  capture::ShowCaptureToast(crossdesk::localization::Tr("已关闭自动翻译"), crossdesk::localization::Tr("可以从菜单栏的 YunDesk 图标重新打开"));
   [self dismiss];
 }
 
@@ -576,7 +577,18 @@ static YDAutoTranslateQuestionPanel* gQuestionPanel = nil;
 @implementation YDAutoTranslateQuestionPanel
 
 - (instancetype)initWithAnchor:(NSPoint)anchor {
-  const NSSize size = NSMakeSize(340.0, 146.0);
+  NSString* detail_text = style::L(
+      "在任何软件里选中文字，译文会马上弹出。选中的文字会发送给在线翻译"
+      "服务（Google、MyMemory），密码框和链接除外。随时可以从菜单栏图标关闭。");
+  NSFont* detail_font = [NSFont systemFontOfSize:12.0];
+  const CGFloat width = style::TextWidth(
+      style::L("以后选中文字就自动翻译？"),
+      [NSFont systemFontOfSize:14.0 weight:NSFontWeightSemibold], 312.0) + 2.0 * kPanelMargin;
+  const CGFloat detail_h = std::max<CGFloat>(54.0, std::ceil(
+      [detail_text boundingRectWithSize:NSMakeSize(width - 2.0 * kPanelMargin - 4.0, 400.0)
+                                options:NSStringDrawingUsesLineFragmentOrigin
+                             attributes:@{NSFontAttributeName : detail_font}].size.height) + 6.0);
+  const NSSize size = NSMakeSize(width, detail_h + 92.0);
   self = [super initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
                           styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                             backing:NSBackingStoreBuffered
@@ -586,25 +598,26 @@ static YDAutoTranslateQuestionPanel* gQuestionPanel = nil;
   NSView* root = style::MakePanelBackground(NSMakeRect(0, 0, size.width, size.height), 12.0);
   const CGFloat inner = size.width - 2.0 * kPanelMargin;
 
-  NSTextField* title = [NSTextField labelWithString:@"以后选中文字就自动翻译？"];
+  NSTextField* title = [NSTextField labelWithString:style::L("以后选中文字就自动翻译？")];
   title.font = [NSFont systemFontOfSize:14.0 weight:NSFontWeightSemibold];
   title.textColor = style::Text();
   title.frame = NSMakeRect(kPanelMargin, size.height - 34, inner, 20);
   [root addSubview:title];
 
-  NSTextField* detail = [NSTextField
-      wrappingLabelWithString:@"在任何软件里选中文字，译文会马上弹出。选中的文字会发送给在线翻译"
-                              @"服务（Google、MyMemory），密码框和链接除外。随时可以从菜单栏图标关闭。"];
-  detail.font = [NSFont systemFontOfSize:12.0];
+  NSTextField* detail = [NSTextField wrappingLabelWithString:detail_text];
+  detail.font = detail_font;
   detail.textColor = style::SecondaryText();
   detail.selectable = NO;
-  detail.frame = NSMakeRect(kPanelMargin, 50, inner, 54);
+  detail.frame = NSMakeRect(kPanelMargin, 50, inner, detail_h);
   [root addSubview:detail];
 
-  [root addSubview:style::MakeSecondaryButton(@"不用", self, @selector(decline:),
-                                              NSMakeRect(size.width - 176, 14, 76, 28))];
-  [root addSubview:style::MakePrimaryButton(@"开启", self, @selector(accept:),
-                                            NSMakeRect(size.width - 92, 14, 78, 28))];
+  const CGFloat accept_w = style::ButtonWidth(style::L("开启"), 78.0);
+  const CGFloat decline_w = style::ButtonWidth(style::L("不用"), 76.0);
+  [root addSubview:style::MakeSecondaryButton(
+                       style::L("不用"), self, @selector(decline:),
+                       NSMakeRect(size.width - 14 - accept_w - 8 - decline_w, 14, decline_w, 28))];
+  [root addSubview:style::MakePrimaryButton(style::L("开启"), self, @selector(accept:),
+                                            NSMakeRect(size.width - 14 - accept_w, 14, accept_w, 28))];
   self.contentView = root;
   [self setFrame:BubbleFrame(NSMakePoint(anchor.x - 24.0, anchor.y - 18.0), size, anchor)
          display:YES];
@@ -659,7 +672,7 @@ void ShowBubble(NSString* selection, NSPoint anchor, bool automatic) {
     // Do not cut a character that takes two UTF-16 units in half.
     const NSRange last = [selection rangeOfComposedCharacterSequenceAtIndex:kMaxCharacters];
     selection = [selection substringToIndex:last.location];
-    ShowCaptureToast("选中的文字太长", "只翻译前面 2 万字");
+    ShowCaptureToast(crossdesk::localization::Tr("选中的文字太长"), crossdesk::localization::Tr("只翻译前面 2 万字"));
   }
   YDSelectionTranslatePanel* panel =
       [[YDSelectionTranslatePanel alloc] initWithSource:selection anchor:anchor automatic:automatic];
@@ -685,7 +698,7 @@ void AskForAccessibility() {
   // Opens the system's own prompt with a button to the right settings page.
   AXIsProcessTrustedWithOptions(
       (__bridge CFDictionaryRef) @{(__bridge NSString*)kAXTrustedCheckOptionPrompt : @YES});
-  ShowCaptureToast("划词翻译需要“辅助功能”权限", "请在 系统设置 → 隐私与安全性 → 辅助功能 中允许 YunDesk");
+  ShowCaptureToast(crossdesk::localization::Tr("划词翻译需要“辅助功能”权限"), crossdesk::localization::Tr("请在 系统设置 → 隐私与安全性 → 辅助功能 中允许 YunDesk"));
 }
 
 // ----------------------------------------------------------------------------
@@ -775,7 +788,7 @@ void TranslateGesture(FinishedGesture gesture) {
     @autoreleasepool {
       if (g_latest_gesture != id) return;
       NSString* text = ReadNewSelection(gesture, id, borrowing);
-      if (!text || !WorthTranslating(CodePoints(text), target)) return;
+      if (!text || !WorthTranslating(CodePoints(text), ResolveTargetLanguage(target, text.UTF8String ?: ""))) return;
       dispatch_async(dispatch_get_main_queue(), ^{
         if (g_latest_gesture == id && g_watcher) ShowBubble(text, gesture.anchor, true);
       });
@@ -887,6 +900,10 @@ void StopSelectionWatcher() {
   g_watcher.reset();
 }
 
+void TranslateText(NSString* text, NSPoint anchor) {
+  if (Trimmed(text).length > 0) ShowBubble(text, anchor, false);
+}
+
 void TranslateSelectedText(ClipboardBorrowing borrowing) {
   const NSPoint anchor = NSEvent.mouseLocation;
   if (NSString* own = SelectionInOwnWindow()) {
@@ -912,9 +929,9 @@ void TranslateSelectedText(ClipboardBorrowing borrowing) {
         if (text) {
           ShowBubble(text, anchor, false);
         } else if (own_app) {
-          ShowCaptureToast("这里没有选中的文字", "远程画面里的文字，请用截图里的“翻译”");
+          ShowCaptureToast(crossdesk::localization::Tr("这里没有选中的文字"), crossdesk::localization::Tr("远程画面里的文字，请用截图里的“翻译”"));
         } else {
-          ShowCaptureToast("没有取到选中的文字", "请先选中文字，再按快捷键");
+          ShowCaptureToast(crossdesk::localization::Tr("没有取到选中的文字"), crossdesk::localization::Tr("请先选中文字，再按快捷键"));
         }
       });
     }

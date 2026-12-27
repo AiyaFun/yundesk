@@ -647,6 +647,61 @@ final class SessionControls extends FrameLayout {
     private long lastKeyboardCloseMs;
     private SharedPreferences inputDefaults;
 
+    private TextView copyButton;
+    private long copyRequestedAt = -1;
+    private final Runnable hideCopyButton = () -> { if (gameVideo != null) gameVideo.clearTextSelection(); };
+
+    void attachTextSelection(RemoteVideoView video) {
+        gameVideo = video;
+        video.textSelectionChanged = this::showCopyButton;
+    }
+    /** Offers to copy right where the text was selected on the remote desktop. */
+    private void showCopyButton(boolean visible) {
+        removeCallbacks(hideCopyButton);
+        if (!visible || menu != null || gameActive || pictureInPicture) {
+            if (copyButton != null) copyButton.setVisibility(GONE);
+            return;
+        }
+        if (copyButton == null) {
+            copyButton = quickDockPill(L10n.tr("复制"), true, () -> {
+                gameVideo.clearTextSelection();
+                copyRequestedAt = android.os.SystemClock.elapsedRealtime();
+                actions.shortcut('C');
+            });
+            copyButton.setTextSize(15);
+            copyButton.setPadding(ui.dp(22), 0, ui.dp(22), 0);
+            copyButton.setBackground(ui.background(MobileUi.BLUE, 22));
+            copyButton.setElevation(ui.dp(12));
+            addView(copyButton, new LayoutParams(-2, ui.dp(44)));
+        }
+        copyButton.setVisibility(VISIBLE);
+        copyButton.bringToFront();
+        positionCopyButton();
+        postDelayed(hideCopyButton, 8000);
+    }
+    private void positionCopyButton() {
+        if (copyButton == null || copyButton.getVisibility() != VISIBLE || copyButton.getWidth() == 0) return;
+        int[] video = new int[2], own = new int[2];
+        gameVideo.getLocationInWindow(video);
+        getLocationInWindow(own);
+        float[] point = gameVideo.textSelectionPoint();
+        float x = point[0] + video[0] - own[0], y = point[1] + video[1] - own[1];
+        int gap = ui.dp(28), margin = ui.dp(8);
+        int bottom = keyboard.isOpen() ? keyboard.getTop() : getHeight();
+        // Above the finger, or below it at the top of the screen.
+        float top = y - gap - copyButton.getHeight();
+        if (top < margin) top = y + gap;
+        copyButton.setX(bound(x - copyButton.getWidth() / 2f, margin, getWidth() - copyButton.getWidth() - margin));
+        copyButton.setY(bound(top, margin, bottom - copyButton.getHeight() - margin));
+    }
+    /** Confirms a copy once the text is on this phone. Android 13 and later show that themselves. */
+    void clipboardReceived() {
+        boolean requested = copyRequestedAt >= 0 && android.os.SystemClock.elapsedRealtime() - copyRequestedAt <= 3000;
+        copyRequestedAt = -1;
+        if (requested && android.os.Build.VERSION.SDK_INT < 33)
+            Toast.makeText(getContext(), L10n.tr("已复制到剪贴板"), Toast.LENGTH_SHORT).show();
+    }
+
     private void autoOpenKeyboardForTextField() {
         if (keyboard.isOpen() || menu != null || gameActive) return;
         if (gameSession != null && gameSession.isViewOnly()) return;
@@ -658,7 +713,7 @@ final class SessionControls extends FrameLayout {
     void attachGamePad(NativeSession session, RemoteVideoView video, SharedPreferences defaults) {
         gameSession = session;
         installQuickDock();
-        gameVideo = video;
+        attachTextSelection(video);
         inputDefaults = defaults;
         video.setOnTextFieldTap(this::autoOpenKeyboardForTextField);
         if (!session.isViewOnly() && defaults.getBoolean("gameMode", false)) setGameActive(true);
@@ -1315,6 +1370,7 @@ final class SessionControls extends FrameLayout {
         positionTransferPill();
         positionMouse();
         positionPrivacyNotice();
+        positionCopyButton();
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
@@ -1322,7 +1378,7 @@ final class SessionControls extends FrameLayout {
         else updateOrbIdleTimer();
     }
     @Override protected void onAttachedToWindow(){super.onAttachedToWindow();if(android.os.Build.VERSION.SDK_INT<30)getViewTreeObserver().addOnGlobalLayoutListener(legacyKeyboardLayout);updateOrbIdleTimer();}
-    @Override protected void onDetachedFromWindow(){removeCallbacks(hideIdleOrb);getViewTreeObserver().removeOnGlobalLayoutListener(legacyKeyboardLayout);cancelMouseInput();super.onDetachedFromWindow();}
+    @Override protected void onDetachedFromWindow(){removeCallbacks(hideIdleOrb);removeCallbacks(hideCopyButton);getViewTreeObserver().removeOnGlobalLayoutListener(legacyKeyboardLayout);cancelMouseInput();super.onDetachedFromWindow();}
     @Override protected void onSizeChanged(int width,int height,int oldWidth,int oldHeight){
         super.onSizeChanged(width,height,oldWidth,oldHeight);
         if(oldHeight>0&&height>0&&(width!=oldWidth||height!=oldHeight)){

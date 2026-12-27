@@ -5,6 +5,9 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
+
+#include "features/capture/model_translation.h"
 
 namespace crossdesk {
 
@@ -19,14 +22,23 @@ enum class CaptureMode {
 };
 
 struct CaptureHotkeys {
+#if defined(_WIN32)
+  std::string screenshot = "Ctrl+Shift+A";
+#else
   std::string screenshot = "Cmd+Shift+A";
+#endif
   std::string screen_record = "Cmd+Shift+R";
   std::string long_screenshot = "Cmd+Shift+L";
   std::string ocr_extract = "Cmd+Shift+O";
   std::string translate = "Cmd+Shift+T";
-  // No Option here: a lone Option press opens voice input in a remote session,
-  // and other dictation tools listen for it too.
+  // No Option on the Mac: a lone Option press opens voice input in a remote
+  // session, and other dictation tools listen for it too. On Windows browsers use
+  // Ctrl+Shift+D themselves.
+#if defined(_WIN32)
+  std::string translate_selection = "Ctrl+Alt+D";
+#else
   std::string translate_selection = "Ctrl+Shift+D";
+#endif
 
   std::string ForMode(CaptureMode mode) const {
     switch (mode) {
@@ -68,11 +80,30 @@ class CaptureToolkit {
   CaptureToolkit(const CaptureToolkit&) = delete;
   CaptureToolkit& operator=(const CaptureToolkit&) = delete;
 
-  // Initializes global hotkeys (loading saved custom bindings from config_dir)
-  // and prepares the capture output directory.
+  // Loads the saved shortcuts from config_dir and prepares the capture output
+  // directory. Nothing works before SetEnabled(true).
   bool Initialize(const std::string& save_dir = {},
                   const std::string& config_dir = {});
   void Shutdown();
+
+  // The switch of the user. While it is off there are no shortcuts, selected text is
+  // not watched and the text recognition is not prepared.
+  void SetEnabled(bool enabled);
+  bool IsEnabled() const;
+
+  // Who translates. The key of a model is only kept in memory here.
+  void SetTranslation(const capture::TranslationSettings& settings);
+  // Translates a word with settings that are not in use yet. `message` is the
+  // translation or the reason why there is none.
+  void TestTranslation(const capture::TranslationSettings& settings,
+                       std::function<void(bool good, const std::string& message)> done);
+  void ListTranslationModels(
+      const capture::ModelService& service,
+      std::function<void(const std::vector<std::string>& models, const std::string& error)> done);
+  // Translation by the system itself, without the network. Its languages have to be
+  // downloaded once, which the system asks the user for.
+  static bool HasSystemTranslation();
+  void DownloadSystemTranslation();
 
   // Lets clipboard sync ignore the clipboard while it is borrowed.
   void SetClipboardBorrowing(ClipboardBorrowing borrowing);

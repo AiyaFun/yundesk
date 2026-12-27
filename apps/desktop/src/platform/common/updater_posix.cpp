@@ -51,6 +51,11 @@ fs::path PrivateDirectory() {
   return fs::path(pattern);
 }
 fs::path HelperPath(const fs::path& application) {
+#ifdef __APPLE__
+  const auto branded = application.parent_path() / "YunDeskUpdater";
+  std::error_code ec;
+  if (fs::exists(branded, ec)) return branded;
+#endif
   return application.parent_path() / "crossdesk_updater";
 }
 std::shared_ptr<void> PinHelper(const fs::path&) { return {}; }

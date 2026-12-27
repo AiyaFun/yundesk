@@ -449,4 +449,111 @@
     <string name="text_7eb336e42cb5076b" formatted="false">"自动"</string>
     <string name="text_055a6b3a3de7a788" formatted="false">"横屏"</string>
     <string name="text_c35bd83b94b433f4" formatted="false">"竖屏"</string>
+    <string name="text_ddd2f956f69d5698" formatted="false">"跨设备复制粘贴"</string>
+    <string name="text_9db866c9095bba1b" formatted="false">"其他设备复制的内容"</string>
+    <string name="text_fd4adea3381322e3" formatted="false">"继续同步"</string>
+    <string name="text_59f7aebf42e6d1b3" formatted="false">"暂停 1 小时"</string>
+    <string name="text_450d120c805af7ab" formatted="false">"跨设备复制粘贴已停止"</string>
+    <string name="text_0f1eef2da723d6e8" formatted="false">"点按打开 YunDesk 后继续"</string>
+    <string name="text_4e5d1b1d205b4303" formatted="false">"来自 {0}"</string>
+    <string name="text_7613a78a258cf4c0" formatted="false">"收到其他设备复制的内容"</string>
+    <string name="text_4673a23061656125" formatted="false">"下载"</string>
+    <string name="text_52eb0fb9c3d75ae3" formatted="false">"分享到…"</string>
+    <string name="text_84448041cb99d37c" formatted="false">"正在接收 {0}"</string>
+    <string name="text_6a8b3abc8cf393f6" formatted="false">"可以直接粘贴了"</string>
+    <string name="text_a83b265a3b0ad39d" formatted="false">"点一下复制，然后就能粘贴"</string>
+    <string name="text_be02482744d4900a" formatted="false">"点一下，选择发到哪个 App"</string>
+    <string name="text_6d37848286437629" formatted="false">"可以直接粘贴；粘贴不了就点一下发送"</string>
+    <string name="text_b5ea19b1e15a534a" formatted="false">"不点通知，直接粘贴"</string>
+    <string name="text_de34babf9ec522d4" formatted="false">"收到后自动写进剪贴板。要允许“显示在其他应用上层”；正在打字时键盘可能闪一下"</string>
+    <string name="text_80df42db8384a48a" formatted="false">"剪贴板写入失败，请重试"</string>
+    <string name="text_fd5604fb98da8868" formatted="false">"已收到"</string>
+    <string name="text_a53a70aab1ebeb35" formatted="false">"磁盘空间不足"</string>
+    <string name="text_0b85fdec9d5c0077" formatted="false">"接收失败，对方可能已离线或文件已改动"</string>
+    <string name="text_f02c9d344740924a" formatted="false">"{0} 已加入跨设备复制粘贴"</string>
+    <string name="text_65e65c754c7f763b" formatted="false">"{0} 的密钥变了，已停止与它同步"</string>
+    <string name="text_0c2700463dc1d492" formatted="false">"有 {0} 个项目没有复制：快捷方式或没有读取权限"</string>
+    <string name="text_14b69bd6eeb0839b" formatted="false">"文字"</string>
+    <string name="text_d24c10d37db0feea" formatted="false">"图片"</string>
+    <string name="text_7ec8487372ddd833" formatted="false">"{0} 个文件"</string>
+    <string name="text_3cffa9757b693b52" formatted="false">"未开启"</string>
+    <string name="text_eb0c326b60ae897a" formatted="false">"已暂停"</string>
+    <string name="text_d9ec941d9f623ce9" formatted="false">"已连接 {0} 台设备"</string>
+    <string name="text_a2e1026d0ca0c99d" formatted="false">"账号服务暂不支持自动识别，请先配对"</string>
+    <string name="text_baf1cde3ecbf6016" formatted="false">"没有已连接的设备"</string>
+    <string name="text_897e6ff681bd245d" formatted="false">"在我的设备之间共用剪贴板"</string>
+    <string name="text_d8c1cee3427c417c" formatted="false">"暂停，直到我恢复"</string>
+    <string name="text_8d840c0f43a6cb7c" formatted="false">"在一台设备上复制，在另一台直接粘贴。只在局域网内直接传输，不经过服务器。"</string>
+    <string name="text_1b0a2d14df2d184c" formatted="false">"最近收到"</string>
+    <string name="text_1471ea1628b6b644" formatted="false">"内容已清理，请重新复制"</string>
+    <string name="text_fa906926d9b9c89d" formatted="false">"保存到下载目录"</string>
+    <string name="text_00dbb3aa29897042" formatted="false">"已保存 {0} 个文件到“下载/YunDesk”"</string>
+    <string name="text_e1506406a5bd8f02" formatted="false">"设备"</string>
+    <string name="text_cb406cc2cdc0c2c5" formatted="false">"是我的设备"</string>
+    <string name="text_59b47b0be621c90d" formatted="false">"解除配对"</string>
+    <string name="text_4301c2a30a4e6916" formatted="false">"配对新设备"</string>
+    <string name="text_2b35e54534699380" formatted="false">"找不到设备？填写对方的 IP 地址"</string>
+    <string name="text_4031dfc2bb7e3ee8" formatted="false">"同一账号的设备会自动出现在这里，不用配对。"</string>
+    <string name="text_5be0323e8adcaeae" formatted="false">"已连接"</string>
+    <string name="text_c97ace8bc6be8363" formatted="false">"已关闭同步"</string>
+    <string name="text_e9f96218fdade6cc" formatted="false">"密钥已变化，请确认是不是你的设备"</string>
+    <string name="text_b4963202843459e4" formatted="false">"手机在后台，打开 YunDesk 后同步"</string>
+    <string name="text_8be0ea36a9bba286" formatted="false">"正在连接…"</string>
+    <string name="text_1fbae555904de0ad" formatted="false">"连不上账号服务"</string>
+    <string name="text_43a22c681091ea12" formatted="false">"未找到，可能不在同一网络"</string>
+    <string name="text_d84409f87102dd9b" formatted="false">"在对方设备上也打开这里并点“配对新设备”，然后在下面选择它。"</string>
+    <string name="text_b9a4ce0aa83e88f3" formatted="false">"正在查找附近的设备…"</string>
+    <string name="text_38b7e5a8613de07f" formatted="false">"等待对方确认…"</string>
+    <string name="text_a0ea9b6632e06368" formatted="false">"两台设备显示的数字一样吗？"</string>
+    <string name="text_c891dd70272a7b60" formatted="false">"不一样"</string>
+    <string name="text_9dc5c0158d9f5359" formatted="false">"一样"</string>
+    <string name="text_ded30bf229ccfa44" formatted="false">"填写对方的地址"</string>
+    <string name="text_fb09076b197617ed" formatted="false">"用于 VPN，或禁止设备互相发现的网络。对方要已在上面的设备列表里。"</string>
+    <string name="text_7a8a11ead50742a2" formatted="false">"添加"</string>
+    <string name="text_93950bc60378d797" formatted="false">"同步的内容"</string>
+    <string name="text_241544d3740686b7" formatted="false">"视频和文件"</string>
+    <string name="text_bb3861bb4e85a250" formatted="false">"收到后点“下载”才传输"</string>
+    <string name="text_f402df384379d90c" formatted="false">"收到图片和文件时显示预览"</string>
+    <string name="text_13b117931ae10dcf" formatted="false">"相册里的视频和文件：在其他 App 里点“分享”，选择 YunDesk。"</string>
+    <string name="text_7891f9879d5169a7" formatted="false">"在其他 App 里复制后"</string>
+    <string name="text_9369085445e569a2" formatted="false">"自动发给其他设备"</string>
+    <string name="text_a6928ee6c763f951" formatted="false">"保持在后台运行"</string>
+    <string name="text_f3ed43fb682bd0b4" formatted="false">"不受电池优化限制"</string>
+    <string name="text_75d889ac43a261ad" formatted="false">"已允许"</string>
+    <string name="text_59ab1dcd3a985810" formatted="false">"熄屏后也能保持连接"</string>
+    <string name="text_ce7ef28b670ade58" formatted="false">"允许"</string>
+    <string name="text_6120f390043931cb" formatted="false">"自启动"</string>
+    <string name="text_b07090be85ee4088" formatted="false">"小米、华为、OPPO、vivo 等手机，要在应用信息里允许自启动和后台运行"</string>
+    <string name="text_93112c231d6a7c6b" formatted="false">"去设置"</string>
+    <string name="text_4b6ded8a7f181397" formatted="false">"通知"</string>
+    <string name="text_358f566fefccd929" formatted="false">"用来显示收到的图片和文件"</string>
+    <string name="text_4d1900aee4090338" formatted="false">"这台手机上打不开该设置"</string>
+    <string name="text_32c33b7a3aeb67d6" formatted="false">"你的设备可以共用剪贴板了"</string>
+    <string name="text_7934b0844d31634c" formatted="false">"账号下还有 {0} 台设备。开启后，在一台上复制，另一台直接粘贴。内容只在局域网内直接传输，密码管理器里复制的密码不会同步。"</string>
+    <string name="text_869e0b7e8fa4efbc" formatted="false">"暂不"</string>
+    <string name="text_8da97ddda990e7c4" formatted="false">"开启"</string>
+    <string name="text_00f8434e0d5d5ca1" formatted="false">"没有可以发送的内容"</string>
+    <string name="text_e171cf9edce337c1" formatted="false">"先开启跨设备复制粘贴"</string>
+    <string name="text_07c3e915bd2e931c" formatted="false">"去开启"</string>
+    <string name="text_d76a446829d5162f" formatted="false">"已发给 {0} 台设备"</string>
+    <string name="text_97ed8320ff9f9730" formatted="false">"现在没有已连接的设备，10 分钟内连上就会收到"</string>
+    <string name="text_5807b7018949a37d" formatted="false">"正在准备发送…"</string>
+    <string name="text_53308c14f64dd46f" formatted="false">"系统没有允许 YunDesk 访问局域网，请检查应用权限和 VPN"</string>
+    <string name="text_b181e2b5787f1d11" formatted="false">"文件较多，一次只能粘贴前 {0} 个，共 {1} 个。"</string>
+    <string name="text_e7e3c76eed43c339" formatted="false">"文件较多，一次只能分享前 {0} 个，共 {1} 个。"</string>
+    <string name="text_42a474d370bb4863" formatted="false">"其余的可以用“保存到下载目录”取得。"</string>
+    <string name="text_18ecd3ecc1b1b0e4" formatted="false">"发到电脑"</string>
+    <string name="text_5738f20d49d45f6e" formatted="false">"发送剪贴板"</string>
+    <string name="text_80b6d6dad0828078" formatted="false">"这条内容来自你的其他设备，不用再发"</string>
+    <string name="text_f443d4ad8f76fb40" formatted="false">"密码等敏感内容不会发送"</string>
+    <string name="text_3c68701f21eadeca" formatted="false">"不用授权，点一下就发"</string>
+    <string name="text_7152f0ecf021e98a" formatted="false">"选中文字，点菜单里的“发到电脑”。\n已经复制了，点通知里的“发送剪贴板”。"</string>
+    <string name="text_ab7a9853c7847e49" formatted="false">"手机用 5G 也能和电脑同步。先在同一个 Wi-Fi 下连上一次，电脑上也要打开这一项。"</string>
+    <string name="text_9b1033cb75039de6" formatted="false">"不在同一网络，暂时连不上"</string>
+    <string name="text_14afdf520874e9d7" formatted="false">"不同网络之间也同步"</string>
+    <string name="text_b4a0063fa5b38da3" formatted="false">"已连接（不同网络）"</string>
+    <string name="text_f278e18cbdf0ea33" formatted="false">"暂时连不上服务器，稍后会自动重试"</string>
+    <string name="text_9d3a12193d700eea" formatted="false">"服务器没有接受剪贴板同步的登录，稍后会自动重试"</string>
+    <string name="text_6a9b75653690dcf3" formatted="false">"官方服务暂不支持不同网络之间同步。使用自己部署的服务器时可以开启。"</string>
+    <string name="text_cce28dd1fcdf0c1e" formatted="false">"已复制到剪贴板"</string>
 </resources>

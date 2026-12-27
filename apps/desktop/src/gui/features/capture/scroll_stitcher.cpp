@@ -51,6 +51,7 @@ void ScrollStitcher::Reset() {
   width_ = 0;
   height_ = 0;
   frame_count_ = 0;
+  changed_from_ = 0;
   unmatched_ = false;
   canvas_.clear();
   prev_height_ = 0;
@@ -135,6 +136,18 @@ bool ScrollStitcher::AppendFrame(const uint8_t* rgba, int width, int height,
   }
   unmatched_ = true;
 
+  // Rows at the top that did not move with the page: a title bar. Rows without any
+  // detail are only empty.
+  int fixed_top = 0;
+  while (fixed_top < height / 3 &&
+         BandMad(prev_luma_, prev_luma_w_, fixed_top, cur_luma, cur_luma_w, fixed_top, 1, x_start, x_end) < 2.0) {
+    ++fixed_top;
+  }
+  if (fixed_top < 8 ||
+      BandRowDetail(prev_luma_, prev_luma_w_, 0, fixed_top, x_start, x_end) < config_.min_row_detail) {
+    fixed_top = 0;
+  }
+
   // Pick a distinctive template band from the lower half of the previous frame
   // (avoiding both a potential sticky header in top 15% and sticky footer in bottom 12%).
   const int band_h = std::clamp(height / 8, 24, 96);
@@ -161,7 +174,7 @@ bool ScrollStitcher::AppendFrame(const uint8_t* rgba, int width, int height,
 
   // Search for downward scroll: the template band that was at best_template_y
   // in prev_frame should appear HIGHER (smaller y) in cur_frame.
-  const int max_shift = std::min(best_template_y, (height * 85) / 100);
+  const int max_shift = std::min(best_template_y - fixed_top, (height * 85) / 100);
   if (max_shift < config_.min_scroll_px) {
     return false;
   }
@@ -190,7 +203,7 @@ bool ScrollStitcher::AppendFrame(const uint8_t* rgba, int width, int height,
   }
 
   // Secondary verification on an adjacent band to reject coincidental horizontal stripes.
-  const int verify_y = std::max(best_dy, best_template_y - band_h);
+  const int verify_y = std::max(best_dy + fixed_top, best_template_y - band_h);
   const int verify_h = std::min(band_h, height - verify_y);
   if (verify_h >= 16 && verify_y != best_template_y) {
     const double verify_mad =
@@ -201,27 +214,70 @@ bool ScrollStitcher::AppendFrame(const uint8_t* rgba, int width, int height,
     }
   }
 
-  // Append the newly revealed bottom `best_dy` rows from the current frame. When
-  // the height limit cuts the append short, keep the rows next to the canvas.
+  // When the height limit cuts the append short, keep the rows next to the canvas.
   const int clamped_dy = std::min(best_dy, config_.max_height - height_);
   if (clamped_dy <= 0) {
     return false;
   }
 
-  const int old_height = height_;
-  const int src_start_y = height - best_dy;
-  height_ = old_height + clamped_dy;
+  // From here on this frame shows the rows closer to the middle than the one before.
+  // It has to supply the new rows at the bottom in any case.
+  const int seam = std::min(std::max(height / 2 - best_dy / 2, fixed_top), height - best_dy);
+
+  const int frame_top = height_ + best_dy - height;  // of this frame on the canvas
+  height_ += clamped_dy;
+  changed_from_ = frame_top + seam;
   canvas_.resize(static_cast<size_t>(width_) * height_ * 4);
-  for (int row = 0; row < clamped_dy; ++row) {
-    std::memcpy(
-        canvas_.data() + static_cast<size_t>(old_height + row) * width_ * 4,
-        rgba + static_cast<size_t>(src_start_y + row) * bytes_per_row,
-        static_cast<size_t>(width_) * 4);
+  for (int row = changed_from_; row < height_; ++row) {
+    std::memcpy(canvas_.data() + static_cast<size_t>(row) * width_ * 4,
+                rgba + static_cast<size_t>(row - frame_top) * bytes_per_row,
+                static_cast<size_t>(width_) * 4);
   }
 
   prev_luma_ = std::move(cur_luma);
   unmatched_ = false;
   ++frame_count_;
+  return true;
+}
+
+void ScrollPreview::Reset() {
+  used_width_ = 0;
+  height_ = 0;
+  pixels_.clear();
+}
+
+bool ScrollPreview::Update(const std::vector<uint8_t>& rgba, int width, int height, int changed_from) {
+  if (width <= 0 || height <= 0 || rgba.size() < static_cast<size_t>(width) * height * 4) {
+    return false;
+  }
+  if (used_width_ == 0) used_width_ = std::min(width_, width);
+  const auto source = [](int index, int from, int to) {
+    return static_cast<int>(static_cast<int64_t>(index) * from / to);
+  };
+  // Only rows whose source is complete; the rest follows with the next call.
+  const int new_height = source(height, used_width_, width);
+  const int unchanged = std::min(height_, source(std::max(0, changed_from), used_width_, width));
+  if (new_height <= unchanged) return false;
+  pixels_.resize(static_cast<size_t>(used_width_) * new_height * 4);
+  for (int y = unchanged; y < new_height; ++y) {
+    const int y0 = source(y, width, used_width_);
+    const int y1 = std::min(height, std::max(y0 + 1, source(y + 1, width, used_width_)));
+    for (int x = 0; x < used_width_; ++x) {
+      const int x0 = source(x, width, used_width_);
+      const int x1 = std::min(width, std::max(x0 + 1, source(x + 1, width, used_width_)));
+      uint32_t sum[4] = {};
+      for (int sy = y0; sy < y1; ++sy) {
+        const uint8_t* px = rgba.data() + (static_cast<size_t>(sy) * width + x0) * 4;
+        for (int sx = x0; sx < x1; ++sx, px += 4) {
+          for (int c = 0; c < 4; ++c) sum[c] += px[c];
+        }
+      }
+      const uint32_t count = static_cast<uint32_t>((y1 - y0) * (x1 - x0));
+      uint8_t* out = pixels_.data() + (static_cast<size_t>(y) * used_width_ + x) * 4;
+      for (int c = 0; c < 4; ++c) out[c] = static_cast<uint8_t>(sum[c] / count);
+    }
+  }
+  height_ = new_height;
   return true;
 }
 

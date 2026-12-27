@@ -115,6 +115,44 @@ void TestTextAlreadyInTargetLanguage() {
   assert(WorthTranslating(U"hello", "ko"));
 }
 
+// Ctrl+C stops whatever runs in a console, so nothing may be sent there.
+void TestWindowsPrograms() {
+  for (const char* file : {"cmd.exe", "WindowsTerminal.exe", "powershell.exe", "pwsh.exe", "PuTTY.exe",
+                           "mintty.exe", "Xshell.exe", "MobaXterm_Personal_24.exe"}) {
+    assert(AccessForProgram(file, "") == ProgramAccess::ReadOnly);
+  }
+  // Whatever program shows it, a console window is one.
+  assert(AccessForProgram("something.exe", "ConsoleWindowClass") == ProgramAccess::ReadOnly);
+  assert(AccessForProgram("x.exe", "CASCADIA_HOSTING_WINDOW_CLASS") == ProgramAccess::ReadOnly);
+  for (const char* file : {"explorer.exe", "1Password.exe", "Bitwarden.exe", "KeePassXC.exe", "mstsc.exe",
+                           "vmware.exe", "AnyDesk.exe", "ToDesk.exe"}) {
+    assert(AccessForProgram(file, "") == ProgramAccess::None);
+  }
+  for (const char* file : {"chrome.exe", "msedge.exe", "WeChat.exe", "Weixin.exe", "WINWORD.EXE",
+                           "Code.exe", "notepad.exe", ""}) {
+    assert(AccessForProgram(file, "Chrome_WidgetWin_1") == ProgramAccess::ReadOrCopy);
+  }
+}
+
+void TestClipboardFormats() {
+  using F = ClipboardFormat;
+  assert(PlanClipboardFormat(13, "", true, false) == F::Keep);   // CF_UNICODETEXT
+  assert(PlanClipboardFormat(1, "", true, false) == F::Skip);    // made from it again
+  assert(PlanClipboardFormat(1, "", false, false) == F::Keep);   // the only text there is
+  assert(PlanClipboardFormat(8, "", false, true) == F::Keep);    // CF_DIB
+  assert(PlanClipboardFormat(2, "", false, true) == F::Skip);    // CF_BITMAP beside it
+  assert(PlanClipboardFormat(2, "", false, false) == F::Refuse);
+  assert(PlanClipboardFormat(15, "", false, false) == F::Keep);  // CF_HDROP: files
+  assert(PlanClipboardFormat(14, "", true, true) == F::Refuse);
+  assert(PlanClipboardFormat(0x0300, "", true, true) == F::Refuse);
+  assert(PlanClipboardFormat(0xC001, "HTML Format", true, false) == F::Keep);
+  assert(PlanClipboardFormat(0xC002, "PNG", false, true) == F::Keep);
+  assert(PlanClipboardFormat(0xC003, "DataObject", true, false) == F::Skip);
+  assert(PlanClipboardFormat(0xC004, "Embed Source", true, false) == F::Refuse);
+  // Files offered by another computer are downloaded when they are pasted.
+  assert(PlanClipboardFormat(0xC005, "FileContents", false, false) == F::Refuse);
+}
+
 }  // namespace
 
 int main() {
@@ -124,6 +162,8 @@ int main() {
   TestTextWorthTranslating();
   TestLinksAndSecretsStayHere();
   TestTextAlreadyInTargetLanguage();
+  TestWindowsPrograms();
+  TestClipboardFormats();
   std::cout << "selection rules tests passed\n";
   return 0;
 }

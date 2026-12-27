@@ -53,6 +53,7 @@
 #ifdef __APPLE__
 #include <unistd.h>
 
+#include "gui/features/capture/recognizer_mac.h"
 #include "platform/macos/runtime_daemon.h"
 #include "platform/macos/privacy/privacy_display_off.h"
 #endif
@@ -376,6 +377,10 @@ static int RunApplication(int argc, char* argv[], bool login_launch) {
 }
 
 int main(int argc, char* argv[]) {
+#ifdef __APPLE__
+  int recognizer_exit = 0;
+  if (crossdesk::capture::RunAsRecognizer(argc, argv, &recognizer_exit)) return recognizer_exit;
+#endif
 #ifndef __APPLE__
   crossdesk::InstallYunDeskRootCertEnv();
 #endif

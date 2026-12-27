@@ -8,30 +8,28 @@
 #include <string>
 #include <vector>
 
+#include "features/capture/model_translation.h"
 #include "features/capture/ocr_layout.h"
+#include "features/capture/translate_common.h"
 
 namespace crossdesk {
 namespace capture {
-
-struct TranslateLanguage {
-  const char* code;
-  const char* name;
-  const char* short_name;
-};
-// Selectable target languages; the first one is kAutoLanguage.
-inline constexpr char kAutoLanguage[] = "auto";
-const std::vector<TranslateLanguage>& TranslateLanguages();
-std::string TranslateLanguageName(const std::string& code);
 
 // The language chosen last, shared by every translation surface and remembered
 // across launches. kAutoLanguage until the user picks one.
 std::string PreferredTargetLanguage();
 void SetPreferredTargetLanguage(const std::string& code);
 
-// Detects default target language ("en" if mostly CJK, otherwise "zh-CN").
-std::string DetectDefaultTargetLanguage(const std::string& utf8_text);
-// `preferred`, or the detected language when that is kAutoLanguage.
-std::string ResolveTargetLanguage(const std::string& preferred, const std::string& utf8_text);
+// Who translates from now on. Main thread, like everything about translating.
+void SetTranslationSettings(const TranslationSettings& settings);
+void TestTranslationSettings(const TranslationSettings& settings,
+                             std::function<void(bool good, const std::string& message)> done);
+HttpCall SystemHttp();
+// "Translated to ...", with who has done it.
+std::string TranslatedLabel(const std::string& target);
+// Translation by macOS itself, from macOS 26.
+bool SystemTranslationExists();
+void DownloadSystemTranslation();
 
 // Opens the connection to the translation service, without sending any text, so
 // the translation that is about to be asked for does not wait for it. Main thread.
@@ -47,9 +45,22 @@ void TranslateTextAsync(const std::string& text, const std::string& target_lang,
 CGImageRef CreateTranslatedImage(CGImageRef source, const std::vector<OcrBlock>& blocks,
                                  const std::vector<std::string>& translated_blocks);
 
+// Makes the recognizer ready in the background, so that the text that is about to be
+// asked for does not wait for it. Usually this takes a moment. After an update of
+// YunDesk or of macOS the system may compile the recognizer for this Mac first,
+// which has taken more than a minute. Main thread.
+void PrepareRecognition();
+// The same some time after the start, if that has not been done since the last update.
+void PrepareRecognitionAfterUpdate();
+// Calls `tell` after a time in which the text usually is there, with a text that
+// explains the wait. The caller has to check whether it still waits. Main thread.
+void WhenRecognizerIsLate(std::function<void(const std::string& status)> tell);
+
 // Runs macOS Apple Vision offline OCR asynchronously on a background queue.
 // Retains `image` internally until completion; callback runs on the main queue.
-void RunVisionOcrAsync(
+// The returned function, for the main thread, stops the work; the callback is not
+// called after that.
+std::function<void()> RunVisionOcrAsync(
     CGImageRef image,
     std::function<void(std::vector<OcrBlock> blocks, std::string full_text,
                        std::string error)>

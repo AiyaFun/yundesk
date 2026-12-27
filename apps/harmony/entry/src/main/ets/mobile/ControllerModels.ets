@@ -192,6 +192,53 @@ export class RemoteViewport {
     this.offsetY = clamp(this.offsetY, minimumY, maximumY);
   }
 }
+/**
+ * Decides from the mouse packets of a session when text has just been selected
+ * on the remote desktop, by a drag or by a double click. The only hint the host
+ * gives is its cursor shape, so moving a window or a slider does not count.
+ * Distances are in vp and times in milliseconds.
+ */
+export class RemoteTextSelection {
+  private static readonly TEXT_CURSOR: number = 7;
+  private static readonly DRAG: number = 12;
+  selected: boolean = false;
+  private pressed: boolean = false;
+  private repeated: boolean = false;
+  private sawText: boolean = false;
+  private downX: number = 0;
+  private downY: number = 0;
+  private downAt: number = 0;
+  private clickX: number = 0;
+  private clickY: number = 0;
+  private clickAt: number = -1;
+  private pendingUntil: number = -1;
+  private shape: number = 0;
+  reset(): void { this.pressed = this.selected = false; this.clickAt = this.pendingUntil = -1; }
+  pointer(flag: number, x: number, y: number, now: number): void {
+    if (flag === 0) return;
+    if (flag === 1) {
+      this.repeated = this.clickAt >= 0 && now - this.clickAt <= 450 &&
+        Math.hypot(x - this.clickX, y - this.clickY) <= RemoteTextSelection.DRAG;
+      this.pressed = true; this.selected = this.sawText = false; this.pendingUntil = -1;
+      this.downX = x; this.downY = y; this.downAt = now;
+    } else if (flag === 2) {
+      if (!this.pressed) return;
+      this.pressed = false;
+      const dragged = Math.hypot(x - this.downX, y - this.downY) >= RemoteTextSelection.DRAG;
+      this.clickAt = dragged ? -1 : now; this.clickX = x; this.clickY = y;
+      if (!dragged && !this.repeated) return;
+      if (this.sawText || this.shape === RemoteTextSelection.TEXT_CURSOR) this.selected = true;
+      else this.pendingUntil = now + 400;
+    } else this.reset();
+  }
+  cursor(value: number, now: number): void {
+    const text = RemoteTextSelection.TEXT_CURSOR;
+    // Just after a press the shape can still belong to the previous position.
+    if (this.pressed && (value === text || (this.shape === text && now - this.downAt >= 300))) this.sawText = true;
+    this.shape = value;
+    if (value === text && now <= this.pendingUntil) { this.pendingUntil = -1; this.selected = true; }
+  }
+}
 export class MouseInput {
   x: number = 0.5;
   y: number = 0.5;

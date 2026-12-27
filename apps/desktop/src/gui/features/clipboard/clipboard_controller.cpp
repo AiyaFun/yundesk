@@ -478,13 +478,15 @@ void ClipboardController::ApplyPendingWrite() {
   if (complete) complete(written);
 }
 
-bool ClipboardController::SetLocalTextWithoutSync(std::string text) {
+bool ClipboardController::SetLocalTextWithoutSync(std::string text, bool plain) {
   static constexpr std::string_view kYunDeskImagePrefix = "\x01YUNDESK_IMG_PNG:";
   static constexpr std::string_view kYunDeskImagePlainPrefix = "YUNDESK_IMG_PNG:";
   static constexpr std::string_view kDataPngPrefix = "data:image/png;base64,";
   static constexpr std::string_view kDataJpgPrefix = "data:image/jpeg;base64,";
   size_t image_prefix_len = 0;
-  if (text.size() > kYunDeskImagePrefix.size() &&
+  if (plain) {
+    // Nothing to look for.
+  } else if (text.size() > kYunDeskImagePrefix.size() &&
       text.compare(0, kYunDeskImagePrefix.size(), kYunDeskImagePrefix) == 0) {
     image_prefix_len = kYunDeskImagePrefix.size();
   } else if (text.size() > kYunDeskImagePlainPrefix.size() &&
@@ -514,7 +516,7 @@ bool ClipboardController::SetLocalTextWithoutSync(std::string text) {
     }
     LOG_INFO("Applied remote clipboard image ({} bytes base64)", b64.size());
 #ifndef __OHOS__
-    sampled_change_ = Clipboard::ChangeCount();
+    sampled_change_ = last_write_ = Clipboard::ChangeCount();
 #endif
     last_text_ = std::move(text);
     last_text_from_remote_ = true;
@@ -544,7 +546,7 @@ bool ClipboardController::SetLocalTextWithoutSync(std::string text) {
 
   // Record the write AND updated ChangeCount before SDL delivers its event.
 #ifndef __OHOS__
-  sampled_change_ = Clipboard::ChangeCount();
+  sampled_change_ = last_write_ = Clipboard::ChangeCount();
 #endif
   last_text_ = std::move(text);
   last_text_from_remote_ = true;
@@ -566,7 +568,7 @@ bool ClipboardController::SetLocalFilesWithoutSync(const std::vector<std::string
     LOG_ERROR("Failed to write clipboard files");
     return false;
   }
-  sampled_change_ = Clipboard::ChangeCount();
+  sampled_change_ = last_write_ = Clipboard::ChangeCount();
   last_files_ = paths;
   last_text_.clear();
   local_files_ = false;
@@ -584,7 +586,7 @@ bool ClipboardController::SetLocalImageFileWithoutSync(const std::string& path) 
     LOG_ERROR("Failed to write clipboard image file");
     return false;
   }
-  sampled_change_ = Clipboard::ChangeCount();
+  sampled_change_ = last_write_ = Clipboard::ChangeCount();
   last_files_ = {path};
   last_text_.clear();
   local_files_ = false;
@@ -608,6 +610,12 @@ bool ClipboardController::HasLocalRecipient() {
   for (const auto& id : owner_.ConnectedControllers())
     if (owner_.IsAuthorizedController(id)) return true;
   return false;
+}
+
+bool ClipboardController::LocalSyncSuppressed() const {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+             .count() < suppress_local_sync_until_ms_.load(std::memory_order_acquire);
 }
 
 void ClipboardController::SuppressLocalSyncFor(std::chrono::milliseconds duration) {
@@ -694,7 +702,8 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   // Ignore pasteboard states written by our own remote-clipboard receiver
   // (e.g. SetImageFile's FileURL + PNG + TIFF) so changeCount bumps from IME
   // or clipboard managers never echo remote images back as local file copies.
-  if (Clipboard::IsRemoteWrite()) {
+  // The same goes for files that wait on another device of the user.
+  if (Clipboard::IsRemoteWrite() || owner_.clip_sync_.OwnsClipboard()) {
     if (initial_sample) baseline_during_typing_ = true;
     sampled_change_ = change;
     return;
@@ -864,7 +873,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
             recent_imgs[id] = {img_hash, img_now};
           }
           LOG_INFO("Auto-pushing copied image to mobile peer {}", id);
-          owner_.chat_.SendClipboardImage(id, true);
+          if (!owner_.clip_sync_.Covers(id)) owner_.chat_.SendClipboardImage(id, true);
         }
       }
     }
@@ -982,6 +991,7 @@ void ClipboardController::SendDeferredLocalText() {
 void ClipboardController::SyncBeforePaste() {
   // Without a change counter each check rereads the contents; keep its pace.
   HandleLocalUpdate(CurrentChange() ? LocalUpdate::Check : LocalUpdate::Poll);
+  owner_.clip_sync_.Sample();
 }
 
 bool ClipboardController::SendLocalCopyTo(const std::string& remote_id) {

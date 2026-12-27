@@ -1,0 +1,248 @@
+import { FlatSurface } from "ui_surface.slint";
+import { DialogSurface, IconButton, FontAwesomeIcons } from "common.slint";
+import { SettingsButton, SettingsSelect, SettingsGroup, SettingsRow, SettingsToggleRow } from "settings_controls.slint";
+import { RoundedLineEdit } from "rounded_line_edit.slint";
+import { ScrollView } from "std-widgets.slint";
+import { GalleryStrings } from "device_strings.slint";
+
+// Screenshots, recordings, text recognition and translation. Every window has its own
+// copy of this global; the application keeps them the same.
+export global CaptureSettings {
+    in property <bool> available: false;
+    in property <bool> windows: false;
+    in-out property <bool> enabled: false;
+    callback enabled-changed(bool);
+    callback action(int);
+    callback open-shortcuts();
+
+    // Who translates: 0 automatic, 1 a model of the user, 2 Google.
+    in property <int> saved-source: 0;
+    in-out property <bool> dialog-open: false;
+    in-out property <int> source: 0;
+    in-out property <string> url;
+    in-out property <string> key;
+    in-out property <string> model;
+    in property <bool> key-saved: false;
+    in property <bool> system-translation: false;
+    in property <bool> busy: false;
+    in-out property <string> message;
+    in property <bool> message-good: false;
+    in-out property <[string]> models;
+    // Fills the fields with what is saved.
+    callback open-dialog();
+    callback list-models();
+    callback test();
+    callback save() -> bool;
+    callback download-system-translation();
+
+    public pure function source-name(source: int) -> string {
+        return source == 1 ? GalleryStrings.texts[535] : source == 2 ? GalleryStrings.texts[536] : GalleryStrings.texts[147];
+    }
+    public function preset(index: int) {
+        self.url = index == 0 ? "https://api.deepseek.com"
+            : index == 1 ? "https://dashscope.aliyuncs.com/compatible-mode/v1"
+            : index == 2 ? "https://ark.cn-beijing.volces.com/api/v3"
+            : index == 3 ? "https://api.moonshot.cn/v1"
+            : index == 4 ? "https://open.bigmodel.cn/api/paas/v4"
+            : index == 5 ? "https://api.openai.com/v1" : "http://localhost:11434/v1";
+        self.model = "";
+        self.models = [];
+        self.message = "";
+    }
+}
+
+export component CaptureSettingsGroup inherits SettingsGroup {
+    title: GalleryStrings.texts[401];
+    rows: CaptureSettings.enabled ? 4 : 1;
+    SettingsToggleRow {
+        label: GalleryStrings.texts[533];
+        checked <=> CaptureSettings.enabled;
+        divider: CaptureSettings.enabled;
+        clicked => { CaptureSettings.enabled-changed(self.checked); }
+    }
+    if CaptureSettings.enabled: SettingsRow {
+        label-reserve: tools.width + 28px;
+        label: GalleryStrings.texts[402];
+        tools := HorizontalLayout {
+            x: parent.width - self.width - 14px; y: 5px; height: 28px;
+            width: self.preferred-width; spacing: 6px;
+            for text[index] in [GalleryStrings.texts[403], GalleryStrings.texts[404], GalleryStrings.texts[405], "OCR", GalleryStrings.texts[406]]: SettingsButton {
+                width: max(56px, self.label-width); height: 28px;
+                text: text;
+                clicked => { CaptureSettings.action(index); }
+            }
+        }
+    }
+    if CaptureSettings.enabled: SettingsRow {
+        label-reserve: shortcuts.width + 28px;
+        label: CaptureSettings.windows ? GalleryStrings.texts[532] : GalleryStrings.texts[407];
+        shortcuts := SettingsButton {
+            x: parent.width - self.width - 14px; y: 5px; width: max(112px, self.label-width); height: 28px;
+            text: GalleryStrings.texts[408];
+            clicked => { CaptureSettings.open-shortcuts(); }
+        }
+    }
+    if CaptureSettings.enabled: SettingsRow {
+        label-reserve: service.width + 28px;
+        label: GalleryStrings.texts[534] + "　·　" + CaptureSettings.source-name(CaptureSettings.saved-source);
+        divider: false;
+        service := SettingsButton {
+            x: parent.width - self.width - 14px; y: 5px; width: max(112px, self.label-width); height: 28px;
+            text: GalleryStrings.texts[408];
+            clicked => { CaptureSettings.open-dialog(); CaptureSettings.dialog-open = true; }
+        }
+    }
+}
+
+component FieldLabel inherits Text {
+    height: 18px;
+    color: #334155; font-size: 12px; font-weight: 600;
+    overflow: elide; vertical-alignment: center;
+}
+
+component Field inherits RoundedLineEdit {
+    height: 34px;
+    surrounding-background: #ffffff;
+    normal-outline-color: #cbd5e1;
+}
+
+export component TranslationServiceDialog inherits Rectangle {
+    private property <bool> own: CaptureSettings.source == 1;
+    private property <bool> offers-download: CaptureSettings.source == 0 && CaptureSettings.system-translation;
+    background: #0f172a52;
+    function close() { CaptureSettings.dialog-open = false; CaptureSettings.key = ""; }
+    TouchArea { }
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape { root.close(); return accept; }
+            return reject;
+        }
+    }
+    DialogSurface {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 32px, 480px);
+        height: min(parent.height - 24px, 54px + 28px + body.preferred-height + 56px);
+        border-radius: 16px; outline-color: #cbd5e1; background: #eef2f7;
+        clip: true;
+        TouchArea { }
+        Rectangle {
+            y: 0px; width: parent.width; height: 54px;
+            background: #ffffff;
+            Text {
+                x: 20px; width: parent.width - 76px; height: 53px;
+                text: GalleryStrings.texts[534]; font-size: 16px; font-weight: 700; color: #0f172a;
+                vertical-alignment: center; overflow: elide;
+            }
+            IconButton {
+                x: parent.width - 48px; y: 12px; width: 30px; height: 30px;
+                icon: FontAwesomeIcons.xmark; icon-size: 13px; icon-color: #64748b;
+                normal-background: #f8fafc; hover-background: #f1f5f9; pressed-background: #e2e8f0;
+                accessible-role: button; accessible-label: GalleryStrings.texts[33];
+                clicked => { root.close(); }
+            }
+            Rectangle { y: 53px; width: parent.width; height: 1px; background: #e2e8f0; }
+        }
+        FlatSurface {
+            x: 20px; y: 68px; width: parent.width - 40px; height: parent.height - 54px - 28px - 56px;
+            background: #ffffff; border-radius: 14px; outline-color: #e2e8f0;
+            clip: true;
+            ScrollView {
+                width: parent.width; height: parent.height;
+                content-width: self.visible-width;
+                content-height: max(self.visible-height, body.preferred-height);
+                horizontal-scrollbar-policy: always-off;
+                vertical-scrollbar-policy: as-needed;
+                body := VerticalLayout {
+                    x: 0px; y: 0px;
+                    width: parent.width; height: self.preferred-height;
+                    padding: 14px; spacing: 8px;
+                    SettingsSelect {
+                        width: parent.width - 28px; height: 32px;
+                        model: [CaptureSettings.source-name(0), CaptureSettings.source-name(1), CaptureSettings.source-name(2)];
+                        current-index <=> CaptureSettings.source;
+                        selected(index) => { CaptureSettings.message = ""; }
+                    }
+                    Text {
+                        text: root.own ? GalleryStrings.texts[545]
+                            : CaptureSettings.source == 0
+                            ? (CaptureSettings.windows ? GalleryStrings.texts[544] : GalleryStrings.texts[543]) : "";
+                        font-size: 11px; color: #64748b; wrap: word-wrap;
+                    }
+                    if root.offers-download: HorizontalLayout {
+                        alignment: start;
+                        SettingsButton {
+                            width: max(120px, self.label-width); height: 30px;
+                            text: GalleryStrings.texts[546];
+                            clicked => { CaptureSettings.download-system-translation(); }
+                        }
+                    }
+                    if root.own: HorizontalLayout {
+                        spacing: 10px;
+                        FieldLabel { height: 32px; horizontal-stretch: 1; text: GalleryStrings.texts[542]; }
+                        SettingsSelect {
+                            width: 260px; height: 32px;
+                            model: ["DeepSeek", GalleryStrings.texts[547], GalleryStrings.texts[548], "Kimi", GalleryStrings.texts[549], "OpenAI", "Ollama"];
+                            current-index: -1;
+                            selected(index) => { CaptureSettings.preset(index); }
+                        }
+                    }
+                    if root.own: FieldLabel { text: GalleryStrings.texts[537]; }
+                    if root.own: Field {
+                        text <=> CaptureSettings.url;
+                        placeholder-text: "https://";
+                    }
+                    if root.own: FieldLabel { text: "API Key"; }
+                    if root.own: Field {
+                        text <=> CaptureSettings.key;
+                        input-type: InputType.password;
+                        placeholder-text: CaptureSettings.key-saved ? GalleryStrings.texts[541] : "";
+                    }
+                    if root.own: FieldLabel { text: GalleryStrings.texts[538]; }
+                    if root.own: HorizontalLayout {
+                        spacing: 8px;
+                        Field { horizontal-stretch: 1; text <=> CaptureSettings.model; }
+                        SettingsButton {
+                            width: max(96px, self.label-width); height: 34px;
+                            text: GalleryStrings.texts[539];
+                            enabled: !CaptureSettings.busy;
+                            clicked => { CaptureSettings.list-models(); }
+                        }
+                    }
+                    if root.own && CaptureSettings.models.length > 0: SettingsSelect {
+                        width: parent.width - 28px; height: 32px;
+                        model: CaptureSettings.models;
+                        current-index: -1;
+                        maximum-popup-height: min(self.model.length * 23px + 8px, 200px);
+                        selected(index) => { CaptureSettings.model = CaptureSettings.models[index]; }
+                    }
+                    if CaptureSettings.message != "": Text {
+                        text: CaptureSettings.message;
+                        font-size: 12px; color: CaptureSettings.message-good ? #15803d : #dc2626; wrap: word-wrap;
+                    }
+                }
+            }
+        }
+        Rectangle {
+            y: parent.height - 56px; width: parent.width; height: 56px;
+            background: #ffffff;
+            Rectangle { y: 0px; width: parent.width; height: 1px; background: #e2e8f0; }
+            SettingsButton {
+                x: 20px; y: 12px; width: max(80px, self.label-width); height: 32px;
+                text: GalleryStrings.texts[540];
+                enabled: !CaptureSettings.busy;
+                clicked => { CaptureSettings.test(); }
+            }
+            save := SettingsButton {
+                x: parent.width - 20px - self.width; y: 12px; width: max(92px, self.label-width); height: 32px;
+                primary: true; text: GalleryStrings.texts[34];
+                clicked => { if CaptureSettings.save() { root.close(); } }
+            }
+            SettingsButton {
+                x: save.x - 10px - self.width; y: 12px; width: max(80px, self.label-width); height: 32px;
+                text: GalleryStrings.texts[33];
+                clicked => { root.close(); }
+            }
+        }
+    }
+}

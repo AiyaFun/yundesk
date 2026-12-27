@@ -56,7 +56,8 @@ public:
   // clipboard value is complete and written. Bounded wait.
   ClipboardPasteGate& paste_gate() { return paste_gate_; }
   // UI thread only. Write to the OS clipboard without broadcasting to peers.
-  bool SetLocalTextWithoutSync(std::string text);
+  // `plain` text is written as it is, even if it looks like an encoded picture.
+  bool SetLocalTextWithoutSync(std::string text, bool plain = false);
   bool SetLocalFilesWithoutSync(const std::vector<std::string>& paths);
   bool SetLocalImageFileWithoutSync(const std::string& path);
   enum class LocalUpdate { Poll, Check, ExternalChange };
@@ -68,6 +69,9 @@ public:
   // viewer, even one made before it connected. False if it cannot be sent.
   bool SendLocalCopyTo(const std::string& remote_id);
   void SuppressLocalSyncFor(std::chrono::milliseconds duration);
+  bool LocalSyncSuppressed() const;
+  // The clipboard's change count after the last write of this controller.
+  uint64_t last_write() const { return last_write_; }
   // UI thread. Another feature needs the clipboard for a moment and puts the
   // contents back. Copies the user has made before are sent first; what happens
   // until the end is not. False if the contents could not be put back.
@@ -128,6 +132,7 @@ private:
   bool HasLocalRecipient();
 
   GuiRuntime &owner_;
+  uint64_t last_write_ = 0;
   uint32_t event_type_ = 0;
   std::atomic<bool> events_enabled_{false};
   // Zero disables content. A fresh generation on resume rejects callbacks that

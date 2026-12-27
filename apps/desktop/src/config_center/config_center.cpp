@@ -310,6 +310,10 @@ int ConfigCenter::Load(LoadMode mode) {
     privacy_mode = PrivacyScreenMode::black;
   privacy_screen_mode_.store(privacy_mode);
   mute_local_audio_.store(ini_->GetBoolValue(section_, "mute_local_audio", false));
+  capture_tools_enabled_.store(ini_->GetBoolValue(section_, "capture_tools_enabled", false));
+  translation_service_ = {ini_->GetValue(section_, "translation_source", "auto"),
+                          ini_->GetValue(section_, "translation_model_url", ""),
+                          ini_->GetValue(section_, "translation_model_name", "")};
   lock_on_disconnect_.store(
       ini_->GetBoolValue(section_, "lock_on_disconnect", false));
   trusted_devices_only_.store(
@@ -501,6 +505,10 @@ int ConfigCenter::Save() {
   ini_->SetBoolValue(section_, "privacy_black_screen", privacy_mode == PrivacyScreenMode::black);
   ini_->SetBoolValue(section_, "privacy_display_off", privacy_mode == PrivacyScreenMode::display_off);
   ini_->SetBoolValue(section_, "mute_local_audio", mute_local_audio_.load());
+  ini_->SetBoolValue(section_, "capture_tools_enabled", capture_tools_enabled_.load());
+  ini_->SetValue(section_, "translation_source", translation_service_.source.c_str());
+  ini_->SetValue(section_, "translation_model_url", translation_service_.model_url.c_str());
+  ini_->SetValue(section_, "translation_model_name", translation_service_.model_name.c_str());
   ini_->SetBoolValue(section_, "lock_on_disconnect", lock_on_disconnect_.load());
   ini_->SetBoolValue(section_, "trusted_devices_only", trusted_devices_only_.load());
   ini_->SetBoolValue(section_, "save_remote_previews",
@@ -991,6 +999,23 @@ int ConfigCenter::SetMuteLocalAudio(bool enabled) {
   return 0;
 }
 
+int ConfigCenter::SetCaptureToolsEnabled(bool enabled) {
+  if (capture_tools_enabled_.load() == enabled) return 0;
+  if (StoreValues({{"capture_tools_enabled", enabled ? "true" : "false"}}) != 0) return -1;
+  capture_tools_enabled_.store(enabled);
+  return 0;
+}
+
+int ConfigCenter::SetTranslationService(const TranslationService& service) {
+  if (StoreValues({{"translation_source", service.source},
+                   {"translation_model_url", service.model_url},
+                   {"translation_model_name", service.model_name}}) != 0) {
+    return -1;
+  }
+  translation_service_ = service;
+  return 0;
+}
+
 int ConfigCenter::SetLockOnDisconnect(bool enabled) {
   if (StoreValues({{"lock_on_disconnect", enabled ? "true" : "false"}}) != 0)
     return -1;
@@ -1038,6 +1063,15 @@ int ConfigCenter::SetClipboardSyncEnabled(bool enabled) {
   if (StoreValues({{"clipboard_sync_enabled", enabled ? "true" : "false"}}) != 0) return -1;
   clipboard_sync_enabled_.store(enabled);
   return 0;
+}
+
+std::string ConfigCenter::GetClipSyncSettings() const {
+  return ini_->GetValue(section_, "clip_sync", "");
+}
+
+int ConfigCenter::SetClipSyncSettings(const std::string& json) {
+  if (GetClipSyncSettings() == json) return 0;
+  return StoreValues({{"clip_sync", json}});
 }
 
 bool ConfigCenter::IsDeviceClipboardSyncEnabled(const std::string& device) const {

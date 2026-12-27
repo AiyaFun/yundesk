@@ -269,7 +269,7 @@ public final class AndroidScreenHostService extends Service {
                 try {
                     ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
                     if (cm != null) {
-                        cm.setPrimaryClip(ClipData.newUri(cr, "YunDesk Image", finalUri));
+                        cm.setPrimaryClip(ClipSync.fromSession(ClipData.newUri(cr, "YunDesk Image", finalUri)));
                     }
                 } catch (Exception ignored) {}
                 Toast.makeText(context, L10n.tr("截图/图片已写入手机剪贴板与相册：") + finalName, Toast.LENGTH_SHORT).show();

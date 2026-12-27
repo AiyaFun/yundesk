@@ -1,4 +1,5 @@
 #include <napi/native_api.h>
+#include "mobile_clip.h"
 #include "mobile_session.h"
 #include <cstring>
 #include <string>
@@ -90,6 +91,23 @@ napi_value ReadCommand(napi_env env, napi_callback_info info, bool layout) {
 }
 napi_value Command(napi_env env, napi_callback_info info) { return ReadCommand(env, info, false); }
 napi_value GameLayout(napi_env env, napi_callback_info info) { return ReadCommand(env, info, true); }
+// Unlike a command for a session, a text to share has no limit.
+napi_value ClipCommand(napi_env env, napi_callback_info info) {
+  size_t count = 1, size = 0; napi_value argument, result;
+  if (napi_get_cb_info(env, info, &count, &argument, nullptr, nullptr) != napi_ok || count != 1 ||
+      napi_get_value_string_utf8(env, argument, nullptr, 0, &size) != napi_ok) {
+    napi_throw_type_error(env, nullptr, "Expected a JSON command string"); return nullptr;
+  }
+  std::string value(size + 1, '\0');
+  napi_get_value_string_utf8(env, argument, value.data(), value.size(), &size); value.resize(size);
+  crossdesk::harmony::MobileClipCommand(value);
+  napi_get_undefined(env, &result); return result;
+}
+napi_value ClipPoll(napi_env env, napi_callback_info) {
+  const std::string data = crossdesk::harmony::MobileClipPoll();
+  napi_value result;
+  napi_create_string_utf8(env, data.data(), data.size(), &result); return result;
+}
 napi_value Poll(napi_env env, napi_callback_info) {
   const std::string data = crossdesk::harmony::MobilePoll();
   napi_value result;
@@ -113,6 +131,8 @@ napi_value Init(napi_env env, napi_value exports) {
     {"mobileGenerateTrustKey", nullptr, TrustKey, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"mobileTrustInfo", nullptr, TrustInfo, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"mobileGameLayout", nullptr, GameLayout, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"mobileClipCommand", nullptr, ClipCommand, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"mobileClipPoll", nullptr, ClipPoll, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"mobileCommand", nullptr, Command, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"mobileCursorPixels", nullptr, CursorPixels, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"mobilePoll", nullptr, Poll, nullptr, nullptr, nullptr, napi_default, nullptr}};

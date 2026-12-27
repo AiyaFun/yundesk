@@ -14,6 +14,7 @@
 #include "filesystem_utf8.h"
 #include "rd_log.h"
 #include "runtime/gui_runtime.h"
+#include "localization.h"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -34,6 +35,8 @@ using Json = nlohmann::json;
 constexpr size_t kMaxTerminalLines = 600;
 constexpr size_t kMaxOutputChunkBytes = 8192;
 constexpr char kCwdMarker[] = "__YUNDESK_CWD__:";
+constexpr char kHostBusyNotice[] =
+    "[上一条命令仍在运行，请先点击「中断 Ctrl+C」后再执行新命令]\n";
 
 std::string SanitizeUtf8(std::string_view input) {
   std::string out;
@@ -292,7 +295,7 @@ bool RemoteTerminalController::RequestOpen(const std::string& remote_id, bool he
     std::lock_guard lock(client_mutex_);
     auto& st = client_states_[remote_id];
     if (st.lines.empty()) {
-      st.lines.push_back({"sys", "正在建立端到端加密远程终端通道（免进桌面画面）…"});
+      st.lines.push_back({"sys", localization::Tr("正在建立端到端加密远程终端通道（免进桌面画面）…")});
       ++st.revision;
     }
     st.open_sent = true;
@@ -337,7 +340,7 @@ bool RemoteTerminalController::ExecuteCommand(const std::string& remote_id,
     std::lock_guard lock(client_mutex_);
     auto& st = client_states_[remote_id];
     st.running = false;
-    AppendClientOutput(st, "err", "[连接尚未就绪，请等待加密通道连通后重试]", true);
+    AppendClientOutput(st, "err", "[" + localization::Tr("连接尚未就绪，请等待加密通道连通后重试") + "]", true);
     return false;
   }
   return true;
@@ -347,7 +350,7 @@ bool RemoteTerminalController::SendInterrupt(const std::string& remote_id) {
   {
     std::lock_guard lock(client_mutex_);
     auto& st = client_states_[remote_id];
-    AppendClientOutput(st, "sys", "^C (正在向远端进程组发送中断信号…)", true);
+    AppendClientOutput(st, "sys", "^C (" + localization::Tr("正在向远端进程组发送中断信号…") + ")", true);
   }
   const std::string msg = Json{
       {"type", "yundesk_terminal"},
@@ -428,7 +431,7 @@ bool RemoteTerminalController::HandleMessage(const std::string& remote_id,
       if (first_ready) {
         AppendClientOutput(
             st, "sys",
-            "已直连远端终端 · " + st.remote_os + " (" + st.remote_shell + ") · " +
+            localization::Tr("已直连远端终端") + " · " + st.remote_os + " (" + st.remote_shell + ") · " +
                 st.remote_user + "@" + st.remote_host,
             true);
       } else {
@@ -440,7 +443,11 @@ bool RemoteTerminalController::HandleMessage(const std::string& remote_id,
       const std::string stream = msg.value("stream", std::string("stdout"));
       const std::string chunk = msg.value("data", std::string{});
       if (!chunk.empty()) {
-        AppendClientOutput(st, stream == "stderr" ? "err" : "out", chunk, false);
+        // The host writes this notice in Chinese; everything else is command output.
+        const bool busy_notice = stream == "stderr" && chunk == kHostBusyNotice;
+        AppendClientOutput(st, stream == "stderr" ? "err" : "out",
+                           busy_notice ? "[" + localization::Tr("上一条命令仍在运行，请先点击「中断 Ctrl+C」后再执行新命令") + "]\n"
+                                       : chunk, false);
       }
       return true;
     }
@@ -454,7 +461,7 @@ bool RemoteTerminalController::HandleMessage(const std::string& remote_id,
         st.partial_line.clear();
       }
       if (code != 0) {
-        AppendClientOutput(st, "err", "[命令退出码: " + std::to_string(code) + "]", true);
+        AppendClientOutput(st, "err", "[" + localization::Tr("命令退出码: {0}", {std::to_string(code)}) + "]", true);
       } else {
         ++st.revision;
       }
@@ -528,7 +535,7 @@ bool RemoteTerminalController::HandleMessage(const std::string& remote_id,
           {"op", "output"},
           {"id", cmd_id},
           {"stream", "stderr"},
-          {"data", "[上一条命令仍在运行，请先点击「中断 Ctrl+C」后再执行新命令]\n"}}.dump();
+          {"data", kHostBusyNotice}}.dump();
       SendJsonToController(remote_id, busy_msg);
       return true;
     }

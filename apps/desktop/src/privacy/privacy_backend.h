@@ -18,6 +18,7 @@ struct PrivacyScreenText {
   bool allow_local_unlock = true;
   bool black_screen = false;
   bool display_off = false;  // Selected when starting privacy; held until recovery.
+  std::string brand = "YunDesk remote control in progress";
 };
 
 struct PrivacyCapabilities {

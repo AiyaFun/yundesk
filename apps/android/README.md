@@ -221,6 +221,22 @@ Android 版本满足要求不代表固件提供画中画，部分低内存模式
 
 采集时间的有效性在接收时检查，本机解码和显示等待计入画面延时；真实延时超过 5 秒也会继续显示，不会当成无效时间戳过滤。显示线程复用解码器的 CPU NV12 缓冲区，只保留一帧待显示画面，切换显示器或 Surface 时清除旧帧，会话结束时先停止显示线程再销毁原生连接。
 
+## 跨设备复制粘贴
+
+入口在 **设置 → 跨设备复制粘贴**，默认关闭；账号下还有其他设备时，首页提示一次。开启后，`ClipSyncService`（`specialUse` 前台服务）保持连接：划掉最近任务不停止，开机和更新后自动启动，换网后重新查找设备。内容只在局域网内用 TLS 直接传输。引擎是三端共用的 [`libs/clipsync`](../../libs/clipsync)，JNI 桥在 `native/clip_bridge.cpp`，设计见 [常驻剪贴板同步](../../docs/clipboard-sync-design.md)。
+
+Android 10 起，后台应用不能读剪贴板，所以由用户点一下发送，不需要任何授权：
+
+- 选中文字后，点系统菜单里的“发到电脑”（`ACTION_PROCESS_TEXT`）。
+- 复制后，点常驻通知里的“发送剪贴板”（`ClipSendActivity` 到前台读一次）。
+- 切回 YunDesk 时也会读取一次。Android 8、9 允许后台读取，会自动发送。
+
+- 标记为敏感的内容（`EXTRA_IS_SENSITIVE`）、远控会话写入的内容不会同步；YunDesk 自己写入的内容带标记，不会发回去。
+- 文字和 64 MiB 以内的图片自动接收。视频、文件和更大的图片先显示预览，点“下载”才传输，保存在私有缓存，被新内容取代 10 分钟后清理。
+- 其他应用中的“分享 → YunDesk”直接从原位置读取。来源是管道或大小未知时（部分网盘应用），会先写入一个没有文件名的临时文件。
+- `targetSdk` 为 36 时不需要也不应申请本地网络权限。升到 37 后，要在运行时申请 `ACCESS_LOCAL_NETWORK`，否则连不上局域网设备，IP 直连同样受影响（[官方说明](https://developer.android.com/privacy-and-security/local-network-permission)）。
+- 亮屏时每 15 秒一次心跳，熄屏后 60 秒，并释放组播锁。只在处理内容或传输时短暂持有唤醒锁。
+
 ## 隐私授权
 
 未完成隐私授权时，首次打开或从后台返回应用会自动显示离线隐私政策；需要主动勾选阅读并同意后才能联网，与 iOS 一致。暂不同意后，本次停留不会反复弹窗，仍可浏览设置和本地连接记录。设置 → 隐私 → 隐私与授权可离线查看政策或撤回授权；撤回后下次进入应用会再次提示。
@@ -259,6 +275,7 @@ python3 test/run_native.py
 
 测试源码、资源和检查入口统一位于 `test/`：
 
+- `test/unit/java/`：在电脑的 JVM 上运行，执行 `./gradlew :app:testDebugUnitTest`。其中剪贴板同步的整条流程（引擎、JNI 桥、服务、剪贴板、分享和通知）使用 Robolectric，要先用 `python3 test/build_host.py` 编译本机版的引擎，否则跳过。
 - `test/native/`：本机 C++ 协议、帧队列与画面延时回归，由 `test/run_native.py` 编译运行。
 - `test/android/java/`：非 UI 的 Android 功能回归，覆盖需要 Android API 或 JNI 的逻辑，包括设备在线状态刷新、过期与信令重连。Gradle 的 `androidTest` 源集显式引用此目录。
 - `test/android/assets/tls/`：本机环回 TLS 测试证书，仅进入测试 APK。

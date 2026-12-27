@@ -18,6 +18,27 @@ bool CaptureToolkit::Initialize(const std::string& save_dir,
 
 void CaptureToolkit::Shutdown() {}
 
+void CaptureToolkit::SetEnabled(bool) {}
+
+bool CaptureToolkit::IsEnabled() const { return false; }
+
+void CaptureToolkit::SetTranslation(const capture::TranslationSettings&) {}
+
+void CaptureToolkit::TestTranslation(const capture::TranslationSettings&,
+                                     std::function<void(bool, const std::string&)> done) {
+  if (done) done(false, {});
+}
+
+void CaptureToolkit::ListTranslationModels(
+    const capture::ModelService&,
+    std::function<void(const std::vector<std::string>&, const std::string&)> done) {
+  if (done) done({}, {});
+}
+
+bool CaptureToolkit::HasSystemTranslation() { return false; }
+
+void CaptureToolkit::DownloadSystemTranslation() {}
+
 void CaptureToolkit::SetClipboardBorrowing(ClipboardBorrowing) {}
 
 bool CaptureToolkit::AutoTranslateSelection() const { return false; }

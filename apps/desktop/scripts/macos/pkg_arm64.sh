@@ -84,8 +84,8 @@ mkdir -p build_pkg_temp
 mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
 cp "${EXECUTABLE_PATH}" "${MACOS_DIR}/${APP_NAME_UPPER}"
-cp "$(dirname "${EXECUTABLE_PATH}")/crossdesk_updater" "${MACOS_DIR}/crossdesk_updater"
-chmod +x "${MACOS_DIR}/crossdesk_updater"
+cp "$(dirname "${EXECUTABLE_PATH}")/crossdesk_updater" "${MACOS_DIR}/YunDeskUpdater"
+chmod +x "${MACOS_DIR}/YunDeskUpdater"
 chmod +x "${MACOS_DIR}/${APP_NAME_UPPER}"
 
 if [ -f "${ICON_PATH}" ]; then
@@ -122,6 +122,12 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
     <string>应用需要录屏权限以捕获屏幕内容</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>用于在局域网内直接连接你的其他设备，进行远程控制和跨设备复制粘贴</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_yundesk-clip._tcp</string>
+    </array>
 </dict>
 </plist>
 EOF

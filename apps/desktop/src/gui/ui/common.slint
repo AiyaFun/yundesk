@@ -138,6 +138,7 @@ export global FontAwesomeIcons {
     out property <string> minus: "\u{f068}";
     out property <string> paperclip: "\u{f0c6}";
     out property <string> pen: "\u{f304}";
+    out property <string> power-off: "\u{f011}";
     out property <string> rotate: "\u{f2f1}";
     out property <string> share-nodes: "\u{f1e0}";
     out property <string> shield-halved: "\u{f3ed}";
@@ -533,6 +534,8 @@ export component PrimaryButton inherits FlatSurface {
     in property <string> text;
     in property <length> text-size: 12px;
     in property <bool> enabled: true;
+    // Width that shows the whole label, for buttons sized by their text.
+    out property <length> label-width: button-label.preferred-width + 24px;
     callback clicked;
 
     min-width: 72px;
@@ -545,7 +548,7 @@ export component PrimaryButton inherits FlatSurface {
     border-radius: UiRadius.control;
     animate background { duration: 120ms; }
 
-    Text {
+    button-label := Text {
         text: root.text;
         color: white;
         font-size: root.text-size;
@@ -564,6 +567,8 @@ export component SecondaryButton inherits FlatSurface {
     in property <string> text;
     in property <length> text-size: 12px;
     in property <bool> enabled: true;
+    // Width that shows the whole label, for buttons sized by their text.
+    out property <length> label-width: button-label.preferred-width + 24px;
     callback clicked;
 
     min-width: 72px;
@@ -577,7 +582,7 @@ export component SecondaryButton inherits FlatSurface {
     border-radius: UiRadius.control;
     animate background, outline-color { duration: 100ms; }
 
-    Text {
+    button-label := Text {
         text: root.text;
         color: root.enabled ? #303f55 : #949aa5;
         font-size: root.text-size;

@@ -149,8 +149,10 @@ struct MacTrayImpl {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"YunDesk"];
     [menu setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
 
-    if (trigger_capture) {
-      const bool zh = (language_index == 0);
+    if (trigger_capture && (!capture_enabled || capture_enabled())) {
+      const auto tr = [this](const char *text) {
+        return localization::Literal(text, language_index);
+      };
       const bool recording = is_recording && is_recording();
       std::string hk;
       if (shortcut_label) {
@@ -158,8 +160,8 @@ struct MacTrayImpl {
         if (hk == "未设置") hk.clear();
       }
       std::string main_label = recording
-          ? (zh ? "停止录制" : "Stop Recording")
-          : (zh ? "截图 / 录屏 / 翻译" : "Screenshot / Record / Translate");
+          ? tr("停止录制")
+          : tr("截图 / 录屏 / 翻译");
       if (!hk.empty()) main_label += "  " + hk;
 
       NSMenuItem *capture_item = [[NSMenuItem alloc]
@@ -171,7 +173,7 @@ struct MacTrayImpl {
       [menu addItem:capture_item];
 
       // 5 = CaptureMode::TranslateSelection
-      std::string translate_label = zh ? "翻译选中的文字" : "Translate Selected Text";
+      std::string translate_label = tr("翻译选中的文字");
       if (shortcut_label) {
         const std::string key = shortcut_label(5);
         if (!key.empty() && key != "未设置") translate_label += "  " + key;
@@ -186,8 +188,7 @@ struct MacTrayImpl {
 
       if (auto_translate && set_auto_translate) {
         NSMenuItem *auto_item = [[NSMenuItem alloc]
-            initWithTitle:NSStringFromUtf8(zh ? "选中文字后自动翻译"
-                                              : "Translate Text When Selected")
+            initWithTitle:NSStringFromUtf8(tr("选中文字后自动翻译"))
                    action:@selector(toggleAutoTranslate:)
             keyEquivalent:@""];
         [auto_item setState:auto_translate() ? NSControlStateValueOn
@@ -197,7 +198,7 @@ struct MacTrayImpl {
       }
 
       if (open_shortcut_settings) {
-        NSString *sc_title = NSStringFromUtf8(zh ? "截图与翻译设置..." : "Capture & Translate Settings...");
+        NSString *sc_title = NSStringFromUtf8(tr("截图与翻译设置..."));
         NSMenuItem *sc_item = [[NSMenuItem alloc] initWithTitle:sc_title
                                                          action:@selector(openCaptureShortcuts:)
                                                   keyEquivalent:@""];
@@ -256,13 +257,15 @@ struct MacTrayImpl {
                          std::function<std::string(int)> shortcut_label_fn,
                          std::function<void()> open_shortcuts_fn,
                          std::function<bool()> auto_translate_fn,
-                         std::function<void(bool)> set_auto_translate_fn) {
+                         std::function<void(bool)> set_auto_translate_fn,
+                         std::function<bool()> enabled_fn) {
     trigger_capture = std::move(trigger_mode);
     is_recording = std::move(is_recording_fn);
     shortcut_label = std::move(shortcut_label_fn);
     open_shortcut_settings = std::move(open_shortcuts_fn);
     auto_translate = std::move(auto_translate_fn);
     set_auto_translate = std::move(set_auto_translate_fn);
+    capture_enabled = std::move(enabled_fn);
   }
 
   void ToggleAutoTranslate() {
@@ -385,6 +388,7 @@ struct MacTrayImpl {
   std::function<void()> open_shortcut_settings;
   std::function<bool()> auto_translate;
   std::function<void(bool)> set_auto_translate;
+  std::function<bool()> capture_enabled;
   std::string tooltip;
   int language_index = 0;
   NSStatusItem *status_item = nil;
@@ -451,12 +455,13 @@ void MacTray::SetCaptureActions(std::function<void(int)> trigger_mode,
                                 std::function<std::string(int)> shortcut_label,
                                 std::function<void()> open_shortcut_settings,
                                 std::function<bool()> auto_translate,
-                                std::function<void(bool)> set_auto_translate) {
+                                std::function<void(bool)> set_auto_translate,
+                                std::function<bool()> enabled) {
   impl_->SetCaptureActions(std::move(trigger_mode), std::move(is_recording),
                            std::move(shortcut_label),
                            std::move(open_shortcut_settings),
                            std::move(auto_translate),
-                           std::move(set_auto_translate));
+                           std::move(set_auto_translate), std::move(enabled));
 }
 
 }  // namespace crossdesk

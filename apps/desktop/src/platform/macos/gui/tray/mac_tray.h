@@ -45,7 +45,9 @@ class MacTray {
                          std::function<std::string(int)> shortcut_label = {},
                          std::function<void()> open_shortcut_settings = {},
                          std::function<bool()> auto_translate = {},
-                         std::function<void(bool)> set_auto_translate = {});
+                         std::function<void(bool)> set_auto_translate = {},
+                         // Nothing is shown while the tools are off.
+                         std::function<bool()> enabled = {});
 
  private:
   std::unique_ptr<MacTrayImpl> impl_;

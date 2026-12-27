@@ -39,6 +39,10 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_yundesk-clip._tcp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>YunDesk uses the local network to discover and establish native P2P remote desktop and file transfer connections.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
@@ -68,5 +72,7 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>YunDeskAppGroup</key>
+	<string>$(YUNDESK_APP_GROUP)</string>
 </dict>
 </plist>

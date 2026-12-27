@@ -1,0 +1,17 @@
+{
+  "name": "yundesk-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "releases": "node scripts/releases.mjs",
+    "check": "node scripts/check-dist.mjs",
+    "check:live": "node scripts/check-dist.mjs https://yundesk-pub.iyunci.cn"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "5.3.2",
+    "astro": "7.3.8"
+  }
+}

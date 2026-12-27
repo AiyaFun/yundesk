@@ -449,4 +449,111 @@
     <string name="text_7eb336e42cb5076b" formatted="false">"Automatisch"</string>
     <string name="text_055a6b3a3de7a788" formatted="false">"Querformat"</string>
     <string name="text_c35bd83b94b433f4" formatted="false">"Hochformat"</string>
+    <string name="text_ddd2f956f69d5698" formatted="false">"Geräteübergreifendes Kopieren und Einfügen"</string>
+    <string name="text_9db866c9095bba1b" formatted="false">"Auf anderen Geräten kopiert"</string>
+    <string name="text_fd4adea3381322e3" formatted="false">"Fortsetzen"</string>
+    <string name="text_59f7aebf42e6d1b3" formatted="false">"1 Stunde pausieren"</string>
+    <string name="text_450d120c805af7ab" formatted="false">"Geräteübergreifendes Kopieren und Einfügen wurde beendet"</string>
+    <string name="text_0f1eef2da723d6e8" formatted="false">"Tippen, um YunDesk zu öffnen und fortzufahren"</string>
+    <string name="text_4e5d1b1d205b4303" formatted="false">"Von {0}"</string>
+    <string name="text_7613a78a258cf4c0" formatted="false">"Auf einem anderen Gerät Kopiertes ist angekommen"</string>
+    <string name="text_4673a23061656125" formatted="false">"Laden"</string>
+    <string name="text_52eb0fb9c3d75ae3" formatted="false">"Teilen…"</string>
+    <string name="text_84448041cb99d37c" formatted="false">"Empfang {0}"</string>
+    <string name="text_6a8b3abc8cf393f6" formatted="false">"Bereit zum Einfügen"</string>
+    <string name="text_a83b265a3b0ad39d" formatted="false">"Zum Kopieren tippen, dann einfügen"</string>
+    <string name="text_be02482744d4900a" formatted="false">"Tippen und App zum Senden auswählen"</string>
+    <string name="text_6d37848286437629" formatted="false">"Bereit zum Einfügen. Falls das nicht geht, zum Senden tippen"</string>
+    <string name="text_b5ea19b1e15a534a" formatted="false">"Einfügen ohne Tippen auf die Mitteilung"</string>
+    <string name="text_de34babf9ec522d4" formatted="false">"Empfangenes kommt von selbst in die Zwischenablage. Erfordert „Über anderen Apps einblenden“; beim Tippen kann die Tastatur kurz flackern"</string>
+    <string name="text_80df42db8384a48a" formatted="false">"Zwischenablage konnte nicht beschrieben werden. Bitte erneut versuchen"</string>
+    <string name="text_fd5604fb98da8868" formatted="false">"Empfangen"</string>
+    <string name="text_a53a70aab1ebeb35" formatted="false">"Zu wenig Speicherplatz"</string>
+    <string name="text_0b85fdec9d5c0077" formatted="false">"Fehlgeschlagen. Das andere Gerät ist vielleicht offline oder die Datei wurde geändert"</string>
+    <string name="text_f02c9d344740924a" formatted="false">"{0} teilt jetzt Ihre Zwischenablage"</string>
+    <string name="text_65e65c754c7f763b" formatted="false">"Der Schlüssel von {0} hat sich geändert. Der Abgleich wurde angehalten"</string>
+    <string name="text_0c2700463dc1d492" formatted="false">"{0} Objekte ausgelassen: Verknüpfungen oder keine Leserechte"</string>
+    <string name="text_14b69bd6eeb0839b" formatted="false">"Text"</string>
+    <string name="text_d24c10d37db0feea" formatted="false">"Bild"</string>
+    <string name="text_7ec8487372ddd833" formatted="false">"{0} Dateien"</string>
+    <string name="text_3cffa9757b693b52" formatted="false">"Deaktiviert"</string>
+    <string name="text_eb0c326b60ae897a" formatted="false">"Pausiert"</string>
+    <string name="text_d9ec941d9f623ce9" formatted="false">"{0} Geräte verbunden"</string>
+    <string name="text_a2e1026d0ca0c99d" formatted="false">"Der Kontodienst erkennt Ihre Geräte noch nicht. Bitte koppeln Sie sie"</string>
+    <string name="text_baf1cde3ecbf6016" formatted="false">"Kein Gerät verbunden"</string>
+    <string name="text_897e6ff681bd245d" formatted="false">"Zwischenablage auf meinen Geräten gemeinsam nutzen"</string>
+    <string name="text_d8c1cee3427c417c" formatted="false">"Pausieren, bis ich fortsetze"</string>
+    <string name="text_8d840c0f43a6cb7c" formatted="false">"Auf einem Gerät kopieren, auf einem anderen einfügen. Inhalte gehen direkt über das lokale Netzwerk, nie über einen Server."</string>
+    <string name="text_1b0a2d14df2d184c" formatted="false">"Zuletzt empfangen"</string>
+    <string name="text_1471ea1628b6b644" formatted="false">"Der Inhalt wurde bereits entfernt. Bitte erneut kopieren"</string>
+    <string name="text_fa906926d9b9c89d" formatted="false">"In „Downloads“ speichern"</string>
+    <string name="text_00dbb3aa29897042" formatted="false">"{0} Dateien in „Downloads/YunDesk“ gespeichert"</string>
+    <string name="text_e1506406a5bd8f02" formatted="false">"Gerät"</string>
+    <string name="text_cb406cc2cdc0c2c5" formatted="false">"Es ist mein Gerät"</string>
+    <string name="text_59b47b0be621c90d" formatted="false">"Entkoppeln"</string>
+    <string name="text_4301c2a30a4e6916" formatted="false">"Neues Gerät koppeln"</string>
+    <string name="text_2b35e54534699380" formatted="false">"Gerät nicht gefunden? IP-Adresse eingeben"</string>
+    <string name="text_4031dfc2bb7e3ee8" formatted="false">"Geräte mit demselben Konto erscheinen hier von selbst und müssen nicht gekoppelt werden."</string>
+    <string name="text_5be0323e8adcaeae" formatted="false">"Verbunden"</string>
+    <string name="text_c97ace8bc6be8363" formatted="false">"Ausgeschaltet"</string>
+    <string name="text_e9f96218fdade6cc" formatted="false">"Schlüssel geändert. Ist es noch Ihr Gerät?"</string>
+    <string name="text_b4963202843459e4" formatted="false">"Im Hintergrund, gleicht beim Öffnen von YunDesk ab"</string>
+    <string name="text_8be0ea36a9bba286" formatted="false">"Verbinden…"</string>
+    <string name="text_1fbae555904de0ad" formatted="false">"Kontodienst nicht erreichbar"</string>
+    <string name="text_43a22c681091ea12" formatted="false">"Nicht gefunden, vielleicht in einem anderen Netzwerk"</string>
+    <string name="text_d84409f87102dd9b" formatted="false">"Öffnen Sie diese Seite auch auf dem anderen Gerät, wählen Sie „Neues Gerät koppeln“ und dann unten das Gerät."</string>
+    <string name="text_b9a4ce0aa83e88f3" formatted="false">"Geräte in der Nähe werden gesucht…"</string>
+    <string name="text_38b7e5a8613de07f" formatted="false">"Warten auf das andere Gerät…"</string>
+    <string name="text_a0ea9b6632e06368" formatted="false">"Zeigen beide Geräte dieselben Ziffern?"</string>
+    <string name="text_c891dd70272a7b60" formatted="false">"Verschieden"</string>
+    <string name="text_9dc5c0158d9f5359" formatted="false">"Gleich"</string>
+    <string name="text_ded30bf229ccfa44" formatted="false">"Adresse des anderen Geräts eingeben"</string>
+    <string name="text_fb09076b197617ed" formatted="false">"Für VPNs und Netzwerke, in denen sich Geräte nicht finden. Das andere Gerät muss bereits in der Liste oben stehen."</string>
+    <string name="text_7a8a11ead50742a2" formatted="false">"Hinzufügen"</string>
+    <string name="text_93950bc60378d797" formatted="false">"Was geteilt wird"</string>
+    <string name="text_241544d3740686b7" formatted="false">"Videos und Dateien"</string>
+    <string name="text_bb3861bb4e85a250" formatted="false">"Übertragung erst nach Tippen auf „Herunterladen“"</string>
+    <string name="text_f402df384379d90c" formatted="false">"Vorschau zeigen, wenn Bilder oder Dateien ankommen"</string>
+    <string name="text_13b117931ae10dcf" formatted="false">"Videos und Dateien senden: in einer anderen App auf „Teilen“ tippen und YunDesk wählen."</string>
+    <string name="text_7891f9879d5169a7" formatted="false">"Nach dem Kopieren in anderen Apps"</string>
+    <string name="text_9369085445e569a2" formatted="false">"Wird automatisch an deine Geräte gesendet"</string>
+    <string name="text_a6928ee6c763f951" formatted="false">"Im Hintergrund weiterlaufen"</string>
+    <string name="text_f3ed43fb682bd0b4" formatted="false">"Keine Akku-Optimierung"</string>
+    <string name="text_75d889ac43a261ad" formatted="false">"Erlaubt"</string>
+    <string name="text_59ab1dcd3a985810" formatted="false">"Bleibt bei ausgeschaltetem Bildschirm verbunden"</string>
+    <string name="text_ce7ef28b670ade58" formatted="false">"Zulassen"</string>
+    <string name="text_6120f390043931cb" formatted="false">"Automatischer Start"</string>
+    <string name="text_b07090be85ee4088" formatted="false">"Auf Telefonen von Xiaomi, Huawei, OPPO, vivo usw. in den App-Infos automatischen Start und Hintergrundaktivität erlauben"</string>
+    <string name="text_93112c231d6a7c6b" formatted="false">"Einstellungen öffnen"</string>
+    <string name="text_4b6ded8a7f181397" formatted="false">"Benachrichtigung"</string>
+    <string name="text_358f566fefccd929" formatted="false">"Zeigt empfangene Bilder und Dateien an"</string>
+    <string name="text_4d1900aee4090338" formatted="false">"Diese Einstellung lässt sich auf diesem Telefon nicht öffnen"</string>
+    <string name="text_32c33b7a3aeb67d6" formatted="false">"Ihre Geräte können sich eine Zwischenablage teilen"</string>
+    <string name="text_7934b0844d31634c" formatted="false">"In Ihrem Konto sind {0} weitere Geräte. Ist dies aktiv, kopieren Sie auf einem und fügen auf dem anderen ein. Inhalte gehen direkt über das lokale Netzwerk; Kennwörter aus Kennwortmanagern werden nicht übertragen."</string>
+    <string name="text_869e0b7e8fa4efbc" formatted="false">"Jetzt nicht"</string>
+    <string name="text_8da97ddda990e7c4" formatted="false">"Einschalten"</string>
+    <string name="text_00f8434e0d5d5ca1" formatted="false">"Es gibt nichts zu senden"</string>
+    <string name="text_e171cf9edce337c1" formatted="false">"Zuerst geräteübergreifendes Kopieren und Einfügen aktivieren"</string>
+    <string name="text_07c3e915bd2e931c" formatted="false">"Aktivieren"</string>
+    <string name="text_d76a446829d5162f" formatted="false">"An {0} Geräte gesendet"</string>
+    <string name="text_97ed8320ff9f9730" formatted="false">"Kein Gerät ist verbunden. Ein Gerät, das sich innerhalb von 10 Minuten verbindet, erhält es"</string>
+    <string name="text_5807b7018949a37d" formatted="false">"Senden wird vorbereitet…"</string>
+    <string name="text_53308c14f64dd46f" formatted="false">"Android lässt YunDesk nicht ins lokale Netzwerk. App-Berechtigungen und VPN prüfen"</string>
+    <string name="text_b181e2b5787f1d11" formatted="false">"Viele Dateien: Nur die ersten {0} von {1} lassen sich auf einmal einfügen."</string>
+    <string name="text_e7e3c76eed43c339" formatted="false">"Viele Dateien: Nur die ersten {0} von {1} lassen sich auf einmal teilen."</string>
+    <string name="text_42a474d370bb4863" formatted="false">"Den Rest gibt es über „In „Downloads“ speichern“."</string>
+    <string name="text_18ecd3ecc1b1b0e4" formatted="false">"An Computer senden"</string>
+    <string name="text_5738f20d49d45f6e" formatted="false">"Zwischenablage senden"</string>
+    <string name="text_80b6d6dad0828078" formatted="false">"Das kam von einem Ihrer anderen Geräte und muss nicht gesendet werden"</string>
+    <string name="text_f443d4ad8f76fb40" formatted="false">"Passwörter und andere vertrauliche Inhalte werden nicht gesendet"</string>
+    <string name="text_3c68701f21eadeca" formatted="false">"Ein Tipp, keine Berechtigung nötig"</string>
+    <string name="text_7152f0ecf021e98a" formatted="false">"Text markieren und im Menü „An Computer senden“ antippen.\nBereits kopiert? „Zwischenablage senden“ in der Benachrichtigung antippen."</string>
+    <string name="text_ab7a9853c7847e49" formatted="false">"Synchronisiert auch über mobile Daten. Zuerst einmal im selben WLAN verbinden und dies auch am Computer einschalten."</string>
+    <string name="text_9b1033cb75039de6" formatted="false">"In einem anderen Netzwerk, derzeit keine Verbindung"</string>
+    <string name="text_14afdf520874e9d7" formatted="false">"Auch zwischen verschiedenen Netzwerken abgleichen"</string>
+    <string name="text_b4a0063fa5b38da3" formatted="false">"Verbunden (anderes Netzwerk)"</string>
+    <string name="text_f278e18cbdf0ea33" formatted="false">"Der Server ist gerade nicht erreichbar. Ein neuer Versuch erfolgt später automatisch"</string>
+    <string name="text_9d3a12193d700eea" formatted="false">"Der Server hat die Anmeldung für die Zwischenablage-Synchronisierung nicht akzeptiert. Ein neuer Versuch erfolgt später automatisch"</string>
+    <string name="text_6a9b75653690dcf3" formatted="false">"Der offizielle Dienst unterstützt den Abgleich zwischen Netzwerken noch nicht. Mit einem eigenen Server lässt er sich einschalten."</string>
+    <string name="text_cce28dd1fcdf0c1e" formatted="false">"In die Zwischenablage kopiert"</string>
 </resources>

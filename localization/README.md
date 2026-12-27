@@ -41,8 +41,14 @@ python3 localization/generate.py
 python3 localization/generate.py --check
 ```
 
-生成器使用 Python 标准库，输出桌面 C++ 文案表、Android 原生资源及语言声明、iOS `.lproj` 资源，以及 HarmonyOS 文案表。`--check` 检查语言覆盖、格式占位符和生成文件是否同步。
+生成器使用 Python 标准库，输出桌面 C++ 文案表、Android 原生资源及语言声明、iOS `.lproj` 资源，以及 HarmonyOS 文案表。`--check` 检查语言覆盖、格式占位符和生成文件是否同步，也检查桌面端源码：Slint 里不能有写死的中文，C++ 查表用到的文案必须已收录（查不到会显示空白）。
 
-新增文案时，在 `strings` 中提供所有语言的译文，并加入 `platforms` 中对应的平台列表。桌面命名键同时加入 `desktop`；Slint 使用的键追加到 `slint` 列表末尾，已有索引不能重排。新增语言同样追加到 `languages` 末尾。桌面配置值 10 保留给“跟随系统”，土耳其语使用 11，希伯来语使用 12。Android 的希伯来语资源目录为 `values-iw`，`locales_config.xml` 仍声明 `he`；系统返回旧代码 `iw` 时同样识别为希伯来语。
+新增文案时，在 `strings` 中提供所有语言的译文，并加入 `platforms` 中对应的平台列表。桌面命名键同时加入 `desktop`；Slint 使用的键追加到 `slint` 列表末尾，已有索引不能重排。桌面端取用文案的方式：
+
+- Slint 用 `GalleryStrings.texts[索引]`；文案带 `{0}` 时用 `GalleryStrings.fill(索引, 值)`，不要把一句话拆成前后两条。每个窗口各有一份全局文案，新窗口创建时和切换语言时都要调用 `ui_localization::ApplyLiterals`。
+- C++ 用 `localization::Literal(文案, 语言)`，带占位符用 `localization::Format`。内容可能来自服务器或对端时用 `localization::Translate`，没有收录的原样显示。没有语言参数的模块（截图工具、终端、登录回调页）用 `localization::Tr`，跟随当前界面语言。
+- 要显示给界面的消息可以继续以中文原文传递，在显示的地方查表。
+
+新增语言同样追加到 `languages` 末尾。桌面配置值 10 保留给“跟随系统”，土耳其语使用 11，希伯来语使用 12。Android 的希伯来语资源目录为 `values-iw`，`locales_config.xml` 仍声明 `he`；系统返回旧代码 `iw` 时同样识别为希伯来语。
 
 占位符须完整保留：Android/HarmonyOS 使用 `{0}` 等位置占位符；iOS 使用 `%1$@` 等位置格式；已有桌面文案使用其原有格式。不同语言可以调整占位符位置，但不能更改数量或类型。新语言的初始译文包含机器辅助翻译，发布前应由对应语言使用者复核术语、语气及长文本。

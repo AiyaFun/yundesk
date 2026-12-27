@@ -201,14 +201,14 @@ struct RemoteSessionView: View {
                             session.noteRemotePrimaryClick()
                             mouseInput.position(x: x, y: y)
                             mouseInput.setGestureLeft(false)
-                            if !session.viewOnly && !gameActive && !keyboardInputVisible && !statusMenuVisible && !showingSessionChat && !showingBootControlSheet {
+                            if !mouseInput.selectingText && !session.viewOnly && !gameActive && !keyboardInputVisible && !statusMenuVisible && !showingSessionChat && !showingBootControlSheet {
                                 if session.remoteCursorShape == 7 {
                                     keyboardMode = .system
                                     keyboardInputVisible = true
                                 } else {
                                     for delay in [0.09, 0.22, 0.42] {
                                         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                                            if !session.viewOnly && !gameActive && !keyboardInputVisible && !statusMenuVisible && !showingSessionChat && !showingBootControlSheet && session.remoteCursorShape == 7 {
+                                            if !mouseInput.selectingText && !session.viewOnly && !gameActive && !keyboardInputVisible && !statusMenuVisible && !showingSessionChat && !showingBootControlSheet && session.remoteCursorShape == 7 {
                                                 keyboardMode = .system
                                                 keyboardInputVisible = true
                                             }
@@ -297,6 +297,11 @@ struct RemoteSessionView: View {
             floatingStatusControls(mouseLayout: mouseLayout, keyboardLift: lift)
                 .zIndex(30)
 
+            if let end = mouseInput.textSelectionEnd, session.isConnected && !session.viewOnly && !statusMenuVisible && !gameActive {
+                textCopyButton(at: end, mousePan: mouseLayout?.pan ?? .zero, keyboardLift: lift)
+                    .zIndex(35)
+            }
+
             if session.isConnected && !keyboardInputVisible && !statusMenuVisible && !gameActive {
                 mobileQuickActionDock
                     .zIndex(25)
@@ -365,6 +370,7 @@ struct RemoteSessionView: View {
                 default: break
                 }
             }
+            mouseInput.remoteCursorChanged(session.remoteCursorShape)
             if let point = session.remoteCursorPosition {
                 mouseInput.position(x: Float(point.x), y: Float(point.y))
             }
@@ -418,8 +424,10 @@ struct RemoteSessionView: View {
                 waitingForSystemKeyboard = false
             }
         }
+        .onValueChange(of: session.remoteCursorShape) { mouseInput.remoteCursorChanged($0) }
+        .onValueChange(of: viewport.scale) { _ in mouseInput.clearTextSelection() }
         .onValueChange(of: session.remoteTextFocusTick) { _ in
-            guard !session.viewOnly && !gameActive && !keyboardInputVisible && !statusMenuVisible && !showingSessionChat && !showingBootControlSheet else {
+            guard !mouseInput.selectingText && !session.viewOnly && !gameActive && !keyboardInputVisible && !statusMenuVisible && !showingSessionChat && !showingBootControlSheet else {
                 return
             }
             keyboardMode = .system
@@ -1076,6 +1084,47 @@ struct RemoteSessionView: View {
                                   fixedPicture: session.nativeTouchEnabled || session.preferences.fixedPicture,
                                   followsPointer: session.preferences.mouseBarFollowsPointer,
                                   manualCenter: manualMouseBarCenter, targetBounds: targetBounds)
+    }
+
+    /// Offers to copy right where the text was selected on the remote desktop.
+    private func textCopyButton(at end: CGPoint, mousePan: CGSize, keyboardLift: CGFloat) -> some View {
+        GeometryReader { proxy in
+            let frame = proxy.frame(in: .global)
+            let video = (RemoteVideoGeometry.transformedRect(containerSize: surfaceFrame.size,
+                videoSize: session.displayGeometrySize, scale: viewport.scale, offset: viewport.offset) ?? .zero)
+                .offsetBy(dx: surfaceFrame.minX - frame.minX + mousePan.width,
+                          dy: surfaceFrame.minY - frame.minY + mousePan.height - keyboardLift)
+            let x = video.minX + end.x * video.width
+            let y = video.minY + end.y * video.height
+            let keyboardTop = keyboardInputVisible ? keyboardGeometry.coveredFrames.map(\.minY).min() : nil
+            let bottom = min(proxy.size.height, keyboardTop.map { $0 + surfaceFrame.minY - frame.minY } ?? .infinity)
+            // Above the finger, or below it at the top of the screen.
+            let center = y - 50 >= 30 ? y - 50 : y + 50
+            Button {
+                mouseInput.clearTextSelection()
+                session.copyRemoteSelection()
+            } label: {
+                Text(NSLocalizedString("复制", comment: ""))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.horizontal, 12)
+                    .frame(width: 100, height: 44)
+                    .background(Color.blue, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+            .position(x: max(58, min(x, proxy.size.width - 58)),
+                      y: max(30, min(center, bottom - 30)))
+        }
+        .environment(\.layoutDirection, .leftToRight)
+        .ignoresSafeArea(.keyboard)
+        .task {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            if !Task.isCancelled { mouseInput.clearTextSelection() }
+        }
     }
 
     private var mobileQuickActionDock: some View {

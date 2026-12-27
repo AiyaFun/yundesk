@@ -1,0 +1,6 @@
+---
+// 中日文按标点分段，换行只落在标点后面，不把词拆开。其他语言原样输出。
+interface Props { text: string }
+const parts = Astro.props.text.split(/(?<=[，。？、；])/);
+---
+{parts.length > 1 ? parts.map((p) => <span class="ph">{p}</span>) : Astro.props.text}

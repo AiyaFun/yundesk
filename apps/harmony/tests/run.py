@@ -62,6 +62,21 @@ with tempfile.TemporaryDirectory(prefix='crossdesk-harmony-test-') as temporary:
              APP / 'tests/mobile_file_transfer_test.cpp', ROOT / 'libs/wire/src/file_transfer.cpp',
              '-o', work / 'mobile_file_transfer_test'])
         run([work / 'mobile_file_transfer_test'])
+        # Connects to a computer on this machine, so it needs OpenSSL for it.
+        host = Path(os.environ.get('XMAKE_GLOBALDIR', Path.home())) / '.xmake/packages'
+        openssl = next((path.parents[1] for path in host.glob('o/openssl3/3.3.2/*/lib/libssl.a')), None)
+        asio = next(host.glob('a/asio/1.32.0/*/include'), None)
+        if openssl and asio:
+            run(['c++', '-std=c++17', '-pthread', '-DASIO_STANDALONE', '-I' + str(headers[0]), '-I' + str(openssl / 'include'),
+                 '-I' + str(asio), '-I' + str(ROOT / 'libs/clipsync/include'), '-I' + str(ROOT / 'libs/controller/include'),
+                 '-I' + str(ROOT / 'libs/wire/include'), '-I' + str(ROOT / 'apps/desktop/src/common'), '-I' + str(APP / 'native'),
+                 APP / 'tests/mobile_clip_test.cpp', APP / 'native/mobile_clip.cpp',
+                 *(ROOT / 'libs/clipsync/src').glob('*.cpp'), ROOT / 'libs/controller/src/mobile_device_trust.cpp',
+                 ROOT / 'apps/desktop/src/common/private_file.cpp',
+                 openssl / 'lib/libssl.a', openssl / 'lib/libcrypto.a', '-o', work / 'mobile_clip_test'])
+            run([work / 'mobile_clip_test', work])
+        else:
+            print('Skipped the clipboard test: build the desktop client first.')
     if args.desktop:
         studio = Path(os.environ.get('DEVECO_STUDIO_HOME', '/Applications/DevEco-Studio.app/Contents'))
         run([studio / 'tools/node/bin/node', APP / 'tests/text_input_host_test.cjs',

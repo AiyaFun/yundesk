@@ -32,7 +32,7 @@ final class PublicAccountManager {
     private static final String PUBLIC_NODE_URL = "https://yundesk-pub.iyunci.cn";
     private static final String PREFS_NAME = "public_account";
     private static final String KEY_UID = "uid";
-    private static final String KEY_EMAIL = "email";
+    private static final String KEY_EMAIL = "email", KEY_VERIFIED = "verified_email";
     private static final String KEY_EXPIRES_AT = "expires_at";
     private static final String KEY_DEVICE_ID = "device_id";
     private static final String KEY_FALLBACK_TOKEN = "token_fallback";
@@ -46,7 +46,10 @@ final class PublicAccountManager {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     private String signedInUid = "";
-    private String signedInEmail = "";
+    private String signedInEmail = ""; // For display. May be a nickname or a number.
+    private volatile String verifiedEmail = "";
+    private volatile boolean verifiedKnown; // Sessions from older versions only have the label.
+    private long verifiedAt; // When it was asked for, on the executor only.
     private String token = "";
     private String refreshToken = "";
     private long expiresAtSec = 0L;
@@ -58,7 +61,7 @@ final class PublicAccountManager {
 
     private int cooldownSeconds = 0;
     private boolean busy = false;
-    private Runnable onChange;
+    private final List<Runnable> onChange = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final List<CloudDevice> cachedDevices = new ArrayList<>();
     private volatile String lastDevicesError = "";
     private volatile boolean lastDevicesAuthExpired = false;
@@ -295,7 +298,16 @@ final class PublicAccountManager {
         }
     };
 
-    PublicAccountManager(Context context) {
+    private static PublicAccountManager instance;
+    /**
+     * One for the whole process. The page and the clipboard service both use the account, and two
+     * managers would each renew the token and make the other's worthless.
+     */
+    static synchronized PublicAccountManager get(Context context) {
+        if (instance == null) instance = new PublicAccountManager(context);
+        return instance;
+    }
+    private PublicAccountManager(Context context) {
         this.appContext = context.getApplicationContext();
         this.prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         this.signedInUid = prefs.getString(KEY_UID, "");
@@ -313,6 +325,8 @@ final class PublicAccountManager {
         loadCachedDevicesFromPrefs();
         if (!savedEmail.isEmpty() && (!savedToken.isEmpty() || !savedRefresh.isEmpty())) {
             this.signedInEmail = savedEmail;
+            this.verifiedKnown = prefs.contains(KEY_VERIFIED);
+            this.verifiedEmail = prefs.getString(KEY_VERIFIED, "");
             this.token = savedToken;
             this.refreshToken = savedRefresh;
         }
@@ -431,12 +445,100 @@ final class PublicAccountManager {
         }
     }
 
-    void setOnChange(Runnable listener) {
-        this.onChange = listener;
-    }
+    void addOnChange(Runnable listener) { onChange.add(listener); }
+    void removeOnChange(Runnable listener) { onChange.remove(listener); }
 
     private void notifyChanged() {
-        if (onChange != null) onChange.run();
+        if (Looper.myLooper() != Looper.getMainLooper()) { mainHandler.post(this::notifyChanged); return; }
+        for (Runnable listener : onChange) listener.run();
+    }
+
+    // ===== Clipboard sync =====
+    // The other devices of the account recognize this one by its public key. It goes along when
+    // the phone reports itself as a host. A phone that is never controlled, or whose service does
+    // not keep the field, gets an entry of its own, which older clients ignore.
+    private final ClipRules.Registration clipRegistration = new ClipRules.Registration();
+    private volatile ClipEngine.Identity clipIdentity;
+    private volatile String clipName = "", oldClipEntry = "";
+    private volatile JSONArray clipEntries;
+    private volatile int clipRevision;
+    private volatile long clipUnlistedSince;
+
+    /** Off takes this phone out of the list again. */
+    void setClipIdentity(boolean on, String name) {
+        clipName = name;
+        ClipEngine.WORK.execute(() -> {
+            ClipEngine.Identity before = clipIdentity, now = on ? ClipEngine.identity(appContext) : null;
+            if (before == now) return;
+            clipIdentity = now;
+            oldClipEntry = now == null && before != null ? before.entryKey : "";
+            synchronized (clipRegistration) { clipRegistration.reset(); }
+            clipUnlistedSince = 0;
+            fetchDevices(null);
+        });
+    }
+    /** Every entry of the last list, unlike cloudDevices(). Null before the first one has arrived. */
+    JSONArray clipEntries() { return clipEntries; }
+    /** Changes with every list. */
+    int clipRevision() { return clipRevision; }
+    boolean clipEntryMissing() { return clipUnlistedSince != 0; }
+    /** The service lists this phone in neither way, so other devices cannot know it is the user's. */
+    boolean clipUnlisted() {
+        long since = clipUnlistedSince;
+        return since != 0 && android.os.SystemClock.elapsedRealtime() - since > 120_000;
+    }
+    private void takeClipEntries(JSONArray devices, String accessToken) {
+        JSONArray entries = new JSONArray();
+        ClipEngine.Identity identity = clipIdentity;
+        String remove = oldClipEntry;
+        oldClipEntry = "";
+        boolean listed = false, removable = false;
+        for (int i = 0; i < devices.length(); i++) {
+            JSONObject device = devices.optJSONObject(i);
+            if (device == null) continue;
+            String entryKey = cleanJsonStr(device, "device_key"), key = cleanJsonStr(device, "identity_key");
+            String mutual = cleanJsonStr(device, "mutual_token"), meeting = "";
+            if (mutual.startsWith("YDC-") && mutual.length() > 4) {
+                try {
+                    byte[] raw = android.util.Base64.decode(mutual.substring(4), android.util.Base64.DEFAULT);
+                    if (raw.length <= 512) meeting = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
+                } catch (IllegalArgumentException ignored) { }
+            }
+            listed |= identity != null && (key.equals(identity.publicKey) || entryKey.equals(identity.entryKey));
+            removable |= !remove.isEmpty() && entryKey.equals(remove);
+            try {
+                entries.put(new JSONObject().put("device_key", entryKey).put("identity_key", key)
+                        .put("device_name", cleanJsonStr(device, "device_name")).put("platform", cleanJsonStr(device, "platform"))
+                        .put("meeting", meeting));
+            } catch (org.json.JSONException impossible) {
+                throw new IllegalStateException(impossible);
+            }
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (identity == null || listed) clipUnlistedSince = 0;
+        else if (clipUnlistedSince == 0) clipUnlistedSince = now;
+        boolean due;
+        synchronized (clipRegistration) { due = clipRegistration.due(identity != null, listed, now); }
+        try {
+            if (removable)
+                requestJson("POST", PUBLIC_NODE_URL + "/api/auth/devices/remove",
+                        new JSONObject().put("device_key", remove), accessToken, langHeader(), signedInEmail, 8000);
+            if (due) {
+                HttpResult answer = requestJson("POST", PUBLIC_NODE_URL + "/api/auth/devices/register",
+                        new JSONObject().put("device_key", identity.entryKey).put("identity_key", identity.publicKey)
+                                .put("peer_id", "000000000").put("signal_host", identity.entryHost).put("signal_port", 9099)
+                                .put("device_name", clipName).put("platform", "clip").put("can_host", false),
+                        accessToken, langHeader(), signedInEmail, 10000);
+                // Only the status: the answer may repeat what belongs to the account.
+                if (answer.status / 100 != 2)
+                    android.util.Log.w("YunDeskClip", "The account service did not take the clipboard entry: " + answer.status);
+            }
+        } catch (Exception ignored) {
+            // The next list shows that it is still missing.
+        }
+        if (!isSignedIn()) return; // Signed out while the request was running.
+        clipEntries = entries;
+        ++clipRevision;
     }
 
     boolean isSignedIn() {
@@ -445,6 +547,41 @@ final class PublicAccountManager {
 
     String signedInEmail() {
         return signedInEmail;
+    }
+
+    /** The address that the service has checked, or empty. Rights depend on this one, not on the label. */
+    String verifiedEmail() { return isSignedIn() ? verifiedEmail : ""; }
+    String signedInUid() { return isSignedIn() ? signedInUid : ""; }
+    static String verifiedEmail(JSONObject user) {
+        JSONArray identities = user == null ? null : user.optJSONArray("identities");
+        for (int i = 0; identities != null && i < identities.length(); i++) {
+            JSONObject item = identities.optJSONObject(i);
+            if (item == null || !"email".equals(item.optString("provider"))) continue;
+            String address = item.optString("display").trim();
+            if (address.contains("@") && !address.contains("*")) return address;
+        }
+        return "";
+    }
+
+    /** Asks for the address if this session does not have it yet. */
+    private void learnVerifiedEmail(String accessToken) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        String uid = signedInUid;
+        if (verifiedKnown || !isSignedIn() || uid.isEmpty() || (verifiedAt != 0 && now - verifiedAt < 600_000)) return;
+        verifiedAt = now;
+        try {
+            HttpResult answer = requestJson("GET", IYUNCI_ISSUER + "/v1/me", null, accessToken, langHeader(), null, 8000);
+            if (answer.status == 200 && answer.json != null) takeVerifiedEmail(uid, answer.json.optJSONObject("data"));
+        } catch (Exception ignored) {
+            // The next list asks again.
+        }
+    }
+    synchronized void takeVerifiedEmail(String uid, JSONObject user) {
+        // Somebody else may have signed in meanwhile.
+        if (user == null || !isSignedIn() || !uid.equals(signedInUid) || !uid.equals(cleanJsonStr(user, "uid"))) return;
+        verifiedEmail = verifiedEmail(user);
+        verifiedKnown = true;
+        prefs.edit().putString(KEY_VERIFIED, verifiedEmail).apply();
     }
 
     boolean hasSsoCandidate() {
@@ -477,9 +614,12 @@ final class PublicAccountManager {
         return IYUNCI_ISSUER + "/account";
     }
 
-    private synchronized void saveSession(String uid, String label, String accessTok, String refreshTok, long expSec) {
+    private synchronized void saveSession(String uid, String label, String verified, String accessTok, String refreshTok, long expSec) {
         this.signedInUid = uid != null ? uid : "";
         this.signedInEmail = label != null ? label : "";
+        // Null: it is still to be learned.
+        this.verifiedKnown = verified != null;
+        this.verifiedEmail = verified == null ? "" : verified;
         this.token = accessTok != null ? accessTok : "";
         this.refreshToken = refreshTok != null ? refreshTok : "";
         this.expiresAtSec = expSec;
@@ -487,6 +627,8 @@ final class PublicAccountManager {
                 .putString(KEY_UID, this.signedInUid)
                 .putString(KEY_EMAIL, this.signedInEmail)
                 .putLong(KEY_EXPIRES_AT, this.expiresAtSec);
+        if (verifiedKnown) editor.putString(KEY_VERIFIED, verifiedEmail);
+        else editor.remove(KEY_VERIFIED);
         if (!this.signedInEmail.isEmpty()) {
             editor.putString("last_email", this.signedInEmail);
         }
@@ -498,12 +640,17 @@ final class PublicAccountManager {
     private synchronized void clearSession() {
         this.signedInUid = "";
         this.signedInEmail = "";
+        this.verifiedEmail = "";
+        this.verifiedKnown = false;
         this.token = "";
         this.refreshToken = "";
         this.expiresAtSec = 0L;
+        this.clipEntries = null;
+        this.clipUnlistedSince = 0;
         SharedPreferences.Editor editor = prefs.edit()
                 .remove(KEY_UID)
                 .remove(KEY_EMAIL)
+                .remove(KEY_VERIFIED)
                 .remove(KEY_EXPIRES_AT);
         writeSecret(editor, SECRET_SCOPE, KEY_FALLBACK_TOKEN, "");
         writeSecret(editor, SECRET_REFRESH_SCOPE, KEY_FALLBACK_REFRESH, "");
@@ -730,9 +877,12 @@ final class PublicAccountManager {
                     String uid = cleanJsonStr(userObj, "uid");
                     if (uid.isEmpty()) uid = fallbackUid != null ? fallbackUid : "";
                     String label = extractUserLabel(userObj, fallbackEmail);
+                    // The same account as before. What was proved about it still holds.
+                    String verified = verifiedEmail(userObj), before = verifiedEmail;
+                    if (!before.isEmpty() && !uid.isEmpty() && uid.equals(fallbackUid)) verified = before;
                     if (!newAt.isEmpty()) {
                         IyunciSsoShare.publish(appContext, !newSso.isEmpty() ? newSso : candTok);
-                        saveSession(uid, label, newAt, newRt, (System.currentTimeMillis() / 1000L) + ttl);
+                        saveSession(uid, label, verified, newAt, newRt, (System.currentTimeMillis() / 1000L) + ttl);
                         try {
                             JSONObject hb = new JSONObject().put("account", label);
                             requestJson("POST", PUBLIC_NODE_URL + "/api/auth/heartbeat", hb, newAt, langHeader(), label, 8000);
@@ -780,7 +930,7 @@ final class PublicAccountManager {
                         String effectiveRt = rotatedRt.length() >= 20 ? rotatedRt : curRefresh;
                         int ttl = Math.max(60, data.optInt("expires_in", 7200));
                         if (!newAt.isEmpty()) {
-                            saveSession(uid, email, newAt, effectiveRt, (System.currentTimeMillis() / 1000L) + ttl);
+                            saveSession(uid, email, verifiedKnown ? verifiedEmail : null, newAt, effectiveRt, (System.currentTimeMillis() / 1000L) + ttl);
                             try {
                                 JSONObject hb = new JSONObject().put("account", email);
                                 requestJson("POST", PUBLIC_NODE_URL + "/api/auth/heartbeat", hb, newAt, langHeader(), email, 8000);
@@ -866,7 +1016,7 @@ final class PublicAccountManager {
             String err = null;
             String uid = "";
             String label = candLbl;
-            String newAt = "";
+            String newAt = "", verified = "";
             String newRt = "";
             long expSec = 0L;
             try {
@@ -892,6 +1042,7 @@ final class PublicAccountManager {
                     JSONObject userObj = d.optJSONObject("user");
                     uid = cleanJsonStr(userObj, "uid");
                     label = extractUserLabel(userObj, candLbl);
+                    verified = verifiedEmail(userObj);
                     if (!newAt.isEmpty()) {
                         IyunciSsoShare.publish(appContext, !rotatedSso.isEmpty() ? rotatedSso : candTok);
                         try {
@@ -912,7 +1063,7 @@ final class PublicAccountManager {
             }
             final String fErr = err;
             final String fUid = uid;
-            final String fLabel = label;
+            final String fLabel = label, fVerified = verified;
             final String fAt = newAt;
             final String fRt = newRt;
             final long fExp = expSec;
@@ -921,7 +1072,7 @@ final class PublicAccountManager {
                 if (fErr == null && !fAt.isEmpty()) {
                     lastDevicesError = "";
                     lastDevicesAuthExpired = false;
-                    saveSession(fUid, fLabel, fAt, fRt, fExp);
+                    saveSession(fUid, fLabel, fVerified, fAt, fRt, fExp);
                     fetchDevices(null);
                 } else {
                     ssoCandidateToken = "";
@@ -999,7 +1150,7 @@ final class PublicAccountManager {
             String newAt = "";
             String newRt = "";
             long expSec = 0L;
-            String verifiedLabel = acc.normalized;
+            String verifiedLabel = acc.normalized, verified = "";
             try {
                 JSONObject dev = new JSONObject();
                 dev.put("device_id", deviceId);
@@ -1028,6 +1179,8 @@ final class PublicAccountManager {
                     JSONObject userObj = d.optJSONObject("user");
                     uid = cleanJsonStr(userObj, "uid");
                     verifiedLabel = extractUserLabel(userObj, acc.normalized);
+                    // The code that was sent to it proves an address.
+                    verified = acc.isPhone ? verifiedEmail(userObj) : acc.normalized;
                     if (!newAt.isEmpty()) {
                         if (!ssoTok.isEmpty()) {
                             IyunciSsoShare.publish(appContext, ssoTok);
@@ -1053,13 +1206,13 @@ final class PublicAccountManager {
             final String finalAt = newAt;
             final String finalRt = newRt;
             final long finalExp = expSec;
-            final String finalLabel = verifiedLabel;
+            final String finalLabel = verifiedLabel, finalVerified = verified;
             mainHandler.post(() -> {
                 busy = false;
                 if (finalErr == null && !finalAt.isEmpty()) {
                     lastDevicesError = "";
                     lastDevicesAuthExpired = false;
-                    saveSession(finalUid, finalLabel, finalAt, finalRt, finalExp);
+                    saveSession(finalUid, finalLabel, finalVerified, finalAt, finalRt, finalExp);
                     fetchDevices(null);
                 }
                 notifyChanged();
@@ -1213,6 +1366,8 @@ final class PublicAccountManager {
                     } else if (res.status == 200 && res.json != null) {
                         JSONArray arr = res.json.optJSONArray("devices");
                         if (arr != null) {
+                            learnVerifiedEmail(tok);
+                            takeClipEntries(arr, tok);
                             java.util.LinkedHashMap<String, CloudDevice> dedup = new java.util.LinkedHashMap<>();
                             for (int i = 0; i < arr.length(); i++) {
                                 JSONObject o = arr.optJSONObject(i);
@@ -1220,7 +1375,8 @@ final class PublicAccountManager {
                                 String pid = o.optString("peer_id", "").replaceAll("[^0-9]", "");
                                 if (pid.length() != 9) continue;
                                 boolean canHost = o.optBoolean("can_host", true);
-                                if (!canHost) continue;
+                                // Clipboard sync's own entries only carry a key, even if the service forgot can_host.
+                                if (!canHost || o.optString("device_key", "").startsWith("clip1-")) continue;
                                 String h = o.optString("signal_host", OFFICIAL_HOST).trim();
                                 int p = o.optInt("signal_port", OFFICIAL_PORT);
                                 String devKey = o.optString("device_key", "");
@@ -1416,6 +1572,8 @@ final class PublicAccountManager {
                             .put("platform", "android")
                             .put("can_host", true)
                             .put("mutual_token", mutualTok);
+                    ClipEngine.Identity identity = clipIdentity;
+                    if (identity != null) body.put("identity_key", identity.publicKey);
                     requestJson("POST", PUBLIC_NODE_URL + "/api/auth/devices/register",
                             body, tok, langHeader(), signedInEmail, 10000);
                     // Clean up any legacy per-peerId "android-<digits>" card so only one phone card exists.

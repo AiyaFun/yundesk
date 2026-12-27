@@ -30,7 +30,7 @@
 namespace crossdesk {
 
 GuiRuntime::GuiRuntime()
-    : clipboard_(*this), chat_(*this), terminal_(*this), devices_(*this), transfers_(*this), settings_(*this),
+    : clipboard_(*this), clip_sync_(*this), chat_(*this), terminal_(*this), devices_(*this), transfers_(*this), settings_(*this),
       keyboard_(*this),
       remote_input_(
           [this](const std::string& id, const RemoteAction& action) {
@@ -90,6 +90,7 @@ GuiRuntime::~GuiRuntime() {
   windows_rdp_handoff_connected_->store(false, std::memory_order_relaxed);
   if (windows_service_worker_) windows_service_worker_->Reset();
 #endif
+  clip_sync_.Shutdown();
   clipboard_.Shutdown();
   terminal_.Shutdown();
   lan_.reset();

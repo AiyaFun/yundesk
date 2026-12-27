@@ -2,6 +2,8 @@ import { tr, currentLanguage } from '../mobile/Localization';
 import { common } from '@kit.AbilityKit';
 import { MobileController, MobileState, RemoteDisplay } from '../mobile/MobileController';
 import { MobileRemoteView } from '../mobile/MobileRemoteView';
+import { ClipboardPage } from '../mobile/ClipboardPage';
+import { ClipboardState } from '../mobile/ClipboardSync';
 import { MobileTheme, MobileSegment, MobileIcon, MobileIconButton, MobilePrimaryButton } from '../mobile/MobileWidgets';
 import { videoFrameRates } from '../mobile/ControllerModels';
 import { RecentDevice } from '../mobile/MobileStore';
@@ -19,6 +21,7 @@ interface SettingsRowOptions { label: string; detail: string; expanded: boolean;
 @Component
 struct Mobile {
   @State private state: MobileState = new MobileState();
+  @State private clipboard: ClipboardState = new ClipboardState();
   @State private viewWidth: number = 400;
   @State private viewHeight: number = 720;
   @State private idFocused: boolean = false;
@@ -45,7 +48,7 @@ struct Mobile {
     // Keep the entire password/clipboard sheet above the software keyboard.
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    this.controller = new MobileController(context); this.state = this.controller.state;
+    this.controller = new MobileController(context); this.state = this.controller.state; this.clipboard = this.controller.clip.state;
     try {
       const decoder = util.TextDecoder.create('utf-8');
       this.privacyText = decoder.decodeWithStream(context.resourceManager.getRawFileContentSync('PRIVACY.md'));
@@ -73,12 +76,13 @@ struct Mobile {
     const page = this.state.page;
     if (page === 'settings' && !this.state.profileDevice && this.serverExpanded && !this.saveServer()) return;
     this.navigate(page === 'document' ? this.state.documentBack : page === 'announcement' ? 'announcements' :
-      page === 'component' ? 'licenses' : page === 'licenses' || page === 'source' ? 'about' : page === 'privacy' || page === 'about' ? 'settings' : 'home');
+      page === 'component' ? 'licenses' : page === 'licenses' || page === 'source' ? 'about' : page === 'privacy' || page === 'about' || page === 'clipboard' ? 'settings' : 'home');
     if (this.state.page === 'home' && !this.state.consent) this.state.modal = 'consent';
   }
   private title(): string {
     switch (this.state.page) {
       case 'settings': return tr("设置"); case 'privacy': return tr("隐私与授权");
+      case 'clipboard': return tr("跨设备复制粘贴");
       case 'about': return tr("关于 CrossDesk"); case 'licenses': return tr("开源组件"); case 'component': return this.component?.name ?? '';
       case 'source': return tr("源码与构建说明"); case 'announcements': return tr("通知公告"); case 'announcement': return tr("公告详情");
       case 'document': return this.state.documentTitle; default: return '';
@@ -510,6 +514,8 @@ struct Mobile {
         .textAlign(TextAlign.Center).padding({ left: 16, right: 16, top: 12 }).width('100%').copyOption(CopyOptions.LocalDevice)
       Text(tr("本设备仅作为控制端使用，无访问密码")).fontSize(12).fontColor(MobileTheme.secondary)
         .textAlign(TextAlign.Center).padding({ left: 16, right: 16, top: 4, bottom: 16 }).width('100%')
+      Column() { this.SettingRow(tr("跨设备复制粘贴"), '', () => this.navigate('clipboard')) }
+        .width('100%').backgroundColor(Color.White).borderRadius(26).clip(true).border({ width: 0.5, color: MobileTheme.line }).margin({ top: 12 })
       this.SectionTitle(tr("本机配对信息"))
       Column() {
         this.SettingRow(tr("查看指纹"), '', () => this.controller?.pairingInfo(false))
@@ -605,6 +611,7 @@ struct Mobile {
     if (this.state.page === 'settings') { this.Settings() }
     else if (this.state.page === 'privacy') { this.Privacy() }
     else if (this.state.page === 'about') { this.About() }
+    else if (this.state.page === 'clipboard') { ClipboardPage({ state: this.clipboard, sync: this.controller?.clip }) }
     else if (this.state.page === 'announcements') { this.Announcements() }
     else if (this.state.page === 'announcement') {
       Column({ space: 16 }) {

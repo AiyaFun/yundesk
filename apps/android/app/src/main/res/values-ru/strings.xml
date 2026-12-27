@@ -449,4 +449,111 @@
     <string name="text_7eb336e42cb5076b" formatted="false">"Авто"</string>
     <string name="text_055a6b3a3de7a788" formatted="false">"Альбомная"</string>
     <string name="text_c35bd83b94b433f4" formatted="false">"Книжная"</string>
+    <string name="text_ddd2f956f69d5698" formatted="false">"Копирование и вставка между устройствами"</string>
+    <string name="text_9db866c9095bba1b" formatted="false">"Скопировано на других устройствах"</string>
+    <string name="text_fd4adea3381322e3" formatted="false">"Возобновить"</string>
+    <string name="text_59f7aebf42e6d1b3" formatted="false">"Приостановить на 1 час"</string>
+    <string name="text_450d120c805af7ab" formatted="false">"Копирование между устройствами остановлено"</string>
+    <string name="text_0f1eef2da723d6e8" formatted="false">"Нажмите, чтобы открыть YunDesk и продолжить"</string>
+    <string name="text_4e5d1b1d205b4303" formatted="false">"С устройства {0}"</string>
+    <string name="text_7613a78a258cf4c0" formatted="false">"Получено содержимое, скопированное на другом устройстве"</string>
+    <string name="text_4673a23061656125" formatted="false">"Загрузить"</string>
+    <string name="text_52eb0fb9c3d75ae3" formatted="false">"Поделиться…"</string>
+    <string name="text_84448041cb99d37c" formatted="false">"Получение {0}"</string>
+    <string name="text_6a8b3abc8cf393f6" formatted="false">"Можно вставлять"</string>
+    <string name="text_a83b265a3b0ad39d" formatted="false">"Нажмите, чтобы скопировать, затем вставьте"</string>
+    <string name="text_be02482744d4900a" formatted="false">"Нажмите, чтобы выбрать, куда отправить"</string>
+    <string name="text_6d37848286437629" formatted="false">"Можно вставить. Если не получается, нажмите, чтобы отправить"</string>
+    <string name="text_b5ea19b1e15a534a" formatted="false">"Вставка без нажатия на уведомление"</string>
+    <string name="text_de34babf9ec522d4" formatted="false">"Полученное само попадает в буфер обмена. Нужно разрешение «Поверх других приложений»; при наборе текста клавиатура может мигнуть"</string>
+    <string name="text_80df42db8384a48a" formatted="false">"Не удалось скопировать в буфер обмена. Повторите попытку"</string>
+    <string name="text_fd5604fb98da8868" formatted="false">"Получено"</string>
+    <string name="text_a53a70aab1ebeb35" formatted="false">"Недостаточно места на диске"</string>
+    <string name="text_0b85fdec9d5c0077" formatted="false">"Ошибка. Устройство не в сети или файл изменён"</string>
+    <string name="text_f02c9d344740924a" formatted="false">"{0} теперь использует ваш буфер обмена"</string>
+    <string name="text_65e65c754c7f763b" formatted="false">"Ключ {0} изменился. Обмен с ним остановлен"</string>
+    <string name="text_0c2700463dc1d492" formatted="false">"Пропущено объектов: {0} (ссылки или нет прав на чтение)"</string>
+    <string name="text_14b69bd6eeb0839b" formatted="false">"Текст"</string>
+    <string name="text_d24c10d37db0feea" formatted="false">"Изображение"</string>
+    <string name="text_7ec8487372ddd833" formatted="false">"Файлов: {0}"</string>
+    <string name="text_3cffa9757b693b52" formatted="false">"Выключен"</string>
+    <string name="text_eb0c326b60ae897a" formatted="false">"Приостановлено"</string>
+    <string name="text_d9ec941d9f623ce9" formatted="false">"Подключено устройств: {0}"</string>
+    <string name="text_a2e1026d0ca0c99d" formatted="false">"Служба аккаунтов пока не распознаёт ваши устройства. Свяжите их вручную"</string>
+    <string name="text_baf1cde3ecbf6016" formatted="false">"Нет подключённых устройств"</string>
+    <string name="text_897e6ff681bd245d" formatted="false">"Общий буфер обмена на моих устройствах"</string>
+    <string name="text_d8c1cee3427c417c" formatted="false">"Приостановить до возобновления"</string>
+    <string name="text_8d840c0f43a6cb7c" formatted="false">"Скопируйте на одном устройстве и вставьте на другом. Данные передаются напрямую по локальной сети, без сервера."</string>
+    <string name="text_1b0a2d14df2d184c" formatted="false">"Недавно получено"</string>
+    <string name="text_1471ea1628b6b644" formatted="false">"Содержимое уже удалено. Скопируйте ещё раз"</string>
+    <string name="text_fa906926d9b9c89d" formatted="false">"Сохранить в «Загрузки»"</string>
+    <string name="text_00dbb3aa29897042" formatted="false">"Сохранено файлов в «Загрузки/YunDesk»: {0}"</string>
+    <string name="text_e1506406a5bd8f02" formatted="false">"устройство"</string>
+    <string name="text_cb406cc2cdc0c2c5" formatted="false">"Это моё устройство"</string>
+    <string name="text_59b47b0be621c90d" formatted="false">"Разорвать пару"</string>
+    <string name="text_4301c2a30a4e6916" formatted="false">"Связать новое устройство"</string>
+    <string name="text_2b35e54534699380" formatted="false">"Устройство не найдено? Введите его IP-адрес"</string>
+    <string name="text_4031dfc2bb7e3ee8" formatted="false">"Устройства с тем же аккаунтом появятся здесь сами, связывать их не нужно."</string>
+    <string name="text_5be0323e8adcaeae" formatted="false">"Подключено"</string>
+    <string name="text_c97ace8bc6be8363" formatted="false">"Отключено"</string>
+    <string name="text_e9f96218fdade6cc" formatted="false">"Ключ изменился. Это всё ещё ваше устройство?"</string>
+    <string name="text_b4963202843459e4" formatted="false">"В фоне, синхронизируется при открытии YunDesk"</string>
+    <string name="text_8be0ea36a9bba286" formatted="false">"Подключение…"</string>
+    <string name="text_1fbae555904de0ad" formatted="false">"Служба аккаунтов недоступна"</string>
+    <string name="text_43a22c681091ea12" formatted="false">"Не найдено, возможно, в другой сети"</string>
+    <string name="text_d84409f87102dd9b" formatted="false">"Откройте эту страницу и на другом устройстве, нажмите «Связать новое устройство», затем выберите его ниже."</string>
+    <string name="text_b9a4ce0aa83e88f3" formatted="false">"Поиск устройств поблизости…"</string>
+    <string name="text_38b7e5a8613de07f" formatted="false">"Ожидание другого устройства…"</string>
+    <string name="text_a0ea9b6632e06368" formatted="false">"На обоих устройствах одинаковые цифры?"</string>
+    <string name="text_c891dd70272a7b60" formatted="false">"Нет"</string>
+    <string name="text_9dc5c0158d9f5359" formatted="false">"Да"</string>
+    <string name="text_ded30bf229ccfa44" formatted="false">"Введите адрес другого устройства"</string>
+    <string name="text_fb09076b197617ed" formatted="false">"Для VPN и сетей, где устройства не видят друг друга. Другое устройство уже должно быть в списке выше."</string>
+    <string name="text_7a8a11ead50742a2" formatted="false">"Добавить"</string>
+    <string name="text_93950bc60378d797" formatted="false">"Что синхронизируется"</string>
+    <string name="text_241544d3740686b7" formatted="false">"Видео и файлы"</string>
+    <string name="text_bb3861bb4e85a250" formatted="false">"Передаются только после нажатия «Скачать»"</string>
+    <string name="text_f402df384379d90c" formatted="false">"Показывать предпросмотр полученных изображений и файлов"</string>
+    <string name="text_13b117931ae10dcf" formatted="false">"Чтобы отправить видео и файлы, нажмите «Поделиться» в другом приложении и выберите YunDesk."</string>
+    <string name="text_7891f9879d5169a7" formatted="false">"После копирования в других приложениях"</string>
+    <string name="text_9369085445e569a2" formatted="false">"Отправляется на устройства автоматически"</string>
+    <string name="text_a6928ee6c763f951" formatted="false">"Работа в фоне"</string>
+    <string name="text_f3ed43fb682bd0b4" formatted="false">"Без оптимизации батареи"</string>
+    <string name="text_75d889ac43a261ad" formatted="false">"Разрешено"</string>
+    <string name="text_59ab1dcd3a985810" formatted="false">"Сохраняет связь при выключенном экране"</string>
+    <string name="text_ce7ef28b670ade58" formatted="false">"Разрешить"</string>
+    <string name="text_6120f390043931cb" formatted="false">"Автозапуск"</string>
+    <string name="text_b07090be85ee4088" formatted="false">"На телефонах Xiaomi, Huawei, OPPO, vivo и подобных разрешите автозапуск и работу в фоне в сведениях о приложении"</string>
+    <string name="text_93112c231d6a7c6b" formatted="false">"Открыть настройки"</string>
+    <string name="text_4b6ded8a7f181397" formatted="false">"Уведомление"</string>
+    <string name="text_358f566fefccd929" formatted="false">"Показывает полученные изображения и файлы"</string>
+    <string name="text_4d1900aee4090338" formatted="false">"На этом телефоне не удаётся открыть эту настройку"</string>
+    <string name="text_32c33b7a3aeb67d6" formatted="false">"У ваших устройств может быть общий буфер обмена"</string>
+    <string name="text_7934b0844d31634c" formatted="false">"В аккаунте ещё устройств: {0}. После включения копируйте на одном и вставляйте на другом. Данные идут напрямую по локальной сети, пароли из менеджера паролей не передаются."</string>
+    <string name="text_869e0b7e8fa4efbc" formatted="false">"Не сейчас"</string>
+    <string name="text_8da97ddda990e7c4" formatted="false">"Включить"</string>
+    <string name="text_00f8434e0d5d5ca1" formatted="false">"Нечего отправлять"</string>
+    <string name="text_e171cf9edce337c1" formatted="false">"Сначала включите копирование между устройствами"</string>
+    <string name="text_07c3e915bd2e931c" formatted="false">"Включить"</string>
+    <string name="text_d76a446829d5162f" formatted="false">"Отправлено на устройства: {0}"</string>
+    <string name="text_97ed8320ff9f9730" formatted="false">"Сейчас нет подключённых устройств. Устройство, которое подключится в течение 10 минут, получит это"</string>
+    <string name="text_5807b7018949a37d" formatted="false">"Подготовка к отправке…"</string>
+    <string name="text_53308c14f64dd46f" formatted="false">"Android не разрешает YunDesk доступ к локальной сети. Проверьте разрешения приложения и VPN"</string>
+    <string name="text_b181e2b5787f1d11" formatted="false">"Файлов много: за один раз можно вставить только первые {0} из {1}."</string>
+    <string name="text_e7e3c76eed43c339" formatted="false">"Файлов много: за один раз можно отправить только первые {0} из {1}."</string>
+    <string name="text_42a474d370bb4863" formatted="false">"Остальные можно получить кнопкой «Сохранить в «Загрузки»»."</string>
+    <string name="text_18ecd3ecc1b1b0e4" formatted="false">"На компьютер"</string>
+    <string name="text_5738f20d49d45f6e" formatted="false">"Отправить буфер"</string>
+    <string name="text_80b6d6dad0828078" formatted="false">"Это пришло с другого вашего устройства, отправлять не нужно"</string>
+    <string name="text_f443d4ad8f76fb40" formatted="false">"Пароли и другие конфиденциальные данные не отправляются"</string>
+    <string name="text_3c68701f21eadeca" formatted="false">"Одно касание, без разрешений"</string>
+    <string name="text_7152f0ecf021e98a" formatted="false">"Выделите текст и нажмите «На компьютер» в меню.\nЕсли уже скопировали, нажмите «Отправить буфер» в уведомлении."</string>
+    <string name="text_ab7a9853c7847e49" formatted="false">"Синхронизация с компьютером и через мобильную сеть. Сначала подключитесь один раз в одной сети Wi-Fi и включите это на компьютере."</string>
+    <string name="text_9b1033cb75039de6" formatted="false">"В другой сети, сейчас не подключиться"</string>
+    <string name="text_14afdf520874e9d7" formatted="false">"Синхронизировать и между разными сетями"</string>
+    <string name="text_b4a0063fa5b38da3" formatted="false">"Подключено (другая сеть)"</string>
+    <string name="text_f278e18cbdf0ea33" formatted="false">"Сервер сейчас недоступен. Повторная попытка будет выполнена автоматически"</string>
+    <string name="text_9d3a12193d700eea" formatted="false">"Сервер не принял вход для синхронизации буфера обмена. Повторная попытка будет выполнена автоматически"</string>
+    <string name="text_6a9b75653690dcf3" formatted="false">"Официальный сервис пока не поддерживает синхронизацию между сетями. Её можно включить при использовании собственного сервера."</string>
+    <string name="text_cce28dd1fcdf0c1e" formatted="false">"Скопировано в буфер обмена"</string>
 </resources>

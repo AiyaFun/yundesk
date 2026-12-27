@@ -268,7 +268,40 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
             session.touch(size == frame.length ? frame : java.util.Arrays.copyOf(frame, size));
         }
     }
-    void setCursor(int shape, RemoteCursorBitmap bitmap) { cursor.setAppearance(shape, bitmap); }
+    void setCursor(int shape, RemoteCursorBitmap bitmap) {
+        cursor.setAppearance(shape, bitmap);
+        textSelection.cursor(shape, android.os.SystemClock.uptimeMillis());
+        notifyTextSelection();
+    }
+    private final RemoteTextSelection textSelection = new RemoteTextSelection();
+    private boolean textSelectionShown;
+    private float selectionX, selectionY;
+    /** Called when text has been selected on the remote desktop, and when that no longer holds. */
+    java.util.function.Consumer<Boolean> textSelectionChanged;
+    /** The keyboard must not open by itself while text is being selected. */
+    boolean selectingText() { return textSelection.active(); }
+    void clearTextSelection() { textSelection.reset(); notifyTextSelection(); }
+    /** The end of the selection, in the coordinates of this view. */
+    float[] textSelectionPoint() {
+        return new float[]{viewport.left() + selectionX * viewport.width(), viewport.top() + selectionY * viewport.height()};
+    }
+    private void trackTextSelection(int flag) {
+        // A connected mouse has its own ways to copy. A pen counts as a finger.
+        if (hardwarePointerDevice != NO_MOUSE && penPointer < 0) {
+            if (flag != 0) textSelection.reset();
+        } else {
+            float density = getResources().getDisplayMetrics().density;
+            textSelection.pointer(flag, x * viewport.width() / density, y * viewport.height() / density,
+                    selectDragMode, android.os.SystemClock.uptimeMillis());
+        }
+        notifyTextSelection();
+    }
+    private void notifyTextSelection() {
+        if (textSelectionShown == textSelection.selected()) return;
+        textSelectionShown = !textSelectionShown;
+        selectionX = x; selectionY = y;
+        if (textSelectionChanged != null) textSelectionChanged.accept(textSelectionShown);
+    }
     void setCursorDesktopSize(long width, long height) {
         if (cursorDesktopWidth == width && cursorDesktopHeight == height) return;
         cursorDesktopWidth = width;
@@ -319,6 +352,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
         Rect bounds=new Rect();video.getGlobalVisibleRect(bounds);return bounds;
     }
     void releaseMouse() {
+        clearTextSelection();
         cancelPen();
         twoFingerTap.cancel();
         lastTapTime = -1;
@@ -549,6 +583,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
         if (flag != 0) lastTapTime = -1;
         this.x = x; this.y = y;
         if (flag == 1) viewport.recordPrimaryInput(y);
+        trackTextSelection(flag);
         if((flag==1||flag==2||flag==3||flag==5)&&remoteFocusChanged!=null)remoteFocusChanged.run();
         session.pointer(x, y, flag, wheel);
         cursor.invalidate();
@@ -853,7 +888,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
     private void cancelPen() {
         if (penPointer < 0) return;
         if (nativePenStroke) session.touch(new float[0]);
-        else mouseInput.gestureLeft(false);
+        else { clearTextSelection(); mouseInput.gestureLeft(false); }
         penPointer = -1;
         penDevice = NO_MOUSE;
     }
@@ -982,6 +1017,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
                 if (rawX != x || rawY != y) mouseInput.move(rawX, rawY);
             }
             lastTapTime = -1;
+            clearTextSelection();
             if (dragging) { mouseInput.gestureLeft(false); dragging = false; }
             multiFinger = true;
             MotionEvent cancel = MotionEvent.obtain(e); cancel.setAction(MotionEvent.ACTION_CANCEL);
@@ -996,6 +1032,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
         }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             if (dragging) {
+                if (action == MotionEvent.ACTION_CANCEL) clearTextSelection();
                 mouseInput.gestureLeft(false);
                 selectDragMode = false;
             }

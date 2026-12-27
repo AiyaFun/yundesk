@@ -1,0 +1,275 @@
+---
+import Shell from './Shell.astro';
+import Ph from './Ph.astro';
+import releases from '../data/releases.json';
+import apple from '../icons/apple.svg?raw';
+import android from '../icons/android.svg?raw';
+import linux from '../icons/linux.svg?raw';
+import { locales, type Locale } from '../i18n';
+
+interface Props { locale: Locale }
+const { locale } = Astro.props;
+const t = locale.dict;
+const site = Astro.site!.href.replace(/\/$/, '');
+const REPO = 'https://github.com/AiyaFun/yundesk';
+const APP_STORE = 'https://apps.apple.com/app/yundesk/id6848494889';
+const COMMAND = 'curl -fsSL https://raw.githubusercontent.com/AiyaFun/yundesk/main/server/deploy.sh | sudo bash';
+// 桌面端英文界面有几处写死的中文，外文页面只用确认过全英文的两张；手机截图来自 App Store，六种语言各有一套
+const desk = locale.code.startsWith('zh') ? 'zh' : 'en';
+const phone = ({ 'zh-CN': 'zh', 'zh-TW': 'tw', ja: 'ja', ko: 'ko', es: 'es' } as Record<string, string>)[locale.code] ?? 'en';
+// GitHub 上各语言说明书的文件名
+const README: Record<string, string> = { 'zh-CN': 'README.md', 'zh-TW': 'README_ZH_TW.md' };
+const readme = `${REPO}/blob/main/${README[locale.code] ?? `README_${locale.code.toUpperCase()}.md`}`;
+
+// 数字来自 README 的 MiniRTC 弱网基准（仿真网络，p50 / p95，毫秒）
+const speed = [[3.1, 3.2], [41.7, 49.5], [84.7, 122.5]];
+const num = new Intl.NumberFormat(locale.code, { maximumFractionDigits: 1 });
+const width = (v: number) => `${((v / 122.5) * 64).toFixed(1)}%`;
+
+const platforms = [
+  { id: 'mac', name: 'macOS', need: t.download.mac.need, links: [['macArm', t.download.mac.a], ['macX64', t.download.mac.b]] },
+  { id: 'win', name: 'Windows', need: t.download.win.need, links: [['winX64', t.download.win.a], ['winArm', t.download.win.b]] },
+  { id: 'linux', name: 'Linux', need: t.download.linux.need, links: [['linuxX64', t.download.linux.a], ['linuxArm', t.download.linux.b]] },
+  { id: 'android', name: t.download.android.name, need: t.download.android.need, links: [['android', t.download.android.a]] },
+] as const;
+const asset = (k: string) => (releases as Record<string, { version: string; size: number; url: string }>)[k];
+
+// 图标：苹果、安卓、Linux 来自 simple-icons（CC0），其余自己画
+const windows = '<svg viewBox="0 0 24 24"><path d="M2 2h9.500v9.500H2zM12.500 2H22v9.500h-9.500zM2 12.500h9.500V22H2zM12.500 12.500H22V22h-9.500z"/></svg>';
+const systems = [['win', 'Windows', windows], ['mac', 'macOS', apple], ['linux', 'Linux', linux], ['ios', 'iOS', apple], ['android', 'Android', android]];
+const looks = ['royal', 'cyan', 'azure', 'ice'];
+
+const suggests = Object.fromEntries(locales.map((l) => [l.code, { path: l.path, text: l.dict.suggest }]));
+const ld = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'YunDesk',
+  applicationCategory: 'UtilitiesApplication',
+  operatingSystem: 'macOS 14+, Windows 10+, Linux, iOS 16+, Android 8.0+',
+  description: t.meta.desc,
+  url: site + locale.path,
+  image: `${site}/logo.png`,
+  license: 'https://www.gnu.org/licenses/gpl-3.0.html',
+  inLanguage: locale.code,
+  isBasedOn: 'https://github.com/kunkundi/crossdesk',
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+  sameAs: [REPO, APP_STORE],
+};
+---
+<Shell lang={locale.code} dir={locale.dir} title={t.meta.title} desc={t.meta.desc}>
+  <Fragment slot="head">
+    <link rel="canonical" href={site + locale.path} />
+    {locales.map((l) => <link rel="alternate" hreflang={l.code} href={site + l.path} />)}
+    <link rel="alternate" hreflang="x-default" href={`${site}/en.html`} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="YunDesk" />
+    <meta property="og:title" content={t.meta.title} />
+    <meta property="og:description" content={t.meta.desc} />
+    <meta property="og:url" content={site + locale.path} />
+    <meta property="og:image" content={`${site}/logo.png`} />
+    <meta name="twitter:card" content="summary" />
+    <script type="application/ld+json" is:inline set:html={JSON.stringify(ld)} />
+  </Fragment>
+
+  <a class="skip" href="#main">{t.skip}</a>
+  <div class="suggest" id="suggest" data-map={JSON.stringify(suggests)} hidden>
+    <div class="in"><a href="/"></a><button type="button" aria-label="×">×</button></div>
+  </div>
+
+  <header class="top">
+    <div class="in">
+      <a class="brand" href={locale.path}><img src="/img/logo-96.webp" alt="" width="38" height="38" />YunDesk</a>
+      <nav>
+        <a href="#diff">{t.nav.diff}</a>
+        <a href="#compare">{t.nav.compare}</a>
+        <a href="#host">{t.nav.host}</a>
+        <a href={REPO}>GitHub</a>
+      </nav>
+      <details class="lang">
+        <summary aria-label={`${t.nav.language}: ${locale.name}`}>
+          <svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="9"/><path d="M2 11h18M11 2c3.2 2.6 4.6 5.6 4.6 9S14.200 17.400 11 20c-3.200-2.600-4.600-5.600-4.600-9S7.800 4.600 11 2z"/></svg>
+          <span>{locale.name}</span>
+        </summary>
+        <ul>
+          {locales.map((l) => (
+            <li><a href={l.path} lang={l.code} hreflang={l.code} data-lang={l.code} aria-current={l.code === locale.code ? 'page' : undefined}>{l.name}</a></li>
+          ))}
+        </ul>
+      </details>
+      <a class="btn" href="#download">{t.nav.download}</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="in">
+        <h1><Ph text={t.hero.title} /></h1>
+        <p class="lead"><Ph text={t.hero.lead} /></p>
+        <div class="acts">
+          <a class="btn" href="#download">{t.hero.download}</a>
+          <a class="btn line" href="#host">{t.hero.host}</a>
+        </div>
+        <ul class="oses">
+          {systems.map(([id, name, icon]) => <li><a href={id === 'ios' ? APP_STORE : '#download'} data-tile={id}><span aria-hidden="true" set:html={icon} />{name}</a></li>)}
+        </ul>
+        <div class="show">
+          <div class="screen"><img src={`/img/desktop-deskhub-${desk}.webp`} alt={t.shots.wall} width="1600" height="887" /></div>
+          <div class="phone"><img src={`/img/phone-hub-${phone}.webp`} alt={t.shots.hub} width="700" height="1523" /></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="diff">
+      <div class="in">
+        <div class="head"><h2><Ph text={t.diff.title} /></h2></div>
+        {t.diff.items.map(([label, title, points], i) => (
+          <article class:list={['feat', looks[i]]}>
+            <div class="pane">
+              {i === 0 && <img class="win" src={`/img/desktop-files-${desk}.webp`} alt={t.shots.files} width="1600" height="1087" loading="lazy" />}
+              {i === 1 && <Fragment>
+                <div class="phone back"><img src={`/img/phone-hub-${phone}.webp`} alt="" width="700" height="1523" loading="lazy" /></div>
+                <div class="phone"><img src={`/img/phone-server-${phone}.webp`} alt={t.shots.server} width="700" height="1523" loading="lazy" /></div>
+              </Fragment>}
+              {i === 2 && <div class="phone tail"><img src={`/img/phone-live-${phone}.webp`} alt={t.shots.live} width="860" height="1148" loading="lazy" /></div>}
+              {i === 3 && <img class="card" src={`/img/phone-code-${phone}.webp`} alt={t.shots.code} width="988" height={phone === 'ja' ? 505 : 462} loading="lazy" />}
+            </div>
+            <div class="say">
+              <p class="label">{label}</p>
+              <h3><Ph text={title as string} /></h3>
+              <ul>{(points as string[]).map((p) => <li>{p}</li>)}</ul>
+              {i === 3 && <small>{t.diff.note}</small>}
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+
+    <section class="band" id="compare">
+      <div class="in">
+        <div class="head"><h2><Ph text={t.compare.title} /></h2><p>{t.compare.lead}</p></div>
+        <table class="cmp">
+          <thead><tr><td></td>{t.compare.cols.map((c, i) => <th scope="col" class:list={{ us: i === 0 }}>{c}</th>)}</tr></thead>
+          {t.compare.groups.map(([group, rows]) => (
+            <tbody>
+              <tr class="group"><th colspan="4" scope="rowgroup">{group}</th></tr>
+              {(rows as string[][]).map(([head, ...cells]) => (
+                <tr><th scope="row">{head}</th>{cells.map((c, i) => <td class:list={{ us: i === 0 }}>{c}</td>)}</tr>
+              ))}
+            </tbody>
+          ))}
+        </table>
+        <p class="after">{t.compare.note}</p>
+      </div>
+    </section>
+
+    <section class="band">
+      <div class="in">
+        <div class="head"><h2><Ph text={t.speed.title} /></h2><p>{t.speed.text}</p></div>
+        <div class="chart">
+        <p class="key"><span>{t.speed.p50}</span><span>{t.speed.p95}</span></p>
+        <ul class="bars">
+          {t.speed.rows.map(([name, cond], i) => (
+            <li>
+              <div><b>{name}</b><small>{cond}</small></div>
+              <div class="track">
+                {speed[i].map((v) => <div class="bar"><i style={`width:${width(v)}`}></i><bdi>{num.format(v)} {t.speed.unit}</bdi></div>)}
+              </div>
+            </li>
+          ))}
+        </ul>
+        </div>
+        <p class="after"><a href={readme}>{t.speed.source}</a></p>
+      </div>
+    </section>
+
+    <section class="band" id="host">
+      <div class="in host">
+        <div class="head"><h2><Ph text={t.host.title} /></h2><p>{t.host.lead}</p></div>
+        <div class="ai">
+          <div><h3>{t.host.aiTitle}</h3><p>{t.host.aiText}</p></div>
+          <div class="say"><blockquote id="prompt">{t.host.aiPrompt}</blockquote><button class="btn" type="button" data-copy="prompt" data-ok={t.host.copied}>{t.host.copy}</button></div>
+        </div>
+        <ol class="steps">
+          <li>
+            <span class="n" aria-hidden="true">1</span>
+            <div><h3>{t.host.steps[0][0]}</h3><p>{t.host.steps[0][1]}</p></div>
+            <div class="cmd"><code id="cmd" set:html={COMMAND.replaceAll("/", "/<wbr>")} /><button type="button" data-copy="cmd" data-ok={t.host.copied}>{t.host.copy}</button></div>
+          </li>
+          <li>
+            <span class="n" aria-hidden="true">2</span>
+            <div><h3>{t.host.steps[1][0]}</h3><p>{t.host.steps[1][1]}</p></div>
+            <dl class="ports">{t.host.ports.map(([p, d]) => <div><dt>{p}</dt><dd>{d}</dd></div>)}</dl>
+          </li>
+          <li>
+            <span class="n" aria-hidden="true">3</span>
+            <div><h3>{t.host.steps[2][0]}</h3><p>{t.host.steps[2][1]}</p></div>
+            <p class="warn">{t.host.warn}</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="band" id="download">
+      <div class="in">
+        <div class="head"><h2><Ph text={t.download.title} /></h2></div>
+        <ul class="dl" id="dl" data-yours={t.download.yours}>
+          {platforms.map((p) => (
+            <li data-os={p.id}>
+              <div><h3>{p.name}</h3><span class="soft">{p.need}</span></div>
+              <div class="links">
+                {p.links.map(([k, label]) => (
+                  <a class="btn" data-asset={k} href={asset(k).url}><span>{label}</span><small dir="ltr">{asset(k).version}, {asset(k).size} MB</small></a>
+                ))}
+              </div>
+            </li>
+          ))}
+          <li data-os="ios">
+            <div><h3>iPhone, iPad</h3><span class="soft">{t.download.ios.need}</span></div>
+            <div class="links"><a class="btn" href={APP_STORE}><span>{t.download.ios.a}</span></a></div>
+          </li>
+        </ul>
+        <p class="after"><a href={`${REPO}/releases`}>{t.download.all}</a></p>
+      </div>
+    </section>
+
+    <section class="band" id="trial">
+      <div class="in trial">
+        <div class="head"><h2><Ph text={t.trial.title} /></h2><p>{t.trial.text}</p></div>
+        <form id="login" novalidate data-t={JSON.stringify(t.trial)}>
+          <div>
+            <label for="email">{t.trial.email}</label>
+            <div class="row"><input id="email" type="email" dir="ltr" placeholder={t.trial.emailPh} autocomplete="email" /><button class="btn second" id="sendBtn" type="button">{t.trial.send}</button></div>
+          </div>
+          <div>
+            <label for="code">{t.trial.code}</label>
+            <div class="row"><input id="code" type="text" dir="ltr" inputmode="numeric" maxlength="6" autocomplete="one-time-code" /><button class="btn" id="verifyBtn" type="submit">{t.trial.verify}</button></div>
+          </div>
+          <output id="msg" for="email code" aria-live="polite"></output>
+        </form>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="foot">
+    <div class="in">
+      <ul>
+        <li><a href={readme}>{t.footer.docs}</a></li>
+        <li><a href="/support.html">{t.footer.support}</a></li>
+        <li><a href="/privacy.html">{t.footer.privacy}</a></li>
+        <li><a href="/terms.html">{t.footer.terms}</a></li>
+        <li><a href={REPO}>GitHub</a></li>
+        <li><a href={`${REPO}/issues`}>{t.thanks.issue}</a></li>
+        <li><details><summary>{t.thanks.donate}</summary><img src="/donate-wechat.png" alt={t.thanks.donateAlt} width="190" loading="lazy" /></details></li>
+      </ul>
+      <ul>
+        {locales.map((l) => <li><a href={l.path} lang={l.code} hreflang={l.code} data-lang={l.code} aria-current={l.code === locale.code ? 'page' : undefined}>{l.name}</a></li>)}
+      </ul>
+      <p><a href="https://github.com/kunkundi/crossdesk">{t.thanks.credit}</a></p>
+    </div>
+  </footer>
+
+  <script>
+    import '../scripts/home.js';
+  </script>
+</Shell>

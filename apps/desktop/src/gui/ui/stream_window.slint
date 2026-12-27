@@ -1,4 +1,5 @@
 import { SurfaceSeparator, FlatSurface, UiSurface } from "ui_surface.slint";
+import { GalleryStrings } from "device_strings.slint";
 import { UiRadius } from "ui_radius.slint";
 import { RoundedLineEdit } from "rounded_line_edit.slint";
 import { ScrollView, Slider, CheckBox } from "std-widgets.slint";
@@ -2157,7 +2158,7 @@ export component StreamWindow inherits Window {
                     y: (parent.height - self.height) / 2;
                     icon: FontAwesomeIcons.rotate;
                     selected: root.remote-is-portrait;
-                    tooltip: root.remote-is-portrait ? "切换远程为横屏" : "切换远程为竖屏";
+                    tooltip: root.remote-is-portrait ? GalleryStrings.texts[505] : GalleryStrings.texts[506];
                     clicked => { root.close-control-menus(); root.switch-remote-orientation("toggle"); }
                 }
                 voice-input-button := ControlBarButton {
@@ -2168,7 +2169,7 @@ export component StreamWindow inherits Window {
                     y: (parent.height - self.height) / 2;
                     icon: FontAwesomeIcons.keyboard;
                     selected: root.voice-bar-open;
-                    tooltip: "语音 / 文本输入（支持 Mac 听写与语音输入法）";
+                    tooltip: GalleryStrings.texts[507];
                     clicked => {
                         root.video-menu-open = false;
                         root.disconnect-menu-open = false;
@@ -2188,7 +2189,7 @@ export component StreamWindow inherits Window {
                     x: voice-input-button.x + root.control-button-step;
                     y: (parent.height - self.height) / 2;
                     icon: "\u{f1ab}";
-                    tooltip: "切换远端输入法（中/英 · 按 Ctrl+Space 或中/英键直达被控端）";
+                    tooltip: GalleryStrings.texts[508];
                     clicked => {
                         root.close-control-menus();
                         root.switch-remote-ime();
@@ -2204,8 +2205,8 @@ export component StreamWindow inherits Window {
                     icon: "\u{f075}";
                     selected: root.drop-paste-enabled;
                     tooltip: root.drop-paste-enabled
-                        ? "拖拽直贴对话框：已开启（点击关闭）"
-                        : "拖拽直贴对话框：已关闭（点击开启）";
+                        ? GalleryStrings.texts[509]
+                        : GalleryStrings.texts[510];
                     clicked => {
                         root.close-control-menus();
                         root.drop-paste-enabled = !root.drop-paste-enabled;
@@ -2220,7 +2221,7 @@ export component StreamWindow inherits Window {
                     x: chat-button.x + root.control-button-step;
                     y: (parent.height - self.height) / 2;
                     icon: FontAwesomeIcons.code;
-                    tooltip: "远程终端";
+                    tooltip: GalleryStrings.texts[511];
                     clicked => {
                         root.close-control-menus();
                         root.open-terminal();
@@ -2836,15 +2837,15 @@ export component StreamWindow inherits Window {
                             choose(index) => { root.change-video-settings(root.video-quality-index, root.frame-rate-index, index); }
                         }
                         VideoSettingRow {
-                            label: "远程横竖屏";
-                            options: ["横屏", "竖屏"];
+                            label: GalleryStrings.texts[512];
+                            options: [GalleryStrings.texts[513], GalleryStrings.texts[514]];
                             selected: root.remote-is-portrait ? 1 : 0; enabled: true;
                             choose(index) => {
                                 root.switch-remote-orientation(index == 0 ? "landscape" : "portrait");
                             }
                         }
                         VideoSettingRow {
-                            label: "语音/文本快捷键";
+                            label: GalleryStrings.texts[515];
                             options: ["Option", "⌘⇧Space", "⌃Space", "⌥Space", "F2"];
                             selected: root.voice-shortcut-index; enabled: true;
                             choose(index) => {
@@ -3144,7 +3145,7 @@ export component StreamWindow inherits Window {
                             : (transfer-pause-touch.has-hover ? #d97706 : #f59e0b);
                         transfer-pause-btn-text := Text {
                             width: parent.width; height: parent.height;
-                            text: root.transfer-line-paused ? "▶ 继续" : "⏸ 暂停";
+                            text: root.transfer-line-paused ? GalleryStrings.texts[516] : GalleryStrings.texts[517];
                             color: white;
                             font-size: 12px;
                             font-weight: 700;
@@ -3164,7 +3165,7 @@ export component StreamWindow inherits Window {
                         background: transfer-cancel-touch.has-hover ? #dc2626 : #ef4444;
                         transfer-cancel-btn-text := Text {
                             width: parent.width; height: parent.height;
-                            text: "✕ 取消";
+                            text: GalleryStrings.texts[518];
                             color: white;
                             font-size: 12px;
                             font-weight: 700;
@@ -3295,7 +3296,7 @@ export component StreamWindow inherits Window {
                         spacing: 5px;
                         alignment: center;
                         Text {
-                            text: "⇄ 切屏/设备";
+                            text: GalleryStrings.texts[519];
                             color: #1e293b;
                             font-size: 12px;
                             font-weight: 600;
@@ -3361,7 +3362,7 @@ export component StreamWindow inherits Window {
                             border-radius: 13px;
                             background: idx == root.selected-display ? #2563eb : disp-touch.has-hover ? #e2e8f0 : #f1f5f9;
                             disp-lbl := Text {
-                                text: "屏" + (idx + 1);
+                                text: GalleryStrings.fill(520, idx + 1);
                                 color: idx == root.selected-display ? white : #0f172a;
                                 font-size: 12px;
                                 font-weight: 600;
@@ -3383,12 +3384,12 @@ export component StreamWindow inherits Window {
                         }
                         if root.displays.length > 1 && (root.display-windows-supported || root.split-active): Rectangle {
                             height: 26px;
-                            width: 44px;
+                            width: max(44px, dual-label.preferred-width + 20px);
                             y: 5px;
                             border-radius: 13px;
                             background: dual-touch.has-hover ? #dbeafe : #eff6ff;
-                            Text {
-                                text: root.split-active ? "单屏" : "双屏";
+                            dual-label := Text {
+                                text: root.split-active ? GalleryStrings.texts[521] : GalleryStrings.texts[522];
                                 color: #2563eb;
                                 font-size: 12px;
                                 font-weight: 600;
@@ -3421,7 +3422,7 @@ export component StreamWindow inherits Window {
                             border-radius: 13px;
                             background: merge-touch.has-hover ? #dbeafe : #eff6ff;
                             merge-label := Text {
-                                text: root.displays-merged ? "恢复多屏" : "合为一屏";
+                                text: root.displays-merged ? GalleryStrings.texts[523] : GalleryStrings.texts[524];
                                 color: #2563eb;
                                 font-size: 12px;
                                 font-weight: 600;
@@ -3510,7 +3511,7 @@ export component StreamWindow inherits Window {
                     voice-input-field := RoundedLineEdit {
                         horizontal-stretch: 1;
                         text <=> root.voice-input-text;
-                        placeholder-text: "本地语音 / 中文输入（Enter 发送并回车，Esc 关闭）...";
+                        placeholder-text: GalleryStrings.texts[525];
                         accepted => {
                             if (root.voice-input-text != "") {
                                 root.send-remote-text(root.voice-input-text + "\n");
@@ -3523,9 +3524,9 @@ export component StreamWindow inherits Window {
                         }
                     }
                     SecondaryButton {
-                        width: 52px;
+                        width: max(52px, self.label-width);
                         height: 30px;
-                        text: "发送";
+                        text: GalleryStrings.texts[504];
                         enabled: root.voice-input-text != "";
                         clicked => {
                             if (root.voice-input-text != "") {
@@ -3537,9 +3538,9 @@ export component StreamWindow inherits Window {
                         }
                     }
                     PrimaryButton {
-                        width: 68px;
+                        width: max(68px, self.label-width);
                         height: 30px;
-                        text: "发送 ↵";
+                        text: GalleryStrings.texts[526];
                         clicked => {
                             if (root.voice-input-text != "") {
                                 root.send-remote-text(root.voice-input-text + "\n");
@@ -3594,31 +3595,31 @@ export component StreamWindow inherits Window {
         if root.remote-is-android && !root.modal-visible: Rectangle {
             x: (parent.width - self.width) / 2;
             y: parent.height - self.height - 16px;
-            width: 376px;
+            width: max(376px, android-nav-row.preferred-width);
             height: 40px;
             border-radius: 20px;
             background: #0f172ad9;
             border-width: 1px;
             border-color: #ffffff2e;
             z: 195;
-            HorizontalLayout {
+            android-nav-row := HorizontalLayout {
                 padding-left: 10px;
                 padding-right: 10px;
                 spacing: 6px;
                 alignment: center;
                 for nav in [
-                    { label: "返回", action: "back" },
-                    { label: "主页", action: "home" },
-                    { label: "多任务", action: "recents" },
-                    { label: "通知", action: "notifications" },
-                    { label: "输入法", action: "ime" },
-                    { label: "锁屏", action: "lock" },
+                    { label: GalleryStrings.texts[135], action: "back" },
+                    { label: GalleryStrings.texts[527], action: "home" },
+                    { label: GalleryStrings.texts[528], action: "recents" },
+                    { label: GalleryStrings.texts[529], action: "notifications" },
+                    { label: GalleryStrings.texts[530], action: "ime" },
+                    { label: GalleryStrings.texts[531], action: "lock" },
                 ]: Rectangle {
-                    width: 54px; height: 28px;
+                    width: max(54px, nav-label.preferred-width + 16px); height: 28px;
                     y: 6px;
                     border-radius: 14px;
                     background: nav-touch.pressed ? #2563eb : nav-touch.has-hover ? #ffffff24 : transparent;
-                    Text {
+                    nav-label := Text {
                         text: nav.label;
                         font-size: 12px; font-weight: 600; color: #f8fafc;
                         horizontal-alignment: center; vertical-alignment: center;

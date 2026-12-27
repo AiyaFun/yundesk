@@ -20,7 +20,7 @@ class FileBrowserWindow {
                     bool controller, int language);
   void Show(bool expand_tasks = false);
   void SetPeerName(const std::string& name);
-  void UpdateActionLabels(int language);
+  void SetLanguage(int language);
   // False means this connection ended; the UI owner should discard the window.
   bool Tick();
   bool Visible() const { return window_->window().is_visible(); }
@@ -80,11 +80,15 @@ class FileBrowserWindow {
   void UpdateTasks(std::chrono::steady_clock::time_point now);
   void Notice(const std::string& message, bool error);
   std::string Error(const std::string& code) const;
-  std::string Tr(const char* chinese, const char* english) const;
+  std::string Tr(const char* text) const;
+  std::string RootLabel(const std::string& name) const;
+  std::string Tr(const char* text, std::initializer_list<std::string> values) const;
   FileTransferManager& transfers_;
   std::string remote_;
   uint64_t connection_generation_;
-  bool chinese_;
+  int language_;
+  bool controller_ = false;
+  std::string peer_name_;
   bool disconnected_ = false;
   bool show_pending_ = false;
   slint::ComponentHandle<ui::FileBrowserWindow> window_ = ui::FileBrowserWindow::create();

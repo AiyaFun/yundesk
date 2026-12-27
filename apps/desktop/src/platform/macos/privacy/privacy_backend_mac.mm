@@ -133,6 +133,7 @@ void SyncPrivacyDisplays(WindowState& state, NSArray<NSScreen*>* screens) {
     }
     const auto& text = state.text;
     NSView* content = CreateMacPrivacyCoverView(NSMakeRect(0, 0, frame.size.width, frame.size.height),
+        [NSString stringWithUTF8String:text.brand.c_str()],
         [NSString stringWithUTF8String:(text.allow_local_unlock ? text.unlock_hint : text.locked_hint).c_str()],
         text.allow_local_unlock, text.black_screen);
     if (!content) {
@@ -330,6 +331,7 @@ class MacPrivacyBackend final : public PrivacyBackend {
       state->text = text;
       for (const auto& monitor : state->monitors) {
         if (!UpdateMacPrivacyCoverView(monitor.cover.contentView,
+            [NSString stringWithUTF8String:text.brand.c_str()],
             [NSString stringWithUTF8String:(text.allow_local_unlock ? text.unlock_hint : text.locked_hint).c_str()],
             text.allow_local_unlock, text.black_screen)) {
           state->failure = "Could not load the CrossDesk privacy screen logo";

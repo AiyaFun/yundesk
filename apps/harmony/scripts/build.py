@@ -75,7 +75,8 @@ def mobile_project():
     shutil.copytree(CACHE / 'mobile-libs', project / 'entry/libs')
     (project / 'native').mkdir(exist_ok=True)
     (project / 'native/session.h').unlink(missing_ok=True)
-    shutil.copy2(APP / 'native/mobile_session.h', project / 'native/mobile_session.h')
+    for name in ['mobile_session.h', 'mobile_clip.h']:
+        shutil.copy2(APP / 'native' / name, project / 'native' / name)
     for name in ['hvigorfile.ts', 'oh-package.json5', 'entry/hvigorfile.ts', 'entry/build-profile.json5', 'entry/oh-package.json5']:
         shutil.copy2(APP / name, project / name)
     profile = json.loads((APP / 'build-profile.json5').read_text())

@@ -1,0 +1,13 @@
+---
+import Shell from './Shell.astro';
+interface Props { title: string }
+---
+<Shell lang="en" title={Astro.props.title}>
+  <header class="top"><div class="in"><a class="brand" href="/en.html"><img src="/img/logo-96.webp" alt="" width="38" height="38" />YunDesk</a><a class="btn" href="/en.html#download">Download</a></div></header>
+  <main class="in"><div class="doc"><slot /></div></main>
+  <footer class="foot"><div class="in"><ul>
+    <li><a href="/">简体中文</a></li><li><a href="/en.html">English</a></li>
+    <li><a href="/support.html">Support</a></li><li><a href="/privacy.html">Privacy Policy</a></li><li><a href="/terms.html">Terms of Use</a></li>
+    <li><a href="https://github.com/AiyaFun/yundesk">GitHub</a></li>
+  </ul></div></footer>
+</Shell>

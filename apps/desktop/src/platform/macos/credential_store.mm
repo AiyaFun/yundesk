@@ -22,12 +22,17 @@ NSDictionary* VaultQuery() {
 }
 
 NSDictionary* LegacyQuery(Purpose purpose, NSString* target) {
-  return Query(purpose == Purpose::Connection ? @"CrossDesk Connection" : @"CrossDesk Windows Unlock",
+  // The key of a translation model has never been kept outside the vault.
+  return Query(purpose == Purpose::Connection     ? @"CrossDesk Connection"
+               : purpose == Purpose::ScreenUnlock ? @"CrossDesk Windows Unlock"
+                                                  : @"CrossDesk Translation Model",
                target);
 }
 
 NSString* EntryKey(Purpose purpose, NSString* target) {
-  return [(purpose == Purpose::Connection ? @"connection/" : @"unlock/") stringByAppendingString:target];
+  NSString* kind = purpose == Purpose::Connection     ? @"connection/"
+                   : purpose == Purpose::ScreenUnlock ? @"unlock/" : @"translation/";
+  return [kind stringByAppendingString:target];
 }
 
 // The file-based login keychain uses a process-wide UI setting. Hold the vault

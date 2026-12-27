@@ -11,6 +11,12 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.CAPTURE_KEYBOARD" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Clipboard sync: devices on the local network, and running from the start. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Only if the user allows it: puts what was received on the clipboard while another app is in use. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- Android 11+ package visibility for Iyunci Unified Account 1-tap cross-app SSO -->
     <queries>
@@ -39,6 +45,42 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Maintain a user-started remote desktop RTC/control session when picture-in-picture is unavailable. Background rendering and audio are suspended; the user can return or disconnect from the notification." />
         </service>
+        <service android:name=".ClipSyncService" android:exported="false"
+            android:foregroundServiceType="specialUse" android:stopWithTask="false">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keep the clipboard the same on the user's own devices over direct local network links. Off by default; the user turns it on and can pause it from the notification." />
+        </service>
+        <receiver android:name=".ClipBootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <activity android:name=".ShareActivity" android:exported="true"
+            android:label="YunDesk" android:theme="@style/ShareTheme"
+            android:excludeFromRecents="true" android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <!-- Next to "Copy" in the menu for selected text. -->
+            <intent-filter android:label="@string/text_18ecd3ecc1b1b0e4">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".ClipSendActivity" android:exported="false" android:theme="@style/ShareTheme"
+            android:excludeFromRecents="true" android:taskAffinity="" />
+        <activity android:name=".ClipCopyActivity" android:exported="false" android:theme="@style/ShareTheme"
+            android:excludeFromRecents="true" android:taskAffinity="" />
+        <provider
+            android:name=".ClipProvider"
+            android:authorities="${applicationId}.clips"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <service android:name=".AndroidScreenHostService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
         <service

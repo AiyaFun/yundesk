@@ -114,7 +114,8 @@ void GuiRuntime::SyncPrivacyScreenSettings() {
                     localization::privacy_screen_locked_hint[language],
                     config_center_->IsPrivacyLocalUnlockAllowed(),
                     mode == PrivacyScreenMode::black,
-                    mode == PrivacyScreenMode::display_off});
+                    mode == PrivacyScreenMode::display_off,
+                    localization::Literal("YunDesk 远程控制中", language)});
 }
 
 void GuiRuntime::HandlePrivacy() {

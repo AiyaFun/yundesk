@@ -28,6 +28,7 @@ extension View {
 
 enum HomeDestination: Hashable {
     case settings
+    case clipboard
     case announcements
     case announcement(AnnouncementSelection)
 }
@@ -58,6 +59,9 @@ struct ContentView: View {
                             case .settings:
                                 ServerSettingsView(session: session)
                                     .id(languageManager.refreshID)
+                            case .clipboard:
+                                ClipSyncView()
+                                    .id(languageManager.refreshID)
                             case .announcements:
                                 AnnouncementInboxView(session: session, inbox: session.announcements)
                                     .id(languageManager.refreshID)
@@ -73,6 +77,7 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: session.sessionVisible)
+        .modifier(ClipSyncOverlay(inSession: session.sessionVisible, consent: session.hasNetworkConsent))
         .environmentObject(session.appUpdates)
         .preferredColorScheme(session.sessionVisible ? .dark : .light)
         .sheet(isPresented: Binding(
@@ -217,6 +222,7 @@ private struct KeyboardDismissTapView: UIViewRepresentable {
 private struct ConnectionHomeView: View {
     @EnvironmentObject private var appUpdates: AppUpdateChecker
     @EnvironmentObject private var publicAccount: PublicAccountManager
+    @ObservedObject private var clipboard = ClipSyncController.shared
     @ObservedObject var session: RemoteSessionModel
     @FocusState private var remoteIDFocused: Bool
     @State private var passwordPromptVisible = false
@@ -518,6 +524,19 @@ private struct ConnectionHomeView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint(NSLocalizedString("打开隐私政策", comment: ""))
+            }
+        }
+        ToolbarItem(placement: .navigationBarTrailing) {
+            if clipboard.options.enabled {
+                NavigationLink(value: HomeDestination.clipboard) {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 40, height: 40)
+                        .background(Color(.secondarySystemGroupedBackground),
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .foregroundStyle(clipboard.linkedDevices.isEmpty ? Color.secondary : connectionAccent)
+                .accessibilityLabel(NSLocalizedString("跨设备复制粘贴", comment: ""))
             }
         }
         ToolbarItem(placement: .navigationBarTrailing) {
@@ -2208,6 +2227,11 @@ private struct ServerSettingsView: View {
             CustomServerQuickSheet(session: session)
                 .presentationDetents([.height(480), .large])
                 .presentationDragIndicator(.visible)
+        }
+        Section {
+            NavigationLink(value: HomeDestination.clipboard) {
+                Text(NSLocalizedString("跨设备复制粘贴", comment: ""))
+            }
         }
         Section {
             NavigationLink(NSLocalizedString("本机配对信息", comment: "")) {

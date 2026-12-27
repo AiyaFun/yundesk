@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "common/official_service.h"
 #include "privacy/privacy_screen_mode.h"
 #include "slint_backend_preference.h"
 
@@ -107,6 +108,17 @@ class ConfigCenter {
 #endif
   int SetMuteLocalAudio(bool enabled);
   bool IsMuteLocalAudio() const { return mute_local_audio_.load(); }
+  // Screenshots, recording, text recognition and translation; off until turned on.
+  int SetCaptureToolsEnabled(bool enabled);
+  bool IsCaptureToolsEnabled() const { return capture_tools_enabled_.load(); }
+  // Who translates, and the address and name of the user's own model. UI thread.
+  struct TranslationService {
+    std::string source;
+    std::string model_url;
+    std::string model_name;
+  };
+  int SetTranslationService(const TranslationService& service);
+  const TranslationService& GetTranslationService() const { return translation_service_; }
   int SetLockOnDisconnect(bool enabled);
   int SetTrustedDevicesOnly(bool enabled);
   int SetSaveRemotePreviews(bool enabled);
@@ -170,6 +182,9 @@ class ConfigCenter {
   bool UseRemoteCursor() const { return use_remote_cursor_.load(); }
   bool IsClipboardSyncEnabled() const { return clipboard_sync_enabled_.load(); }
   bool IsDeviceClipboardSyncEnabled(const std::string& device) const;
+  // Settings of the sync between the user's devices, kept as one JSON text.
+  std::string GetClipSyncSettings() const;
+  int SetClipSyncSettings(const std::string& json);
   bool IsDeviceRemotePortraitPreferred(const std::string& device) const;
   bool IsSwapMacosCtrlCmd() const { return swap_macos_ctrl_cmd_.load(); }
   int GetVoiceShortcutIndex() const { return voice_shortcut_index_.load(); }
@@ -218,7 +233,7 @@ class ConfigCenter {
   std::string signaling_proxy_;
   bool signaling_proxy_valid_ = true;
   std::string signal_server_host_ = "";
-  std::string signal_server_host_default_ = "";
+  std::string signal_server_host_default_ = kBuiltInSignalHost;
   int signal_server_port_ = 0;
   int server_port_default_ = 9099;
   bool enable_self_hosted_ = false;
@@ -236,6 +251,8 @@ class ConfigCenter {
   std::atomic<bool> macos_immersive_fullscreen_{true};
 #endif
   std::atomic<bool> mute_local_audio_{false};
+  std::atomic<bool> capture_tools_enabled_{false};
+  TranslationService translation_service_;
   std::atomic<bool> lock_on_disconnect_{false};
   std::atomic<bool> trusted_devices_only_{false};
   std::atomic<bool> save_remote_previews_{true};

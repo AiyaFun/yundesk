@@ -14,7 +14,7 @@ function load(name) {
     require: name => { if (name.startsWith('./')) return load(name.slice(2)); throw Error(name); } });
   return exports;
 }
-const { RemoteViewport, MouseInput, TouchInput, NativeTouchInput, VideoSettings, NetworkStatistics, RecentPresence, asciiKey } = load('ControllerModels');
+const { RemoteViewport, MouseInput, TouchInput, NativeTouchInput, RemoteTextSelection, VideoSettings, NetworkStatistics, RecentPresence, asciiKey } = load('ControllerModels');
 const viewport = new RemoteViewport(); viewport.fit(320, 200, 1920, 1080);
 assert.equal(viewport.baseHeight, 180); assert.equal(viewport.top(), 10);
 const before = viewport.x(100); viewport.zoom(2, 100, 100); assert.equal(viewport.x(100), before);
@@ -97,6 +97,19 @@ for (const [x, time] of [[100, 10], [102, 100], [108, 200]]) {
   direct.touch([], 'up', false, time + 10);
 }
 assert.deepEqual(taps, [100 / 320, 100 / 320, 108 / 320]);
+const selecting = (steps) => { const s = new RemoteTextSelection();
+  for (const [kind, ...rest] of steps) s[kind](...rest); return s.selected; };
+assert(selecting([['cursor', 7, 0], ['pointer', 1, 10, 10, 1000], ['pointer', 2, 80, 10, 1500]]));
+assert(!selecting([['cursor', 0, 0], ['pointer', 1, 10, 10, 1000], ['pointer', 2, 80, 10, 1500]]));
+assert(!selecting([['cursor', 7, 0], ['pointer', 1, 10, 10, 1000], ['cursor', 0, 1080], ['pointer', 2, 80, 10, 1500]]));
+assert(selecting([['cursor', 0, 0], ['pointer', 1, 10, 10, 1000], ['cursor', 7, 1080], ['cursor', 0, 1400], ['pointer', 2, 80, 10, 1500]]));
+assert(selecting([['pointer', 1, 10, 10, 1000], ['pointer', 2, 80, 10, 1200], ['cursor', 7, 1350]]));
+assert(!selecting([['pointer', 1, 10, 10, 1000], ['pointer', 2, 80, 10, 1200], ['cursor', 7, 1700]]));
+const click = (at) => [['pointer', 1, 10, 10, at], ['pointer', 2, 10, 10, at + 10]];
+assert(!selecting([['cursor', 7, 0], ...click(1000)]));
+assert(selecting([['cursor', 7, 0], ...click(1000), ...click(1250)]));
+assert(!selecting([['cursor', 7, 0], ...click(1000), ...click(1600)]));
+assert(!selecting([['cursor', 7, 0], ...click(1000), ...click(1250), ['pointer', 3, 10, 10, 1500]]));
 const settings = new VideoSettings(1, 1280); assert.equal(settings.selection.quality, 0);
 assert.equal(new VideoSettings(1, 1920).selection.quality, 1);
 assert.equal(new VideoSettings(1, 2560).selection.quality, 2);

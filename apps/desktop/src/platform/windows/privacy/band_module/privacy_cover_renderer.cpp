@@ -41,7 +41,8 @@ bool Select(HDC dc, HGDIOBJ object) {
 }  // namespace
 
 bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
-                      const wchar_t* unlock_hint, PrivacyCoverStyle style) {
+                      const wchar_t* brand_text, const wchar_t* unlock_hint,
+                      PrivacyCoverStyle style) {
   if (!FillRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH))))
     return false;
   const int width = rect.right - rect.left;
@@ -71,7 +72,7 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
   std::array<Line, kInstructionLines + 1> lines{{
       {unlock_hint, 17, FW_NORMAL, RGB(166, 174, 186)},
       {L"+", 16, FW_SEMIBOLD, RGB(229, 233, 240)},
-      {L" YunDesk 远程控制中", 29, FW_SEMIBOLD, RGB(255, 255, 255)},
+      {brand_text, 29, FW_SEMIBOLD, RGB(255, 255, 255)},
   }};
   constexpr UINT flags = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX;
   constexpr UINT brand_flags = DT_LEFT | DT_SINGLELINE | DT_NOPREFIX;
@@ -86,7 +87,9 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
     line.bounds = {0, 0, text_width, 0};
     if (!DrawTextW(dc, line.text, -1, &line.bounds,
                    (i == 0 ? flags : brand_flags) | DT_CALCRECT) ||
-        line.bounds.right > text_width)
+        // The brand line is measured against the whole screen below: its
+        // length depends on the language.
+        (i != kBrandLine && line.bounds.right > text_width))
       return false;
   }
   // Keep the logo and status text side by side, aligned along their bottom edge.

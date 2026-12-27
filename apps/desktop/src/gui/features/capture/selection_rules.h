@@ -38,6 +38,26 @@ bool SelectionIsNew(const SelectionEvidence& evidence);
 // it beeps, or copies something else, such as files or the current line.
 bool MayCopyToReadSelection(Evidence text_pointer, bool secure_input);
 
+// How the selection of a Windows program may be read. Names are file names such
+// as "chrome.exe" and window classes, in any case.
+enum class ProgramAccess {
+  None,           // file lists, password managers, other computers' screens
+  ReadOnly,       // consoles: a copy shortcut may stop what is running there
+  ReadOrCopy,
+};
+ProgramAccess AccessForProgram(const std::string& file_name, const std::string& window_class);
+
+// What to do with a format on the Windows clipboard while its contents are kept
+// aside. `id` is the CF_ value; `name` that of a registered format.
+enum class ClipboardFormat {
+  Keep,    // a block of memory
+  Skip,    // Windows makes it again from another one, or it only means something
+           // to the program that has put it there
+  Refuse,  // cannot be put back, so the clipboard must be left alone
+};
+ClipboardFormat PlanClipboardFormat(unsigned id, const std::string& name, bool has_unicode_text,
+                                    bool has_dib);
+
 // False for text nobody wants translated (numbers, links, file names) or that
 // should not leave the computer unasked (anything shaped like a key or password),
 // and for text already written in `target_language` as far as the script tells.

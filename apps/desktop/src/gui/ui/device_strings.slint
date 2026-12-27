@@ -1,6 +1,12 @@
 export global GalleryStrings {
     in-out property <int> language: 0;
     in-out property <[string]> texts;
+    // texts[] split at {0}, for texts that carry a value. See fill().
+    in-out property <[string]> heads;
+    in-out property <[string]> tails;
+    public pure function fill(index: int, value: string) -> string {
+        return self.heads[index] + value + self.tails[index];
+    }
     in-out property <string> retry-prefix;
     in-out property <string> retry-suffix;
     public pure function retry-after(seconds: int) -> string {

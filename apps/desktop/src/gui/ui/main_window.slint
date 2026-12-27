@@ -15,6 +15,8 @@ import { DeviceGroupDialog, DeviceGroupOption } from "device_group_dialog.slint"
 import { GalleryView, GalleryTile, GalleryRecentDevice, GalleryActionDevice } from "gallery_view.slint";
 import { GalleryNetworkDialog, GalleryNetworkDevice } from "gallery_network_dialog.slint";
 import { SettingsDialog, SettingsButton, SettingsSelect, SettingsGroup, SettingsRow, SettingsToggleRow, SettingsHintArea, SettingsHintToggleRow } from "settings_controls.slint";
+import { CaptureSettings, CaptureSettingsGroup, TranslationServiceDialog } from "capture_settings.slint";
+import { ClipSync, ClipSyncSettingsGroup, ClipSyncDialog, ClipSyncOffer } from "clip_sync_settings.slint";
 import { GallerySettings } from "gallery_settings.slint";
 import { GroupFilter } from "group_filter.slint";
 import { ScrollView } from "std-widgets.slint";
@@ -490,6 +492,31 @@ component PasswordInput inherits FlatSurface {
     }
 }
 
+// Two buttons side by side. They share the width evenly unless one label needs more.
+component ButtonPair inherits Rectangle {
+    in property <string> left-text <=> left.text;
+    in property <string> right-text <=> right.text;
+    in property <bool> left-enabled <=> left.enabled;
+    in property <bool> right-enabled <=> right.enabled;
+    private property <length> half: (root.width - 8px) / 2;
+    private property <length> spare: root.width - 8px - right.label-width;
+    callback left-clicked();
+    callback right-clicked();
+    height: 34px;
+    left := SettingsButton {
+        x: 0px; height: parent.height;
+        width: right.label-width > root.half
+            ? max(min(self.label-width, root.half), root.spare)
+            : max(root.half, min(self.label-width, root.spare));
+        clicked => { root.left-clicked(); }
+    }
+    right := SettingsButton {
+        x: left.width + 8px; height: parent.height;
+        width: root.width - self.x;
+        clicked => { root.right-clicked(); }
+    }
+}
+
 component SidebarNavItem inherits Rectangle {
     in property <string> icon;
     in property <string> label;
@@ -721,7 +748,6 @@ export component MainWindow inherits Window {
     private property <length> modal-card-drag-dx: 0px;
     private property <length> modal-card-drag-dy: 0px;
     private property <bool> remember-drop: true;
-    private property <bool> drop-zh: GalleryStrings.language == 0 || GalleryStrings.language == 3;
     callback resolve-drop(string, bool);
     pure callback controller-file-drop-target() -> string;
     controller-file-drop-target() => {
@@ -1134,16 +1160,15 @@ export component MainWindow inherits Window {
     in-out property <bool> immersive-fullscreen: true;
     in property <bool> swap-macos-ctrl-cmd-available: false;
     in-out property <bool> swap-macos-ctrl-cmd: false;
+    private property <length> terminal-button-width: max(88px, terminal-label-metrics.preferred-width + 46px);
+    terminal-label-metrics := Text { visible: false; text: GalleryStrings.texts[318]; font-size: 13px; font-weight: 500; }
     in-out property <int> voice-shortcut-index: 0;
-    in-out property <string> voice-shortcut-label: "Option（单按）";
+    in-out property <string> voice-shortcut-label: GalleryStrings.texts[306];
     in-out property <bool> voice-shortcut-recording: false;
     callback save-voice-shortcut(int);
     callback start-record-voice-shortcut();
     callback record-voice-shortcut(int, string);
     callback reset-voice-shortcut();
-    in property <bool> capture-toolkit-available: false;
-    callback capture-toolkit-action(int);
-    callback open-capture-shortcut-settings();
     private property <bool> saved-swap-macos-ctrl-cmd: false;
     out property <bool> swap-macos-ctrl-cmd-edited: root.swap-macos-ctrl-cmd != root.saved-swap-macos-ctrl-cmd;
     public function sync-swap-macos-ctrl-cmd(saved: bool) {
@@ -1345,7 +1370,7 @@ export component MainWindow inherits Window {
     // Automatic prompts must not interrupt another dialog or menu.
     private property <bool> main-unobstructed: !root.gallery-mode
         && !root.controller-panel-open && !root.menu-open && !root.settings-open
-        && !root.self-host-settings-open && !root.about-open && !root.feedback-open
+        && !root.self-host-settings-open && !CaptureSettings.dialog-open && !root.about-open && !root.feedback-open
         && !root.update-dialog-visible && !root.messages-open
         && !root.confirm-registration && !root.update-confirm-open
         && !root.reset-password-open && !root.alias-open && root.password-device-id == ""
@@ -1798,6 +1823,10 @@ export component MainWindow inherits Window {
                     if event.text == Key.Escape { root.messages-open = false; }
                     return accept;
                 }
+                if CaptureSettings.dialog-open {
+                    if event.text == Key.Escape { CaptureSettings.dialog-open = false; CaptureSettings.key = ""; }
+                    return accept;
+                }
                 if root.settings-open && !root.self-host-settings-open && !root.trusted-devices-open {
                     if event.text == Key.Escape { root.cancel-settings(); root.settings-open = false; }
                     return accept;
@@ -1885,7 +1914,7 @@ export component MainWindow inherits Window {
 
                 SidebarNavItem {
                     icon: FontAwesomeIcons.display;
-                    label: "远程控制";
+                    label: GalleryStrings.texts[307];
                     active: root.sidebar-tab == 0;
                     clicked => { root.sidebar-tab = 0; focus-sink.focus(); }
                 }
@@ -1897,7 +1926,7 @@ export component MainWindow inherits Window {
                 }
                 SidebarNavItem {
                     icon: FontAwesomeIcons.share-nodes;
-                    label: "我的设备";
+                    label: GalleryStrings.texts[308];
                     active: root.sidebar-tab == 2;
                     clicked => {
                         root.sidebar-tab = 2;
@@ -1915,10 +1944,10 @@ export component MainWindow inherits Window {
 
                 account-toolbar-button := SidebarNavItem {
                     icon: root.account-signed-in ? FontAwesomeIcons.check : FontAwesomeIcons.key;
-                    label: "账号与服务器";
+                    label: GalleryStrings.texts[309];
                     subtitle: root.account-signed-in
-                            ? ((root.account-using-public-service ? "官方 · " : "自有 · ") + root.account-signed-in-email)
-                            : (root.account-using-public-service ? "官方公共服务" : "自有服务器部署");
+                            ? ((root.account-using-public-service ? GalleryStrings.texts[310] : GalleryStrings.texts[311]) + " · " + root.account-signed-in-email)
+                            : (root.account-using-public-service ? GalleryStrings.texts[312] : GalleryStrings.texts[313]);
                     active: root.sidebar-tab == 3;
                     badge-dot: root.account-signed-in;
                     badge-color: #16a34a;
@@ -2004,11 +2033,11 @@ export component MainWindow inherits Window {
                 Text {
                     x: 28px; y: 0px; height: parent.height;
                     text: root.sidebar-tab == 1 ? GalleryStrings.texts[54]
-                        : root.sidebar-tab == 2 ? "我的设备"
-                        : root.sidebar-tab == 3 ? "账号与服务器"
+                        : root.sidebar-tab == 2 ? GalleryStrings.texts[308]
+                        : root.sidebar-tab == 3 ? GalleryStrings.texts[309]
                         : root.sidebar-tab == 4 ? UiStrings.settings
                         : root.sidebar-tab == 5 ? UiStrings.about
-                        : "远程控制";
+                        : GalleryStrings.texts[307];
                     font-size: 17px; font-weight: 700;
                     color: #0f172a;
                     vertical-alignment: center;
@@ -2039,8 +2068,8 @@ export component MainWindow inherits Window {
                         }
                         Text {
                             text: root.account-using-public-service
-                                ? "官方公共服务"
-                                : "自有服务器部署";
+                                ? GalleryStrings.texts[312]
+                                : GalleryStrings.texts[313];
                             font-size: 11px; font-weight: 600;
                             color: root.account-using-public-service ? #1d4ed8 : #047857;
                             vertical-alignment: center;
@@ -2065,30 +2094,30 @@ export component MainWindow inherits Window {
                 if root.sidebar-tab == 1: popout-gallery-button := WorkbenchButton {
                     x: parent.width - self.width - 24px;
                     y: 10px;
-                    width: 122px; height: 32px;
+                    width: max(122px, self.fit-width); height: 32px;
                     primary: true;
                     icon: FontAwesomeIcons.expand;
-                    text: "放大独立窗口";
+                    text: GalleryStrings.texts[314];
                     text-size: 12px;
                     clicked => { root.open-gallery(); }
                 }
                 if root.sidebar-tab == 2 && root.account-signed-in: WorkbenchButton {
                     x: parent.width - self.width - 24px;
                     y: 10px;
-                    width: 78px; height: 32px;
+                    width: max(78px, self.fit-width); height: 32px;
                     soft: true;
                     icon: FontAwesomeIcons.rotate;
-                    text: "刷新";
+                    text: GalleryStrings.texts[315];
                     text-size: 12px;
                     clicked => { root.refresh-cloud-devices(); }
                 }
                 if root.sidebar-tab == 4: WorkbenchButton {
                     x: parent.width - self.width - 24px;
                     y: 10px;
-                    width: 96px; height: 32px;
+                    width: max(96px, self.fit-width); height: 32px;
                     primary: true;
                     text: root.inline-settings-saved
-                        ? ((GalleryStrings.language == 0 || GalleryStrings.language == 3) ? "✓ 已保存" : "✓ Saved")
+                        ? GalleryStrings.texts[316]
                         : GalleryStrings.texts[34];
                     text-size: 12px;
                     enabled: !root.receive-folder-pending;
@@ -2101,7 +2130,7 @@ export component MainWindow inherits Window {
                 if root.sidebar-tab == 5: WorkbenchButton {
                     x: parent.width - self.width - 24px;
                     y: 10px;
-                    width: 96px; height: 32px;
+                    width: max(96px, self.fit-width); height: 32px;
                     soft: true;
                     text: UiStrings.check-for-updates;
                     text-size: 12px;
@@ -2479,7 +2508,7 @@ export component MainWindow inherits Window {
                     animate outline-color { duration: 120ms; }
                     if root.remote-id-input == "": Text {
                         x: 14px; width: parent.width - 28px; height: parent.height;
-                        text: root.lan-mode ? "home.example.net:52888" : "输入 9 位设备 ID 或跨服码";
+                        text: root.lan-mode ? "home.example.net:52888" : GalleryStrings.texts[317];
                         font-size: 14px; color: ControlStyle.input-placeholder; vertical-alignment: center; overflow: elide;
                     }
                     remote-id-editor := TextInput {
@@ -2511,7 +2540,7 @@ export component MainWindow inherits Window {
                 }
                 WorkbenchButton {
                     x: 20px; y: 140px;
-                    width: root.lan-mode ? (parent.width - 40px) : (parent.width - 40px - 96px);
+                    width: root.lan-mode ? (parent.width - 40px) : (parent.width - 48px - root.terminal-button-width);
                     height: 44px;
                     border-radius: 11px;
                     text-size: 15px;
@@ -2521,13 +2550,13 @@ export component MainWindow inherits Window {
                     clicked => { root.submit-connection(); }
                 }
                 if !root.lan-mode: WorkbenchButton {
-                    x: parent.width - 20px - 88px; y: 140px;
-                    width: 88px; height: 44px;
+                    x: parent.width - 20px - self.width; y: 140px;
+                    width: root.terminal-button-width; height: 44px;
                     border-radius: 11px;
                     soft: true;
                     icon: FontAwesomeIcons.code;
-                    text: "终端";
-                    tooltip: "免进远控画面 · 直连远程终端";
+                    text: GalleryStrings.texts[318];
+                    tooltip: GalleryStrings.texts[319];
                     tooltip-above: true;
                     enabled: !root.connection-pending && !root.lan-connecting;
                     clicked => { root.terminal-connect-requested(root.remote-id-input); }
@@ -2559,8 +2588,8 @@ export component MainWindow inherits Window {
                 x: 50px; y: 0px; height: parent.height;
                 width: share-actions.x - self.x - 12px;
                 text: root.latest-share-code != ""
-                    ? ("一次性跨服码  " + root.latest-share-code)
-                    : "一次性跨服码  ·  10 分钟有效，复制含下载链接";
+                    ? GalleryStrings.fill(320, root.latest-share-code)
+                    : GalleryStrings.texts[321];
                 font-size: 13px; font-weight: 600;
                 color: root.latest-share-code != "" ? #1d4ed8 : #334155;
                 vertical-alignment: center; overflow: elide;
@@ -2570,27 +2599,27 @@ export component MainWindow inherits Window {
                 width: self.preferred-width;
                 spacing: 8px;
                 if root.ip-direct-enabled && root.web-direct-url != "": WorkbenchButton {
-                    width: 96px; height: 32px;
-                    soft: true; icon: FontAwesomeIcons.display; text: "网页直连"; text-size: 12px;
-                    tooltip: "复制同一局域网 / Tailscale 零安装网页直连地址 (" + root.web-direct-url + ")，跨外网设备请用 9 位本机 ID";
+                    width: max(96px, self.fit-width); height: 32px;
+                    soft: true; icon: FontAwesomeIcons.display; text: GalleryStrings.texts[322]; text-size: 12px;
+                    tooltip: GalleryStrings.fill(323, root.web-direct-url);
                     tooltip-above: true;
                     clicked => { root.copy-web-direct-url(); }
                 }
                 if root.latest-share-code != "": WorkbenchButton {
-                    width: 64px; height: 32px;
-                    soft: true; text: "再复制"; text-size: 12px;
+                    width: max(64px, self.fit-width); height: 32px;
+                    soft: true; text: GalleryStrings.texts[324]; text-size: 12px;
                     clicked => {
                         let ok = root.copy-latest-share-code(root.latest-share-code);
                         root.show-share-code-notice(
-                            ok ? ("已复制跨服码 " + root.latest-share-code + " 和下载链接") : "复制失败，请重试",
+                            ok ? GalleryStrings.fill(325, root.latest-share-code) : GalleryStrings.texts[102],
                             !ok);
                     }
                 }
                 share-code-action := WorkbenchButton {
-                    width: 96px; height: 32px;
+                    width: max(96px, self.fit-width); height: 32px;
                     primary: true; text-size: 12px;
-                    text: root.share-code-pending ? "生成中…" : (root.latest-share-code != "" ? "重新生成" : "生成并复制");
-                    tooltip: "生成 10 分钟有效、用后即焚的随机跨服凭证 (YD-XXXX-XXXX)，自动复制含使用说明与下载链接";
+                    text: root.share-code-pending ? GalleryStrings.texts[326] : (root.latest-share-code != "" ? GalleryStrings.texts[327] : GalleryStrings.texts[328]);
+                    tooltip: GalleryStrings.texts[329];
                     tooltip-above: true;
                     enabled: !root.share-code-pending;
                     clicked => { root.copy-share-code(); }
@@ -2631,7 +2660,7 @@ export component MainWindow inherits Window {
             recent-heading := Text {
                 x: 28px; y: 0px; height: 30px;
                 width: min(self.preferred-width, recent-group-filter.x - history-switch.width - self.x - 24px);
-                text: "我的设备"; font-size: 15px; font-weight: 600;
+                text: GalleryStrings.texts[308]; font-size: 15px; font-weight: 600;
                 color: WorkbenchStyle.text; vertical-alignment: center; overflow: elide;
             }
             history-switch := ModeSwitch {
@@ -2664,8 +2693,8 @@ export component MainWindow inherits Window {
             }
             if root.account-signed-in: WorkbenchButton {
                 x: parent.width - self.width - 28px; y: 1px;
-                width: 72px; height: 28px;
-                soft: true; icon: FontAwesomeIcons.rotate; text: "刷新"; text-size: 12px;
+                width: max(72px, self.fit-width); height: 28px;
+                soft: true; icon: FontAwesomeIcons.rotate; text: GalleryStrings.texts[315]; text-size: 12px;
                 clicked => { root.refresh-cloud-devices(); }
             }
 
@@ -2687,12 +2716,12 @@ export component MainWindow inherits Window {
                     }
                     Text {
                         x: 84px; y: 36px; width: parent.width - 104px; height: 24px;
-                        text: "当前账号下暂无其他设备";
+                        text: GalleryStrings.texts[330];
                         color: WorkbenchStyle.text; font-size: 14px; font-weight: 600;
                     }
                     Text {
                         x: 84px; y: 66px; width: parent.width - 104px; height: 20px;
-                        text: "在其他电脑或手机登录同一云磁账号后，设备会自动同步到这里，点击即可相互控制";
+                        text: GalleryStrings.texts[331];
                         color: WorkbenchStyle.muted; font-size: 12px; overflow: elide;
                     }
                 }
@@ -2706,19 +2735,24 @@ export component MainWindow inherits Window {
                             width: 196px; height: 120px;
                             border-radius: 12px; outline-color: #dbe4f0;
                             clip: true;
+                            // A long wake-up label does not fit beside "Connect": show an icon with a tooltip.
+                            property <bool> wake-icon: wake-metrics.preferred-width > 28px;
+                            wake-metrics := Text {
+                                visible: false; text: GalleryStrings.texts[257]; font-size: 10px; font-weight: 500;
+                            }
                             Rectangle {
                                 x: 0px; y: 0px; width: parent.width; height: 58px;
                                 background: @linear-gradient(135deg, #1e293b 0%, #334155 100%);
                                 Text {
-                                    text: dev.platform == "" ? "远程电脑" : dev.platform;
+                                    text: dev.platform == "" ? GalleryStrings.texts[332] : dev.platform;
                                     font-size: 13px; font-weight: 700; color: #ffffffe6;
                                     horizontal-alignment: center; vertical-alignment: center;
                                 }
                                 Rectangle {
-                                    x: 8px; y: 8px; width: 46px; height: 18px; border-radius: 9px;
+                                    x: 8px; y: 8px; width: max(46px, online-badge.preferred-width + 12px); height: 18px; border-radius: 9px;
                                     background: dev.online ? #0f172ad9 : #334155ad;
-                                    Text {
-                                        text: dev.online ? "● 在线" : "离线";
+                                    online-badge := Text {
+                                        text: dev.online ? "● " + GalleryStrings.texts[166] : GalleryStrings.texts[167];
                                         font-size: 10px; font-weight: 600;
                                         color: dev.online ? #6ee7b7 : #e2e8f0;
                                         horizontal-alignment: center; vertical-alignment: center;
@@ -2726,11 +2760,11 @@ export component MainWindow inherits Window {
                                 }
                                 Rectangle {
                                     x: parent.width - self.width - 8px; y: 8px;
-                                    width: dev.signal-host == "yundesk-pub.iyunci.cn" ? 56px : 56px;
+                                    width: max(56px, server-badge.preferred-width + 12px);
                                     height: 18px; border-radius: 9px;
                                     background: dev.signal-host == "yundesk-pub.iyunci.cn" ? #1d4ed8cc : #065f46d9;
-                                    Text {
-                                        text: dev.signal-host == "yundesk-pub.iyunci.cn" ? "官方公共" : "自有部署";
+                                    server-badge := Text {
+                                        text: dev.signal-host == "yundesk-pub.iyunci.cn" ? GalleryStrings.texts[333] : GalleryStrings.texts[334];
                                         font-size: 10px; font-weight: 600; color: #ffffff;
                                         horizontal-alignment: center; vertical-alignment: center;
                                     }
@@ -2742,23 +2776,26 @@ export component MainWindow inherits Window {
                                 font-size: 12px; font-weight: 600; color: #0f172a; overflow: elide;
                             }
                             Text {
-                                x: 10px; y: 80px; width: parent.width - 74px; height: 15px;
+                                x: 10px; y: 80px; width: device-connect.x - 14px; height: 15px;
                                 text: dev.formatted-id;
                                 font-size: 11px; color: #475569; vertical-alignment: center; overflow: elide;
                             }
                             Text {
-                                x: 10px; y: 96px; width: parent.width - 74px; height: 14px;
+                                x: 10px; y: 96px; width: device-connect.x - 14px; height: 14px;
                                 text: dev.server-label;
                                 font-size: 10px; color: #64748b; vertical-alignment: center; overflow: elide;
                             }
                             if !dev.online && dev.platform != "Android" && dev.platform != "iOS": WorkbenchButton {
-                                x: parent.width - 114px; y: 84px; width: 48px; height: 24px;
-                                soft: true; text: GalleryStrings.texts[257]; text-size: 10px;
+                                x: device-connect.x - self.width - 4px; y: 84px;
+                                width: parent.wake-icon ? 28px : 48px; height: 24px;
+                                icon: parent.wake-icon ? FontAwesomeIcons.power-off : "";
+                                tooltip: parent.wake-icon ? GalleryStrings.texts[257] : ""; tooltip-above: true;
+                                soft: true; text: parent.wake-icon ? "" : GalleryStrings.texts[257]; text-size: 10px;
                                 clicked => { root.wake-remote-device(dev.peer-id); }
                             }
-                            WorkbenchButton {
-                                x: parent.width - 62px; y: 84px; width: 52px; height: 24px;
-                                primary: true; text: "连接"; text-size: 11px;
+                            device-connect := WorkbenchButton {
+                                x: parent.width - self.width - 10px; y: 84px; width: max(52px, self.fit-width); height: 24px;
+                                primary: true; text: GalleryStrings.texts[37]; text-size: 11px;
                                 clicked => { root.connect-cloud-device(dev.peer-id, dev.signal-host, dev.signal-port); }
                             }
                         }
@@ -3052,7 +3089,7 @@ export component MainWindow inherits Window {
                                 width: 28px; height: 28px;
                                 soft: true;
                                 icon: FontAwesomeIcons.code;
-                                tooltip: "直连远程终端（免进画面）";
+                                tooltip: GalleryStrings.texts[335];
                                 tooltip-above: true;
                                 clicked => {
                                     root.copy-feedback = CopyFeedback.idle;
@@ -3116,21 +3153,21 @@ export component MainWindow inherits Window {
                         }
                     }
                     Text {
-                        text: "暂无桌面墙设备预览";
+                        text: GalleryStrings.texts[336];
                         font-size: 15px; font-weight: 600; color: #0f172a;
                         horizontal-alignment: center;
                     }
                     Text {
-                        text: "你可以直接点击「放大独立窗口」添加设备，或先在「远程控制」中连接一次设备";
+                        text: GalleryStrings.texts[337];
                         font-size: 12px; color: WorkbenchStyle.muted;
                         horizontal-alignment: center; wrap: word-wrap;
                     }
                     HorizontalLayout {
                         alignment: center;
                         WorkbenchButton {
-                            width: 132px; height: 34px; primary: true;
+                            width: max(132px, self.fit-width); height: 34px; primary: true;
                             icon: FontAwesomeIcons.expand;
-                            text: "放大独立窗口"; text-size: 12px;
+                            text: GalleryStrings.texts[314]; text-size: 12px;
                             clicked => { root.open-gallery(); }
                         }
                     }
@@ -3333,8 +3370,7 @@ export component MainWindow inherits Window {
                                 width: 30px; height: 30px;
                                 soft: true;
                                 icon: FontAwesomeIcons.code;
-                                tooltip: (GalleryStrings.language == 0 || GalleryStrings.language == 3)
-                                    ? "直连远程终端" : "Remote Terminal";
+                                tooltip: GalleryStrings.texts[338];
                                 tooltip-above: true;
                                 clicked => { root.recent-terminal-connect(conn.remote-id); }
                             }
@@ -3424,20 +3460,20 @@ export component MainWindow inherits Window {
                         }
                     }
                     Text {
-                        text: "关联云磁统一账户，跨服务器一键直连";
+                        text: GalleryStrings.texts[339];
                         font-size: 15px; font-weight: 600; color: #0f172a;
                         horizontal-alignment: center;
                     }
                     Text {
-                        text: "登录后，无论你连接的是官方公共服务还是自有服务器，同一账号下的电脑都会显示在这里，免输 ID 直接连接";
+                        text: GalleryStrings.texts[340];
                         font-size: 12px; color: WorkbenchStyle.muted;
                         horizontal-alignment: center; wrap: word-wrap;
                     }
                     HorizontalLayout {
                         alignment: center;
                         WorkbenchButton {
-                            width: 156px; height: 36px; primary: true;
-                            text: "登录 / 关联统一账户"; text-size: 13px;
+                            width: max(156px, self.fit-width); height: 36px; primary: true;
+                            text: GalleryStrings.texts[341]; text-size: 13px;
                             clicked => { root.open-account-dialog(); }
                         }
                     }
@@ -3450,12 +3486,12 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     alignment: center; spacing: 10px; padding: 24px;
                     Text {
-                        text: "当前账号下暂无其他在线设备";
+                        text: GalleryStrings.texts[342];
                         font-size: 15px; font-weight: 600; color: #0f172a;
                         horizontal-alignment: center;
                     }
                     Text {
-                        text: "在其他电脑上登录同一个云磁统一账户（支持自有服务器），设备会自动同步到这里";
+                        text: GalleryStrings.texts[343];
                         font-size: 12px; color: WorkbenchStyle.muted;
                         horizontal-alignment: center; wrap: word-wrap;
                     }
@@ -3482,30 +3518,30 @@ export component MainWindow inherits Window {
                             }
                         }
                         Text {
-                            x: 62px; y: 13px; width: parent.width - 240px; height: 20px;
+                            x: 62px; y: 13px; width: row-remove.x - 68px; height: 20px;
                             text: dev.device-name != "" ? dev.device-name : dev.formatted-id;
                             font-size: 14px; font-weight: 600; color: #0f172a;
                             vertical-alignment: center; overflow: elide;
                         }
                         Text {
-                            x: 62px; y: 36px; width: parent.width - 240px; height: 18px;
+                            x: 62px; y: 36px; width: row-remove.x - 68px; height: 18px;
                             text: dev.formatted-id + " · " + dev.server-label;
                             font-size: 12px; color: WorkbenchStyle.muted;
                             vertical-alignment: center; overflow: elide;
                         }
                         if !dev.online && dev.platform != "Android" && dev.platform != "iOS": WorkbenchButton {
-                            x: parent.width - 234px; y: 18px; width: 74px; height: 32px;
+                            x: row-remove.x - self.width - 6px; y: 18px; width: max(74px, self.fit-width); height: 32px;
                             soft: true; text: GalleryStrings.texts[257]; text-size: 12px;
                             clicked => { root.wake-remote-device(dev.peer-id); }
                         }
-                        WorkbenchButton {
-                            x: parent.width - 154px; y: 18px; width: 64px; height: 32px;
-                            quiet: true; text: "移除"; text-size: 12px; text-color: #94a3b8;
+                        row-remove := WorkbenchButton {
+                            x: row-connect.x - self.width - 6px; y: 18px; width: max(64px, self.fit-width); height: 32px;
+                            quiet: true; text: GalleryStrings.texts[344]; text-size: 12px; text-color: #94a3b8;
                             clicked => { root.remove-cloud-device(dev.device-key); }
                         }
-                        WorkbenchButton {
-                            x: parent.width - 84px; y: 18px; width: 72px; height: 32px;
-                            primary: true; text: "连接"; text-size: 12px;
+                        row-connect := WorkbenchButton {
+                            x: parent.width - self.width - 12px; y: 18px; width: max(72px, self.fit-width); height: 32px;
+                            primary: true; text: GalleryStrings.texts[37]; text-size: 12px;
                             clicked => { root.connect-cloud-device(dev.peer-id, dev.signal-host, dev.signal-port); }
                         }
                     }
@@ -3536,25 +3572,25 @@ export component MainWindow inherits Window {
                     }
                 }
                 Text {
-                    x: 68px; y: 15px; width: parent.width - 220px; height: 22px;
-                    text: root.account-signed-in ? root.account-signed-in-email : "未登录云磁统一账户";
+                    x: 68px; y: 15px; width: account-mode-pill.x - 86px; height: 22px;
+                    text: root.account-signed-in ? root.account-signed-in-email : GalleryStrings.texts[345];
                     font-size: 15px; font-weight: 700; color: #0f172a; overflow: elide;
                 }
                 Text {
-                    x: 68px; y: 40px; width: parent.width - 220px; height: 18px;
+                    x: 68px; y: 40px; width: account-mode-pill.x - 86px; height: 18px;
                     text: root.account-using-public-service
-                        ? "当前连接：官方公共服务（登录统一账户可同步「我的设备」）"
-                        : "当前连接：自有服务器部署（服务器域名与端口已加密隐藏保护）";
+                        ? GalleryStrings.texts[346]
+                        : GalleryStrings.texts[347];
                     font-size: 12px; color: #3b82f6; overflow: elide;
                 }
-                Rectangle {
-                    x: parent.width - 134px; y: 23px; width: 118px; height: 28px;
+                account-mode-pill := Rectangle {
+                    x: parent.width - self.width - 16px; y: 23px; width: max(118px, mode-pill-label.preferred-width + 24px); height: 28px;
                     border-radius: 14px;
                     background: root.account-using-public-service ? #ffffff : #ecfdf5;
                     border-width: 1px;
                     border-color: root.account-using-public-service ? #bfdbfe : #a7f3d0;
-                    Text {
-                        text: root.account-using-public-service ? "官方公共服务" : "自有服务器";
+                    mode-pill-label := Text {
+                        text: root.account-using-public-service ? GalleryStrings.texts[312] : GalleryStrings.texts[348];
                         font-size: 11px; font-weight: 600;
                         color: root.account-using-public-service ? #1d4ed8 : #047857;
                         horizontal-alignment: center; vertical-alignment: center;
@@ -3573,20 +3609,21 @@ export component MainWindow inherits Window {
                     background: #ffffff; border-radius: 16px; outline-color: #e2e8f0;
                     Text {
                         x: 20px; y: 18px; width: parent.width - 40px; height: 22px;
-                        text: "云磁统一账户"; font-size: 15px; font-weight: 700; color: #0f172a;
+                        text: GalleryStrings.texts[349]; font-size: 15px; font-weight: 700; color: #0f172a;
                     }
                     Text {
                         x: 20px; y: 42px; width: parent.width - 40px; height: 18px;
-                        text: "登录后跨设备同步「我的设备」，支持自有服务器共用";
+                        text: GalleryStrings.texts[350];
                         font-size: 11px; color: #64748b; overflow: elide;
                     }
                     SurfaceSeparator { x: 20px; y: 68px; width: parent.width - 40px; height: 1px; outline-color: #eef2f7; }
 
                     if !root.account-signed-in: Rectangle {
                         x: 20px; y: 80px; width: parent.width - 40px; height: parent.height - 96px;
+                        property <length> code-column: max(88px, max(get-code.label-width, sign-in.label-width));
                         if root.account-has-sso-candidate: SettingsButton {
                             x: 0px; y: 0px; width: parent.width; height: 34px; primary: true;
-                            text: "以 " + root.account-sso-label + " 继续";
+                            text: GalleryStrings.fill(351, root.account-sso-label);
                             enabled: !root.account-busy;
                             clicked => { root.account-sso-continue(); }
                         }
@@ -3594,7 +3631,7 @@ export component MainWindow inherits Window {
                             x: 0px; y: root.account-has-sso-candidate ? 42px : 0px;
                             width: parent.width; height: 34px;
                             primary: !root.account-has-sso-candidate && !root.account-oauth-waiting;
-                            text: root.account-oauth-waiting ? "等待浏览器授权…（点击取消）" : "浏览器一键登录";
+                            text: root.account-oauth-waiting ? GalleryStrings.texts[352] : GalleryStrings.texts[353];
                             enabled: root.account-oauth-waiting || !root.account-busy;
                             clicked => {
                                 if root.account-oauth-waiting { root.account-cancel-browser-login(); }
@@ -3604,35 +3641,35 @@ export component MainWindow inherits Window {
                         Text {
                             x: 0px; y: root.account-has-sso-candidate ? 86px : 46px;
                             width: parent.width; height: 18px;
-                            text: "或使用邮箱验证码登录"; font-size: 11px; font-weight: 600; color: #64748b;
+                            text: GalleryStrings.texts[354]; font-size: 11px; font-weight: 600; color: #64748b;
                         }
                         RoundedLineEdit {
                             x: 0px; y: root.account-has-sso-candidate ? 108px : 68px;
-                            width: parent.width - 96px; height: 34px;
+                            width: parent.width - parent.code-column - 8px; height: 34px;
                             surrounding-background: #ffffff; normal-outline-color: #cbd5e1;
-                            placeholder-text: "输入常用邮箱";
+                            placeholder-text: GalleryStrings.texts[355];
                             enabled: !root.account-busy || root.account-oauth-waiting;
                             text <=> root.account-email-input;
                         }
-                        SettingsButton {
-                            x: parent.width - 88px; y: root.account-has-sso-candidate ? 108px : 68px;
-                            width: 88px; height: 34px;
-                            text: root.account-cooldown-seconds > 0 ? (root.account-cooldown-seconds + "s") : "获取验证码";
+                        get-code := SettingsButton {
+                            x: parent.width - self.width; y: root.account-has-sso-candidate ? 108px : 68px;
+                            width: parent.code-column; height: 34px;
+                            text: root.account-cooldown-seconds > 0 ? (root.account-cooldown-seconds + "s") : GalleryStrings.texts[356];
                             enabled: (!root.account-busy || root.account-oauth-waiting) && root.account-cooldown-seconds <= 0 && root.account-email-input != "";
                             clicked => { root.account-send-code(root.account-email-input); }
                         }
                         RoundedLineEdit {
                             x: 0px; y: root.account-has-sso-candidate ? 150px : 112px;
-                            width: parent.width - 96px; height: 34px;
+                            width: parent.width - parent.code-column - 8px; height: 34px;
                             surrounding-background: #ffffff; normal-outline-color: #cbd5e1;
-                            placeholder-text: "6 位验证码";
+                            placeholder-text: GalleryStrings.texts[357];
                             enabled: !root.account-busy || root.account-oauth-waiting;
                             text <=> root.account-code-input;
                         }
-                        SettingsButton {
-                            x: parent.width - 88px; y: root.account-has-sso-candidate ? 150px : 112px;
-                            width: 88px; height: 34px; primary: true;
-                            text: (root.account-busy && !root.account-oauth-waiting) ? "登录中" : "登录";
+                        sign-in := SettingsButton {
+                            x: parent.width - self.width; y: root.account-has-sso-candidate ? 150px : 112px;
+                            width: parent.code-column; height: 34px; primary: true;
+                            text: (root.account-busy && !root.account-oauth-waiting) ? GalleryStrings.texts[358] : GalleryStrings.texts[359];
                             enabled: (!root.account-busy || root.account-oauth-waiting) && root.account-email-input != "" && root.account-code-input != "";
                             clicked => { root.account-verify-code(root.account-email-input, root.account-code-input); }
                         }
@@ -3652,8 +3689,8 @@ export component MainWindow inherits Window {
                             Text {
                                 x: 14px; y: 32px; width: parent.width - 28px; height: 18px;
                                 text: root.account-allow-mutual-control
-                                    ? "已开启相互控制 · 本机已同步至「我的设备」"
-                                    : "已关闭相互控制 · 其他设备无法从「我的设备」控制本机";
+                                    ? GalleryStrings.texts[360]
+                                    : GalleryStrings.texts[361];
                                 font-size: 11px;
                                 color: root.account-allow-mutual-control ? #16a34a : #64748b;
                                 overflow: elide;
@@ -3664,7 +3701,7 @@ export component MainWindow inherits Window {
                             border-width: 1px; border-color: #e2e8f0;
                             Text {
                                 x: 12px; y: 0px; width: parent.width - 68px; height: parent.height;
-                                text: "允许同账号设备相互控制";
+                                text: GalleryStrings.texts[362];
                                 font-size: 12px; font-weight: 600; color: #1e293b;
                                 vertical-alignment: center; overflow: elide;
                             }
@@ -3674,23 +3711,16 @@ export component MainWindow inherits Window {
                                 toggled(v) => { root.set-account-mutual-control(v); }
                             }
                         }
-                        HorizontalLayout {
-                            spacing: 8px; height: 34px;
-                            SettingsButton {
-                                horizontal-stretch: 1; height: 34px;
-                                text: "管理账户"; enabled: !root.account-busy;
-                                clicked => { root.account-open-manage(); }
-                            }
-                            SettingsButton {
-                                horizontal-stretch: 1; height: 34px;
-                                text: "退出登录"; enabled: !root.account-busy;
-                                clicked => { root.account-confirm-delete = false; root.account-sign-out(); }
-                            }
+                        ButtonPair {
+                            left-text: GalleryStrings.texts[363]; left-enabled: !root.account-busy;
+                            left-clicked => { root.account-open-manage(); }
+                            right-text: GalleryStrings.texts[364]; right-enabled: !root.account-busy;
+                            right-clicked => { root.account-confirm-delete = false; root.account-sign-out(); }
                         }
                         SettingsButton {
                             width: parent.width; height: 34px;
                             destructive: root.account-confirm-delete;
-                            text: root.account-confirm-delete ? "确认移除本应用授权？" : "移除本应用授权";
+                            text: root.account-confirm-delete ? GalleryStrings.texts[365] : GalleryStrings.texts[366];
                             enabled: !root.account-busy;
                             clicked => {
                                 if root.account-confirm-delete {
@@ -3698,7 +3728,7 @@ export component MainWindow inherits Window {
                                     root.account-delete-account();
                                 } else {
                                     root.account-confirm-delete = true;
-                                    root.account-feedback = "再次点击「确认移除本应用授权？」将注销 YunDesk 会话";
+                                    root.account-feedback = GalleryStrings.texts[367];
                                     root.account-feedback-error = true;
                                 }
                             }
@@ -3712,11 +3742,11 @@ export component MainWindow inherits Window {
                     background: #ffffff; border-radius: 16px; outline-color: #e2e8f0;
                     Text {
                         x: 20px; y: 18px; width: parent.width - 40px; height: 22px;
-                        text: "服务器模式"; font-size: 15px; font-weight: 700; color: #0f172a;
+                        text: GalleryStrings.texts[368]; font-size: 15px; font-weight: 700; color: #0f172a;
                     }
                     Text {
                         x: 20px; y: 42px; width: parent.width - 40px; height: 18px;
-                        text: "自由切换官方公共服务或高速自有服务器";
+                        text: GalleryStrings.texts[369];
                         font-size: 11px; color: #64748b; overflow: elide;
                     }
                     SurfaceSeparator { x: 20px; y: 68px; width: parent.width - 40px; height: 1px; outline-color: #eef2f7; }
@@ -3736,7 +3766,7 @@ export component MainWindow inherits Window {
                             Rectangle {
                                 horizontal-stretch: 1;
                                 Text {
-                                    text: "官方公共服务"; font-size: 12px;
+                                    text: GalleryStrings.texts[312]; font-size: 12px;
                                     font-weight: root.account-dialog-tab == 0 ? 600 : 500;
                                     color: root.account-dialog-tab == 0 ? #1d4ed8 : #475569;
                                     horizontal-alignment: center; vertical-alignment: center;
@@ -3746,7 +3776,7 @@ export component MainWindow inherits Window {
                             Rectangle {
                                 horizontal-stretch: 1;
                                 Text {
-                                    text: "自有服务器"; font-size: 12px;
+                                    text: GalleryStrings.texts[348]; font-size: 12px;
                                     font-weight: root.account-dialog-tab == 1 ? 600 : 500;
                                     color: root.account-dialog-tab == 1 ? #1d4ed8 : #475569;
                                     horizontal-alignment: center; vertical-alignment: center;
@@ -3764,13 +3794,13 @@ export component MainWindow inherits Window {
                             border-width: 1px; border-color: #e2e8f0;
                             Text {
                                 x: 14px; y: 12px; width: parent.width - 28px; height: 58px;
-                                text: "开箱即用，无需自建服务器。适合快速连通体验；如需不限速高帧率远控，可随时切换至「自有服务器」。";
+                                text: GalleryStrings.texts[370];
                                 font-size: 12px; color: #475569; wrap: word-wrap; vertical-alignment: center;
                             }
                         }
                         if !root.account-using-public-service: SettingsButton {
                             width: parent.width; height: 36px; primary: true;
-                            text: root.settings-session-active ? "断开当前远控后可切换至官方服务" : "切换至官方公共服务";
+                            text: root.settings-session-active ? GalleryStrings.texts[371] : GalleryStrings.texts[372];
                             enabled: !root.account-busy && !root.settings-session-active;
                             clicked => { root.account-use-public-service(); }
                         }
@@ -3778,7 +3808,7 @@ export component MainWindow inherits Window {
                             height: 36px; border-radius: 10px; background: #ecfdf5;
                             border-width: 1px; border-color: #a7f3d0;
                             Text {
-                                text: "当前正在使用官方公共服务";
+                                text: GalleryStrings.texts[373];
                                 font-size: 12px; font-weight: 600; color: #047857;
                                 horizontal-alignment: center; vertical-alignment: center;
                             }
@@ -3793,40 +3823,33 @@ export component MainWindow inherits Window {
                             border-width: 1px; border-color: #a7f3d0;
                             Text {
                                 x: 14px; y: 12px; width: parent.width - 28px; height: 20px;
-                                text: "服务器域名与端口已加密保护";
+                                text: GalleryStrings.texts[374];
                                 font-size: 13px; font-weight: 700; color: #065f46;
                             }
                             Text {
                                 x: 14px; y: 34px; width: parent.width - 28px; height: 34px;
                                 text: root.account-using-public-service
-                                    ? "已加密保存自有服务器（••••••.••• : ••••），不回显明文"
-                                    : "当前已加密连接自有服务器（••••••.••• : ••••），支持导出加密接入码";
+                                    ? GalleryStrings.texts[375]
+                                    : GalleryStrings.texts[376];
                                 font-size: 11px; color: #047857; wrap: word-wrap;
                             }
                             if root.account-using-public-service: SettingsButton {
                                 x: 14px; y: 74px; width: parent.width - 28px; height: 34px;
                                 primary: true;
-                                text: "一键切回已加密保存的自有服务器";
+                                text: GalleryStrings.texts[377];
                                 enabled: !root.settings-session-active;
                                 clicked => { root.account-restore-saved-self-hosted(); }
                             }
-                            HorizontalLayout {
-                                x: 14px; y: root.account-using-public-service ? 118px : 114px;
-                                width: parent.width - 28px; height: 34px; spacing: 8px;
-                                SettingsButton {
-                                    horizontal-stretch: 1; height: 34px;
-                                    text: "复制加密接入码";
-                                    clicked => { root.account-copy-encrypted-endpoint(); }
-                                }
-                                SettingsButton {
-                                    horizontal-stretch: 1; height: 34px;
-                                    text: root.settings-session-active ? "远控中不可改" : "重新配置地址";
-                                    enabled: !root.settings-session-active;
-                                    clicked => {
-                                        root.account-custom-host = "";
-                                        root.account-custom-port = "9099";
-                                        root.account-self-hosted-locked = false;
-                                    }
+                            ButtonPair {
+                                x: 14px; y: root.account-using-public-service ? 118px : 114px; width: parent.width - 28px;
+                                left-text: GalleryStrings.texts[378];
+                                left-clicked => { root.account-copy-encrypted-endpoint(); }
+                                right-text: root.settings-session-active ? GalleryStrings.texts[379] : GalleryStrings.texts[380];
+                                right-enabled: !root.settings-session-active;
+                                right-clicked => {
+                                    root.account-custom-host = "";
+                                    root.account-custom-port = "9099";
+                                    root.account-self-hosted-locked = false;
                                 }
                             }
                         }
@@ -3834,18 +3857,18 @@ export component MainWindow inherits Window {
                             x: 0px; y: 0px; width: parent.width; height: 168px;
                             Text {
                                 x: 0px; y: 0px; width: parent.width; height: 18px;
-                                text: "服务器地址或加密接入码"; font-size: 12px; font-weight: 600; color: #334155;
+                                text: GalleryStrings.texts[381]; font-size: 12px; font-weight: 600; color: #334155;
                             }
                             RoundedLineEdit {
                                 x: 0px; y: 22px; width: parent.width; height: 34px;
                                 surrounding-background: #ffffff; normal-outline-color: #cbd5e1;
-                                placeholder-text: "填写域名 / IP，或粘贴 YDS- 加密接入码";
+                                placeholder-text: GalleryStrings.texts[382];
                                 enabled: !root.settings-session-active;
                                 text <=> root.account-custom-host;
                             }
                             Text {
                                 x: 0px; y: 64px; width: parent.width; height: 18px;
-                                text: "服务器端口（粘贴加密码免填）"; font-size: 12px; font-weight: 600; color: #334155;
+                                text: GalleryStrings.texts[383]; font-size: 12px; font-weight: 600; color: #334155;
                             }
                             RoundedLineEdit {
                                 x: 0px; y: 86px; width: parent.width; height: 34px;
@@ -3856,7 +3879,7 @@ export component MainWindow inherits Window {
                             }
                             SettingsButton {
                                 x: 0px; y: 132px; width: parent.width; height: 36px; primary: true;
-                                text: "加密保存并连接自有服务器";
+                                text: GalleryStrings.texts[384];
                                 enabled: !root.settings-session-active;
                                 clicked => { root.account-save-self-hosted(root.account-custom-host, root.account-custom-port); }
                             }
@@ -4029,10 +4052,10 @@ export component MainWindow inherits Window {
                         }
                     }
                     SettingsGroup {
-                        title: "安全与设备信任";
+                        title: GalleryStrings.texts[385];
                         rows: 3;
                         SettingsRow {
-                            label: "允许同账号设备相互控制（同步本机至「我的设备」）"; divider: true;
+                            label: GalleryStrings.texts[386]; divider: true;
                             ToggleSwitch {
                                 x: parent.width - 50px; y: 9px;
                                 checked <=> root.account-allow-mutual-control;
@@ -4046,10 +4069,11 @@ export component MainWindow inherits Window {
                             clicked => { root.save-settings(); }
                         }
                         SettingsRow {
-                            label: "受信任设备（免密互信与配对指纹管理）"; divider: false;
-                            SettingsButton {
-                                x: parent.width - 116px; y: 5px; width: 102px; height: 28px;
-                                text: "管理设备 ›";
+                            label-reserve: manage-devices-button.width + 28px;
+                            label: GalleryStrings.texts[387]; divider: false;
+                            manage-devices-button := SettingsButton {
+                                x: parent.width - self.width - 14px; y: 5px; width: max(102px, self.label-width); height: 28px;
+                                text: GalleryStrings.texts[388];
                                 clicked => {
                                     root.trusted-devices-open = true;
                                     root.trust-action("open", "", "");
@@ -4061,9 +4085,7 @@ export component MainWindow inherits Window {
                         title: GalleryStrings.texts[116];
                         rows: root.ip-direct-enabled-draft ? 4 : 3;
                         SettingsRow {
-                            label: (GalleryStrings.language == 0 || GalleryStrings.language == 3)
-                                ? "局域网与浏览器免装直连 (https://IP:52889)"
-                                : "LAN & Zero-Install Browser Direct (https://IP:52889)";
+                            label: GalleryStrings.texts[389];
                             divider: true;
                             ToggleSwitch {
                                 x: parent.width - 50px; y: 9px;
@@ -4072,12 +4094,13 @@ export component MainWindow inherits Window {
                             }
                         }
                         if root.ip-direct-enabled-draft: SettingsRow {
-                            label: ((GalleryStrings.language == 0 || GalleryStrings.language == 3) ? "同局域网 / Tailscale 网页直连 · " : "Same-LAN / Tailscale Web URL · ")
-                                + (root.web-direct-url != "" ? root.web-direct-url : ((GalleryStrings.language == 0 || GalleryStrings.language == 3) ? "正在启动监听…" : "Starting…"));
+                            label-reserve: copy-url-button.width + 28px;
+                            label: GalleryStrings.texts[390] + " · "
+                                + (root.web-direct-url != "" ? root.web-direct-url : GalleryStrings.texts[391]);
                             divider: true;
-                            SettingsButton {
-                                x: parent.width - 116px; y: 5px; width: 102px; height: 28px;
-                                text: (GalleryStrings.language == 0 || GalleryStrings.language == 3) ? "复制链接" : "Copy URL";
+                            copy-url-button := SettingsButton {
+                                x: parent.width - self.width - 14px; y: 5px; width: max(102px, self.label-width); height: 28px;
+                                text: GalleryStrings.texts[392];
                                 enabled: root.web-direct-url != "";
                                 clicked => { root.copy-web-direct-url(); }
                             }
@@ -4088,13 +4111,11 @@ export component MainWindow inherits Window {
                             clicked => { root.save-settings(); }
                         }
                         SettingsRow {
-                            label: (GalleryStrings.language == 0 || GalleryStrings.language == 3) ? "网络协议 (IPv4 / IPv6)" : "IP Protocol (IPv4 / IPv6)";
+                            label: GalleryStrings.texts[393];
                             divider: false;
                             SettingsSelect {
                                 x: parent.width - 182px; y: 5px; width: 168px;
-                                model: (GalleryStrings.language == 0 || GalleryStrings.language == 3)
-                                    ? ["自动 (IPv4 + IPv6)", "仅 IPv4", "仅 IPv6"]
-                                    : ["Auto (IPv4 + IPv6)", "IPv4 Only", "IPv6 Only"];
+                                model: [GalleryStrings.texts[394], GalleryStrings.texts[395], GalleryStrings.texts[396]];
                                 current-index <=> root.ip-protocol-index;
                                 selected => { root.save-settings(); }
                             }
@@ -4137,12 +4158,13 @@ export component MainWindow inherits Window {
                         }
                     }
                     SettingsGroup {
-                        title: "语音与文本直传（点击录制任意不冲突快捷键）";
+                        title: GalleryStrings.texts[397];
                         rows: 1;
                         SettingsRow {
-                            label: "唤出快捷键"; divider: false;
+                            label-reserve: self.width - inline-voice-recorder.x + 14px;
+                            label: GalleryStrings.texts[398]; divider: false;
                             inline-voice-recorder := FocusScope {
-                                x: parent.width - 266px; y: 5px; width: 184px; height: 28px;
+                                x: voice-reset-inline.x - self.width - 6px; y: 5px; width: max(184px, min(260px, recorder-label-inline.preferred-width + 20px)); height: 28px;
                                 key-pressed(event) => {
                                     if (!root.voice-shortcut-recording) { return reject; }
                                     if (event.text == Key.Escape) {
@@ -4165,8 +4187,8 @@ export component MainWindow inherits Window {
                                     border-width: 1px;
                                     border-color: root.voice-shortcut-recording ? #1a73e8 : #d0d5dd;
                                     background: root.voice-shortcut-recording ? #e8f0fe : white;
-                                    Text {
-                                        text: root.voice-shortcut-recording ? "请按下快捷键 (Esc 取消)" : root.voice-shortcut-label;
+                                    recorder-label-inline := Text {
+                                        text: root.voice-shortcut-recording ? GalleryStrings.texts[399] : root.voice-shortcut-label;
                                         color: root.voice-shortcut-recording ? #1a73e8 : #1f2937;
                                         font-size: 12px;
                                         horizontal-alignment: center;
@@ -4182,9 +4204,9 @@ export component MainWindow inherits Window {
                                     }
                                 }
                             }
-                            SettingsButton {
-                                x: parent.width - 76px; y: 5px; width: 62px; height: 28px;
-                                text: "恢复默认";
+                            voice-reset-inline := SettingsButton {
+                                x: parent.width - self.width - 14px; y: 5px; width: max(62px, self.label-width); height: 28px;
+                                text: GalleryStrings.texts[400];
                                 clicked => {
                                     root.voice-shortcut-recording = false;
                                     root.reset-voice-shortcut();
@@ -4192,46 +4214,8 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
-                    if root.capture-toolkit-available: SettingsGroup {
-                        title: "截图、录屏与 OCR 翻译（无需远程即可使用）";
-                        rows: 2;
-                        SettingsRow {
-                            label: "快捷启动"; divider: true;
-                            SettingsButton {
-                                x: parent.width - 318px; y: 5px; width: 56px; height: 28px;
-                                text: "截图";
-                                clicked => { root.capture-toolkit-action(0); }
-                            }
-                            SettingsButton {
-                                x: parent.width - 256px; y: 5px; width: 56px; height: 28px;
-                                text: "录屏";
-                                clicked => { root.capture-toolkit-action(1); }
-                            }
-                            SettingsButton {
-                                x: parent.width - 194px; y: 5px; width: 56px; height: 28px;
-                                text: "长图";
-                                clicked => { root.capture-toolkit-action(2); }
-                            }
-                            SettingsButton {
-                                x: parent.width - 132px; y: 5px; width: 56px; height: 28px;
-                                text: "OCR";
-                                clicked => { root.capture-toolkit-action(3); }
-                            }
-                            SettingsButton {
-                                x: parent.width - 70px; y: 5px; width: 56px; height: 28px;
-                                text: "翻译";
-                                clicked => { root.capture-toolkit-action(4); }
-                            }
-                        }
-                        SettingsRow {
-                            label: "快捷键（截图 ⌘⇧A，翻译 ⌃⇧D）与选中即翻译"; divider: false;
-                            SettingsButton {
-                                x: parent.width - 126px; y: 5px; width: 112px; height: 28px;
-                                text: "打开设置...";
-                                clicked => { root.open-capture-shortcut-settings(); }
-                            }
-                        }
-                    }
+                    if ClipSync.available: ClipSyncSettingsGroup { }
+                    if CaptureSettings.available: CaptureSettingsGroup { }
                     SettingsGroup {
                         title: GalleryStrings.texts[123];
                         rows: root.show-advanced-settings ? 2 : 1;
@@ -4315,8 +4299,8 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         alignment: center;
                         SettingsButton {
-                            width: 180px; height: 32px;
-                            text: root.show-advanced-settings ? "收起高级设置 ▴" : "展开高级设置 ▾";
+                            width: max(180px, self.label-width); height: 32px;
+                            text: root.show-advanced-settings ? GalleryStrings.texts[409] : GalleryStrings.texts[410];
                             clicked => { root.show-advanced-settings = !root.show-advanced-settings; }
                         }
                     }
@@ -4360,7 +4344,7 @@ export component MainWindow inherits Window {
                 }
                 Text {
                     x: 78px; y: 45px; width: parent.width - 260px; height: 18px;
-                    text: UiStrings.version + " " + root.current-version + " · 开源免费跨平台远程桌面";
+                    text: UiStrings.version + " " + root.current-version + " · " + GalleryStrings.texts[411];
                     font-size: 12px; font-weight: 500; color: #2563eb; overflow: elide;
                 }
                 if root.update-status-text != "": Rectangle {
@@ -4386,14 +4370,14 @@ export component MainWindow inherits Window {
                     background: #ffffff; border-radius: 16px; outline-color: #e2e8f0;
                     Text {
                         x: 20px; y: 18px; width: parent.width - 40px; height: 22px;
-                        text: "开源与许可信息"; font-size: 15px; font-weight: 700; color: #0f172a;
+                        text: GalleryStrings.texts[412]; font-size: 15px; font-weight: 700; color: #0f172a;
                     }
                     VerticalLayout {
                         x: 12px; y: 50px; width: parent.width - 24px; height: self.preferred-height;
                         spacing: 0px;
                         AboutNavigationRow {
                             grouped: true; external: true;
-                            title: "GitHub 开源仓库";
+                            title: GalleryStrings.texts[413];
                             subtitle: "https://github.com/AiyaFun/yundesk";
                             clicked => { root.open-about-link("https://github.com/AiyaFun/yundesk"); }
                         }
@@ -4424,11 +4408,11 @@ export component MainWindow inherits Window {
                         x: 16px; y: 18px; width: parent.width - 32px; height: parent.height - 32px;
                         spacing: 8px; alignment: center;
                         Text {
-                            text: "赞赏支持"; font-size: 15px; font-weight: 700; color: #0f172a;
+                            text: GalleryStrings.texts[414]; font-size: 15px; font-weight: 700; color: #0f172a;
                             horizontal-alignment: center;
                         }
                         Text {
-                            text: "免费开源维护，欢迎微信扫码支持";
+                            text: GalleryStrings.texts[415];
                             font-size: 11px; color: #64748b; horizontal-alignment: center; wrap: word-wrap;
                         }
                         HorizontalLayout {
@@ -4553,7 +4537,7 @@ export component MainWindow inherits Window {
                           : root.signal-tls-error ? UiStrings.tls-error
                           : root.identity-rejected ? UiStrings.identity-rejected
                           : root.host-presence == HostPresence.checking ? UiStrings.signal-checking
-                          : status-bar.online ? (UiStrings.signal-connected + " · " + (root.account-using-public-service ? "官方公共服务" : "自有服务器部署"))
+                          : status-bar.online ? (UiStrings.signal-connected + " · " + (root.account-using-public-service ? GalleryStrings.texts[312] : GalleryStrings.texts[313]))
                           : root.signal-reconnecting ? UiStrings.signal-reconnecting
                           : UiStrings.signal-disconnected);
                     color: WorkbenchStyle.muted;
@@ -4751,8 +4735,8 @@ export component MainWindow inherits Window {
         width: controller-panel.width; height: 30px; z: 11;
         private property <string> target-id: root.controllers[root.selected-controller].remote-id;
         text: root.drop-default == self.target-id
-            ? (root.drop-zh ? "取消默认拖拽接收" : "Clear drop default")
-            : (root.drop-zh ? "设为默认拖拽接收设备" : "Set as drop default");
+            ? GalleryStrings.texts[416]
+            : GalleryStrings.texts[417];
         clicked => { root.drop-default = root.drop-default == self.target-id ? "" : self.target-id; }
     }
 
@@ -5621,9 +5605,7 @@ export component MainWindow inherits Window {
                             title: GalleryStrings.texts[116];
                             rows: 3;
                             SettingsToggleRow {
-                                label: (GalleryStrings.language == 0 || GalleryStrings.language == 3)
-                                    ? "局域网与浏览器免装直连 (https://IP:52889)"
-                                    : "LAN & Browser Direct (https://IP:52889)";
+                                label: GalleryStrings.texts[389];
                                 divider: true;
                                 checked <=> root.ip-direct-enabled-draft;
                             }
@@ -5635,14 +5617,12 @@ export component MainWindow inherits Window {
                                 }
                             }
                             SettingsRow {
-                                label: (GalleryStrings.language == 0 || GalleryStrings.language == 3) ? "网络协议 (IPv4 / IPv6)" : "IP Protocol (IPv4 / IPv6)";
+                                label: GalleryStrings.texts[393];
                                 divider: false;
                                 label-reserve: ip-protocol-select.width + 28px;
                                 ip-protocol-select := SettingsSelect {
                                     x: parent.width - self.width - 12px; y: 4px; width: 164px;
-                                    model: (GalleryStrings.language == 0 || GalleryStrings.language == 3)
-                                        ? ["自动 (IPv4 + IPv6)", "仅 IPv4", "仅 IPv6"]
-                                        : ["Auto (IPv4 + IPv6)", "IPv4 Only", "IPv6 Only"];
+                                    model: [GalleryStrings.texts[394], GalleryStrings.texts[395], GalleryStrings.texts[396]];
                                     current-index <=> root.ip-protocol-index;
                                 }
                             }
@@ -5686,12 +5666,13 @@ export component MainWindow inherits Window {
                             }
                         }
                         SettingsGroup {
-                            title: "语音与文本直传（点击录制任意不冲突快捷键）";
+                            title: GalleryStrings.texts[397];
                             rows: 1;
                             SettingsRow {
-                                label: "唤出快捷键"; divider: false;
+                                label-reserve: self.width - voice-recorder-scope.x + 14px;
+                                label: GalleryStrings.texts[398]; divider: false;
                                 voice-recorder-scope := FocusScope {
-                                    x: parent.width - 266px; y: 4px; width: 186px; height: 28px;
+                                    x: voice-reset-voice.x - self.width - 6px; y: 4px; width: max(186px, min(260px, recorder-label-voice.preferred-width + 20px)); height: 28px;
                                     key-pressed(event) => {
                                         if (!root.voice-shortcut-recording) { return reject; }
                                         if (event.text == Key.Escape) {
@@ -5714,8 +5695,8 @@ export component MainWindow inherits Window {
                                         border-width: 1px;
                                         border-color: root.voice-shortcut-recording ? #1a73e8 : #d0d5dd;
                                         background: root.voice-shortcut-recording ? #e8f0fe : white;
-                                        Text {
-                                            text: root.voice-shortcut-recording ? "请按下快捷键 (Esc 取消)" : root.voice-shortcut-label;
+                                        recorder-label-voice := Text {
+                                            text: root.voice-shortcut-recording ? GalleryStrings.texts[399] : root.voice-shortcut-label;
                                             color: root.voice-shortcut-recording ? #1a73e8 : #1f2937;
                                             font-size: 12px;
                                             horizontal-alignment: center;
@@ -5731,9 +5712,9 @@ export component MainWindow inherits Window {
                                         }
                                     }
                                 }
-                                SettingsButton {
-                                    x: parent.width - 74px; y: 4px; width: 64px; height: 28px;
-                                    text: "恢复默认";
+                                voice-reset-voice := SettingsButton {
+                                    x: parent.width - self.width - 10px; y: 4px; width: max(64px, self.label-width); height: 28px;
+                                    text: GalleryStrings.texts[400];
                                     clicked => {
                                         root.voice-shortcut-recording = false;
                                         root.reset-voice-shortcut();
@@ -5741,59 +5722,21 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
-                        if root.capture-toolkit-available: SettingsGroup {
-                            title: "截图、录屏与 OCR 翻译（无需远程即可使用）";
-                            rows: 2;
-                            SettingsRow {
-                                label: "快捷启动"; divider: true;
-                                SettingsButton {
-                                    x: parent.width - 318px; y: 4px; width: 56px; height: 28px;
-                                    text: "截图";
-                                    clicked => { root.capture-toolkit-action(0); }
-                                }
-                                SettingsButton {
-                                    x: parent.width - 256px; y: 4px; width: 56px; height: 28px;
-                                    text: "录屏";
-                                    clicked => { root.capture-toolkit-action(1); }
-                                }
-                                SettingsButton {
-                                    x: parent.width - 194px; y: 4px; width: 56px; height: 28px;
-                                    text: "长图";
-                                    clicked => { root.capture-toolkit-action(2); }
-                                }
-                                SettingsButton {
-                                    x: parent.width - 132px; y: 4px; width: 56px; height: 28px;
-                                    text: "OCR";
-                                    clicked => { root.capture-toolkit-action(3); }
-                                }
-                                SettingsButton {
-                                    x: parent.width - 70px; y: 4px; width: 56px; height: 28px;
-                                    text: "翻译";
-                                    clicked => { root.capture-toolkit-action(4); }
-                                }
-                            }
-                            SettingsRow {
-                                label: "快捷键（截图 ⌘⇧A，翻译 ⌃⇧D）与选中即翻译"; divider: false;
-                                SettingsButton {
-                                    x: parent.width - 126px; y: 4px; width: 112px; height: 28px;
-                                    text: "打开设置...";
-                                    clicked => { root.open-capture-shortcut-settings(); }
-                                }
-                            }
-                        }
+                        if ClipSync.available: ClipSyncSettingsGroup { }
+                        if CaptureSettings.available: CaptureSettingsGroup { }
                         SettingsGroup {
-                            title: "账号与服务模式";
+                            title: GalleryStrings.texts[418];
                             rows: 1;
                             SettingsRow {
                                 label: root.account-using-public-service
-                                    ? (root.account-signed-in ? ("官方公共服务 · " + root.account-signed-in-email) : "官方公共服务（未登录）")
-                                    : (root.account-signed-in ? ("自有部署 · " + root.account-signed-in-email) : "自有服务器部署（免登录直连）");
+                                    ? (root.account-signed-in ? (GalleryStrings.texts[312] + " · " + root.account-signed-in-email) : GalleryStrings.texts[419])
+                                    : (root.account-signed-in ? (GalleryStrings.texts[334] + " · " + root.account-signed-in-email) : GalleryStrings.texts[420]);
                                 divider: false;
                                 label-reserve: account-mode-btn.width + 24px;
                                 account-mode-btn := SettingsButton {
                                     x: parent.width - self.width - 12px; y: 4px;
-                                    width: 138px; height: 28px;
-                                    text: root.account-signed-in ? "账号与模式管理" : "统一账户 / 切换";
+                                    width: max(138px, self.label-width); height: 28px;
+                                    text: root.account-signed-in ? GalleryStrings.texts[421] : GalleryStrings.texts[422];
                                     enabled: !root.settings-session-active;
                                     clicked => { root.open-account-dialog(); }
                                 }
@@ -5934,16 +5877,16 @@ export component MainWindow inherits Window {
                             font-size: 11px; color: WorkbenchStyle.muted;
                         }
                         SettingsGroup {
-                            title: "关于与支持";
+                            title: GalleryStrings.texts[423];
                             rows: 1;
                             SettingsRow {
-                                label: "YunDesk v" + root.current-version + " · GitHub 开源与微信打赏";
+                                label: "YunDesk v" + root.current-version + " · " + GalleryStrings.texts[424];
                                 divider: false;
                                 label-reserve: about-open-btn.width + 24px;
                                 about-open-btn := SettingsButton {
                                     x: parent.width - self.width - 12px; y: 4px;
-                                    width: 104px; height: 28px;
-                                    text: "关于 / 打赏";
+                                    width: max(104px, self.label-width); height: 28px;
+                                    text: GalleryStrings.texts[425];
                                     clicked => {
                                         root.settings-open = false;
                                         root.about-page = AboutPage.overview;
@@ -5955,8 +5898,8 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             alignment: center;
                             SettingsButton {
-                                width: 220px; height: 32px;
-                                text: root.show-advanced-settings ? "收起高级设置 ▴" : "展开高级设置 ▾";
+                                width: max(220px, self.label-width); height: 32px;
+                                text: root.show-advanced-settings ? GalleryStrings.texts[409] : GalleryStrings.texts[410];
                                 clicked => { root.show-advanced-settings = !root.show-advanced-settings; }
                             }
                         }
@@ -6106,7 +6049,7 @@ export component MainWindow inherits Window {
                 background: #ffffff;
                 Text {
                     x: 20px; y: 0px; width: parent.width - 76px; height: 53px;
-                    text: "云磁统一账户与服务模式";
+                    text: GalleryStrings.texts[426];
                     font-size: 16px; font-weight: 700; color: #0f172a;
                     vertical-alignment: center;
                 }
@@ -6144,7 +6087,7 @@ export component MainWindow inherits Window {
                     Rectangle {
                         horizontal-stretch: 1;
                         Text {
-                            text: "云磁统一账户";
+                            text: GalleryStrings.texts[349];
                             font-size: 12px;
                             font-weight: root.account-dialog-tab == 0 ? 600 : 500;
                             color: root.account-dialog-tab == 0 ? #1d4ed8 : #475569;
@@ -6162,7 +6105,7 @@ export component MainWindow inherits Window {
                     Rectangle {
                         horizontal-stretch: 1;
                         Text {
-                            text: "自有服务器部署";
+                            text: GalleryStrings.texts[313];
                             font-size: 12px;
                             font-weight: root.account-dialog-tab == 1 ? 600 : 500;
                             color: root.account-dialog-tab == 1 ? #1d4ed8 : #475569;
@@ -6188,8 +6131,8 @@ export component MainWindow inherits Window {
                     border-radius: 12px; background: #f0f7ff;
                     border-width: 1px; border-color: #bfdbfe;
                     Text {
-                        x: 12px; y: 6px; width: parent.width - 24px; height: parent.height - 12px;
-                        text: "支持官方公共服务与自有服务器共用；若已配置自有服务器，登录后会自动保留配置并同步本机至「我的设备」。";
+                        x: 12px; y: 2px; width: parent.width - 24px; height: parent.height - 4px;
+                        text: GalleryStrings.texts[427];
                         font-size: 11px; color: #1e40af; wrap: word-wrap;
                         vertical-alignment: center;
                     }
@@ -6202,7 +6145,7 @@ export component MainWindow inherits Window {
                     if root.account-has-sso-candidate: SettingsButton {
                         x: 14px; y: 14px; width: parent.width - 28px; height: 34px;
                         primary: true;
-                        text: "以 " + root.account-sso-label + " 继续（本机已登录免验证码）";
+                        text: GalleryStrings.fill(428, root.account-sso-label);
                         enabled: !root.account-busy;
                         clicked => { root.account-sso-continue(); }
                     }
@@ -6213,8 +6156,8 @@ export component MainWindow inherits Window {
                         width: parent.width - 28px; height: 34px;
                         primary: !root.account-has-sso-candidate && !root.account-oauth-waiting;
                         text: root.account-oauth-waiting
-                            ? "等待浏览器统一账户授权中…（点击取消）"
-                            : "云磁统一账户一键登录（浏览器已登录免输验证码）";
+                            ? GalleryStrings.texts[429]
+                            : GalleryStrings.texts[430];
                         enabled: root.account-oauth-waiting || !root.account-busy;
                         clicked => {
                             if root.account-oauth-waiting {
@@ -6229,27 +6172,27 @@ export component MainWindow inherits Window {
                         x: 14px;
                         y: root.account-has-sso-candidate ? 100px : 58px;
                         width: parent.width - 28px; height: 18px;
-                        text: "或使用邮箱验证码登录";
+                        text: GalleryStrings.texts[354];
                         font-size: 11px; font-weight: 600; color: #64748b;
                         overflow: elide;
                     }
                     RoundedLineEdit {
                         x: 14px;
                         y: root.account-has-sso-candidate ? 122px : 80px;
-                        width: parent.width - 142px; height: 34px;
+                        width: dialog-get-code.x - 22px; height: 34px;
                         surrounding-background: #ffffff;
                         normal-outline-color: #cbd5e1;
-                        placeholder-text: "输入常用邮箱";
+                        placeholder-text: GalleryStrings.texts[355];
                         enabled: !root.account-busy || root.account-oauth-waiting;
                         text <=> root.account-email-input;
                     }
-                    SettingsButton {
-                        x: parent.width - 120px;
+                    dialog-get-code := SettingsButton {
+                        x: parent.width - self.width - 14px;
                         y: root.account-has-sso-candidate ? 122px : 80px;
-                        width: 106px; height: 34px;
+                        width: max(106px, self.label-width); height: 34px;
                         text: root.account-cooldown-seconds > 0
-                            ? (root.account-cooldown-seconds + "s 后重发")
-                            : "获取验证码";
+                            ? GalleryStrings.fill(431, root.account-cooldown-seconds)
+                            : GalleryStrings.texts[356];
                         enabled: (!root.account-busy || root.account-oauth-waiting) && root.account-cooldown-seconds <= 0 && root.account-email-input != "";
                         clicked => { root.account-send-code(root.account-email-input); }
                     }
@@ -6257,19 +6200,19 @@ export component MainWindow inherits Window {
                     RoundedLineEdit {
                         x: 14px;
                         y: root.account-has-sso-candidate ? 164px : 122px;
-                        width: parent.width - 154px; height: 34px;
+                        width: dialog-sign-in.x - 22px; height: 34px;
                         surrounding-background: #ffffff;
                         normal-outline-color: #cbd5e1;
-                        placeholder-text: "输入 6 位数字验证码";
+                        placeholder-text: GalleryStrings.texts[432];
                         enabled: !root.account-busy || root.account-oauth-waiting;
                         text <=> root.account-code-input;
                     }
-                    SettingsButton {
-                        x: parent.width - 132px;
+                    dialog-sign-in := SettingsButton {
+                        x: parent.width - self.width - 14px;
                         y: root.account-has-sso-candidate ? 164px : 122px;
-                        width: 118px; height: 34px;
+                        width: max(118px, self.label-width); height: 34px;
                         primary: true;
-                        text: (root.account-busy && !root.account-oauth-waiting) ? "登录中…" : "验证码登录";
+                        text: (root.account-busy && !root.account-oauth-waiting) ? GalleryStrings.texts[433] : GalleryStrings.texts[434];
                         enabled: (!root.account-busy || root.account-oauth-waiting) && root.account-email-input != "" && root.account-code-input != "";
                         clicked => { root.account-verify-code(root.account-email-input, root.account-code-input); }
                     }
@@ -6292,7 +6235,7 @@ export component MainWindow inherits Window {
                         }
                         Text {
                             x: 14px; y: 34px; width: parent.width - 28px; height: 18px;
-                            text: root.account-using-public-service ? "已登录 · 当前使用官方公共服务" : "已登录 · 当前使用自有服务器";
+                            text: root.account-using-public-service ? GalleryStrings.texts[435] : GalleryStrings.texts[436];
                             font-size: 11px; font-weight: 500; color: #2563eb;
                             overflow: elide;
                         }
@@ -6301,23 +6244,23 @@ export component MainWindow inherits Window {
                     if !root.account-using-public-service: SettingsButton {
                         x: 14px; y: 86px; width: parent.width - 28px; height: 32px;
                         primary: true;
-                        text: "切换至官方公共服务";
+                        text: GalleryStrings.texts[372];
                         enabled: !root.account-busy && !root.settings-session-active;
                         clicked => { root.account-use-public-service(); }
                     }
-                    SettingsButton {
+                    dialog-manage := SettingsButton {
                         x: 14px;
                         y: root.account-using-public-service ? 90px : 128px;
-                        width: 112px; height: 34px;
-                        text: "管理统一账户";
+                        width: max(112px, min(self.label-width, (parent.width - 44px) * 0.4)); height: 34px;
+                        text: GalleryStrings.texts[437];
                         enabled: !root.account-busy;
                         clicked => { root.account-open-manage(); }
                     }
-                    SettingsButton {
-                        x: 134px;
+                    dialog-sign-out := SettingsButton {
+                        x: dialog-manage.x + dialog-manage.width + 8px;
                         y: root.account-using-public-service ? 90px : 128px;
-                        width: 92px; height: 34px;
-                        text: "退出登录";
+                        width: max(92px, min(self.label-width, (parent.width - 44px) * 0.27)); height: 34px;
+                        text: GalleryStrings.texts[364];
                         enabled: !root.account-busy;
                         clicked => {
                             root.account-confirm-delete = false;
@@ -6327,9 +6270,9 @@ export component MainWindow inherits Window {
                     SettingsButton {
                         x: parent.width - self.width - 14px;
                         y: root.account-using-public-service ? 90px : 128px;
-                        width: root.account-confirm-delete ? 136px : 124px; height: 34px;
+                        width: max(root.account-confirm-delete ? 136px : 124px, min(self.label-width, parent.width - dialog-sign-out.x - dialog-sign-out.width - 22px)); height: 34px;
                         destructive: root.account-confirm-delete;
-                        text: root.account-confirm-delete ? "确认移除本应用？" : "移除本应用授权";
+                        text: root.account-confirm-delete ? GalleryStrings.texts[438] : GalleryStrings.texts[366];
                         enabled: !root.account-busy;
                         clicked => {
                             if root.account-confirm-delete {
@@ -6337,7 +6280,7 @@ export component MainWindow inherits Window {
                                 root.account-delete-account();
                             } else {
                                 root.account-confirm-delete = true;
-                                root.account-feedback = "再次点击「确认移除本应用？」将注销 YunDesk 会话（完整注销统一账户请点「管理统一账户」）";
+                                root.account-feedback = GalleryStrings.texts[439];
                                 root.account-feedback-error = true;
                             }
                         }
@@ -6360,42 +6303,36 @@ export component MainWindow inherits Window {
                     background: #ecfdf5; border-radius: 14px; outline-color: #a7f3d0;
                     Text {
                         x: 14px; y: 14px; width: parent.width - 28px; height: 22px;
-                        text: "服务器域名与端口已加密保护";
+                        text: GalleryStrings.texts[374];
                         font-size: 14px; font-weight: 700; color: #065f46;
                     }
                     Text {
                         x: 14px; y: 40px; width: parent.width - 28px; height: 38px;
                         text: root.account-using-public-service
-                            ? "已加密保存自有服务器（••••••.••• : ••••），不回显明文"
-                            : "当前已加密连接自有服务器（••••••.••• : ••••），支持导出加密接入码";
+                            ? GalleryStrings.texts[375]
+                            : GalleryStrings.texts[376];
                         font-size: 11px; color: #047857; wrap: word-wrap;
                     }
                     if root.account-using-public-service: SettingsButton {
                         x: 14px; y: 86px; width: parent.width - 28px; height: 34px;
                         primary: true;
-                        text: "一键切回已加密保存的自有服务器";
+                        text: GalleryStrings.texts[377];
                         enabled: !root.settings-session-active;
                         clicked => {
                             root.account-restore-saved-self-hosted();
                             root.account-dialog-open = false;
                         }
                     }
-                    HorizontalLayout {
-                        x: 14px; y: 132px; width: parent.width - 28px; height: 34px; spacing: 8px;
-                        SettingsButton {
-                            horizontal-stretch: 1; height: 34px;
-                            text: "复制加密接入码";
-                            clicked => { root.account-copy-encrypted-endpoint(); }
-                        }
-                        SettingsButton {
-                            horizontal-stretch: 1; height: 34px;
-                            text: "重新配置地址";
-                            enabled: !root.settings-session-active;
-                            clicked => {
-                                root.account-custom-host = "";
-                                root.account-custom-port = "9099";
-                                root.account-self-hosted-locked = false;
-                            }
+                    ButtonPair {
+                        x: 14px; y: 132px; width: parent.width - 28px;
+                        left-text: GalleryStrings.texts[378];
+                        left-clicked => { root.account-copy-encrypted-endpoint(); }
+                        right-text: GalleryStrings.texts[380];
+                        right-enabled: !root.settings-session-active;
+                        right-clicked => {
+                            root.account-custom-host = "";
+                            root.account-custom-port = "9099";
+                            root.account-self-hosted-locked = false;
                         }
                     }
                 }
@@ -6404,24 +6341,24 @@ export component MainWindow inherits Window {
                     background: #ffffff; border-radius: 14px; outline-color: #e2e8f0;
                     Text {
                         x: 14px; y: 12px; width: parent.width - 28px; height: 32px;
-                        text: "使用您自行部署的信令与中转服务器，保存后自动加密隐藏域名与端口，支持粘贴 YDS- 加密接入码。";
+                        text: GalleryStrings.texts[440];
                         font-size: 11px; color: #64748b; wrap: word-wrap;
                     }
                     Text {
                         x: 14px; y: 48px; width: parent.width - 28px; height: 18px;
-                        text: "服务器地址或加密接入码"; font-size: 12px; font-weight: 600; color: #334155;
+                        text: GalleryStrings.texts[381]; font-size: 12px; font-weight: 600; color: #334155;
                     }
                     RoundedLineEdit {
                         x: 14px; y: 70px; width: parent.width - 28px; height: 34px;
                         surrounding-background: #ffffff;
                         normal-outline-color: #cbd5e1;
-                        placeholder-text: "填写域名 / IP，或粘贴 YDS- 加密接入码";
+                        placeholder-text: GalleryStrings.texts[382];
                         enabled: !root.settings-session-active;
                         text <=> root.account-custom-host;
                     }
                     Text {
                         x: 14px; y: 112px; width: parent.width - 28px; height: 18px;
-                        text: "服务器端口（粘贴加密码免填）"; font-size: 12px; font-weight: 600; color: #334155;
+                        text: GalleryStrings.texts[383]; font-size: 12px; font-weight: 600; color: #334155;
                     }
                     RoundedLineEdit {
                         x: 14px; y: 134px; width: parent.width - 28px; height: 34px;
@@ -6441,26 +6378,31 @@ export component MainWindow inherits Window {
                     border-width: 1px;
                     border-color: root.account-signed-in ? #a7f3d0 : #bfdbfe;
                     Text {
-                        x: 14px; y: 10px; width: parent.width - (root.account-signed-in ? 28px : 152px); height: 18px;
-                        text: root.account-signed-in ? ("已关联统一账户 · " + root.account-signed-in-email) : "可选：关联云磁统一账户";
+                        x: 14px; y: 10px; width: parent.width - (root.account-signed-in ? 28px : link-metrics.preferred-width + 60px); height: 18px;
+                        text: root.account-signed-in ? (GalleryStrings.texts[441] + " · " + root.account-signed-in-email) : GalleryStrings.texts[442];
                         font-size: 12px; font-weight: 600;
                         color: root.account-signed-in ? #047857 : #1e3a8a;
                         overflow: elide;
                     }
                     Text {
-                        x: 14px; y: 31px; width: parent.width - (root.account-signed-in ? 28px : 152px); height: 24px;
+                        x: 14px; y: 29px; width: parent.width - (root.account-signed-in ? 28px : link-metrics.preferred-width + 60px); height: 30px;
                         text: root.account-signed-in
-                            ? "本机会同步到「我的设备」，同账号设备可免输 ID 直连"
-                            : "登录后自有服务器上的设备也会显示在「我的设备」";
+                            ? GalleryStrings.texts[443]
+                            : GalleryStrings.texts[444];
                         font-size: 11px;
                         color: root.account-signed-in ? #059669 : #3b82f6;
                         wrap: word-wrap;
                     }
+                    link-metrics := Text {
+                        visible: false; font-size: 12px; font-weight: 600;
+                        text: root.account-oauth-waiting ? GalleryStrings.texts[445]
+                            : root.account-has-sso-candidate ? GalleryStrings.texts[446] : GalleryStrings.texts[447];
+                    }
                     if !root.account-signed-in: SettingsButton {
-                        x: parent.width - 134px; y: 15px; width: 120px; height: 32px;
+                        x: parent.width - self.width - 14px; y: 15px; width: max(120px, self.label-width); height: 32px;
                         primary: !root.account-oauth-waiting;
-                        text: root.account-oauth-waiting ? "等待授权…取消"
-                            : root.account-has-sso-candidate ? "本机已登录，一键关联" : "一键登录关联";
+                        text: root.account-oauth-waiting ? GalleryStrings.texts[445]
+                            : root.account-has-sso-candidate ? GalleryStrings.texts[446] : GalleryStrings.texts[447];
                         enabled: root.account-oauth-waiting || !root.account-busy;
                         clicked => {
                             if root.account-oauth-waiting { root.account-cancel-browser-login(); }
@@ -6477,10 +6419,10 @@ export component MainWindow inherits Window {
                     overflow: elide;
                 }
                 if !root.account-self-hosted-locked: SettingsButton {
-                    x: parent.width - 168px; y: parent.height - 36px;
-                    width: 168px; height: 34px;
+                    x: parent.width - self.width; y: parent.height - 36px;
+                    width: max(168px, self.label-width); height: 34px;
                     primary: true;
-                    text: "加密保存并连接";
+                    text: GalleryStrings.texts[448];
                     enabled: !root.settings-session-active;
                     clicked => {
                         if root.account-save-self-hosted(root.account-custom-host, root.account-custom-port) {
@@ -6507,24 +6449,25 @@ export component MainWindow inherits Window {
             TouchArea { clicked => { focus-sink.focus(); } }
 
             Text {
-                x: 20px; y: 16px; width: parent.width - 156px; height: 24px;
-                text: "我的设备 · 同账号免输 ID";
+                x: 20px; y: 16px; width: picker-refresh.x - 28px; height: 24px;
+                overflow: elide;
+                text: GalleryStrings.texts[449];
                 font-size: 16px; font-weight: 600; color: #1e293b;
                 vertical-alignment: center;
             }
-            SettingsButton {
-                x: parent.width - 144px; y: 14px; width: 58px; height: 28px;
-                text: "刷新";
+            picker-refresh := SettingsButton {
+                x: picker-close.x - self.width - 8px; y: 14px; width: max(58px, self.label-width); height: 28px;
+                text: GalleryStrings.texts[315];
                 clicked => { root.refresh-cloud-devices(); }
             }
-            SettingsButton {
-                x: parent.width - 78px; y: 14px; width: 58px; height: 28px;
-                text: "关闭";
+            picker-close := SettingsButton {
+                x: parent.width - self.width - 20px; y: 14px; width: max(58px, self.label-width); height: 28px;
+                text: GalleryStrings.texts[50];
                 clicked => { root.cloud-devices-open = false; }
             }
             Text {
                 x: 20px; y: 44px; width: parent.width - 40px; height: 18px;
-                text: "同一云磁账号登录的电脑会自动同步，跨官方/自建服务器也能一键直连。";
+                text: GalleryStrings.texts[450];
                 font-size: 11px; color: #64748b; overflow: elide;
             }
             if root.cloud-devices.length == 0: Rectangle {
@@ -6532,7 +6475,7 @@ export component MainWindow inherits Window {
                 border-radius: 10px; background: white; border-width: 1px; border-color: #e2e8f0;
                 Text {
                     x: 20px; width: parent.width - 40px; height: parent.height;
-                    text: "暂无其它设备在线。\n在另一台电脑登录同一个云磁统一账户后，这里会自动出现并支持一键连接。";
+                    text: GalleryStrings.texts[451];
                     font-size: 13px; color: #64748b; wrap: word-wrap;
                     horizontal-alignment: center; vertical-alignment: center;
                 }
@@ -6553,29 +6496,29 @@ export component MainWindow inherits Window {
                             background: dev.online ? #16a34a : #94a3b8;
                         }
                         Text {
-                            x: 32px; y: 11px; width: parent.width - 178px; height: 20px;
+                            x: 32px; y: 11px; width: picker-connect.x - 44px; height: 20px;
                             text: dev.device-name != "" ? dev.device-name : dev.formatted-id;
                             font-size: 13px; font-weight: 600; color: #0f172a; overflow: elide;
                             vertical-alignment: center;
                         }
                         Text {
-                            x: 32px; y: 33px; width: parent.width - 178px; height: 18px;
-                            text: dev.formatted-id + " · " + dev.server-label + (dev.online ? " · 在线" : " · 离线");
+                            x: 32px; y: 33px; width: picker-connect.x - 44px; height: 18px;
+                            text: dev.formatted-id + " · " + dev.server-label + " · " + (dev.online ? GalleryStrings.texts[166] : GalleryStrings.texts[167]);
                             font-size: 11px; color: #64748b; overflow: elide;
                             vertical-alignment: center;
                         }
-                        SettingsButton {
-                            x: parent.width - 134px; y: 16px; width: 62px; height: 30px;
+                        picker-connect := SettingsButton {
+                            x: picker-remove.x - self.width - 6px; y: 16px; width: max(62px, self.label-width); height: 30px;
                             primary: true;
-                            text: "连接";
+                            text: GalleryStrings.texts[37];
                             clicked => {
                                 root.cloud-devices-open = false;
                                 root.connect-cloud-device(dev.peer-id, dev.signal-host, dev.signal-port);
                             }
                         }
-                        SettingsButton {
-                            x: parent.width - 66px; y: 16px; width: 54px; height: 30px;
-                            text: "移除";
+                        picker-remove := SettingsButton {
+                            x: parent.width - self.width - 12px; y: 16px; width: max(54px, self.label-width); height: 30px;
+                            text: GalleryStrings.texts[344];
                             clicked => { root.remove-cloud-device(dev.device-key); }
                         }
                     }
@@ -6650,6 +6593,10 @@ export component MainWindow inherits Window {
             }
         }
     }
+
+    if CaptureSettings.dialog-open: TranslationServiceDialog { z: 49; }
+    if ClipSync.dialog-open: ClipSyncDialog { z: 49; }
+    if ClipSync.offer-open: ClipSyncOffer { z: 49; }
 
     if root.release-welcome-open && root.main-unobstructed: Rectangle {
         background: #15223850;
@@ -6842,7 +6789,7 @@ export component MainWindow inherits Window {
                         AboutNavigationRow {
                             grouped: true;
                             external: true;
-                            title: "GitHub 开源仓库";
+                            title: GalleryStrings.texts[413];
                             subtitle: "https://github.com/AiyaFun/yundesk";
                             clicked => { root.open-about-link("https://github.com/AiyaFun/yundesk"); }
                         }
@@ -6870,12 +6817,12 @@ export component MainWindow inherits Window {
                             height: self.preferred-height; spacing: 8px;
                             alignment: center;
                             Text {
-                                text: "赞赏支持 · 请作者喝杯咖啡";
+                                text: GalleryStrings.texts[452];
                                 font-size: 13px; font-weight: 600; color: WorkbenchStyle.text;
                                 horizontal-alignment: center;
                             }
                             Text {
-                                text: "YunDesk 坚持免费开源维护，如果对你有帮助，欢迎微信扫码支持服务器与持续开发";
+                                text: GalleryStrings.texts[453];
                                 font-size: 11px; color: WorkbenchStyle.muted; wrap: word-wrap;
                                 horizontal-alignment: center;
                             }
@@ -7021,7 +6968,7 @@ export component MainWindow inherits Window {
                                 accessible-label: update-website-label.text;
                                 accessible-action-default => { root.open-website(); }
                                 update-website-label := Text {
-                                    text: "手动下载 ↗";
+                                    text: GalleryStrings.texts[454];
                                     color: WorkbenchStyle.accent;
                                     font-size: 11px;
                                     font-weight: 600;
@@ -7042,8 +6989,8 @@ export component MainWindow inherits Window {
                                 border-width: 1px;
                                 border-color: logo-badge-mode == 1 ? #a7f3d0 : #bfdbfe;
                                 ver-pill-label := Text {
-                                    text: logo-badge-mode == 1 ? "✓ Ed25519 官方签名已核验"
-                                        : logo-badge-mode == 2 ? "⚡ YDLT1 极速无缝覆盖升级"
+                                    text: logo-badge-mode == 1 ? GalleryStrings.texts[455]
+                                        : logo-badge-mode == 2 ? GalleryStrings.texts[456]
                                         : ("v" + root.current-version + "  →  " + root.latest-version);
                                     color: logo-badge-mode == 1 ? #059669 : WorkbenchStyle.accent;
                                     font-size: 11px;
@@ -7098,7 +7045,7 @@ export component MainWindow inherits Window {
                                 padding-bottom: 6px;
                                 if root.release-note-blocks.length == 0: Text {
                                     width: update-notes-box.notes-inner-width;
-                                    text: "• 优化桌面端与移动端连接稳定性与传输效率\n• 升级端到端安全校验与界面交互体验\n• 建议立即点击下方按钮完成一键升级";
+                                    text: GalleryStrings.texts[457];
                                     color: WorkbenchStyle.text;
                                     font-size: 13px;
                                     wrap: word-wrap;
@@ -7574,9 +7521,7 @@ export component MainWindow inherits Window {
                 spacing: 2px;
                 horizontal-stretch: 1;
                 Text {
-                    text: root.drop-zh
-                        ? "待投递工作区 · 已暂存 " + root.staged-drop-count + " 个文件（移动端连上自动接收）"
-                        : "Drop Inbox · " + root.staged-drop-count + " staged (auto-sends on mobile connect)";
+                    text: GalleryStrings.fill(458, root.staged-drop-count);
                     color: #f8fafc;
                     font-size: 12px;
                     font-weight: 600;
@@ -7590,10 +7535,10 @@ export component MainWindow inherits Window {
                 }
             }
             WorkbenchButton {
-                width: 56px;
+                width: max(56px, self.fit-width);
                 height: 28px;
                 y: (parent.height - self.height) / 2;
-                text: root.drop-zh ? "清空" : "Clear";
+                text: GalleryStrings.texts[459];
                 clicked => { root.clear-staged-drops(); }
             }
         }
@@ -7622,7 +7567,7 @@ export component MainWindow inherits Window {
             }
             Text {
                 x: 16px; y: 14px; height: 24px; font-size: 15px; font-weight: 600; color: #182336;
-                text: root.drop-zh ? "发送 " + root.pending-drop-count + " 个文件给…" : "Send files (" + root.pending-drop-count + ") to…";
+                text: GalleryStrings.fill(460, root.pending-drop-count);
             }
             ScrollView {
                 x: 16px; y: 46px; width: parent.width - 32px; height: parent.height - 104px;
@@ -7636,7 +7581,7 @@ export component MainWindow inherits Window {
             ImGuiCheckBox { x: 16px; y: parent.height - 40px; checked <=> root.remember-drop; }
             Text {
                 x: 44px; y: parent.height - 40px; height: 21px; font-size: 12px; color: #40516b;
-                text: root.drop-zh ? "本次连接默认发给它" : "Remember this session";
+                text: GalleryStrings.texts[461];
                 TouchArea { clicked => { root.remember-drop = !root.remember-drop; } }
             }
             WorkbenchButton {

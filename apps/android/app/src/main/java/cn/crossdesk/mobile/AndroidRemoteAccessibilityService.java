@@ -583,7 +583,7 @@ public final class AndroidRemoteAccessibilityService extends AccessibilityServic
         main.post(() -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("YunDesk", text));
+                cm.setPrimaryClip(ClipSync.fromSession(ClipData.newPlainText("YunDesk", text)));
             }
         });
     }
@@ -643,7 +643,7 @@ public final class AndroidRemoteAccessibilityService extends AccessibilityServic
             if (!focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                 if (cm != null) {
-                    cm.setPrimaryClip(ClipData.newPlainText("YunDesk", text));
+                    cm.setPrimaryClip(ClipSync.fromSession(ClipData.newPlainText("YunDesk", text)));
                     focused.performAction(AccessibilityNodeInfo.ACTION_PASTE);
                 }
             }

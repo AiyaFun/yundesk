@@ -588,6 +588,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     @Published private(set) var clipboardStatus = ""
+    private var copyRequestUptime: TimeInterval?
     private var lastSyncedPasteboardChangeCount: Int = UIPasteboard.general.changeCount
     private static let maxClipboardTextBytes = 2 * 1024 * 1024
     @Published private(set) var chatMessages: [SessionChatEntry] = []
@@ -735,6 +736,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
         if !savesConnectionThumbnails { clearConnectionThumbnails() }
         if hasNetworkConsent { configureBridge() }
+        withClipboard { $0.setAllowed(hasNetworkConsent) }
     }
 
     deinit {
@@ -765,10 +767,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         refreshAnnouncements()
         resumeVideoAfterForeground()
         autoSyncClipboardOnForegroundIfNeeded()
+        withClipboard { $0.didBecomeActive() }
     }
 
     func applicationDidEnterBackground() {
         appIsActive = false
+        withClipboard { $0.didEnterBackground() }
         signalingResumePending = hasNetworkConsent
         appUpdates.setEnabled(false)
         privacyNotice.didEnterBackground()
@@ -790,6 +794,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         appUpdates.setEnabled(appIsActive)
         privacyNotice.dismiss()
         configureBridge()
+        withClipboard { $0.setAllowed(true) }
     }
 
     func declineNetworkConsent() {
@@ -800,6 +805,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     func revokeNetworkConsent() {
         privacyPreferences.setNetworkConsent(false)
         hasNetworkConsent = false
+        withClipboard { $0.setAllowed(false) }
         signalingResumePending = false
         appUpdates.setEnabled(false)
         signalConnected = false
@@ -1859,7 +1865,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private func autoSyncClipboardOnForegroundIfNeeded() {
         guard hasNetworkConsent, isConnected, !viewOnly else { return }
         let currentCount = UIPasteboard.general.changeCount
-        guard currentCount != lastSyncedPasteboardChangeCount else { return }
+        // What came from the user's own devices is not for this computer.
+        guard currentCount != lastSyncedPasteboardChangeCount,
+              !withClipboard({ $0.controller.isOwnWrite(currentCount) }) else { return }
         lastSyncedPasteboardChangeCount = currentCount
         guard UIPasteboard.general.hasStrings,
               Self.shouldPreferPasteboardTextOverImage(),
@@ -1894,7 +1902,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             return
         }
         guard text.lengthOfBytes(using: .utf8) <= Self.maxClipboardTextBytes else {
-            clipboardStatus = NSLocalizedString("剪贴板文本超过 128 KiB", comment: "")
+            clipboardStatus = NSLocalizedString("剪贴板文本超过 2 MiB", comment: "")
             return
         }
         lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
@@ -2145,6 +2153,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func clearKeyboardInputStatus() { keyboardInputStatus = "" }
+
+    /// Copies what is selected on the remote desktop. Its text arrives with the clipboard.
+    func copyRemoteSelection() {
+        copyRequestUptime = ProcessInfo.processInfo.systemUptime
+        sendKeyChord(67, modifiers: [remotePlatform == .macos ? 91 : 17])
+    }
 
     func sendShortcut(_ item: RemoteShortcut) {
         guard hasNetworkConsent, isConnected, !viewOnly, !privacyScreen.unlockNotice,
@@ -2924,7 +2938,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         guard !text.hasPrefix("\u{01}YUNDESK_IMG_PNG:") else { return }
         UIPasteboard.general.string = text
         lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
+        withClipboard { $0.controller.ignoreCurrentClipboard() }
         clipboardStatus = NSLocalizedString("已接收远端剪贴板", comment: "")
+        if let requested = copyRequestUptime, ProcessInfo.processInfo.systemUptime - requested <= 3 {
+            showImeToast(NSLocalizedString("已复制到剪贴板", comment: ""))
+        }
+        copyRequestUptime = nil
     }
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveServiceAvailable available: Bool,
@@ -2972,6 +2991,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         if let image = UIImage(contentsOfFile: fileURL.path) {
             UIPasteboard.general.image = image
             lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
+            withClipboard { $0.controller.ignoreCurrentClipboard() }
         }
         if UIApplication.shared.applicationState == .active {
             presentShareSheet(for: fileURL)
@@ -3022,6 +3042,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         if autoPaste && kind == "text" && !text.isEmpty {
             UIPasteboard.general.string = text
             lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
+            withClipboard { $0.controller.ignoreCurrentClipboard() }
         }
     }
 

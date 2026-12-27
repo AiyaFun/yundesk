@@ -3,6 +3,8 @@
 
 #if defined(__APPLE__)
 
+#import <Cocoa/Cocoa.h>
+
 #include <functional>
 
 #include "features/capture/capture_toolkit.h"
@@ -16,6 +18,9 @@ namespace capture {
 // The selection is read through Accessibility. Applications that do not offer it
 // there get a Cmd+C, after which the previous clipboard is put back.
 void TranslateSelectedText(ClipboardBorrowing borrowing);
+
+// Shows the translation of a text next to a point on the screen. Main thread.
+void TranslateText(NSString* text, NSPoint anchor);
 
 // Translating without a shortcut: text selected with the mouse in any other
 // application is translated as soon as the button is released. The text leaves

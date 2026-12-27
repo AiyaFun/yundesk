@@ -24,11 +24,13 @@
 #include <Security/Security.h>
 #endif
 
+#include "../gui/assets/localization/localization.h"
 #include "rd_log.h"
 
 namespace crossdesk {
 
 namespace {
+using localization::Tr;
 
 std::string Trim(const std::string& raw) {
   size_t start = 0;
@@ -402,6 +404,20 @@ std::string JsonStr(const nlohmann::json& obj, const char* key) {
   return Trim(it->get<std::string>());
 }
 
+// Unlike the label, never something that users choose for themselves.
+std::string ExtractVerifiedEmail(const nlohmann::json& user_obj) {
+  if (!user_obj.is_object()) return {};
+  const auto identities = user_obj.find("identities");
+  if (identities == user_obj.end() || !identities->is_array()) return {};
+  for (const auto& item : *identities)
+    if (JsonStr(item, "provider") == "email") {
+      const std::string address = JsonStr(item, "display");
+      if (address.find('@') != std::string::npos && address.find('*') == std::string::npos)
+        return address;
+    }
+  return {};
+}
+
 std::string ExtractUserDisplayLabel(const nlohmann::json& user_obj,
                                     const std::string& fallback) {
   if (user_obj.is_object()) {
@@ -549,6 +565,8 @@ void PublicAccountClient::LoadFromDisk() {
         std::lock_guard<std::mutex> lock(mutex_);
         uid_ = JsonStr(j, "uid");
         email_ = JsonStr(j, "email");
+        verified_known_ = j.contains("verified_email");
+        verified_email_ = JsonStr(j, "verified_email");
         token_ = JsonStr(j, "token");
         refresh_token_ = JsonStr(j, "refresh_token");
         if (j.contains("expires_at") && j["expires_at"].is_number_integer()) {
@@ -582,7 +600,7 @@ void PublicAccountClient::SaveToDiskLocked() {
   {
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     if (!out) return;
-    const nlohmann::json j{
+    nlohmann::json j{
         {"uid", uid_},
         {"email", email_},
         {"token", token_},
@@ -590,6 +608,7 @@ void PublicAccountClient::SaveToDiskLocked() {
         {"expires_at", expires_at_},
         {"device_id", device_id_},
     };
+    if (verified_known_) j["verified_email"] = verified_email_;
     out << j.dump();
   }
 #ifndef _WIN32
@@ -610,10 +629,15 @@ void PublicAccountClient::SaveToDiskLocked() {
 void PublicAccountClient::ClearSessionLocked() {
   uid_.clear();
   email_.clear();
+  verified_email_.clear();
+  verified_known_ = false;
+  next_verification_ = {};
   token_.clear();
   refresh_token_.clear();
   expires_at_ = 0;
   cloud_devices_.clear();
+  clip_entries_.reset();
+  ++clip_revision_;
   SaveToDiskLocked();
 }
 
@@ -625,6 +649,11 @@ bool PublicAccountClient::IsSignedIn() const {
 std::string PublicAccountClient::SignedInEmail() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return email_;
+}
+
+std::string PublicAccountClient::VerifiedEmail() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return token_.empty() && refresh_token_.empty() ? std::string{} : verified_email_;
 }
 
 std::string PublicAccountClient::SignedInUid() const {
@@ -783,22 +812,24 @@ void PublicAccountClient::ReportDeviceAsync(const std::string& peer_id,
       signal_port > 65535) {
     return;
   }
-  std::string dev_id;
+  std::string dev_id, clip_key;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     dev_id = device_id_;
+    clip_key = clip_identity_.public_key;
   }
   if (report_inflight_.exchange(true)) return;
   if (report_worker_.joinable()) report_worker_.join();
   if (saved_report_worker_.joinable()) saved_report_worker_.join();
-  report_worker_ = std::thread([this, digits, host, signal_port, device_name, dev_id, mutual_token]() {
+  report_worker_ = std::thread([this, digits, host, signal_port, device_name, dev_id, mutual_token,
+                                clip_key]() {
     if (!stopping_.load()) {
       std::string tok;
       if (RefreshAccessToken(&tok) && !tok.empty()) {
         httplib::Client cli(kOfficialPublicHttpsOrigin);
         PrepareHttpsClient(cli, 10);
         httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
-        const nlohmann::json body{
+        nlohmann::json body{
             {"device_key", dev_id},
             {"peer_id", digits},
             {"signal_host", host},
@@ -808,11 +839,10 @@ void PublicAccountClient::ReportDeviceAsync(const std::string& peer_id,
             {"can_host", true},
             {"mutual_token", mutual_token},
         };
+        if (!clip_key.empty()) body["identity_key"] = clip_key;
         const auto reg_res = cli.Post("/api/auth/devices/register", headers, body.dump(),
                                       "application/json");
-        if (reg_res && reg_res->status == 200) {
-          FetchDevicesAsync();
-        }
+        if (reg_res && reg_res->status == 200) refetch_devices_.store(true);
       }
     }
     report_inflight_.store(false);
@@ -877,7 +907,7 @@ void PublicAccountClient::ReportSavedDevicesAsync(std::vector<CloudDevice> devic
       }
     }
     saved_report_inflight_.store(false);
-    if (!stopping_.load()) FetchDevicesAsync();
+    refetch_devices_.store(true);
   });
 }
 
@@ -906,12 +936,50 @@ void PublicAccountClient::FetchDevicesAsync() {
         const auto j = nlohmann::json::parse(res->body);
         if (j.value("ok", false) && j.contains("devices") &&
             j["devices"].is_array()) {
+          std::vector<ClipEntry> clip_entries;
+          const auto decode_meeting = [](const std::string& token) -> std::string {
+            if (token.size() <= 4 || token.compare(0, 4, "YDC-") != 0) return {};
+            static constexpr const char* kB64 =
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            std::string out;
+            int val = 0, valb = -8;
+            for (size_t i = 4; i < token.size(); ++i) {
+              const char c = token[i];
+              if (c == '=') break;
+              const char* p = std::strchr(kB64, c);
+              if (!p) return {};
+              val = (val << 6) + static_cast<int>(p - kB64);
+              valb += 6;
+              if (valb >= 0) {
+                out.push_back(static_cast<char>((val >> valb) & 0xFF));
+                valb -= 8;
+              }
+            }
+            return out.size() <= 512 ? out : std::string{};
+          };
+          for (const auto& item : j["devices"])
+            if (item.is_object())
+              clip_entries.push_back({JsonStr(item, "device_key"), JsonStr(item, "identity_key"),
+                                      JsonStr(item, "device_name"), JsonStr(item, "platform"),
+                                      decode_meeting(JsonStr(item, "mutual_token"))});
+          LearnVerifiedEmail(tok);
+          KeepClipEntry(tok, clip_entries);
+          {
+            std::lock_guard<std::mutex> lock(mutex_);
+            // Signed out while the request was running.
+            if (!email_.empty()) {
+              clip_entries_ = std::move(clip_entries);
+              ++clip_revision_;
+            }
+          }
           std::vector<CloudDevice> list;
           std::unordered_map<std::string, std::size_t> dedup_idx;
           for (const auto& item : j["devices"]) {
             if (!item.is_object()) continue;
             CloudDevice d;
             d.device_key = JsonStr(item, "device_key");
+            // Only there to carry a key, even if the service forgot `can_host`.
+            if (d.device_key.rfind("clip1-", 0) == 0) continue;
             d.peer_id = DigitsOnly(JsonStr(item, "peer_id"));
             d.signal_host = JsonStr(item, "signal_host");
             d.signal_port = item.value("signal_port", 0);
@@ -1010,6 +1078,123 @@ void PublicAccountClient::FetchDevicesAsync() {
     }
     devices_inflight_.store(false);
   });
+}
+
+void PublicAccountClient::SetClipIdentity(ClipIdentity identity) {
+  bool fetch = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (identity.public_key == clip_identity_.public_key &&
+        identity.device_name == clip_identity_.device_name &&
+        identity.meeting == clip_identity_.meeting)
+      return;
+    fetch = !identity.public_key.empty() && identity.meeting != clip_identity_.meeting &&
+            !identity.meeting.empty();
+    if (identity.public_key.empty()) old_clip_entry_ = clip_identity_.entry_key;
+    else old_clip_entry_.clear();
+    clip_identity_ = std::move(identity);
+    clip_missing_ = 0;
+    next_clip_entry_ = {};
+  }
+  if (fetch) refetch_devices_.store(true);
+}
+
+std::optional<std::vector<PublicAccountClient::ClipEntry>> PublicAccountClient::ClipEntries(
+    uint64_t* revision) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (revision) *revision = clip_revision_;
+  return clip_entries_;
+}
+
+void PublicAccountClient::LearnVerifiedEmail(const std::string& access_token) {
+  std::string uid;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = std::chrono::steady_clock::now();
+    if (verified_known_ || email_.empty() || now < next_verification_) return;
+    next_verification_ = now + std::chrono::minutes(10);
+    uid = uid_;
+  }
+  httplib::Client cli(kIyunciAccountIssuer);
+  PrepareHttpsClient(cli, 10);
+  const auto res = cli.Get("/v1/me", httplib::Headers{{"Authorization", "Bearer " + access_token}});
+  if (!res || res->status != 200) return;
+  const auto answer = nlohmann::json::parse(res->body, nullptr, false);
+  if (!answer.is_object() || !answer.contains("data") || !answer["data"].is_object()) return;
+  std::lock_guard<std::mutex> lock(mutex_);
+  // Somebody else may have signed in meanwhile.
+  if (email_.empty() || uid != uid_ || uid.empty() || JsonStr(answer["data"], "uid") != uid) return;
+  verified_email_ = ExtractVerifiedEmail(answer["data"]);
+  verified_known_ = true;
+  SaveToDiskLocked();
+}
+
+void PublicAccountClient::KeepClipEntry(const std::string& access_token,
+                                        const std::vector<ClipEntry>& entries) {
+  ClipIdentity identity;
+  std::string remove;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    identity = clip_identity_;
+    remove = std::exchange(old_clip_entry_, {});
+    const bool listed = !identity.public_key.empty() &&
+        std::any_of(entries.begin(), entries.end(), [&](const ClipEntry& entry) {
+          return (entry.identity_key == identity.public_key ||
+                  entry.device_key == identity.entry_key) &&
+                 (identity.meeting.empty() || entry.meeting == identity.meeting);
+        });
+    const auto now = std::chrono::steady_clock::now();
+    // If our meeting address just became ready, publish it immediately; otherwise
+    // wait for a second list because the usual report may still be in flight.
+    const bool meeting_update = !identity.public_key.empty() && !identity.meeting.empty() && !listed;
+    clip_missing_ = listed || identity.public_key.empty() ? 0 : clip_missing_ + 1;
+    if ((!meeting_update && clip_missing_ < 2) || now < next_clip_entry_) identity = {};
+    else next_clip_entry_ = now + std::chrono::minutes(5);
+    if (std::none_of(entries.begin(), entries.end(),
+                     [&](const ClipEntry& entry) { return entry.device_key == remove; }))
+      remove.clear();
+  }
+  if (identity.public_key.empty() && remove.empty()) return;
+  httplib::Client cli(kOfficialPublicHttpsOrigin);
+  PrepareHttpsClient(cli, 10);
+  const httplib::Headers headers = {{"Authorization", "Bearer " + access_token}};
+  if (!remove.empty())
+    (void)cli.Post("/api/auth/devices/remove", headers,
+                   nlohmann::json{{"device_key", remove}}.dump(), "application/json");
+  if (identity.public_key.empty()) return;
+  const auto encode_meeting = [](const std::string& raw) -> std::string {
+    if (raw.empty()) return {};
+    static constexpr const char* kB64 =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out = "YDC-";
+    int val = 0, valb = -6;
+    for (unsigned char c : raw) {
+      val = (val << 8) + c;
+      valb += 8;
+      while (valb >= 0) {
+        out.push_back(kB64[(val >> valb) & 0x3F]);
+        valb -= 6;
+      }
+    }
+    if (valb > -6) out.push_back(kB64[((val << 8) >> (valb + 8)) & 0x3F]);
+    while ((out.size() - 4) % 4) out.push_back('=');
+    return out;
+  };
+  nlohmann::json reg_body{{"device_key", identity.entry_key},
+                          {"identity_key", identity.public_key},
+                          {"peer_id", "000000000"},
+                          {"signal_host", identity.entry_host},
+                          {"signal_port", 9099},
+                          {"device_name", identity.device_name},
+                          {"platform", "clip"},
+                          {"can_host", false}};
+  if (!identity.meeting.empty()) reg_body["mutual_token"] = encode_meeting(identity.meeting);
+  const auto res = cli.Post(
+                 "/api/auth/devices/register", headers, reg_body.dump(),
+                 "application/json");
+  // Only the status: the answer may repeat what belongs to the account.
+  if (!res || res->status / 100 != 2)
+    LOG_WARN("The account service did not take the clipboard entry: {}", res ? res->status : 0);
 }
 
 void PublicAccountClient::ReportDeviceOfflineAsync(const std::string& device_key) {
@@ -1416,6 +1601,8 @@ void PublicAccountClient::LoginWithLocalSsoAsync(const std::string& device_name)
           std::lock_guard<std::mutex> lock(mutex_);
           uid_ = uid;
           email_ = disp;
+          verified_email_ = ExtractVerifiedEmail(user_obj);
+          verified_known_ = true;
           token_ = at;
           refresh_token_ = rt;
           expires_at_ = NowEpochSec() + std::max(60, ttl);
@@ -1498,17 +1685,18 @@ void PublicAccountClient::StartBrowserOAuthAsync(
                got_callback.store(true);
                const bool ok = (got_state == state && !got_code.empty());
                res.set_content(
-                   ok ? "<!doctype html><html><head><meta charset='utf-8'>"
-                        "<title>YunDesk 登录成功</title></head>"
-                        "<body style='font-family:system-ui,-apple-system,sans-serif;"
-                        "padding:48px;text-align:center;color:#0f172a'>"
-                        "<h2>云磁统一账户授权成功</h2>"
-                        "<p style='color:#475569'>已自动登录 YunDesk 客户端，您现在可以关闭此浏览器标签页。</p>"
-                        "<script>setTimeout(()=>window.close(),1200);</script></body></html>"
-                      : "<!doctype html><html><head><meta charset='utf-8'>"
-                        "<title>YunDesk 授权失败</title></head>"
-                        "<body style='font-family:system-ui,sans-serif;padding:48px;text-align:center'>"
-                        "<h2>授权校验未通过</h2><p>请返回 YunDesk 重新发起登录。</p></body></html>",
+                   "<!doctype html><html><head><meta charset='utf-8'><title>" +
+                       Tr(ok ? "YunDesk 登录成功" : "YunDesk 授权失败") +
+                       "</title></head>"
+                       "<body dir='auto' style='font-family:system-ui,-apple-system,sans-serif;"
+                       "padding:48px;text-align:center;color:#0f172a'><h2>" +
+                       Tr(ok ? "云磁统一账户授权成功" : "授权校验未通过") +
+                       "</h2><p style='color:#475569'>" +
+                       Tr(ok ? "已自动登录 YunDesk 客户端，您现在可以关闭此浏览器标签页。"
+                             : "请返回 YunDesk 重新发起登录。") +
+                       "</p>" +
+                       (ok ? "<script>setTimeout(()=>window.close(),1200);</script>" : "") +
+                       "</body></html>",
                    "text/html; charset=utf-8");
              });
 
@@ -1626,6 +1814,7 @@ void PublicAccountClient::StartBrowserOAuthAsync(
 
       std::string uid;
       std::string disp = "云磁统一账户";
+      std::string verified;
       httplib::Headers me_headers = {{"Authorization", "Bearer " + at}};
       if (const auto me_res = cli.Get("/v1/me", me_headers)) {
         if (me_res->status == 200) {
@@ -1633,6 +1822,7 @@ void PublicAccountClient::StartBrowserOAuthAsync(
           if (mj.contains("data") && mj["data"].is_object()) {
             uid = JsonStr(mj["data"], "uid");
             disp = ExtractUserDisplayLabel(mj["data"], {});
+            verified = ExtractVerifiedEmail(mj["data"]);
           }
         }
       }
@@ -1644,6 +1834,8 @@ void PublicAccountClient::StartBrowserOAuthAsync(
       std::lock_guard<std::mutex> lock(mutex_);
       uid_ = uid;
       email_ = disp;
+      verified_email_ = verified;
+      verified_known_ = !verified.empty();  // Or the answer has not come.
       token_ = at;
       refresh_token_ = rt;
       expires_at_ = NowEpochSec() + std::max(60, ttl);
@@ -1777,6 +1969,11 @@ void PublicAccountClient::VerifyCodeAsync(const std::string& raw_input,
           std::lock_guard<std::mutex> lock(mutex_);
           uid_ = uid;
           email_ = disp;
+          // The code that was sent to it proves an address.
+          verified_email_ = classified.kind == ClassifiedAccount::Kind::kEmail
+                                ? classified.normalized
+                                : ExtractVerifiedEmail(user_obj);
+          verified_known_ = true;
           token_ = at;
           refresh_token_ = rt;
           expires_at_ = NowEpochSec() + std::max(60, ttl);
@@ -1920,6 +2117,7 @@ void PublicAccountClient::DeleteAccountAsync() {
 
 PublicAccountClient::Event PublicAccountClient::PollEvent() {
   JoinFinishedWorker();
+  if (!devices_inflight_.load() && refetch_devices_.exchange(false)) FetchDevicesAsync();
   std::lock_guard<std::mutex> lock(mutex_);
   Event out = std::move(pending_event_);
   pending_event_ = {};

@@ -7,7 +7,7 @@ import { RemoteShortcutPanel, RemoteShortcutManager } from './RemoteShortcutPane
 import { currentLanguage, tr } from './Localization';
 import { ResolutionMode, resolutionLabel } from './RemoteDisplayResolutions';
 import { MobileController, MobileState } from './MobileController';
-import { RemoteViewport, MouseInput, TouchInput, NativeTouchInput, TouchPoint, clamp, NetworkStatistics, Traffic, asciiKey, videoFrameRates } from './ControllerModels';
+import { RemoteViewport, RemoteTextSelection, MouseInput, TouchInput, NativeTouchInput, TouchPoint, clamp, NetworkStatistics, Traffic, asciiKey, videoFrameRates } from './ControllerModels';
 import { MobileTheme, MobileSegment, MobileIcon, MobileIconButton } from './MobileWidgets';
 import { MobileGamePad } from './MobileGamePad';
 
@@ -19,6 +19,8 @@ const mousePointerLift: number = 24;
 const orbSize: number = 54;
 const orbDragThreshold: number = 10;
 const quickDockHeight: number = 40;
+const copyButtonWidth: number = 100;
+const copyButtonHeight: number = 44;
 @Component
 export struct MobileRemoteView {
   @ObjectLink @Watch('stateChanged') state: MobileState;
@@ -87,7 +89,16 @@ export struct MobileRemoteView {
   private mouse: MouseInput = new MouseInput((x: number, y: number, flag: number, scroll: number) => {
     if (flag === 1) this.viewport.recordPrimaryInput(x, y);
     this.controller?.pointer(x, y, flag, scroll); this.updateCursor();
+    // A connected mouse has its own ways to copy.
+    if (this.physicalCursor && flag !== 0) this.textSelection.reset();
+    else this.textSelection.pointer(flag, x * this.viewport.width(), y * this.viewport.height(), Date.now());
+    this.updateCopyButton();
   });
+  private textSelection: RemoteTextSelection = new RemoteTextSelection();
+  private lastCursorShape: number = 0;
+  @State private copyVisible: boolean = false;
+  private copyTimer: number = -1;
+  private selectionEnd: TouchPoint = { x: 0, y: 0 };
   private touches: TouchInput = new TouchInput(this.viewport, this.mouse);
   @State private nativeTouch: boolean = false;
   private penId: number = -1;
@@ -140,7 +151,33 @@ export struct MobileRemoteView {
     if (this.controller) { this.controller.releaseInput = () => {}; this.controller.dismissSessionPanel = () => {}; }
     this.controller?.surface('0');
   }
+  private clearTextSelection(): void { this.textSelection.reset(); this.updateCopyButton(); }
+  private updateCopyButton(): void {
+    if (this.copyVisible === this.textSelection.selected) return;
+    this.selectionEnd = { x: this.mouse.x, y: this.mouse.y };
+    this.copyVisible = this.textSelection.selected;
+    clearTimeout(this.copyTimer);
+    if (this.copyVisible) this.copyTimer = setTimeout(() => this.clearTextSelection(), 8000);
+  }
+  /** Above the finger, or below it at the top of the screen. */
+  private copyButtonPosition(): TouchPoint {
+    const cursorX = this.viewport.left() + this.selectionEnd.x * this.viewport.width();
+    const cursorY = this.viewport.top() + this.selectionEnd.y * this.viewport.height();
+    const above = cursorY - 28 - copyButtonHeight;
+    let y = above >= 8 ? above : cursorY + 28;
+    const x = clamp(cursorX - copyButtonWidth / 2, 8, Math.max(8, this.viewWidth - copyButtonWidth - 8));
+    if (this.keyboard) {
+      const kb = this.keyboardPosition();
+      if (x < kb.x + this.keyboardWidth() && x + copyButtonWidth > kb.x &&
+        y < kb.y + this.keyboardHeight && y + copyButtonHeight > kb.y) y = kb.y - copyButtonHeight - 8;
+    }
+    return { x: x, y: clamp(y, 8, Math.max(8, this.viewHeight - copyButtonHeight - 8)) };
+  }
   private stateChanged(): void {
+    if (this.lastCursorShape !== this.state.cursorShape) {
+      this.lastCursorShape = this.state.cursorShape;
+      this.textSelection.cursor(this.lastCursorShape, Date.now()); this.updateCopyButton();
+    }
     const bitmap = this.state.cursorBitmap;
     if (this.cursorBytes !== bitmap?.rgba) {
       this.cursorBytes = bitmap?.rgba;
@@ -190,6 +227,7 @@ export struct MobileRemoteView {
     } else { this.applyViewport(); }
   }
   private release(): void {
+    this.clearTextSelection();
     this.stopDeleteRepeat();
     if (this.nativeInput.reset() || (this.penId >= 0 && this.nativePenStroke)) this.controller?.touchFrame([]);
     this.penId = -1;
@@ -312,6 +350,8 @@ export struct MobileRemoteView {
       if (!this.state.viewOnly && event.touches.length === 1) this.longTimer = setTimeout(() => { this.touches.hold(); this.applyViewport(); }, 500);
     }
     if (kind === 'up' || kind === 'cancel' || event.touches.length > 1) { if (this.longTimer >= 0) clearTimeout(this.longTimer); this.longTimer = -1; }
+    // A cancelled drag or a second finger ends the press without selecting anything.
+    if (kind === 'cancel' || event.touches.length > 1) this.clearTextSelection();
     const fingerTimeMs = event.sourceTool === SourceTool.Finger ? event.timestamp / 1_000_000 : undefined;
     this.touches.touchEvent(event, kind, this.state.viewOnly, fingerTimeMs);
     this.applyViewport();
@@ -1043,6 +1083,12 @@ export struct MobileRemoteView {
       if (this.showMouseBar()) { this.MouseBar() }
       if (this.state.ready && !this.keyboard && !this.menu && !this.gameActive && !this.state.modal && !this.shortcutManager) {
         this.QuickDock()
+      }
+      if (this.copyVisible && this.state.ready && !this.state.viewOnly && !this.menu && !this.gameActive && !this.state.modal && !this.shortcutManager) {
+        Button(tr('复制'), { type: ButtonType.Capsule }).width(copyButtonWidth).height(copyButtonHeight).padding(0)
+          .fontSize(15).fontColor(Color.White).backgroundColor('#2563EB').shadow({ radius: 12, color: '#40000000', offsetY: 3 })
+          .position(this.copyButtonPosition())
+          .onClick(() => { this.clearTextSelection(); this.controller?.copySelection(); })
       }
       if (this.menu) { this.Menu() }
       Stack() {

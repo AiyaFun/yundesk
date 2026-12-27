@@ -1,0 +1,419 @@
+import { FlatSurface } from "ui_surface.slint";
+import { DialogSurface, IconButton, FontAwesomeIcons } from "common.slint";
+import { SettingsButton, SettingsSelect, SettingsGroup, SettingsRow, SettingsToggleRow } from "settings_controls.slint";
+import { RoundedLineEdit } from "rounded_line_edit.slint";
+import { ScrollView } from "std-widgets.slint";
+import { GalleryStrings } from "device_strings.slint";
+
+export struct ClipSyncDevice {
+    key: string,
+    name: string,
+    status: string,
+    // 0 idle, 1 connected, 2 needs attention.
+    tone: int,
+    enabled: bool,
+    paired: bool,
+    confirm: bool,
+}
+export struct ClipSyncNearby {
+    instance: string,
+    name: string,
+}
+export struct ClipSyncItem {
+    id: string,
+    title: string,
+    detail: string,
+    picture: image,
+    download: bool,
+    receiving: bool,
+    can-open: bool,
+}
+
+// One clipboard on all devices of the user. Every window has its own copy of
+// this global; the application keeps them the same.
+export global ClipSync {
+    in property <bool> available: false;
+    in-out property <bool> enabled: false;
+    in property <bool> paused: false;
+    in property <string> status;
+    in-out property <bool> dialog-open: false;
+    // The one-time question whether to turn it on.
+    in-out property <bool> offer-open: false;
+    in property <string> offer-count;
+    callback answer-offer(bool);
+
+    callback enabled-changed(bool);
+    callback pause(bool);
+
+    in-out property <bool> text: true;
+    in-out property <bool> images: true;
+    in-out property <bool> files: true;
+    in-out property <bool> previews: true;
+    in-out property <bool> recordings: true;
+    // 0 always, 1 up to a size, 2 never.
+    in-out property <int> fetch: 1;
+    in property <bool> has-recordings: false;
+    // Between networks as well, if the server in use is fit for it.
+    in-out property <bool> other-networks: false;
+    in property <bool> other-networks-available: false;
+    in property <string> other-networks-note;  // Instead of the usual one.
+    callback options-changed();
+
+    in property <[ClipSyncDevice]> devices;
+    callback device-enabled(string, bool);
+    callback confirm-device(string);
+    callback unpair(string);
+
+    in property <bool> pairing: false;
+    in property <[ClipSyncNearby]> nearby;
+    in property <string> digits;
+    in property <string> peer;
+    in property <bool> confirmed: false;
+    callback set-pairing(bool);
+    callback pair-with(string);
+    callback answer-digits(bool);
+    in-out property <string> address;
+    callback add-address(string) -> bool;
+
+    in property <[ClipSyncItem]> items;
+    callback download(string);
+    callback cancel(string);
+    callback open(string);
+}
+
+export component ClipSyncSettingsGroup inherits SettingsGroup {
+    title: GalleryStrings.texts[550];
+    rows: ClipSync.enabled ? 2 : 1;
+    SettingsToggleRow {
+        label: GalleryStrings.texts[551];
+        checked <=> ClipSync.enabled;
+        divider: ClipSync.enabled;
+        clicked => { ClipSync.enabled-changed(self.checked); }
+    }
+    if ClipSync.enabled: SettingsRow {
+        label-reserve: manage.width + 28px;
+        label: ClipSync.status;
+        divider: false;
+        manage := SettingsButton {
+            x: parent.width - self.width - 14px; y: 5px; width: max(112px, self.label-width); height: 28px;
+            text: GalleryStrings.texts[408];
+            clicked => { ClipSync.dialog-open = true; }
+        }
+    }
+}
+
+component Heading inherits Text {
+    height: 20px;
+    color: #475569; font-size: 12px; font-weight: 600;
+    overflow: elide; vertical-alignment: center;
+}
+component Note inherits Text {
+    font-size: 11.5px; color: #64748b; wrap: word-wrap;
+}
+
+component DeviceRow inherits Rectangle {
+    in property <ClipSyncDevice> device;
+    height: 48px;
+    Rectangle {
+        x: 2px; y: 20px; width: 8px; height: 8px; border-radius: 4px;
+        background: root.device.tone == 1 ? #16a34a : root.device.tone == 2 ? #d97706 : #cbd5e1;
+    }
+    Text {
+        x: 20px; y: 6px; width: parent.width - self.x - actions.width - 12px; height: 18px;
+        text: root.device.name; font-size: 13px; font-weight: 600; color: #0f172a;
+        overflow: elide; vertical-alignment: center;
+    }
+    Text {
+        x: 20px; y: 24px; width: parent.width - self.x - actions.width - 12px; height: 17px;
+        text: root.device.status; font-size: 11.5px;
+        color: root.device.tone == 2 ? #b45309 : #64748b;
+        overflow: elide; vertical-alignment: center;
+    }
+    actions := HorizontalLayout {
+        x: parent.width - self.width; y: 10px; height: 28px; width: self.preferred-width; spacing: 6px;
+        if root.device.confirm: SettingsButton {
+            width: max(84px, self.label-width); height: 28px; primary: true;
+            text: GalleryStrings.texts[570];
+            clicked => { ClipSync.confirm-device(root.device.key); }
+        }
+        if root.device.paired: SettingsButton {
+            width: max(72px, self.label-width); height: 28px; quiet: true; destructive: true;
+            text: GalleryStrings.texts[569];
+            clicked => { ClipSync.unpair(root.device.key); }
+        }
+        if !root.device.confirm: Rectangle {
+            width: 60px; height: 28px;
+            SettingsToggleRow {
+                y: -4px; width: parent.width; divider: false;
+                checked: root.device.enabled;
+                clicked => { ClipSync.device-enabled(root.device.key, self.checked); }
+            }
+        }
+    }
+}
+
+component ItemRow inherits Rectangle {
+    in property <ClipSyncItem> item;
+    height: 52px;
+    Rectangle {
+        x: 0px; y: 6px; width: 40px; height: 40px; border-radius: 6px; clip: true;
+        background: #f1f5f9;
+        if root.item.picture.width > 0: Image {
+            width: parent.width; height: parent.height;
+            source: root.item.picture; image-fit: cover;
+        }
+        if root.item.picture.width == 0: Text {
+            text: FontAwesomeIcons.copy; font-family: "Font Awesome 6 Free"; font-weight: 900;
+            font-size: 15px; color: #94a3b8;
+            horizontal-alignment: center; vertical-alignment: center;
+            width: parent.width; height: parent.height;
+        }
+    }
+    Text {
+        x: 50px; y: 8px; width: parent.width - self.x - tools.width - 12px; height: 18px;
+        text: root.item.title; font-size: 12.5px; font-weight: 600; color: #0f172a;
+        overflow: elide; vertical-alignment: center;
+    }
+    Text {
+        x: 50px; y: 26px; width: parent.width - self.x - tools.width - 12px; height: 17px;
+        text: root.item.detail; font-size: 11.5px; color: #64748b;
+        overflow: elide; vertical-alignment: center;
+    }
+    tools := HorizontalLayout {
+        x: parent.width - self.width; y: 12px; height: 28px; width: self.preferred-width; spacing: 6px;
+        if root.item.download: SettingsButton {
+            width: max(72px, self.label-width); height: 28px; primary: true;
+            text: GalleryStrings.texts[578];
+            clicked => { ClipSync.download(root.item.id); }
+        }
+        if root.item.receiving: SettingsButton {
+            width: max(72px, self.label-width); height: 28px;
+            text: GalleryStrings.texts[33];
+            clicked => { ClipSync.cancel(root.item.id); }
+        }
+        if root.item.can-open: SettingsButton {
+            width: max(72px, self.label-width); height: 28px;
+            text: GalleryStrings.texts[497];
+            clicked => { ClipSync.open(root.item.id); }
+        }
+    }
+}
+
+export component ClipSyncDialog inherits Rectangle {
+    background: #0f172a52;
+    function close() { ClipSync.dialog-open = false; ClipSync.set-pairing(false); }
+    TouchArea { }
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape { root.close(); return accept; }
+            return reject;
+        }
+    }
+    DialogSurface {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 32px, 520px);
+        height: min(parent.height - 24px, 54px + 28px + body.preferred-height);
+        border-radius: 16px; outline-color: #cbd5e1; background: #eef2f7;
+        clip: true;
+        TouchArea { }
+        Rectangle {
+            y: 0px; width: parent.width; height: 54px;
+            background: #ffffff;
+            Text {
+                x: 20px; width: parent.width - 76px; height: 53px;
+                text: GalleryStrings.texts[550]; font-size: 16px; font-weight: 700; color: #0f172a;
+                vertical-alignment: center; overflow: elide;
+            }
+            IconButton {
+                x: parent.width - 48px; y: 12px; width: 30px; height: 30px;
+                icon: FontAwesomeIcons.xmark; icon-size: 13px; icon-color: #64748b;
+                normal-background: #f8fafc; hover-background: #f1f5f9; pressed-background: #e2e8f0;
+                accessible-role: button; accessible-label: GalleryStrings.texts[33];
+                clicked => { root.close(); }
+            }
+            Rectangle { y: 53px; width: parent.width; height: 1px; background: #e2e8f0; }
+        }
+        FlatSurface {
+            x: 14px; y: 68px; width: parent.width - 28px; height: parent.height - 54px - 28px;
+            background: #ffffff; border-radius: 14px; outline-color: #e2e8f0;
+            clip: true;
+            ScrollView {
+                width: parent.width; height: parent.height;
+                content-width: self.visible-width;
+                content-height: max(self.visible-height, body.preferred-height);
+                horizontal-scrollbar-policy: always-off;
+                vertical-scrollbar-policy: as-needed;
+                body := VerticalLayout {
+                    x: 0px; y: 0px;
+                    width: parent.width; height: self.preferred-height;
+                    padding: 16px; spacing: 6px;
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            horizontal-stretch: 1; min-height: 30px;
+                            text: ClipSync.status; font-size: 13px; font-weight: 600; color: #0f172a;
+                            vertical-alignment: center; wrap: word-wrap;
+                        }
+                        SettingsButton {
+                            width: max(104px, self.label-width); height: 30px;
+                            text: ClipSync.paused ? GalleryStrings.texts[554] : GalleryStrings.texts[553];
+                            clicked => { ClipSync.pause(!ClipSync.paused); }
+                        }
+                    }
+                    if !ClipSync.other-networks || !ClipSync.other-networks-available: Note { text: GalleryStrings.texts[552]; }
+
+                    Rectangle { height: 8px; }
+                    Heading { text: GalleryStrings.texts[308]; }
+                    if ClipSync.devices.length == 0: Note { text: GalleryStrings.texts[572]; }
+                    for device in ClipSync.devices: DeviceRow { device: device; }
+
+                    if !ClipSync.pairing: HorizontalLayout {
+                        alignment: start;
+                        SettingsButton {
+                            width: max(120px, self.label-width); height: 30px;
+                            text: GalleryStrings.texts[562];
+                            clicked => { ClipSync.set-pairing(true); }
+                        }
+                    }
+                    if ClipSync.pairing: Rectangle {
+                        height: pairing.preferred-height;
+                        background: #f8fafc; border-radius: 10px;
+                        border-width: 1px; border-color: #e2e8f0;
+                        pairing := VerticalLayout {
+                            padding: 12px; spacing: 8px; alignment: start;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Heading { horizontal-stretch: 1; height: 28px; text: ClipSync.digits == "" ? GalleryStrings.texts[562] : ClipSync.peer; }
+                                if ClipSync.digits == "": SettingsButton {
+                                    width: max(72px, self.label-width); height: 28px;
+                                    text: GalleryStrings.texts[33];
+                                    clicked => { ClipSync.set-pairing(false); }
+                                }
+                            }
+                            if ClipSync.digits == "": Note { text: GalleryStrings.texts[563]; }
+                            if ClipSync.digits == "" && ClipSync.nearby.length == 0: Note { text: GalleryStrings.texts[564]; }
+                            for candidate in ClipSync.digits == "" ? ClipSync.nearby : []: SettingsButton {
+                                height: 34px; align-left: true;
+                                width: pairing.width - 24px;
+                                text: candidate.name;
+                                clicked => { ClipSync.pair-with(candidate.instance); }
+                            }
+                            if ClipSync.digits != "": Text {
+                                height: 44px;
+                                text: ClipSync.digits; font-size: 30px; font-weight: 700; color: #0f172a;
+                                letter-spacing: 6px;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            if ClipSync.digits != "": Text {
+                                height: 20px;
+                                text: ClipSync.confirmed ? GalleryStrings.texts[568] : GalleryStrings.texts[565];
+                                font-size: 12.5px; color: #334155;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            if ClipSync.digits != "" && !ClipSync.confirmed: HorizontalLayout {
+                                alignment: center; spacing: 10px;
+                                SettingsButton {
+                                    width: max(96px, self.label-width); height: 32px;
+                                    text: GalleryStrings.texts[567];
+                                    clicked => { ClipSync.answer-digits(false); }
+                                }
+                                SettingsButton {
+                                    width: max(96px, self.label-width); height: 32px; primary: true;
+                                    text: GalleryStrings.texts[566];
+                                    clicked => { ClipSync.answer-digits(true); }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle { height: 2px; }
+                    Note { text: GalleryStrings.texts[571]; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        address := RoundedLineEdit {
+                            horizontal-stretch: 1; height: 32px;
+                            surrounding-background: #ffffff; normal-outline-color: #cbd5e1;
+                            text <=> ClipSync.address;
+                            placeholder-text: "192.168.1.20";
+                        }
+                        SettingsButton {
+                            width: max(72px, self.label-width); height: 32px;
+                            enabled: ClipSync.address != "";
+                            text: GalleryStrings.texts[153];
+                            clicked => { if ClipSync.add-address(ClipSync.address) { ClipSync.address = ""; } }
+                        }
+                    }
+
+                    if ClipSync.items.length > 0: Rectangle { height: 8px; }
+                    if ClipSync.items.length > 0: Heading { text: GalleryStrings.texts[577]; }
+                    for item in ClipSync.items: ItemRow { item: item; }
+
+                    Rectangle { height: 8px; }
+                    SettingsToggleRow { label: GalleryStrings.texts[555]; checked <=> ClipSync.text; clicked => { ClipSync.options-changed(); } }
+                    SettingsToggleRow { label: GalleryStrings.texts[486]; checked <=> ClipSync.images; clicked => { ClipSync.options-changed(); } }
+                    SettingsToggleRow { label: GalleryStrings.texts[488]; checked <=> ClipSync.files; clicked => { ClipSync.options-changed(); } }
+                    SettingsToggleRow { label: GalleryStrings.texts[556]; checked <=> ClipSync.previews; clicked => { ClipSync.options-changed(); } }
+                    SettingsToggleRow {
+                        label: GalleryStrings.texts[579]; divider: false;
+                        enabled: ClipSync.other-networks-available;
+                        checked <=> ClipSync.other-networks;
+                        clicked => { ClipSync.options-changed(); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 14px; padding-right: 14px; padding-bottom: 6px;
+                        Note { text: ClipSync.other-networks-note != "" ? ClipSync.other-networks-note : ClipSync.other-networks-available ? GalleryStrings.texts[580] : GalleryStrings.texts[581]; }
+                    }
+                    if ClipSync.has-recordings: SettingsToggleRow { label: GalleryStrings.texts[557]; checked <=> ClipSync.recordings; clicked => { ClipSync.options-changed(); } }
+                    SettingsRow {
+                        label: GalleryStrings.texts[558]; divider: false;
+                        label-reserve: 172px;
+                        SettingsSelect {
+                            x: parent.width - self.width - 12px; y: 2px; width: 152px; height: 32px;
+                            model: [GalleryStrings.texts[559], GalleryStrings.fill(560, "256 MB"), GalleryStrings.texts[561]];
+                            current-index <=> ClipSync.fetch;
+                            selected(index) => { ClipSync.options-changed(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ClipSyncOffer inherits Rectangle {
+    background: #0f172a52;
+    TouchArea { }
+    DialogSurface {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 32px, 420px);
+        height: content.preferred-height;
+        border-radius: 16px; outline-color: #cbd5e1; background: #ffffff;
+        TouchArea { }
+        content := VerticalLayout {
+            padding: 22px; spacing: 12px;
+            Text {
+                text: GalleryStrings.texts[575]; font-size: 16px; font-weight: 700; color: #0f172a;
+                wrap: word-wrap;
+            }
+            Text {
+                text: GalleryStrings.fill(576, ClipSync.offer-count);
+                font-size: 13px; color: #475569; wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: end; spacing: 10px;
+                SettingsButton {
+                    width: max(88px, self.label-width); height: 34px;
+                    text: GalleryStrings.texts[573];
+                    clicked => { ClipSync.offer-open = false; ClipSync.answer-offer(false); }
+                }
+                SettingsButton {
+                    width: max(88px, self.label-width); height: 34px; primary: true;
+                    text: GalleryStrings.texts[574];
+                    clicked => { ClipSync.offer-open = false; ClipSync.answer-offer(true); }
+                }
+            }
+        }
+    }
+}

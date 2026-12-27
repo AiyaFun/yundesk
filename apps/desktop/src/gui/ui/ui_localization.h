@@ -22,6 +22,28 @@ inline slint::SharedString Text(const std::string& value) {
   return slint::SharedString(value);
 }
 
+// Every window has its own copy of the string globals, so each one that uses
+// GalleryStrings needs this call when it is created and on a language change.
+template <typename Component>
+int ApplyLiterals(const Component& component, int language_index) {
+  const int language = localization::detail::ClampLanguageIndex(language_index);
+  std::vector<slint::SharedString> texts, heads, tails;
+  for (const auto* key : localization::detail::kSlintLiterals) {
+    const std::string& text = localization::Literal(key, language);
+    const auto value = text.find("{0}");
+    texts.push_back(Text(text));
+    heads.push_back(Text(text.substr(0, value)));
+    tails.push_back(Text(value == std::string::npos ? "" : text.substr(value + 3)));
+  }
+  using Texts = slint::VectorModel<slint::SharedString>;
+  auto& strings = component->template global<ui::GalleryStrings>();
+  strings.set_language(language);
+  strings.set_texts(std::make_shared<Texts>(std::move(texts)));
+  strings.set_heads(std::make_shared<Texts>(std::move(heads)));
+  strings.set_tails(std::make_shared<Texts>(std::move(tails)));
+  return language;
+}
+
 template <typename Component>
 void ApplyServerStrings(const Component& component, int language_index) {
   const int language = localization::detail::ClampLanguageIndex(language_index);
@@ -33,6 +55,7 @@ void ApplyServerStrings(const Component& component, int language_index) {
   strings.set_heading(Text(localization::server_heading[language]));
   strings.set_connected(Text(localization::server_connected[language]));
   strings.set_send_file(Text(localization::server_send_file[language]));
+  strings.set_open_chat(Text(localization::Literal("对话框", language)));
   strings.set_disconnect(Text(localization::server_disconnect[language]));
   strings.set_disconnect_one(Text(localization::disconnect[language]));
   strings.set_disconnect_all(Text(localization::server_disconnect_all[language]));
@@ -43,18 +66,12 @@ void ApplyServerStrings(const Component& component, int language_index) {
 inline int ApplyMainWindowStrings(
     const slint::ComponentHandle<ui::MainWindow>& window,
     int language_index) {
-  const int language =
-      localization::detail::ClampLanguageIndex(language_index);
+  const int language = ApplyLiterals(window, language_index);
   auto& gallery = window->global<ui::GalleryStrings>();
-  gallery.set_language(language);
   const auto& retry = localization::Literal("请在 {0} 秒后重试", language);
   const auto split = retry.find("{0}");
   gallery.set_retry_prefix(Text(retry.substr(0, split)));
   gallery.set_retry_suffix(Text(split == std::string::npos ? "" : retry.substr(split + 3)));
-  std::vector<slint::SharedString> literals;
-  for (const auto* key : localization::detail::kSlintLiterals)
-    literals.push_back(Text(localization::Literal(key, language)));
-  gallery.set_texts(std::make_shared<slint::VectorModel<slint::SharedString>>(literals));
   std::vector<slint::SharedString> languages;
   for (const auto& option : localization::GetSupportedLanguages())
     languages.push_back(Text(option.display_name));
@@ -319,8 +336,7 @@ inline int ApplyMainWindowStrings(
 template <typename Window>
 inline int ApplyStreamWindowStrings(
     const slint::ComponentHandle<Window>& window, int language_index) {
-  const int language =
-      localization::detail::ClampLanguageIndex(language_index);
+  const int language = ApplyLiterals(window, language_index);
   auto& strings = window->template global<ui::StreamStrings>();
   strings.set_window_minimize(Text(localization::window_minimize[language]));
   strings.set_window_maximize(Text(localization::window_maximize[language]));

@@ -26,7 +26,7 @@ fi
 
 # Dependencies built on a newer macOS can import libSystem calls that older
 # releases lack; dyld then refuses to launch the app (_pipe2 on macOS 26).
-for binary in "$APP_EXECUTABLE" "$APP_BUNDLE/Contents/MacOS/crossdesk_updater"; do
+for binary in "$APP_EXECUTABLE" "$APP_BUNDLE/Contents/MacOS/YunDeskUpdater"; do
     [[ -f "$binary" ]] || continue
     missing="$(xcrun nm -m "$binary" | awk '/\(undefined\)/ && !/weak/ && /from libSystem/ &&
         ($3 == "_pipe2" || $3 == "_dup3") { print $3 }')"
@@ -91,7 +91,7 @@ if ! pkgutil --payload-files "$MICROPHONE_PACKAGE" | awk '
 fi
 
 verify_dependencies "$APP_EXECUTABLE"
-UPDATER="$APP_BUNDLE/Contents/MacOS/crossdesk_updater"
+UPDATER="$APP_BUNDLE/Contents/MacOS/YunDeskUpdater"
 if [[ ! -x "$UPDATER" ]] || ! lipo "$UPDATER" -verify_arch "$EXPECTED_ARCH" >/dev/null 2>&1; then
     echo "Missing updater or incorrect updater architecture" >&2
     exit 1

@@ -449,4 +449,111 @@
     <string name="text_7eb336e42cb5076b" formatted="false">"オート"</string>
     <string name="text_055a6b3a3de7a788" formatted="false">"横向き"</string>
     <string name="text_c35bd83b94b433f4" formatted="false">"縦向き"</string>
+    <string name="text_ddd2f956f69d5698" formatted="false">"デバイス間のコピー＆ペースト"</string>
+    <string name="text_9db866c9095bba1b" formatted="false">"ほかの端末でコピーした内容"</string>
+    <string name="text_fd4adea3381322e3" formatted="false">"再開"</string>
+    <string name="text_59f7aebf42e6d1b3" formatted="false">"1時間停止"</string>
+    <string name="text_450d120c805af7ab" formatted="false">"端末間のコピー＆ペーストが停止しました"</string>
+    <string name="text_0f1eef2da723d6e8" formatted="false">"タップして YunDesk を開くと再開します"</string>
+    <string name="text_4e5d1b1d205b4303" formatted="false">"{0} から"</string>
+    <string name="text_7613a78a258cf4c0" formatted="false">"ほかの端末でコピーした内容を受け取りました"</string>
+    <string name="text_4673a23061656125" formatted="false">"ダウンロード"</string>
+    <string name="text_52eb0fb9c3d75ae3" formatted="false">"共有…"</string>
+    <string name="text_84448041cb99d37c" formatted="false">"受信中 {0}"</string>
+    <string name="text_6a8b3abc8cf393f6" formatted="false">"貼り付けできます"</string>
+    <string name="text_a83b265a3b0ad39d" formatted="false">"タップしてコピーすると貼り付けできます"</string>
+    <string name="text_be02482744d4900a" formatted="false">"タップして送信先のアプリを選択"</string>
+    <string name="text_6d37848286437629" formatted="false">"貼り付けできます。できない場合はタップして送信"</string>
+    <string name="text_b5ea19b1e15a534a" formatted="false">"通知をタップせずに貼り付け"</string>
+    <string name="text_de34babf9ec522d4" formatted="false">"受け取った内容を自動でクリップボードに入れます。「他のアプリの上に重ねて表示」の許可が必要です。入力中はキーボードが一瞬ちらつくことがあります"</string>
+    <string name="text_80df42db8384a48a" formatted="false">"クリップボードに書き込めませんでした。もう一度お試しください"</string>
+    <string name="text_fd5604fb98da8868" formatted="false">"受信済み"</string>
+    <string name="text_a53a70aab1ebeb35" formatted="false">"ディスクの空き容量が足りません"</string>
+    <string name="text_0b85fdec9d5c0077" formatted="false">"受信できませんでした。相手がオフラインか、ファイルが変更された可能性があります"</string>
+    <string name="text_f02c9d344740924a" formatted="false">"{0} とクリップボードを共有しました"</string>
+    <string name="text_65e65c754c7f763b" formatted="false">"{0} の鍵が変わったため、同期を停止しました"</string>
+    <string name="text_0c2700463dc1d492" formatted="false">"{0} 個の項目を除外しました（リンク、または読み取り権限なし）"</string>
+    <string name="text_14b69bd6eeb0839b" formatted="false">"テキスト"</string>
+    <string name="text_d24c10d37db0feea" formatted="false">"画像"</string>
+    <string name="text_7ec8487372ddd833" formatted="false">"{0} 個のファイル"</string>
+    <string name="text_3cffa9757b693b52" formatted="false">"無効"</string>
+    <string name="text_eb0c326b60ae897a" formatted="false">"一時停止中"</string>
+    <string name="text_d9ec941d9f623ce9" formatted="false">"{0} 台と接続中"</string>
+    <string name="text_a2e1026d0ca0c99d" formatted="false">"アカウントサービスがまだ自動認識に対応していません。ペアリングしてください"</string>
+    <string name="text_baf1cde3ecbf6016" formatted="false">"接続中のデバイスはありません"</string>
+    <string name="text_897e6ff681bd245d" formatted="false">"自分のデバイス間でクリップボードを共有"</string>
+    <string name="text_d8c1cee3427c417c" formatted="false">"再開するまで一時停止"</string>
+    <string name="text_8d840c0f43a6cb7c" formatted="false">"1台でコピーして、別のデバイスでそのまま貼り付けられます。ローカルネットワーク内で直接転送され、サーバーは経由しません。"</string>
+    <string name="text_1b0a2d14df2d184c" formatted="false">"最近受け取ったもの"</string>
+    <string name="text_1471ea1628b6b644" formatted="false">"内容は削除済みです。もう一度コピーしてください"</string>
+    <string name="text_fa906926d9b9c89d" formatted="false">"ダウンロードに保存"</string>
+    <string name="text_00dbb3aa29897042" formatted="false">"{0} 個のファイルを「ダウンロード/YunDesk」に保存しました"</string>
+    <string name="text_e1506406a5bd8f02" formatted="false">"デバイス"</string>
+    <string name="text_cb406cc2cdc0c2c5" formatted="false">"自分のデバイスです"</string>
+    <string name="text_59b47b0be621c90d" formatted="false">"ペアリングを解除"</string>
+    <string name="text_4301c2a30a4e6916" formatted="false">"新しいデバイスをペアリング"</string>
+    <string name="text_2b35e54534699380" formatted="false">"見つからない場合は相手のIPアドレスを入力"</string>
+    <string name="text_4031dfc2bb7e3ee8" formatted="false">"同じアカウントのデバイスは自動でここに表示され、ペアリングは不要です。"</string>
+    <string name="text_5be0323e8adcaeae" formatted="false">"接続されました"</string>
+    <string name="text_c97ace8bc6be8363" formatted="false">"同期オフ"</string>
+    <string name="text_e9f96218fdade6cc" formatted="false">"鍵が変わりました。自分のデバイスか確認してください"</string>
+    <string name="text_b4963202843459e4" formatted="false">"バックグラウンドです。YunDesk を開くと同期します"</string>
+    <string name="text_8be0ea36a9bba286" formatted="false">"接続中…"</string>
+    <string name="text_1fbae555904de0ad" formatted="false">"アカウントサービスに接続できません"</string>
+    <string name="text_43a22c681091ea12" formatted="false">"見つかりません。別のネットワークの可能性があります"</string>
+    <string name="text_d84409f87102dd9b" formatted="false">"相手のデバイスでもこの画面を開いて「新しいデバイスをペアリング」を押し、下から選んでください。"</string>
+    <string name="text_b9a4ce0aa83e88f3" formatted="false">"近くのデバイスを探しています…"</string>
+    <string name="text_38b7e5a8613de07f" formatted="false">"相手の確認を待っています…"</string>
+    <string name="text_a0ea9b6632e06368" formatted="false">"両方のデバイスに同じ数字が表示されていますか？"</string>
+    <string name="text_c891dd70272a7b60" formatted="false">"違う"</string>
+    <string name="text_9dc5c0158d9f5359" formatted="false">"同じ"</string>
+    <string name="text_ded30bf229ccfa44" formatted="false">"相手の端末のアドレスを入力"</string>
+    <string name="text_fb09076b197617ed" formatted="false">"VPN や、端末同士が見つけ合えないネットワーク用です。相手の端末は上の一覧に表示されている必要があります。"</string>
+    <string name="text_7a8a11ead50742a2" formatted="false">"追加"</string>
+    <string name="text_93950bc60378d797" formatted="false">"共有する内容"</string>
+    <string name="text_241544d3740686b7" formatted="false">"動画とファイル"</string>
+    <string name="text_bb3861bb4e85a250" formatted="false">"「ダウンロード」をタップすると転送します"</string>
+    <string name="text_f402df384379d90c" formatted="false">"画像やファイルを受け取ったらプレビューを表示"</string>
+    <string name="text_13b117931ae10dcf" formatted="false">"動画やファイルを送るには、他のアプリで「共有」をタップして YunDesk を選びます。"</string>
+    <string name="text_7891f9879d5169a7" formatted="false">"他のアプリでコピーしたとき"</string>
+    <string name="text_9369085445e569a2" formatted="false">"ほかの端末へ自動で送信"</string>
+    <string name="text_a6928ee6c763f951" formatted="false">"バックグラウンドで動かし続ける"</string>
+    <string name="text_f3ed43fb682bd0b4" formatted="false">"電池の最適化の対象外にする"</string>
+    <string name="text_75d889ac43a261ad" formatted="false">"許可済み"</string>
+    <string name="text_59ab1dcd3a985810" formatted="false">"画面オフでも接続を維持します"</string>
+    <string name="text_ce7ef28b670ade58" formatted="false">"許可"</string>
+    <string name="text_6120f390043931cb" formatted="false">"自動起動"</string>
+    <string name="text_b07090be85ee4088" formatted="false">"Xiaomi、Huawei、OPPO、vivo などでは、アプリ情報で自動起動とバックグラウンド実行を許可してください"</string>
+    <string name="text_93112c231d6a7c6b" formatted="false">"設定を開く"</string>
+    <string name="text_4b6ded8a7f181397" formatted="false">"お知らせ"</string>
+    <string name="text_358f566fefccd929" formatted="false">"受け取った画像やファイルを表示します"</string>
+    <string name="text_4d1900aee4090338" formatted="false">"この端末ではその設定を開けません"</string>
+    <string name="text_32c33b7a3aeb67d6" formatted="false">"デバイス間でクリップボードを共有できます"</string>
+    <string name="text_7934b0844d31634c" formatted="false">"アカウントには他に {0} 台のデバイスがあります。オンにすると、1台でコピーして別のデバイスに貼り付けられます。内容はローカルネットワーク内で直接転送され、パスワードマネージャーでコピーしたパスワードは同期されません。"</string>
+    <string name="text_869e0b7e8fa4efbc" formatted="false">"今はしない"</string>
+    <string name="text_8da97ddda990e7c4" formatted="false">"オンにする"</string>
+    <string name="text_00f8434e0d5d5ca1" formatted="false">"送信できる内容がありません"</string>
+    <string name="text_e171cf9edce337c1" formatted="false">"先に端末間のコピー＆ペーストをオンにしてください"</string>
+    <string name="text_07c3e915bd2e931c" formatted="false">"オンにする"</string>
+    <string name="text_d76a446829d5162f" formatted="false">"{0} 台の端末に送信しました"</string>
+    <string name="text_97ed8320ff9f9730" formatted="false">"接続中の端末がありません。10 分以内に接続した端末に届きます"</string>
+    <string name="text_5807b7018949a37d" formatted="false">"送信の準備をしています…"</string>
+    <string name="text_53308c14f64dd46f" formatted="false">"YunDesk のローカルネットワーク利用が許可されていません。アプリの権限と VPN を確認してください"</string>
+    <string name="text_b181e2b5787f1d11" formatted="false">"ファイルが多いため、一度に貼り付けられるのは {1} 個中、最初の {0} 個です。"</string>
+    <string name="text_e7e3c76eed43c339" formatted="false">"ファイルが多いため、一度に共有できるのは {1} 個中、最初の {0} 個です。"</string>
+    <string name="text_42a474d370bb4863" formatted="false">"残りは「ダウンロードに保存」で取り出せます。"</string>
+    <string name="text_18ecd3ecc1b1b0e4" formatted="false">"パソコンに送信"</string>
+    <string name="text_5738f20d49d45f6e" formatted="false">"クリップボードを送信"</string>
+    <string name="text_80b6d6dad0828078" formatted="false">"ほかのデバイスから届いた内容なので、送信は不要です"</string>
+    <string name="text_f443d4ad8f76fb40" formatted="false">"パスワードなどの機密情報は送信されません"</string>
+    <string name="text_3c68701f21eadeca" formatted="false">"許可不要、1 回タップで送信"</string>
+    <string name="text_7152f0ecf021e98a" formatted="false">"テキストを選択し、メニューの「パソコンに送信」をタップします。\nコピー済みの場合は、通知の「クリップボードを送信」をタップします。"</string>
+    <string name="text_ab7a9853c7847e49" formatted="false">"モバイル通信でもパソコンと同期します。先に同じ Wi-Fi で一度接続し、パソコンでもこの項目をオンにしてください。"</string>
+    <string name="text_9b1033cb75039de6" formatted="false">"別のネットワークにあり、現在接続できません"</string>
+    <string name="text_14afdf520874e9d7" formatted="false">"異なるネットワーク間でも同期"</string>
+    <string name="text_b4a0063fa5b38da3" formatted="false">"接続済み（別のネットワーク）"</string>
+    <string name="text_f278e18cbdf0ea33" formatted="false">"現在サーバーに接続できません。後で自動的に再試行します"</string>
+    <string name="text_9d3a12193d700eea" formatted="false">"サーバーがクリップボード同期のログインを受け付けませんでした。後で自動的に再試行します"</string>
+    <string name="text_6a9b75653690dcf3" formatted="false">"公式サービスは、異なるネットワーク間の同期にまだ対応していません。自分で用意したサーバーを使う場合は有効にできます。"</string>
+    <string name="text_cce28dd1fcdf0c1e" formatted="false">"クリップボードにコピーされました"</string>
 </resources>

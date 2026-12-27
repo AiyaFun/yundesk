@@ -9,6 +9,8 @@ android {
     defaultConfig {
         applicationId = 'cn.iyunci.yundesk'
         minSdk = 26
+        // From 37 on, devices on the local network can be reached only with the runtime permission
+        // ACCESS_LOCAL_NETWORK (clipboard sync, IP connections). Up to 36 it must not be requested.
         targetSdk = 36
         versionCode = providers.gradleProperty('crossdeskVersionCode').get().toInteger()
         versionName = providers.gradleProperty('crossdeskVersionName').get()
@@ -24,11 +26,26 @@ android {
     sourceSets.main.assets.srcDirs += [layout.buildDirectory.dir('generated/notices')]
     sourceSets.androidTest.java.srcDirs = ['../test/android/java']
     sourceSets.androidTest.assets.srcDirs = ['../test/android/assets']
+    sourceSets.test.java.srcDirs = ['../test/unit/java']
+    testOptions.unitTests {
+        includeAndroidResources = true
+        all {
+            // Built by test/build_host.py. Without it the tests of whole flows are skipped.
+            def host = layout.buildDirectory.dir('host').get().asFile
+            jvmArgs "-Djava.library.path=${host}"
+            systemProperty 'yundesk.host', host.path
+            systemProperties System.properties.findAll { it.key.toString().startsWith('robolectric.') }
+            maxHeapSize = '1536m'
+            forkEvery = 1 // A native library can be loaded only once in a process.
+        }
+    }
     buildTypes.release { minifyEnabled = false }
     packaging.jniLibs.useLegacyPackaging = false
 }
 
 dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.18.1'
     androidTestImplementation 'androidx.test:runner:1.7.0'
     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
 }

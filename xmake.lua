@@ -81,6 +81,20 @@ if is_plat("iphoneos") then
         add_files(path.join(source_dir, "libs/controller/src/mobile_game_layout.cpp"))
         add_files(path.join(source_dir, "apps/desktop/src/gui/runtime/cursor_image_decode.cpp"), {defines = "CROSSDESK_MOBILE_CURSOR_DECODER"})
     target_end()
+
+    -- The same clipboard engine as on the desktop, for the app and its extensions.
+    target("crossdesk_clipsync")
+        set_kind("static")
+        add_deps("crossdesk_wire")
+        add_packages("nlohmann_json", "openssl3", "asio")
+        add_defines("ASIO_STANDALONE")
+        add_includedirs(path.join(source_dir, "libs/clipsync/include"), path.join(source_dir, "libs/controller/include"),
+            path.join(source_dir, "apps/desktop/src/gui"))
+        add_files(path.join(source_dir, "libs/clipsync/src/*.cpp"))
+        -- Its Objective-C++ side needs the same headers, which Xcode does not have.
+        add_files(path.join(source_dir, "apps/ios/ClipSync/*.mm"),
+            path.join(source_dir, "apps/desktop/src/platform/macos/clip_preview.mm"), {mxxflags = "-fobjc-arc"})
+    target_end()
 end
 
 target("crossdesk_file_browser")
@@ -90,6 +104,43 @@ target("crossdesk_file_browser")
     add_includedirs(path.join(source_dir, "libs/controller/include"), {public = true})
     add_files(path.join(source_dir, "libs/controller/src/file_browser.cpp"))
 target_end()
+
+-- Clipboards that stay the same on all of a user's devices, without a remote
+-- control session. Shared by the desktop and the mobile clients.
+local clipsync_dir = path.join(source_dir, "libs/clipsync")
+
+local function add_clipsync_settings()
+    set_languages("c++17")
+    add_packages("nlohmann_json", "openssl3", "asio")
+    add_defines("ASIO_STANDALONE")
+    add_includedirs(path.join(clipsync_dir, "include"), {public = true})
+    add_includedirs(path.join(source_dir, "libs/controller/include"))
+end
+
+if build_desktop then
+    target("crossdesk_clipsync")
+        set_kind("static")
+        add_clipsync_settings()
+        add_deps("crossdesk_wire")
+        if is_plat("windows") then
+            add_syslinks("Iphlpapi", "Ws2_32", "Crypt32", {public = true})
+        end
+        add_files(path.join(clipsync_dir, "src/*.cpp"))
+    target_end()
+
+    if os.isdir(path.join(clipsync_dir, "tests")) then
+        for _, name in ipairs({"clip_hub_test", "clip_p2p_test", "clip_roster_test", "clip_service_test"}) do
+            target(name)
+                set_kind("binary")
+                set_default(false)
+                add_clipsync_settings()
+                add_deps("crossdesk_clipsync")
+                add_files(path.join(clipsync_dir, "tests", name .. ".cpp"))
+                if is_plat("linux") then add_syslinks("pthread") end
+            target_end()
+        end
+    end
+end
 
 -- CLI source packages omit tests; full checkouts retain these existing targets.
 if os.isdir(path.join(wire_dir, "tests")) then

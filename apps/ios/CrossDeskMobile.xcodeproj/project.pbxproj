@@ -6,6 +6,20 @@
 	objectVersion = 60;
 	objects = {
 
+/* Begin PBXAggregateTarget section */
+		C11B0000000000000000002B /* NativeLibraries */ = {
+			isa = PBXAggregateTarget;
+			buildConfigurationList = C11B0000000000000000002C /* Build configuration list for PBXAggregateTarget "NativeLibraries" */;
+			buildPhases = (
+				700000000000000000000001 /* Build native MiniRTC */,
+			);
+			dependencies = (
+			);
+			name = NativeLibraries;
+			productName = NativeLibraries;
+		};
+/* End PBXAggregateTarget section */
+
 /* Begin PBXBuildFile section */
 		100000000000000000000001 /* CrossDeskMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000001 /* CrossDeskMobileApp.swift */; };
 		100000000000000000000002 /* RemoteSessionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000002 /* RemoteSessionModel.swift */; };
@@ -41,7 +55,71 @@
 		3C550ED141D4AEA30950BB7A /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 5BD6CC3A43B86A2E2267994F /* Localizable.strings */; };
 		4870B14C46F4C4B8F10FEF08 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = A0A3C0DA09EE562AE21DF986 /* InfoPlist.strings */; };
 		C10F10000000000000000001 /* RemotePrivacyScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10F20000000000000000001 /* RemotePrivacyScreen.swift */; };
+		C11B00000000000000000023 /* ClipSyncCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000001 /* ClipSyncCore.swift */; };
+		C11B00000000000000000024 /* ClipRecordItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000002 /* ClipRecordItem.swift */; };
+		C11B00000000000000000025 /* ClipFileLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000003 /* ClipFileLoader.swift */; };
+		C11B00000000000000000026 /* ClipSyncController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000004 /* ClipSyncController.swift */; };
+		C11B00000000000000000027 /* ClipSyncApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B0000000000000000000B /* ClipSyncApp.swift */; };
+		C11B00000000000000000028 /* ClipSyncViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B0000000000000000000C /* ClipSyncViews.swift */; };
+		C11B00000000000000000029 /* ClipSyncIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B0000000000000000000D /* ClipSyncIntents.swift */; };
+		C11B0000000000000000002A /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000017 /* AppShortcuts.strings */; };
+		C11B00000000000000000031 /* YunDeskKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000013 /* YunDeskKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C11B00000000000000000032 /* YunDeskShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000016 /* YunDeskShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C11B00000000000000000041 /* ClipSyncCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000001 /* ClipSyncCore.swift */; };
+		C11B00000000000000000042 /* ClipRecordItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000002 /* ClipRecordItem.swift */; };
+		C11B00000000000000000043 /* ClipFileLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000003 /* ClipFileLoader.swift */; };
+		C11B00000000000000000044 /* ClipExtensionLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000005 /* ClipExtensionLink.swift */; };
+		C11B00000000000000000045 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000011 /* KeyboardViewController.swift */; };
+		C11B00000000000000000046 /* OpenSSL.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* OpenSSL.framework */; };
+		C11B00000000000000000047 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 5BD6CC3A43B86A2E2267994F /* Localizable.strings */; };
+		C11B00000000000000000048 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000010 /* PrivacyInfo.xcprivacy */; };
+		C11B00000000000000000051 /* ClipSyncCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000001 /* ClipSyncCore.swift */; };
+		C11B00000000000000000052 /* ClipRecordItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000002 /* ClipRecordItem.swift */; };
+		C11B00000000000000000053 /* ClipFileLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000003 /* ClipFileLoader.swift */; };
+		C11B00000000000000000054 /* ClipExtensionLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000005 /* ClipExtensionLink.swift */; };
+		C11B00000000000000000055 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11B00000000000000000014 /* ShareViewController.swift */; };
+		C11B00000000000000000056 /* OpenSSL.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* OpenSSL.framework */; };
+		C11B00000000000000000057 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 5BD6CC3A43B86A2E2267994F /* Localizable.strings */; };
+		C11B00000000000000000058 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000010 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C11B00000000000000000033 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 800000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C11B0000000000000000002B;
+			remoteInfo = NativeLibraries;
+		};
+		C11B00000000000000000035 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 800000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C11B0000000000000000002D;
+			remoteInfo = YunDeskKeyboard;
+		};
+		C11B00000000000000000037 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 800000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C11B0000000000000000002E;
+			remoteInfo = YunDeskShare;
+		};
+		C11B00000000000000000049 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 800000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C11B0000000000000000002B;
+			remoteInfo = NativeLibraries;
+		};
+		C11B00000000000000000059 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 800000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C11B0000000000000000002B;
+			remoteInfo = NativeLibraries;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
 		300000000000000000000002 /* Embed Frameworks */ = {
@@ -53,6 +131,18 @@
 				10000000000000000000000D /* OpenSSL.framework in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C11B0000000000000000002F /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				C11B00000000000000000031 /* YunDeskKeyboard.appex in Embed Foundation Extensions */,
+				C11B00000000000000000032 /* YunDeskShare.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -120,6 +210,34 @@
 		C10F20000000000000000001 /* RemotePrivacyScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePrivacyScreen.swift; sourceTree = "<group>"; };
 		E653CAF5C4E87548BF6D8670 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = Resources/de.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		EA650495031B45A6FE5892FD /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = Resources/ko.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		C11B00000000000000000001 /* ClipSyncCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipSyncCore.swift; sourceTree = "<group>"; };
+		C11B00000000000000000002 /* ClipRecordItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipRecordItem.swift; sourceTree = "<group>"; };
+		C11B00000000000000000003 /* ClipFileLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipFileLoader.swift; sourceTree = "<group>"; };
+		C11B00000000000000000004 /* ClipSyncController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipSyncController.swift; sourceTree = "<group>"; };
+		C11B00000000000000000005 /* ClipExtensionLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipExtensionLink.swift; sourceTree = "<group>"; };
+		C11B00000000000000000006 /* ClipSyncBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ClipSyncBridge.h; sourceTree = "<group>"; };
+		C11B00000000000000000007 /* ClipSyncBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = ClipSyncBridge.mm; sourceTree = "<group>"; };
+		C11B00000000000000000008 /* DeviceIdentity.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DeviceIdentity.h; sourceTree = "<group>"; };
+		C11B00000000000000000009 /* DeviceIdentity.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = DeviceIdentity.mm; sourceTree = "<group>"; };
+		C11B0000000000000000000A /* ClipSync-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "ClipSync-Bridging-Header.h"; sourceTree = "<group>"; };
+		C11B0000000000000000000B /* ClipSyncApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipSyncApp.swift; sourceTree = "<group>"; };
+		C11B0000000000000000000C /* ClipSyncViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipSyncViews.swift; sourceTree = "<group>"; };
+		C11B0000000000000000000D /* ClipSyncIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipSyncIntents.swift; sourceTree = "<group>"; };
+		C11B0000000000000000000E /* YunDesk.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = YunDesk.xcconfig; sourceTree = "<group>"; };
+		C11B0000000000000000000F /* Extension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Extension.entitlements; sourceTree = "<group>"; };
+		C11B00000000000000000010 /* Extension-AppGroup.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Extension-AppGroup.entitlements"; sourceTree = "<group>"; };
+		C11B00000000000000000011 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
+		C11B00000000000000000012 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		C11B00000000000000000013 /* YunDeskKeyboard.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = YunDeskKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		C11B00000000000000000014 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		C11B00000000000000000015 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		C11B00000000000000000016 /* YunDeskShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = YunDeskShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		C11B00000000000000000018 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = Resources/en.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
+		C11B00000000000000000019 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "Resources/zh-Hans.lproj/AppShortcuts.strings"; sourceTree = "<group>"; };
+		C11B0000000000000000001A /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "Resources/zh-Hant.lproj/AppShortcuts.strings"; sourceTree = "<group>"; };
+		C11B0000000000000000001B /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = Resources/ja.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
+		C11B0000000000000000001C /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = Resources/ko.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
+		C11B0000000000000000001D /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = Resources/es.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -131,6 +249,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C11B0000000000000000003F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C11B00000000000000000046 /* OpenSSL.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C11B0000000000000000004F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C11B00000000000000000056 /* OpenSSL.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -138,6 +272,10 @@
 			isa = PBXGroup;
 			children = (
 				400000000000000000000002 /* CrossDeskMobile */,
+				C11B0000000000000000001E /* ClipSync */,
+				C11B00000000000000000021 /* YunDeskKeyboard */,
+				C11B00000000000000000022 /* YunDeskShare */,
+				C11B00000000000000000020 /* Config */,
 				400000000000000000000006 /* scripts */,
 				400000000000000000000007 /* Products */,
 			);
@@ -165,10 +303,12 @@
 				20000000000000000000000F /* Resources/ThirdPartyLicenses.json */,
 				A0A3C0DA09EE562AE21DF986 /* InfoPlist.strings */,
 				5BD6CC3A43B86A2E2267994F /* Localizable.strings */,
+				C11B00000000000000000017 /* AppShortcuts.strings */,
 				200000000000000000000010 /* PrivacyInfo.xcprivacy */,
 				200000000000000000000004 /* RemoteSessionView.swift */,
 				200000000000000000000ABA /* GamePadView.swift */,
 				400000000000000000000003 /* Bridge */,
+				C11B0000000000000000001F /* Clipboard */,
 				400000000000000000000004 /* Rendering */,
 				400000000000000000000005 /* Input */,
 				20000000000000000000000D /* Assets.xcassets */,
@@ -221,9 +361,66 @@
 			isa = PBXGroup;
 			children = (
 				20000000000000000000000B /* CrossDeskMobile.app */,
+				C11B00000000000000000013 /* YunDeskKeyboard.appex */,
+				C11B00000000000000000016 /* YunDeskShare.appex */,
 				200000000000000000000011 /* OpenSSL.framework */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		C11B0000000000000000001E /* ClipSync */ = {
+			isa = PBXGroup;
+			children = (
+				C11B00000000000000000001 /* ClipSyncCore.swift */,
+				C11B00000000000000000002 /* ClipRecordItem.swift */,
+				C11B00000000000000000003 /* ClipFileLoader.swift */,
+				C11B00000000000000000004 /* ClipSyncController.swift */,
+				C11B00000000000000000005 /* ClipExtensionLink.swift */,
+				C11B00000000000000000006 /* ClipSyncBridge.h */,
+				C11B00000000000000000007 /* ClipSyncBridge.mm */,
+				C11B00000000000000000008 /* DeviceIdentity.h */,
+				C11B00000000000000000009 /* DeviceIdentity.mm */,
+				C11B0000000000000000000A /* ClipSync-Bridging-Header.h */,
+			);
+			path = ClipSync;
+			sourceTree = "<group>";
+		};
+		C11B0000000000000000001F /* Clipboard */ = {
+			isa = PBXGroup;
+			children = (
+				C11B0000000000000000000B /* ClipSyncApp.swift */,
+				C11B0000000000000000000C /* ClipSyncViews.swift */,
+				C11B0000000000000000000D /* ClipSyncIntents.swift */,
+			);
+			path = Clipboard;
+			sourceTree = "<group>";
+		};
+		C11B00000000000000000020 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				C11B0000000000000000000E /* YunDesk.xcconfig */,
+				C11B0000000000000000000F /* Extension.entitlements */,
+				C11B00000000000000000010 /* Extension-AppGroup.entitlements */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		C11B00000000000000000021 /* YunDeskKeyboard */ = {
+			isa = PBXGroup;
+			children = (
+				C11B00000000000000000011 /* KeyboardViewController.swift */,
+				C11B00000000000000000012 /* Info.plist */,
+			);
+			path = YunDeskKeyboard;
+			sourceTree = "<group>";
+		};
+		C11B00000000000000000022 /* YunDeskShare */ = {
+			isa = PBXGroup;
+			children = (
+				C11B00000000000000000014 /* ShareViewController.swift */,
+				C11B00000000000000000015 /* Info.plist */,
+			);
+			path = YunDeskShare;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -233,21 +430,61 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 900000000000000000000002 /* Build configuration list for PBXNativeTarget "CrossDeskMobile" */;
 			buildPhases = (
-				700000000000000000000001 /* Build native MiniRTC */,
+				C11B00000000000000000030 /* Write source metadata */,
 				600000000000000000000001 /* Sources */,
 				300000000000000000000001 /* Frameworks */,
 				600000000000000000000002 /* Resources */,
 				300000000000000000000002 /* Embed Frameworks */,
+				C11B0000000000000000002F /* Embed Foundation Extensions */,
 				700000000000000000000002 /* Generate OpenSSL symbols */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C11B00000000000000000034 /* PBXTargetDependency */,
+				C11B00000000000000000036 /* PBXTargetDependency */,
+				C11B00000000000000000038 /* PBXTargetDependency */,
 			);
 			name = CrossDeskMobile;
 			productName = CrossDeskMobile;
 			productReference = 20000000000000000000000B /* CrossDeskMobile.app */;
 			productType = "com.apple.product-type.application";
+		};
+		C11B0000000000000000002D /* YunDeskKeyboard */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C11B0000000000000000003D /* Build configuration list for PBXNativeTarget "YunDeskKeyboard" */;
+			buildPhases = (
+				C11B0000000000000000003E /* Sources */,
+				C11B0000000000000000003F /* Frameworks */,
+				C11B00000000000000000040 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C11B0000000000000000004A /* PBXTargetDependency */,
+			);
+			name = YunDeskKeyboard;
+			productName = YunDeskKeyboard;
+			productReference = C11B00000000000000000013 /* YunDeskKeyboard.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		C11B0000000000000000002E /* YunDeskShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C11B0000000000000000004D /* Build configuration list for PBXNativeTarget "YunDeskShare" */;
+			buildPhases = (
+				C11B0000000000000000004E /* Sources */,
+				C11B0000000000000000004F /* Frameworks */,
+				C11B00000000000000000050 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C11B0000000000000000005A /* PBXTargetDependency */,
+			);
+			name = YunDeskShare;
+			productName = YunDeskShare;
+			productReference = C11B00000000000000000016 /* YunDeskShare.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -261,6 +498,15 @@
 				TargetAttributes = {
 					500000000000000000000001 = {
 						CreatedOnToolsVersion = 26.6;
+					};
+					C11B0000000000000000002D = {
+						CreatedOnToolsVersion = 27.3;
+					};
+					C11B0000000000000000002E = {
+						CreatedOnToolsVersion = 27.3;
+					};
+					C11B0000000000000000002B = {
+						CreatedOnToolsVersion = 27.3;
 					};
 				};
 			};
@@ -283,6 +529,9 @@
 			projectRoot = "";
 			targets = (
 				500000000000000000000001 /* CrossDeskMobile */,
+				C11B0000000000000000002D /* YunDeskKeyboard */,
+				C11B0000000000000000002E /* YunDeskShare */,
+				C11B0000000000000000002B /* NativeLibraries */,
 			);
 		};
 /* End PBXProject section */
@@ -296,8 +545,27 @@
 				10000000000000000000000A /* Resources/ThirdPartyLicenses.json in Resources */,
 				4870B14C46F4C4B8F10FEF08 /* InfoPlist.strings in Resources */,
 				3C550ED141D4AEA30950BB7A /* Localizable.strings in Resources */,
+				C11B0000000000000000002A /* AppShortcuts.strings in Resources */,
 				10000000000000000000000B /* PrivacyInfo.xcprivacy in Resources */,
 				100000000000000000000015 /* ../../../PRIVACY.md in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C11B00000000000000000040 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C11B00000000000000000047 /* Localizable.strings in Resources */,
+				C11B00000000000000000048 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C11B00000000000000000050 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C11B00000000000000000057 /* Localizable.strings in Resources */,
+				C11B00000000000000000058 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -324,11 +592,10 @@
 				"$(BUILT_PRODUCTS_DIR)/OpenSSL.framework/PrivacyInfo.xcprivacy",
 				"$(BUILT_PRODUCTS_DIR)/OpenSSL.framework/LICENSE.txt",
 				"$(BUILT_PRODUCTS_DIR)/OpenSSL.framework/BuildMetadata.json",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/SourceMetadata.json",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/zsh;
-			shellScript = "set -e\npython3 \"${PROJECT_DIR}/scripts/prepare_source_metadata.py\" --output \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/SourceMetadata.json\"\n\"${PROJECT_DIR}/scripts/build_minirtc_ios.sh\"\npython3 \"${PROJECT_DIR}/scripts/verify_native_build.py\" --inputs \"${PROJECT_DIR}/Vendor/${PLATFORM_NAME}/${CONFIGURATION}/libCrossDeskMiniRTC.a.inputs.sha256\" --xmake-version \"${PROJECT_DIR}/Vendor/${PLATFORM_NAME}/${CONFIGURATION}/xmake-version.txt\"\npython3 \"${PROJECT_DIR}/scripts/package_openssl_ios.py\" --inputs \"${PROJECT_DIR}/Vendor/${PLATFORM_NAME}/${CONFIGURATION}/libCrossDeskMiniRTC.a.inputs.sha256\" --output \"${BUILT_PRODUCTS_DIR}/OpenSSL.framework\" --platform \"${PLATFORM_NAME}\"\n";
+			shellScript = "set -e\n\"${PROJECT_DIR}/scripts/build_minirtc_ios.sh\"\npython3 \"${PROJECT_DIR}/scripts/verify_native_build.py\" --inputs \"${PROJECT_DIR}/Vendor/${PLATFORM_NAME}/${CONFIGURATION}/libCrossDeskMiniRTC.a.inputs.sha256\" --xmake-version \"${PROJECT_DIR}/Vendor/${PLATFORM_NAME}/${CONFIGURATION}/xmake-version.txt\"\npython3 \"${PROJECT_DIR}/scripts/package_openssl_ios.py\" --inputs \"${PROJECT_DIR}/Vendor/${PLATFORM_NAME}/${CONFIGURATION}/libCrossDeskMiniRTC.a.inputs.sha256\" --output \"${BUILT_PRODUCTS_DIR}/OpenSSL.framework\" --platform \"${PLATFORM_NAME}\"\n";
 		};
 		700000000000000000000002 /* Generate OpenSSL symbols */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -347,6 +614,22 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/zsh;
 			shellScript = "set -e\nif [[ \"${DEBUG_INFORMATION_FORMAT}\" == \"dwarf-with-dsym\" ]]; then\n  python3 -B \"${PROJECT_DIR}/scripts/generate_openssl_symbols.py\" --binary \"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/OpenSSL.framework/OpenSSL\" --output \"${DWARF_DSYM_FOLDER_PATH}/OpenSSL.framework.dSYM\"\nfi\n";
+		};
+		C11B00000000000000000030 /* Write source metadata */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Write source metadata";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/SourceMetadata.json",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/zsh;
+			shellScript = "set -e\npython3 \"${PROJECT_DIR}/scripts/prepare_source_metadata.py\" --output \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/SourceMetadata.json\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -381,10 +664,69 @@
 				100000000000000000000012 /* PrivacyPreferences.swift in Sources */,
 				100000000000000000000013 /* ThumbnailFileStore.swift in Sources */,
 				100000000000000000000014 /* PrivacyViews.swift in Sources */,
+				C11B00000000000000000023 /* ClipSyncCore.swift in Sources */,
+				C11B00000000000000000024 /* ClipRecordItem.swift in Sources */,
+				C11B00000000000000000025 /* ClipFileLoader.swift in Sources */,
+				C11B00000000000000000026 /* ClipSyncController.swift in Sources */,
+				C11B00000000000000000027 /* ClipSyncApp.swift in Sources */,
+				C11B00000000000000000028 /* ClipSyncViews.swift in Sources */,
+				C11B00000000000000000029 /* ClipSyncIntents.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C11B0000000000000000003E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C11B00000000000000000041 /* ClipSyncCore.swift in Sources */,
+				C11B00000000000000000042 /* ClipRecordItem.swift in Sources */,
+				C11B00000000000000000043 /* ClipFileLoader.swift in Sources */,
+				C11B00000000000000000044 /* ClipExtensionLink.swift in Sources */,
+				C11B00000000000000000045 /* KeyboardViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C11B0000000000000000004E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C11B00000000000000000051 /* ClipSyncCore.swift in Sources */,
+				C11B00000000000000000052 /* ClipRecordItem.swift in Sources */,
+				C11B00000000000000000053 /* ClipFileLoader.swift in Sources */,
+				C11B00000000000000000054 /* ClipExtensionLink.swift in Sources */,
+				C11B00000000000000000055 /* ShareViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C11B00000000000000000034 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C11B0000000000000000002B /* NativeLibraries */;
+			targetProxy = C11B00000000000000000033 /* PBXContainerItemProxy */;
+		};
+		C11B00000000000000000036 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C11B0000000000000000002D /* YunDeskKeyboard */;
+			targetProxy = C11B00000000000000000035 /* PBXContainerItemProxy */;
+		};
+		C11B00000000000000000038 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C11B0000000000000000002E /* YunDeskShare */;
+			targetProxy = C11B00000000000000000037 /* PBXContainerItemProxy */;
+		};
+		C11B0000000000000000004A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C11B0000000000000000002B /* NativeLibraries */;
+			targetProxy = C11B00000000000000000049 /* PBXContainerItemProxy */;
+		};
+		C11B0000000000000000005A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C11B0000000000000000002B /* NativeLibraries */;
+			targetProxy = C11B00000000000000000059 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
 		5BD6CC3A43B86A2E2267994F /* Localizable.strings */ = {
@@ -413,11 +755,25 @@
 			name = InfoPlist.strings;
 			sourceTree = "<group>";
 		};
+		C11B00000000000000000017 /* AppShortcuts.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				C11B00000000000000000018 /* en */,
+				C11B00000000000000000019 /* zh-Hans */,
+				C11B0000000000000000001A /* zh-Hant */,
+				C11B0000000000000000001B /* ja */,
+				C11B0000000000000000001C /* ko */,
+				C11B0000000000000000001D /* es */,
+			);
+			name = AppShortcuts.strings;
+			sourceTree = "<group>";
+		};
 /* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		A00000000000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C11B0000000000000000000E /* YunDesk.xcconfig */;
 			buildSettings = {
 				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -446,6 +802,7 @@
 				DEVELOPMENT_TEAM = 8639VLTT9H;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_OPTIMIZATION_LEVEL = 0;
@@ -471,6 +828,7 @@
 		};
 		A00000000000000000000002 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C11B0000000000000000000E /* YunDesk.xcconfig */;
 			buildSettings = {
 				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -498,6 +856,7 @@
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 8639VLTT9H;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -520,7 +879,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30472;
+				CURRENT_PROJECT_VERSION = 30486;
 				ENABLE_BITCODE = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -536,7 +895,7 @@
 				INFOPLIST_FILE = CrossDeskMobile/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MARKETING_VERSION = 3.8.10;
+				MARKETING_VERSION = 4.0.2;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Vendor/$(PLATFORM_NAME)/$(CONFIGURATION)/libCrossDeskMiniRTC.a",
@@ -544,6 +903,8 @@
 					"-lresolv",
 					"-framework",
 					VideoToolbox,
+					"-framework",
+					ImageIO,
 					"-framework",
 					CoreMedia,
 					"-framework",
@@ -557,7 +918,7 @@
 					"-framework",
 					Foundation,
 				);
-				CODE_SIGN_ENTITLEMENTS = "CrossDeskMobile/CrossDeskMobile.entitlements";
+				CODE_SIGN_ENTITLEMENTS = "CrossDeskMobile/CrossDeskMobile$(YUNDESK_ENTITLEMENTS).entitlements";
 				PRODUCT_BUNDLE_IDENTIFIER = cn.iyunci.yundesk;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -575,7 +936,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30472;
+				CURRENT_PROJECT_VERSION = 30486;
 				ENABLE_BITCODE = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -591,7 +952,7 @@
 				INFOPLIST_FILE = CrossDeskMobile/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MARKETING_VERSION = 3.8.10;
+				MARKETING_VERSION = 4.0.2;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Vendor/$(PLATFORM_NAME)/$(CONFIGURATION)/libCrossDeskMiniRTC.a",
@@ -599,6 +960,8 @@
 					"-lresolv",
 					"-framework",
 					VideoToolbox,
+					"-framework",
+					ImageIO,
 					"-framework",
 					CoreMedia,
 					"-framework",
@@ -612,13 +975,229 @@
 					"-framework",
 					Foundation,
 				);
-				CODE_SIGN_ENTITLEMENTS = "CrossDeskMobile/CrossDeskMobile.entitlements";
+				CODE_SIGN_ENTITLEMENTS = "CrossDeskMobile/CrossDeskMobile$(YUNDESK_ENTITLEMENTS).entitlements";
 				PRODUCT_BUNDLE_IDENTIFIER = cn.iyunci.yundesk;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "CrossDeskMobile/CrossDeskMobile-Bridging-Header.h";
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		C11B00000000000000000039 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGNING_ALLOWED = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+			};
+			name = Debug;
+		};
+		C11B0000000000000000003A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGNING_ALLOWED = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+			};
+			name = Release;
+		};
+		C11B0000000000000000003B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "Config/Extension$(YUNDESK_ENTITLEMENTS).entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 30486;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(BUILT_PRODUCTS_DIR)",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = YunDeskKeyboard/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 4.0.2;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/$(PLATFORM_NAME)/$(CONFIGURATION)/libCrossDeskMiniRTC.a",
+					"-lc++",
+					"-lz",
+					"-framework",
+					AVFoundation,
+					"-framework",
+					CoreMedia,
+					"-framework",
+					ImageIO,
+					"-framework",
+					Security,
+					"-framework",
+					UniformTypeIdentifiers,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.iyunci.yundesk.keyboard;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_OBJC_BRIDGING_HEADER = "ClipSync/ClipSync-Bridging-Header.h";
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C11B0000000000000000003C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "Config/Extension$(YUNDESK_ENTITLEMENTS).entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 30486;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(BUILT_PRODUCTS_DIR)",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = YunDeskKeyboard/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 4.0.2;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/$(PLATFORM_NAME)/$(CONFIGURATION)/libCrossDeskMiniRTC.a",
+					"-lc++",
+					"-lz",
+					"-framework",
+					AVFoundation,
+					"-framework",
+					CoreMedia,
+					"-framework",
+					ImageIO,
+					"-framework",
+					Security,
+					"-framework",
+					UniformTypeIdentifiers,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.iyunci.yundesk.keyboard;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_OBJC_BRIDGING_HEADER = "ClipSync/ClipSync-Bridging-Header.h";
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		C11B0000000000000000004B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "Config/Extension$(YUNDESK_ENTITLEMENTS).entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 30486;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(BUILT_PRODUCTS_DIR)",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = YunDeskShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 4.0.2;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/$(PLATFORM_NAME)/$(CONFIGURATION)/libCrossDeskMiniRTC.a",
+					"-lc++",
+					"-lz",
+					"-framework",
+					AVFoundation,
+					"-framework",
+					CoreMedia,
+					"-framework",
+					ImageIO,
+					"-framework",
+					Security,
+					"-framework",
+					UniformTypeIdentifiers,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.iyunci.yundesk.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_OBJC_BRIDGING_HEADER = "ClipSync/ClipSync-Bridging-Header.h";
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C11B0000000000000000004C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "Config/Extension$(YUNDESK_ENTITLEMENTS).entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 30486;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(BUILT_PRODUCTS_DIR)",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = YunDeskShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 4.0.2;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/$(PLATFORM_NAME)/$(CONFIGURATION)/libCrossDeskMiniRTC.a",
+					"-lc++",
+					"-lz",
+					"-framework",
+					AVFoundation,
+					"-framework",
+					CoreMedia,
+					"-framework",
+					ImageIO,
+					"-framework",
+					Security,
+					"-framework",
+					UniformTypeIdentifiers,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cn.iyunci.yundesk.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_OBJC_BRIDGING_HEADER = "ClipSync/ClipSync-Bridging-Header.h";
 				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -642,6 +1221,33 @@
 			buildConfigurations = (
 				A00000000000000000000003 /* Debug */,
 				A00000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C11B0000000000000000002C /* Build configuration list for PBXAggregateTarget "NativeLibraries" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C11B00000000000000000039 /* Debug */,
+				C11B0000000000000000003A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C11B0000000000000000003D /* Build configuration list for PBXNativeTarget "YunDeskKeyboard" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C11B0000000000000000003B /* Debug */,
+				C11B0000000000000000003C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C11B0000000000000000004D /* Build configuration list for PBXNativeTarget "YunDeskShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C11B0000000000000000004B /* Debug */,
+				C11B0000000000000000004C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

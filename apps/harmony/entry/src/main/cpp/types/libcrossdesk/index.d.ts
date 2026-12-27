@@ -1,6 +1,8 @@
 export const mobileCommand: (json: string) => void;
 export const mobileCursorPixels: () => ArrayBuffer | undefined;
 export const mobilePoll: () => string;
+export const mobileClipCommand: (json: string) => void;
+export const mobileClipPoll: () => string;
 export const mobileGenerateTrustKey: () => string;
 export const mobileTrustInfo: (seed: string, deviceId: string) => string;
 export const mobileNormalizeProxy: (input: string) => string | undefined;

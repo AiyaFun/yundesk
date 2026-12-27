@@ -96,6 +96,62 @@ bool MayCopyToReadSelection(Evidence text_pointer, bool secure_input) {
   return text_pointer == Evidence::Yes && !secure_input;
 }
 
+ProgramAccess AccessForProgram(const std::string& file_name, const std::string& window_class) {
+  const auto lower = [](std::string text) {
+    for (char& c : text) {
+      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return text;
+  };
+  const std::string file = lower(file_name);
+  const std::string name = lower(window_class);
+  const auto starts = [&](const char* prefix) { return file.rfind(prefix, 0) == 0; };
+  for (const char* prefix :
+       {"explorer.exe", "1password", "bitwarden", "keepass", "lastpass", "enpass", "mstsc", "msrdc",
+        "vmware", "vmconnect", "virtualbox", "teamviewer", "anydesk", "rustdesk", "todesk", "sunlogin",
+        "awesun", "parsec", "vncviewer", "radmin", "lockapp", "logonui"}) {
+    if (starts(prefix)) return ProgramAccess::None;
+  }
+  if (name == "consolewindowclass" || name == "cascadia_hosting_window_class" || name == "mintty" ||
+      name == "putty") {
+    return ProgramAccess::ReadOnly;
+  }
+  for (const char* prefix :
+       {"windowsterminal", "openconsole", "conhost", "cmd.exe", "powershell", "pwsh", "wsl", "bash",
+        "mintty", "putty", "kitty", "alacritty", "wezterm", "tabby", "hyper", "conemu", "cmder", "xshell",
+        "securecrt", "mobaxterm", "finalshell", "windterm", "termius", "electerm"}) {
+    if (starts(prefix)) return ProgramAccess::ReadOnly;
+  }
+  return ProgramAccess::ReadOrCopy;
+}
+
+ClipboardFormat PlanClipboardFormat(unsigned id, const std::string& name, bool has_unicode_text,
+                                    bool has_dib) {
+  switch (id) {
+    case 1:   // CF_TEXT
+    case 7:   // CF_OEMTEXT
+    case 16:  // CF_LOCALE
+      return has_unicode_text ? ClipboardFormat::Skip : ClipboardFormat::Keep;
+    case 2:  // CF_BITMAP, a handle
+    case 9:  // CF_PALETTE, a handle
+      return has_dib ? ClipboardFormat::Skip : ClipboardFormat::Refuse;
+    case 3:   // CF_METAFILEPICT
+    case 14:  // CF_ENHMETAFILE
+      return ClipboardFormat::Refuse;
+    default: break;
+  }
+  // CF_OWNERDISPLAY and the CF_DSP and CF_GDIOBJ ranges.
+  if (id >= 0x80 && id < 0xC000) return ClipboardFormat::Refuse;
+  if (name == "DataObject" || name == "Ole Private Data") return ClipboardFormat::Skip;
+  // Embedded documents and the contents of files that do not exist yet are read
+  // from the program that offers them.
+  for (const char* live : {"Embed Source", "Embedded Object", "Link Source", "Object Descriptor",
+                           "FileContents", "FileGroupDescriptorW", "FileGroupDescriptor"}) {
+    if (name == live) return ClipboardFormat::Refuse;
+  }
+  return ClipboardFormat::Keep;
+}
+
 bool WorthTranslating(const std::u32string& text, const std::string& target_language) {
   size_t begin = 0;
   size_t end = text.size();

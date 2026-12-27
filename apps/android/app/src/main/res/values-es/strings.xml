@@ -449,4 +449,111 @@
     <string name="text_7eb336e42cb5076b" formatted="false">"Automático"</string>
     <string name="text_055a6b3a3de7a788" formatted="false">"Horizontal"</string>
     <string name="text_c35bd83b94b433f4" formatted="false">"Vertical"</string>
+    <string name="text_ddd2f956f69d5698" formatted="false">"Copiar y pegar entre dispositivos"</string>
+    <string name="text_9db866c9095bba1b" formatted="false">"Copiado en otros dispositivos"</string>
+    <string name="text_fd4adea3381322e3" formatted="false">"Reanudar"</string>
+    <string name="text_59f7aebf42e6d1b3" formatted="false">"Pausar 1 hora"</string>
+    <string name="text_450d120c805af7ab" formatted="false">"Copiar y pegar entre dispositivos se ha detenido"</string>
+    <string name="text_0f1eef2da723d6e8" formatted="false">"Toca para abrir YunDesk y continuar"</string>
+    <string name="text_4e5d1b1d205b4303" formatted="false">"De {0}"</string>
+    <string name="text_7613a78a258cf4c0" formatted="false">"Ha llegado algo copiado en otro dispositivo"</string>
+    <string name="text_4673a23061656125" formatted="false">"Descargar"</string>
+    <string name="text_52eb0fb9c3d75ae3" formatted="false">"Compartir…"</string>
+    <string name="text_84448041cb99d37c" formatted="false">"Recibiendo {0}"</string>
+    <string name="text_6a8b3abc8cf393f6" formatted="false">"Listo para pegar"</string>
+    <string name="text_a83b265a3b0ad39d" formatted="false">"Toca para copiar y luego pega"</string>
+    <string name="text_be02482744d4900a" formatted="false">"Toca para elegir a qué app enviarlo"</string>
+    <string name="text_6d37848286437629" formatted="false">"Listo para pegar. Si no funciona, toca para enviarlo"</string>
+    <string name="text_b5ea19b1e15a534a" formatted="false">"Pegar sin tocar la notificación"</string>
+    <string name="text_de34babf9ec522d4" formatted="false">"Pone solo en el portapapeles lo que llega. Requiere «Mostrar sobre otras apps»; el teclado puede parpadear al escribir"</string>
+    <string name="text_80df42db8384a48a" formatted="false">"No se pudo escribir en el portapapeles. Inténtalo de nuevo"</string>
+    <string name="text_fd5604fb98da8868" formatted="false">"Recibido"</string>
+    <string name="text_a53a70aab1ebeb35" formatted="false">"No hay espacio suficiente en el disco"</string>
+    <string name="text_0b85fdec9d5c0077" formatted="false">"Error. El otro dispositivo puede estar desconectado o el archivo ha cambiado"</string>
+    <string name="text_f02c9d344740924a" formatted="false">"{0} ahora comparte tu portapapeles"</string>
+    <string name="text_65e65c754c7f763b" formatted="false">"La clave de {0} ha cambiado. Se ha detenido el uso compartido"</string>
+    <string name="text_0c2700463dc1d492" formatted="false">"{0} elementos omitidos: enlaces o sin permiso de lectura"</string>
+    <string name="text_14b69bd6eeb0839b" formatted="false">"Texto"</string>
+    <string name="text_d24c10d37db0feea" formatted="false">"Imagen"</string>
+    <string name="text_7ec8487372ddd833" formatted="false">"{0} archivos"</string>
+    <string name="text_3cffa9757b693b52" formatted="false">"Deshabilitado"</string>
+    <string name="text_eb0c326b60ae897a" formatted="false">"En pausa"</string>
+    <string name="text_d9ec941d9f623ce9" formatted="false">"{0} dispositivos conectados"</string>
+    <string name="text_a2e1026d0ca0c99d" formatted="false">"El servicio de cuentas aún no reconoce tus dispositivos. Vincúlalos"</string>
+    <string name="text_baf1cde3ecbf6016" formatted="false">"Ningún dispositivo conectado"</string>
+    <string name="text_897e6ff681bd245d" formatted="false">"Compartir el portapapeles entre mis dispositivos"</string>
+    <string name="text_d8c1cee3427c417c" formatted="false">"Pausar hasta que lo reanude"</string>
+    <string name="text_8d840c0f43a6cb7c" formatted="false">"Copia en un dispositivo y pega en otro. El contenido va directamente por la red local, nunca por un servidor."</string>
+    <string name="text_1b0a2d14df2d184c" formatted="false">"Recibido recientemente"</string>
+    <string name="text_1471ea1628b6b644" formatted="false">"El contenido ya se eliminó. Cópialo de nuevo"</string>
+    <string name="text_fa906926d9b9c89d" formatted="false">"Guardar en Descargas"</string>
+    <string name="text_00dbb3aa29897042" formatted="false">"{0} archivos guardados en Descargas/YunDesk"</string>
+    <string name="text_e1506406a5bd8f02" formatted="false">"dispositivo"</string>
+    <string name="text_cb406cc2cdc0c2c5" formatted="false">"Es mío"</string>
+    <string name="text_59b47b0be621c90d" formatted="false">"Desvincular"</string>
+    <string name="text_4301c2a30a4e6916" formatted="false">"Vincular un dispositivo nuevo"</string>
+    <string name="text_2b35e54534699380" formatted="false">"¿No aparece? Escribe su dirección IP"</string>
+    <string name="text_4031dfc2bb7e3ee8" formatted="false">"Los dispositivos de la misma cuenta aparecen aquí solos y no hay que vincularlos."</string>
+    <string name="text_5be0323e8adcaeae" formatted="false">"Conectado"</string>
+    <string name="text_c97ace8bc6be8363" formatted="false">"Desactivado"</string>
+    <string name="text_e9f96218fdade6cc" formatted="false">"Su clave ha cambiado. ¿Sigue siendo tu dispositivo?"</string>
+    <string name="text_b4963202843459e4" formatted="false">"En segundo plano, se sincroniza al abrir YunDesk"</string>
+    <string name="text_8be0ea36a9bba286" formatted="false">"Conectando..."</string>
+    <string name="text_1fbae555904de0ad" formatted="false">"No se puede acceder al servicio de cuentas"</string>
+    <string name="text_43a22c681091ea12" formatted="false">"No encontrado, quizá en otra red"</string>
+    <string name="text_d84409f87102dd9b" formatted="false">"Abre también esta página en el otro dispositivo, elige «Vincular un dispositivo nuevo» y selecciónalo abajo."</string>
+    <string name="text_b9a4ce0aa83e88f3" formatted="false">"Buscando dispositivos cercanos…"</string>
+    <string name="text_38b7e5a8613de07f" formatted="false">"Esperando al otro dispositivo…"</string>
+    <string name="text_a0ea9b6632e06368" formatted="false">"¿Muestran ambos dispositivos los mismos dígitos?"</string>
+    <string name="text_c891dd70272a7b60" formatted="false">"Distintos"</string>
+    <string name="text_9dc5c0158d9f5359" formatted="false">"Iguales"</string>
+    <string name="text_ded30bf229ccfa44" formatted="false">"Introduce la dirección del otro dispositivo"</string>
+    <string name="text_fb09076b197617ed" formatted="false">"Para VPN y redes donde los dispositivos no se encuentran entre sí. El otro dispositivo ya debe estar en la lista de arriba."</string>
+    <string name="text_7a8a11ead50742a2" formatted="false">"Agregar"</string>
+    <string name="text_93950bc60378d797" formatted="false">"Qué se comparte"</string>
+    <string name="text_241544d3740686b7" formatted="false">"Vídeos y archivos"</string>
+    <string name="text_bb3861bb4e85a250" formatted="false">"Se transfieren solo al tocar «Descargar»"</string>
+    <string name="text_f402df384379d90c" formatted="false">"Mostrar una vista previa al recibir imágenes o archivos"</string>
+    <string name="text_13b117931ae10dcf" formatted="false">"Para enviar vídeos y archivos, toca Compartir en otra app y elige YunDesk."</string>
+    <string name="text_7891f9879d5169a7" formatted="false">"Después de copiar en otras apps"</string>
+    <string name="text_9369085445e569a2" formatted="false">"Se envía solo a tus dispositivos"</string>
+    <string name="text_a6928ee6c763f951" formatted="false">"Seguir en segundo plano"</string>
+    <string name="text_f3ed43fb682bd0b4" formatted="false">"Sin optimización de batería"</string>
+    <string name="text_75d889ac43a261ad" formatted="false">"Permitido"</string>
+    <string name="text_59ab1dcd3a985810" formatted="false">"Mantiene la conexión con la pantalla apagada"</string>
+    <string name="text_ce7ef28b670ade58" formatted="false">"Permitir"</string>
+    <string name="text_6120f390043931cb" formatted="false">"Inicio automático"</string>
+    <string name="text_b07090be85ee4088" formatted="false">"En Xiaomi, Huawei, OPPO, vivo y similares, permite el inicio automático y la actividad en segundo plano en la información de la app"</string>
+    <string name="text_93112c231d6a7c6b" formatted="false">"Abrir ajustes"</string>
+    <string name="text_4b6ded8a7f181397" formatted="false">"Notificación"</string>
+    <string name="text_358f566fefccd929" formatted="false">"Muestra las imágenes y archivos recibidos"</string>
+    <string name="text_4d1900aee4090338" formatted="false">"No se puede abrir ese ajuste en este teléfono"</string>
+    <string name="text_32c33b7a3aeb67d6" formatted="false">"Tus dispositivos pueden compartir el portapapeles"</string>
+    <string name="text_7934b0844d31634c" formatted="false">"Tu cuenta tiene {0} dispositivos más. Al activarlo, copia en uno y pega en otro. El contenido va directamente por la red local y las contraseñas copiadas de un gestor no se comparten."</string>
+    <string name="text_869e0b7e8fa4efbc" formatted="false">"Ahora no"</string>
+    <string name="text_8da97ddda990e7c4" formatted="false">"Encender"</string>
+    <string name="text_00f8434e0d5d5ca1" formatted="false">"No hay nada que enviar"</string>
+    <string name="text_e171cf9edce337c1" formatted="false">"Activa primero copiar y pegar entre dispositivos"</string>
+    <string name="text_07c3e915bd2e931c" formatted="false">"Activar"</string>
+    <string name="text_d76a446829d5162f" formatted="false">"Enviado a {0} dispositivos"</string>
+    <string name="text_97ed8320ff9f9730" formatted="false">"No hay ningún dispositivo conectado. El que se conecte en 10 minutos lo recibirá"</string>
+    <string name="text_5807b7018949a37d" formatted="false">"Preparando el envío…"</string>
+    <string name="text_53308c14f64dd46f" formatted="false">"Android no permite que YunDesk use la red local. Revisa los permisos de la app y la VPN"</string>
+    <string name="text_b181e2b5787f1d11" formatted="false">"Muchos archivos: solo se pueden pegar a la vez los primeros {0} de {1}."</string>
+    <string name="text_e7e3c76eed43c339" formatted="false">"Muchos archivos: solo se pueden compartir a la vez los primeros {0} de {1}."</string>
+    <string name="text_42a474d370bb4863" formatted="false">"El resto se obtiene con «Guardar en Descargas»."</string>
+    <string name="text_18ecd3ecc1b1b0e4" formatted="false">"Enviar al ordenador"</string>
+    <string name="text_5738f20d49d45f6e" formatted="false">"Enviar portapapeles"</string>
+    <string name="text_80b6d6dad0828078" formatted="false">"Esto vino de otro de tus dispositivos; no hace falta enviarlo"</string>
+    <string name="text_f443d4ad8f76fb40" formatted="false">"Las contraseñas y otros datos sensibles no se envían"</string>
+    <string name="text_3c68701f21eadeca" formatted="false">"Un toque, sin permisos"</string>
+    <string name="text_7152f0ecf021e98a" formatted="false">"Selecciona texto y toca «Enviar al ordenador» en el menú.\nSi ya lo copiaste, toca «Enviar portapapeles» en la notificación."</string>
+    <string name="text_ab7a9853c7847e49" formatted="false">"También sincroniza con el ordenador por datos móviles. Conéctate antes una vez en la misma Wi-Fi y activa esto también en el ordenador."</string>
+    <string name="text_9b1033cb75039de6" formatted="false">"En otra red; no se puede conectar por ahora"</string>
+    <string name="text_14afdf520874e9d7" formatted="false">"Sincronizar también entre redes distintas"</string>
+    <string name="text_b4a0063fa5b38da3" formatted="false">"Conectado (otra red)"</string>
+    <string name="text_f278e18cbdf0ea33" formatted="false">"No se puede acceder al servidor ahora. Se volverá a intentar automáticamente más tarde"</string>
+    <string name="text_9d3a12193d700eea" formatted="false">"El servidor no aceptó el inicio de sesión para sincronizar el portapapeles. Se volverá a intentar automáticamente más tarde"</string>
+    <string name="text_6a9b75653690dcf3" formatted="false">"El servicio oficial aún no admite la sincronización entre redes. Se puede activar con un servidor propio."</string>
+    <string name="text_cce28dd1fcdf0c1e" formatted="false">"Copiado al portapapeles"</string>
 </resources>

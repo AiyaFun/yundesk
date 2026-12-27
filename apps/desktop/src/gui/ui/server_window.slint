@@ -9,17 +9,17 @@ export struct ControllerEntry {
 }
 
 export global ServerStrings {
-    in property <string> controlled-prefix: "被控中 · ";
-    in property <string> controlled-suffix: " 台";
-    in property <string> heading: "此设备被控中";
-    in property <string> connected: "已连接";
-    in property <string> send-file: "发送文件";
-    in property <string> open-chat: "对话框";
-    in property <string> disconnect: "断开";
-    in property <string> disconnect-one: "断开连接";
-    in property <string> disconnect-all: "全部断开";
-    in property <string> confirm-disconnect: "断开所有控制端的连接？";
-    in property <string> cancel: "取消";
+    in property <string> controlled-prefix: "Controlled · ";
+    in property <string> controlled-suffix: "";
+    in property <string> heading: "This device is controlled";
+    in property <string> connected: "Connected";
+    in property <string> send-file: "Send file";
+    in property <string> open-chat: "Chat";
+    in property <string> disconnect: "Disconnect";
+    in property <string> disconnect-one: "Disconnect";
+    in property <string> disconnect-all: "Disconnect all";
+    in property <string> confirm-disconnect: "Disconnect all controllers?";
+    in property <string> cancel: "Cancel";
 }
 
 component SessionButton inherits FlatSurface {

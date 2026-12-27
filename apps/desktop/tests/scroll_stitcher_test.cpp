@@ -1,5 +1,6 @@
 // Release builds define NDEBUG; the checks below must run regardless.
 #undef NDEBUG
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <iostream>
@@ -130,6 +131,83 @@ void TestSmallFrames() {
 
 }  // namespace
 
+// Growing the preview step by step gives the same picture as scaling it at once.
+// A title bar that stays at the top, a round button and a shadow above the lower edge.
+void PaintFixedParts(std::vector<uint8_t>& frame, int w, int view_h) {
+  for (int y = 0; y < view_h / 9; ++y) FillRow(frame, w, y, 0, w, 40);
+  FillRow(frame, w, view_h / 9 - 3, 20, w / 2, 220);
+  const int cx = w / 2, cy = view_h * 84 / 100, radius = 14;
+  for (int y = view_h * 80 / 100; y < view_h; ++y) {
+    const int keep = 256 * (view_h - y) / (view_h / 5);
+    for (int x = 0; x < w; ++x) {
+      uint8_t* px = frame.data() + (static_cast<size_t>(y) * w + x) * 4;
+      for (int c = 0; c < 3; ++c) px[c] = static_cast<uint8_t>(px[c] * keep / 256);
+    }
+  }
+  for (int y = cy - radius; y <= cy + radius; ++y) {
+    for (int x = cx - radius; x <= cx + radius; ++x) {
+      if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= radius * radius) FillRow(frame, w, y, x, x + 1, 128);
+    }
+  }
+}
+
+// What stays in place while the page scrolls must not be repeated at every seam.
+void TestFixedPartsAppearOnce(int step) {
+  const int w = 400, view_h = 500, page_h = 3500;
+  const auto page = MakeSyntheticPage(w, page_h);
+  crossdesk::ScrollStitcher stitcher;
+  int last = 0;
+  for (int y = 0; y + view_h <= page_h; y += step) {
+    auto frame = SliceViewport(page, w, view_h, y);
+    PaintFixedParts(frame, w, view_h);
+    assert(stitcher.AppendFrame(frame.data(), w, view_h, w * 4));
+    assert(stitcher.Height() == y + view_h && stitcher.ChangedFrom() <= y + view_h);
+    last = y;
+  }
+  // Only the title bar at the very top and the lower end of the last view are left.
+  int wrong = 0;
+  for (int y = view_h / 9; y < last + view_h * 80 / 100; ++y) {
+    for (int x = 0; x < w - 20; ++x) {
+      const size_t i = (static_cast<size_t>(y) * w + x) * 4;
+      if (!std::equal(page.begin() + static_cast<long>(i), page.begin() + static_cast<long>(i) + 3,
+                      stitcher.RgbaPixels().begin() + static_cast<long>(i))) {
+        ++wrong;
+        break;
+      }
+    }
+  }
+  std::cout << "step " << step << ": rows with fixed parts " << wrong << "\n";
+  assert(wrong == 0);
+}
+
+void TestPreviewGrowsWithThePicture() {
+  const int w = 700, h = 5003;
+  std::vector<uint8_t> page(static_cast<size_t>(w) * h * 4);
+  for (size_t i = 0; i < page.size(); ++i) page[i] = static_cast<uint8_t>((i * 31 + i / 977) & 0xFF);
+  crossdesk::ScrollPreview steps(304), once(304);
+  assert(once.Update(page, w, h, 0));
+  int grown = 0;
+  int before = 0;
+  for (const int part : {300, 301, 302, 900, 2500, 2500, 5003}) {
+    grown += steps.Update(page, w, part, before);
+    before = part;
+  }
+  assert(steps.Width() == 304 && steps.Height() == h * 304 / w);
+  assert(steps.Height() == once.Height() && steps.RgbaPixels() == once.RgbaPixels());
+  assert(grown >= 4 && grown <= 6);
+  assert(!steps.Update(page, w, 5003, 5003));
+  // Rows that were shown already are replaced.
+  for (size_t i = static_cast<size_t>(4000) * w * 4; i < page.size(); ++i) page[i] = static_cast<uint8_t>(page[i] ^ 0x55);
+  assert(steps.Update(page, w, h, 4000) && once.Update(page, w, h, 0));
+  assert(steps.Height() == h * 304 / w && steps.RgbaPixels() == once.RgbaPixels());
+  // Narrower than the preview: not enlarged.
+  crossdesk::ScrollPreview small(304);
+  assert(small.Update(page, 100, 200, 0) && small.Width() == 100 && small.Height() == 200);
+  assert(std::equal(small.RgbaPixels().begin(), small.RgbaPixels().end(), page.begin()));
+  small.Reset();
+  assert(small.Height() == 0 && !small.Update({}, 100, 200, 0));
+}
+
 int main() {
   const int w = 400;
   const int view_h = 300;
@@ -179,6 +257,8 @@ int main() {
   TestBlankLowerPart(true);
   TestNothingToAlign();
   TestSmallFrames();
+  for (const int step : {20, 75, 150, 200, 250}) TestFixedPartsAppearOnce(step);
+  TestPreviewGrowsWithThePicture();
 
   std::cout << "ScrollStitcher test PASSED!\n";
   return 0;

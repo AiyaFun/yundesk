@@ -1,5 +1,6 @@
 #include "mac_voice_input_panel.h"
 #include "clipboard.h"
+#include "localization.h"
 
 #import <Cocoa/Cocoa.h>
 
@@ -235,7 +236,7 @@
   NSFont* inputFont = [NSFont systemFontOfSize:14.5 weight:NSFontWeightRegular];
   [input_field_ setFont:inputFont];
   NSMutableAttributedString* ph = [[NSMutableAttributedString alloc]
-      initWithString:@"直接说话或输入中文，自动上屏远程…"
+      initWithString:@(crossdesk::localization::Tr("直接说话或输入中文，自动上屏远程…").c_str())
           attributes:@{
             NSForegroundColorAttributeName: [NSColor colorWithWhite:1.0 alpha:0.46],
             NSFontAttributeName: inputFont,

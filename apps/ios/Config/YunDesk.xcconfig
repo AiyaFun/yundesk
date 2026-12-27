@@ -1,0 +1,13 @@
+// The App Group that the app shares with its keyboard and its share extension.
+// This is the only place that names it: the entitlements and every Info.plist
+// take it from here.
+YUNDESK_APP_GROUP = group.cn.iyunci.yundesk
+
+// Set to NO when the provisioning profile has no App Group. The app then signs
+// with the entitlements that it always had and works as before, clipboard sync
+// included. Only the keyboard and "Share to YunDesk" say that they cannot work.
+YUNDESK_USES_APP_GROUP = YES
+
+YUNDESK_ENTITLEMENTS_YES = -AppGroup
+YUNDESK_ENTITLEMENTS_NO =
+YUNDESK_ENTITLEMENTS = $(YUNDESK_ENTITLEMENTS_$(YUNDESK_USES_APP_GROUP))

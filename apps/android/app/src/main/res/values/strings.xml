@@ -449,4 +449,111 @@
     <string name="text_7eb336e42cb5076b" formatted="false">"Auto"</string>
     <string name="text_055a6b3a3de7a788" formatted="false">"Landscape"</string>
     <string name="text_c35bd83b94b433f4" formatted="false">"Portrait"</string>
+    <string name="text_ddd2f956f69d5698" formatted="false">"Copy and paste across devices"</string>
+    <string name="text_9db866c9095bba1b" formatted="false">"Copied on other devices"</string>
+    <string name="text_fd4adea3381322e3" formatted="false">"Resume"</string>
+    <string name="text_59f7aebf42e6d1b3" formatted="false">"Pause for 1 hour"</string>
+    <string name="text_450d120c805af7ab" formatted="false">"Copy and paste across devices has stopped"</string>
+    <string name="text_0f1eef2da723d6e8" formatted="false">"Tap to open YunDesk and go on"</string>
+    <string name="text_4e5d1b1d205b4303" formatted="false">"From {0}"</string>
+    <string name="text_7613a78a258cf4c0" formatted="false">"Something copied on another device has arrived"</string>
+    <string name="text_4673a23061656125" formatted="false">"Download"</string>
+    <string name="text_52eb0fb9c3d75ae3" formatted="false">"Share…"</string>
+    <string name="text_84448041cb99d37c" formatted="false">"Receiving {0}"</string>
+    <string name="text_6a8b3abc8cf393f6" formatted="false">"Ready to paste"</string>
+    <string name="text_a83b265a3b0ad39d" formatted="false">"Tap to copy, then paste"</string>
+    <string name="text_be02482744d4900a" formatted="false">"Tap to choose the app to send it to"</string>
+    <string name="text_6d37848286437629" formatted="false">"Ready to paste. If that doesn’t work, tap to send"</string>
+    <string name="text_b5ea19b1e15a534a" formatted="false">"Paste without tapping the notification"</string>
+    <string name="text_de34babf9ec522d4" formatted="false">"Puts what arrives on the clipboard by itself. Needs “Display over other apps”; the keyboard may flicker while you type"</string>
+    <string name="text_80df42db8384a48a" formatted="false">"Could not write to the clipboard. Try again"</string>
+    <string name="text_fd5604fb98da8868" formatted="false">"Received"</string>
+    <string name="text_a53a70aab1ebeb35" formatted="false">"Not enough disk space"</string>
+    <string name="text_0b85fdec9d5c0077" formatted="false">"Failed. The other device may be offline or the file has changed"</string>
+    <string name="text_f02c9d344740924a" formatted="false">"{0} now shares your clipboard"</string>
+    <string name="text_65e65c754c7f763b" formatted="false">"The key of {0} has changed. Sharing with it has stopped"</string>
+    <string name="text_0c2700463dc1d492" formatted="false">"{0} items were left out: links, or no permission to read them"</string>
+    <string name="text_14b69bd6eeb0839b" formatted="false">"Text"</string>
+    <string name="text_d24c10d37db0feea" formatted="false">"Image"</string>
+    <string name="text_7ec8487372ddd833" formatted="false">"{0} files"</string>
+    <string name="text_3cffa9757b693b52" formatted="false">"Disabled"</string>
+    <string name="text_eb0c326b60ae897a" formatted="false">"Paused"</string>
+    <string name="text_d9ec941d9f623ce9" formatted="false">"{0} devices connected"</string>
+    <string name="text_a2e1026d0ca0c99d" formatted="false">"The account service cannot tell your devices apart yet. Please pair them"</string>
+    <string name="text_baf1cde3ecbf6016" formatted="false">"No device connected"</string>
+    <string name="text_897e6ff681bd245d" formatted="false">"Share the clipboard between my devices"</string>
+    <string name="text_d8c1cee3427c417c" formatted="false">"Pause until I resume"</string>
+    <string name="text_8d840c0f43a6cb7c" formatted="false">"Copy on one device and paste on another. Contents go directly over the local network, never through a server."</string>
+    <string name="text_1b0a2d14df2d184c" formatted="false">"Received lately"</string>
+    <string name="text_1471ea1628b6b644" formatted="false">"It has been cleaned up. Please copy it again"</string>
+    <string name="text_fa906926d9b9c89d" formatted="false">"Save to Downloads"</string>
+    <string name="text_00dbb3aa29897042" formatted="false">"{0} files saved to Downloads/YunDesk"</string>
+    <string name="text_e1506406a5bd8f02" formatted="false">"device"</string>
+    <string name="text_cb406cc2cdc0c2c5" formatted="false">"It is mine"</string>
+    <string name="text_59b47b0be621c90d" formatted="false">"Unpair"</string>
+    <string name="text_4301c2a30a4e6916" formatted="false">"Pair a new device"</string>
+    <string name="text_2b35e54534699380" formatted="false">"Device not found? Enter its IP address"</string>
+    <string name="text_4031dfc2bb7e3ee8" formatted="false">"Devices signed in to the same account appear here by themselves and need no pairing."</string>
+    <string name="text_5be0323e8adcaeae" formatted="false">"Connected"</string>
+    <string name="text_c97ace8bc6be8363" formatted="false">"Turned off"</string>
+    <string name="text_e9f96218fdade6cc" formatted="false">"Its key has changed. Is this still your device?"</string>
+    <string name="text_b4963202843459e4" formatted="false">"In the background, syncs when YunDesk is opened"</string>
+    <string name="text_8be0ea36a9bba286" formatted="false">"Connecting…"</string>
+    <string name="text_1fbae555904de0ad" formatted="false">"The account service cannot be reached"</string>
+    <string name="text_43a22c681091ea12" formatted="false">"Not found, perhaps on another network"</string>
+    <string name="text_d84409f87102dd9b" formatted="false">"Open this page on the other device as well, choose “Pair a new device”, then select it below."</string>
+    <string name="text_b9a4ce0aa83e88f3" formatted="false">"Looking for nearby devices…"</string>
+    <string name="text_38b7e5a8613de07f" formatted="false">"Waiting for the other device…"</string>
+    <string name="text_a0ea9b6632e06368" formatted="false">"Do both devices show the same digits?"</string>
+    <string name="text_c891dd70272a7b60" formatted="false">"Different"</string>
+    <string name="text_9dc5c0158d9f5359" formatted="false">"Same"</string>
+    <string name="text_ded30bf229ccfa44" formatted="false">"Enter the other device’s address"</string>
+    <string name="text_fb09076b197617ed" formatted="false">"For VPNs and networks that keep devices from finding each other. The other device must already be in the list above."</string>
+    <string name="text_7a8a11ead50742a2" formatted="false">"Add"</string>
+    <string name="text_93950bc60378d797" formatted="false">"What is shared"</string>
+    <string name="text_241544d3740686b7" formatted="false">"Videos and files"</string>
+    <string name="text_bb3861bb4e85a250" formatted="false">"Transferred only when you tap “Download”"</string>
+    <string name="text_f402df384379d90c" formatted="false">"Show a preview when pictures or files arrive"</string>
+    <string name="text_13b117931ae10dcf" formatted="false">"To send videos and files, tap Share in another app and choose YunDesk."</string>
+    <string name="text_7891f9879d5169a7" formatted="false">"After copying in other apps"</string>
+    <string name="text_9369085445e569a2" formatted="false">"Sent to your devices automatically"</string>
+    <string name="text_a6928ee6c763f951" formatted="false">"Keep running in the background"</string>
+    <string name="text_f3ed43fb682bd0b4" formatted="false">"No battery optimization"</string>
+    <string name="text_75d889ac43a261ad" formatted="false">"Allowed"</string>
+    <string name="text_59ab1dcd3a985810" formatted="false">"Stays connected while the screen is off"</string>
+    <string name="text_ce7ef28b670ade58" formatted="false">"Allow"</string>
+    <string name="text_6120f390043931cb" formatted="false">"Start automatically"</string>
+    <string name="text_b07090be85ee4088" formatted="false">"On Xiaomi, Huawei, OPPO, vivo and similar phones, allow automatic start and background activity in the app info"</string>
+    <string name="text_93112c231d6a7c6b" formatted="false">"Open settings"</string>
+    <string name="text_4b6ded8a7f181397" formatted="false">"Notification"</string>
+    <string name="text_358f566fefccd929" formatted="false">"Shows the pictures and files that arrive"</string>
+    <string name="text_4d1900aee4090338" formatted="false">"This setting cannot be opened on this phone"</string>
+    <string name="text_32c33b7a3aeb67d6" formatted="false">"Your devices can share a clipboard"</string>
+    <string name="text_7934b0844d31634c" formatted="false">"Your account has {0} more devices. When this is on, copy on one and paste on another. Contents go directly over the local network, and passwords copied from a password manager stay where they are."</string>
+    <string name="text_869e0b7e8fa4efbc" formatted="false">"Not now"</string>
+    <string name="text_8da97ddda990e7c4" formatted="false">"Turn on"</string>
+    <string name="text_00f8434e0d5d5ca1" formatted="false">"There is nothing to send"</string>
+    <string name="text_e171cf9edce337c1" formatted="false">"Turn on copy and paste across devices first"</string>
+    <string name="text_07c3e915bd2e931c" formatted="false">"Turn on"</string>
+    <string name="text_d76a446829d5162f" formatted="false">"Sent to {0} devices"</string>
+    <string name="text_97ed8320ff9f9730" formatted="false">"No device is connected now. One that connects within 10 minutes will get it"</string>
+    <string name="text_5807b7018949a37d" formatted="false">"Getting ready to send…"</string>
+    <string name="text_53308c14f64dd46f" formatted="false">"Android does not let YunDesk use the local network. Check the app’s permissions and any VPN"</string>
+    <string name="text_b181e2b5787f1d11" formatted="false">"Many files: only the first {0} of {1} can be pasted at once."</string>
+    <string name="text_e7e3c76eed43c339" formatted="false">"Many files: only the first {0} of {1} can be shared at once."</string>
+    <string name="text_42a474d370bb4863" formatted="false">"Get the rest with “Save to Downloads”."</string>
+    <string name="text_18ecd3ecc1b1b0e4" formatted="false">"Send to computer"</string>
+    <string name="text_5738f20d49d45f6e" formatted="false">"Send clipboard"</string>
+    <string name="text_80b6d6dad0828078" formatted="false">"This came from another of your devices and need not be sent"</string>
+    <string name="text_f443d4ad8f76fb40" formatted="false">"Passwords and other sensitive contents are not sent"</string>
+    <string name="text_3c68701f21eadeca" formatted="false">"One tap, no permission needed"</string>
+    <string name="text_7152f0ecf021e98a" formatted="false">"Select text and tap “Send to computer” in the menu.\nIf you have copied already, tap “Send clipboard” in the notification."</string>
+    <string name="text_ab7a9853c7847e49" formatted="false">"Syncs with your computer over mobile data as well. Connect once on the same Wi-Fi first, and turn this on on the computer too."</string>
+    <string name="text_9b1033cb75039de6" formatted="false">"On another network, cannot connect right now"</string>
+    <string name="text_14afdf520874e9d7" formatted="false">"Also sync between different networks"</string>
+    <string name="text_b4a0063fa5b38da3" formatted="false">"Connected (different network)"</string>
+    <string name="text_f278e18cbdf0ea33" formatted="false">"The server cannot be reached right now. Trying again automatically later"</string>
+    <string name="text_9d3a12193d700eea" formatted="false">"The server did not accept the sign-in for clipboard sync. Trying again automatically later"</string>
+    <string name="text_6a9b75653690dcf3" formatted="false">"The official service does not support syncing between networks yet. It can be turned on with a server of your own."</string>
+    <string name="text_cce28dd1fcdf0c1e" formatted="false">"Copied to clipboard"</string>
 </resources>

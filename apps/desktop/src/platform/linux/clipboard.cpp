@@ -157,13 +157,13 @@ bool Clipboard::HasText() {
   return owner != None;
 }
 
-std::optional<std::vector<std::string>> Clipboard::GetFiles() {
+std::optional<std::vector<std::string>> Clipboard::GetFiles(size_t limit) {
   for (const char* type : {"x-special/gnome-copied-files", "text/uri-list"}) {
     if (!SDL_HasClipboardData(type)) continue;
     size_t size = 0;
     void* data = SDL_GetClipboardData(type, &size);
     std::vector<std::string> paths;
-    if (data && size <= 1024 * 1024)
+    if (data && (limit > 128 || size <= 1024 * 1024))
       paths = clipboard_uri::Decode(std::string_view(static_cast<const char*>(data), size));
     SDL_free(data);
     if (paths.empty()) return std::nullopt;
@@ -384,5 +384,15 @@ bool Clipboard::HasImage() {
 
 bool Clipboard::IsRemoteWrite() { return false; }
 bool Clipboard::IsRestored() { return false; }
+bool Clipboard::IsSensitive() {
+  constexpr char kHint[] = "x-kde-passwordManagerHint";
+  if (!SDL_HasClipboardData(kHint)) return false;
+  size_t size = 0;
+  void* data = SDL_GetClipboardData(kHint, &size);
+  const bool secret =
+      !data || std::string_view(static_cast<const char*>(data), size).substr(0, 6) == "secret";
+  SDL_free(data);
+  return secret;
+}
 
 }  // namespace crossdesk

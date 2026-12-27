@@ -39,13 +39,28 @@ class Clipboard {
   // Earlier contents put back after typing remote text, not a new copy.
   static bool IsRestored();
 
+  // The application that copied this asks others not to keep it, as password
+  // managers do.
+  static bool IsSensitive();
+#ifdef __APPLE__
+  struct ImageData {
+    std::string bytes, mime;
+  };
+  // The picture as its application put it there. Nothing is converted: a TIFF
+  // stays one. Same choice between picture and text as GetImagePngBase64().
+  static std::optional<ImageData> GetImage();
+  // Whether the user lets this application read what others copied, for the log.
+  static const char* ReadAccess();
+#endif
+
   static std::string GetImagePngBase64(size_t max_raw_bytes = 256 * 1024 * 1024);
   static bool SetImagePngBase64(const std::string& base64);
   static bool SetImageFile(const std::string& path);
 
   // Main/UI thread only. File paths are UTF-8; a nonempty list takes precedence
   // over a file manager's accompanying text representation. No move/delete.
-  static std::optional<std::vector<std::string>> GetFiles();
+  // Nothing if they cannot be read at the moment, or are more than `limit`.
+  static std::optional<std::vector<std::string>> GetFiles(size_t limit = 128);
   static bool SetFiles(const std::vector<std::string>& paths);
   static uint64_t ChangeCount();
   // Publish metadata only. File contents are requested by an actual OS paste.

@@ -71,7 +71,12 @@ bool IsMacSleepingOrClamshellClosed();
 #include "crossdesk_ui.h"
 #include "fa_solid_900.h"
 #include "features/about/about_catalog.h"
+#include "credential_store.h"
+#include "clipsync/tls_transport.h"
+#include "stb_image.h"
 #include "features/capture/capture_toolkit.h"
+#include "features/capture/recording_ready.h"
+#include "features/clipboard/clip_card.h"
 #include "features/feedback/diagnostic_export.h"
 #include "features/file_transfer/transfer_notification_layout.h"
 #include "features/file_transfer/transfer_notification_state.h"
@@ -619,10 +624,11 @@ void SaveLastSelfHostedEndpoint(const std::filesystem::path& cache_dir,
 
 // Clipboard payload for a one-time pass: the code, how to use it, and where to
 // download YunDesk, so the recipient can act on a single pasted message.
-std::string ShareCodeClipboardText(const std::string& code) {
-  return "YunDesk 一次性跨服码：" + code +
-         "\n用法：打开 YunDesk，在「远程桌面」输入框粘贴此码并点击「连接」（10 分钟内有效，仅可使用一次）"
-         "\n还没有安装 YunDesk？下载地址：https://github.com/AiyaFun/yundesk/releases/latest";
+std::string ShareCodeClipboardText(const std::string& code, int language) {
+  return localization::Format("YunDesk 一次性跨服码：{0}", language, {code}) + "\n" +
+         localization::Literal("用法：打开 YunDesk，在「远程控制」输入框粘贴此码并点击「连接」（10 分钟内有效，仅可使用一次）", language) + "\n" +
+         localization::Format("还没有安装 YunDesk？下载地址：{0}", language,
+                              {"https://github.com/AiyaFun/yundesk/releases/latest"});
 }
 
 std::string CompactPeerId(std::string id) {
@@ -1606,6 +1612,12 @@ struct GuiApplication::SlintUi {
   std::chrono::steady_clock::time_point next_transfer_sync{};
   std::optional<slint::ComponentHandle<ui::ClipboardFileNotification>> clipboard_notification;
   uint64_t clipboard_notification_id = 0;
+  std::unique_ptr<ClipCard> clip_card;
+  std::string clip_card_closed;  // Item whose card the user has closed.
+  ClipSyncController::Notice clip_notice{};
+  std::chrono::steady_clock::time_point clip_notice_until{}, clip_unlisted_since{};
+  uint64_t clip_revision = UINT64_MAX;
+  std::map<std::string, slint::Image> clip_pictures;
   SDL_DisplayID clipboard_notification_display = 0;
   std::map<std::string, std::unique_ptr<FileBrowserWindow>> file_browsers;
   SDL_DisplayID transfer_display = 0;
@@ -1950,6 +1962,7 @@ bool GuiApplication::InitializeSettings() {
     LOG_WARN("Could not load remembered remote display resolutions");
   localization_language_index_ =
       localization::detail::ClampLanguageIndex(language_button_value_);
+  localization::CurrentLanguage() = localization_language_index_;
   localization_language_ =
       static_cast<ConfigCenter::LANGUAGE>(language_button_value_);
   SyncPrivacyScreenSettings();
@@ -2009,6 +2022,7 @@ void GuiApplication::InitializeModules() {
     return;
   }
   devices_.Initialize();
+  clip_sync_.Initialize();
   CreateConnectionPeer();
   modules_inited_ = true;
 }
@@ -2121,7 +2135,7 @@ void GuiApplication::InitializeUi() {
   const auto last_presented = config_center_->GetLastPresentedRelease();
   auto sync_voice_shortcut_ui = [this]() {
     const std::string spec = config_center_->GetVoiceShortcutSpec();
-    std::string label = "Option（单按）";
+    std::string label = localization::Literal("Option（单按）", localization_language_index_);
     if (!spec.empty()) {
       const auto p = spec.rfind(':');
       if (p != std::string::npos && p + 1 < spec.size()) {
@@ -2191,21 +2205,8 @@ void GuiApplication::InitializeUi() {
     config_center_->SetVoiceShortcutIndex(0);
     sync_voice_shortcut_ui();
   });
-  for (auto* win : {&ui_->main, &ui_->wall}) {
-    (*win)->on_capture_toolkit_action([this](int mode) {
-      if (!ui_ || !ui_->capture_toolkit) return;
-      if (mode == static_cast<int>(CaptureMode::ScreenRecord)) {
-        ui_->capture_toolkit->ToggleRecording();
-      } else {
-        ui_->capture_toolkit->Trigger(static_cast<CaptureMode>(mode));
-      }
-    });
-    (*win)->on_open_capture_shortcut_settings([this]() {
-      if (ui_ && ui_->capture_toolkit) {
-        ui_->capture_toolkit->ShowShortcutSettings();
-      }
-    });
-  }
+  ConnectCaptureSettings();
+  ConnectClipSync();
   ui_->main->set_release_welcome_pending(
       last_presented.empty() || IsNewerVersion(last_presented, CROSSDESK_VERSION));
 #if defined(__APPLE__)
@@ -2392,7 +2393,8 @@ void GuiApplication::InitializeUi() {
         preview = ui_->staged_mobile_drops.front();
       }
       if (ui_->staged_mobile_drops.size() > 1) {
-        preview += " 等 " + std::to_string(ui_->staged_mobile_drops.size()) + " 个文件";
+        preview = localization::Format("{0} 等 {1} 个文件", localization_language_index_,
+            {preview, std::to_string(ui_->staged_mobile_drops.size())});
       }
       const auto ui_preview = UiText(preview);
       ui_->main->set_staged_drop_count(count);
@@ -2561,41 +2563,6 @@ void GuiApplication::InitializeSystemTray() {
   ui_->tray = std::make_unique<MacTray>(
       std::move(show_window), std::move(hide_window), std::move(open_settings),
       std::move(exit_app), "YunDesk", localization_language_index_);
-  ui_->capture_toolkit = std::make_unique<CaptureToolkit>();
-  ui_->capture_toolkit->SetClipboardBorrowing(
-      {[this]() { return clipboard_.BeginBorrow(); },
-       [this](uint64_t handled_change) { clipboard_.EndBorrow(handled_change); }});
-  ui_->capture_toolkit->Initialize(
-      {}, path_manager_ ? PathUtf8(path_manager_->GetConfigPath()) : std::string());
-  ui_->tray->SetCaptureActions(
-      [this](int mode) {
-        if (!ui_ || !ui_->capture_toolkit) return;
-        if (mode == static_cast<int>(CaptureMode::ScreenRecord)) {
-          ui_->capture_toolkit->ToggleRecording();
-        } else {
-          ui_->capture_toolkit->Trigger(static_cast<CaptureMode>(mode));
-        }
-      },
-      [this]() {
-        return ui_ && ui_->capture_toolkit && ui_->capture_toolkit->IsRecording();
-      },
-      [this](int mode) -> std::string {
-        if (!ui_ || !ui_->capture_toolkit) return {};
-        return ui_->capture_toolkit->HotkeyDisplayLabel(static_cast<CaptureMode>(mode));
-      },
-      [this]() {
-        if (ui_ && ui_->capture_toolkit) {
-          ui_->capture_toolkit->ShowShortcutSettings();
-        }
-      },
-      [this]() {
-        return ui_ && ui_->capture_toolkit && ui_->capture_toolkit->AutoTranslateSelection();
-      },
-      [this](bool enabled) {
-        if (ui_ && ui_->capture_toolkit) {
-          ui_->capture_toolkit->SetAutoTranslateSelection(enabled);
-        }
-      });
 #elif defined(__OHOS__)
   ui_->tray = std::make_unique<HarmonyTray>(
       std::move(show_window), std::move(hide_window), std::move(open_settings),
@@ -2606,6 +2573,572 @@ void GuiApplication::InitializeSystemTray() {
       std::move(open_settings), std::move(exit_app), "YunDesk",
       localization_language_index_);
 #endif
+#if defined(_WIN32) || defined(__APPLE__)
+  ui_->capture_toolkit = std::make_unique<CaptureToolkit>();
+  ui_->capture_toolkit->SetClipboardBorrowing(
+      {[this]() { return clipboard_.BeginBorrow(); },
+       [this](uint64_t handled_change) { clipboard_.EndBorrow(handled_change); }});
+  ui_->capture_toolkit->Initialize(
+      {}, path_manager_ ? PathUtf8(path_manager_->GetConfigPath()) : std::string());
+  ApplyTranslationService();
+  ui_->capture_toolkit->SetEnabled(config_center_->IsCaptureToolsEnabled());
+  const auto capture_enabled = [this] {
+    return ui_ && ui_->capture_toolkit && ui_->capture_toolkit->IsEnabled();
+  };
+  const auto trigger = [this](int mode) {
+    if (!ui_ || !ui_->capture_toolkit) return;
+    if (mode == static_cast<int>(CaptureMode::ScreenRecord)) {
+      ui_->capture_toolkit->ToggleRecording();
+    } else {
+      ui_->capture_toolkit->Trigger(static_cast<CaptureMode>(mode));
+    }
+  };
+  const auto is_recording = [this] {
+    return ui_ && ui_->capture_toolkit && ui_->capture_toolkit->IsRecording();
+  };
+  const auto shortcut_label = [this](int mode) -> std::string {
+    if (!ui_ || !ui_->capture_toolkit) return {};
+    return ui_->capture_toolkit->HotkeyDisplayLabel(static_cast<CaptureMode>(mode));
+  };
+  const auto open_capture_settings = [this] {
+    if (ui_ && ui_->capture_toolkit) ui_->capture_toolkit->ShowShortcutSettings();
+  };
+  const auto auto_translate = [this] {
+    return ui_ && ui_->capture_toolkit && ui_->capture_toolkit->AutoTranslateSelection();
+  };
+  const auto set_auto_translate = [this](bool enabled) {
+    if (ui_ && ui_->capture_toolkit) ui_->capture_toolkit->SetAutoTranslateSelection(enabled);
+  };
+#if defined(_WIN32)
+  ui_->tray->SetCaptureActions({capture_enabled, trigger, is_recording, shortcut_label,
+                                open_capture_settings, auto_translate, set_auto_translate});
+#else
+  ui_->tray->SetCaptureActions(trigger, is_recording, shortcut_label, open_capture_settings,
+                               auto_translate, set_auto_translate, capture_enabled);
+#endif
+#endif
+#endif
+}
+
+namespace {
+constexpr char kTranslationKeyName[] = "CrossDesk/TranslationModel";
+}  // namespace
+
+void GuiApplication::ConnectCaptureSettings() {
+#if defined(_WIN32) || defined(__APPLE__)
+  using Purpose = credential_store::Purpose;
+  for (auto* win : {&ui_->main, &ui_->wall}) {
+    const auto& settings = (*win)->global<ui::CaptureSettings>();
+    settings.set_available(true);
+#if defined(_WIN32)
+    settings.set_windows(true);
+#endif
+    settings.set_system_translation(CaptureToolkit::HasSystemTranslation());
+    settings.on_action([this](int mode) {
+      if (!ui_ || !ui_->capture_toolkit) return;
+      if (mode == static_cast<int>(CaptureMode::ScreenRecord)) {
+        ui_->capture_toolkit->ToggleRecording();
+      } else {
+        ui_->capture_toolkit->Trigger(static_cast<CaptureMode>(mode));
+      }
+    });
+    settings.on_open_shortcuts([this] {
+      if (ui_ && ui_->capture_toolkit) ui_->capture_toolkit->ShowShortcutSettings();
+    });
+    settings.on_enabled_changed([this](bool enabled) {
+      if (!ui_ || !ui_->capture_toolkit) return;
+      if (config_center_->SetCaptureToolsEnabled(enabled) == 0) {
+        ApplyTranslationService();
+        ui_->capture_toolkit->SetEnabled(enabled);
+      } else {
+        LOG_WARN("The switch of the capture tools could not be saved");
+      }
+      SyncCaptureSettings();
+    });
+
+    // The window asks and is told; `win` lives as long as the interface.
+    const auto typed = [this, win] {
+      const auto& fields = (*win)->global<ui::CaptureSettings>();
+      capture::TranslationSettings chosen;
+      chosen.source = static_cast<capture::TranslationSource>(std::clamp(fields.get_source(), 0, 2));
+      chosen.model = {std::string(fields.get_url()), std::string(fields.get_key()), std::string(fields.get_model())};
+      if (chosen.model.key.empty()) {
+        credential_store::Secret saved;
+        // Only for the address it was saved for.
+        if (chosen.model.url == config_center_->GetTranslationService().model_url &&
+            credential_store::Load(Purpose::TranslationModel, kTranslationKeyName, saved)) {
+          chosen.model.key = saved.text;
+        }
+      }
+      return chosen;
+    };
+    const auto tell = [this, win](bool good, const std::string& message) {
+      if (!ui_) return;
+      const auto& fields = (*win)->global<ui::CaptureSettings>();
+      fields.set_busy(false);
+      fields.set_message_good(good);
+      fields.set_message(UiText(message));
+    };
+    settings.on_open_dialog([this, win] {
+      const auto& fields = (*win)->global<ui::CaptureSettings>();
+      const auto& saved = config_center_->GetTranslationService();
+      fields.set_source(static_cast<int>(capture::ParseTranslationSource(saved.source)));
+      fields.set_url(UiText(saved.model_url));
+      fields.set_model(UiText(saved.model_name));
+      fields.set_key("");
+      bool missing = false;
+      credential_store::Secret key;
+      fields.set_key_saved(credential_store::Load(Purpose::TranslationModel, kTranslationKeyName, key, &missing));
+      fields.set_models(std::make_shared<slint::VectorModel<slint::SharedString>>());
+      fields.set_message("");
+      fields.set_busy(false);
+    });
+    settings.on_test([this, win, typed, tell] {
+      if (!ui_ || !ui_->capture_toolkit) return;
+      tell(true, localization::Tr("正在测试…"));
+      (*win)->global<ui::CaptureSettings>().set_busy(true);
+      ui_->capture_toolkit->TestTranslation(typed(), [tell](bool good, const std::string& message) {
+        tell(good, good ? localization::Tr("连接正常：{0}", {message}) : message);
+      });
+    });
+    settings.on_list_models([this, win, typed, tell] {
+      if (!ui_ || !ui_->capture_toolkit) return;
+      tell(true, localization::Tr("正在测试…"));
+      (*win)->global<ui::CaptureSettings>().set_busy(true);
+      ui_->capture_toolkit->ListTranslationModels(
+          typed().model, [this, win, tell](const std::vector<std::string>& models, const std::string& error) {
+            if (!ui_) return;
+            std::vector<slint::SharedString> names;
+            for (const auto& model : models) names.push_back(UiText(model));
+            (*win)->global<ui::CaptureSettings>().set_models(
+                std::make_shared<slint::VectorModel<slint::SharedString>>(std::move(names)));
+            tell(error.empty(), error.empty()
+                ? localization::Tr("已找到 {0} 个模型，请在下面选择", {std::to_string(models.size())}) : error);
+          });
+    });
+    settings.on_download_system_translation([this] {
+      if (ui_ && ui_->capture_toolkit) ui_->capture_toolkit->DownloadSystemTranslation();
+    });
+    settings.on_save([this, win, tell]() -> bool {
+      const auto& fields = (*win)->global<ui::CaptureSettings>();
+      const auto source = static_cast<capture::TranslationSource>(std::clamp(fields.get_source(), 0, 2));
+      ConfigCenter::TranslationService service = config_center_->GetTranslationService();
+      const std::string old_url = service.model_url;
+      service.source = capture::TranslationSourceName(source);
+      if (source == capture::TranslationSource::Model) {
+        service.model_url = std::string(fields.get_url());
+        service.model_name = std::string(fields.get_model());
+        std::string problem;
+        if (capture::ModelAddress(service.model_url, "models", &problem).empty()) {
+          tell(false, problem);
+          return false;
+        }
+        if (service.model_name.empty()) {
+          tell(false, localization::Tr("请填写大模型的模型名称"));
+          return false;
+        }
+        credential_store::Secret key;
+        key.text = std::string(fields.get_key());
+        // A key belongs to its service and must not go to another one.
+        const bool stored = !key.text.empty()
+            ? credential_store::Save(Purpose::TranslationModel, kTranslationKeyName, key)
+            : service.model_url == old_url ||
+                  credential_store::Remove(Purpose::TranslationModel, kTranslationKeyName);
+        if (!stored) {
+          tell(false, localization::Tr("无法保存 API Key，请重试"));
+          return false;
+        }
+      }
+      if (config_center_->SetTranslationService(service) != 0) {
+        tell(false, localization::Tr("保存失败"));
+        return false;
+      }
+      ApplyTranslationService();
+      SyncCaptureSettings();
+      return true;
+    });
+  }
+  SyncCaptureSettings();
+#endif
+}
+
+namespace {
+slint::Image DecodeClipPicture(const std::string& jpeg) {
+  int width = 0, height = 0, channels = 0;
+  const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+      jpeg.empty() ? nullptr
+                   : stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(jpeg.data()),
+                                           static_cast<int>(jpeg.size()), &width, &height,
+                                           &channels, 4),
+      stbi_image_free);
+  if (!pixels || width <= 0 || height <= 0 || width > 1024 || height > 1024) return {};
+  slint::SharedPixelBuffer<slint::Rgba8Pixel> buffer(width, height);
+  std::memcpy(buffer.begin(), pixels.get(), static_cast<size_t>(width) * height * 4);
+  return slint::Image(buffer);
+}
+bool ClipReady(const ClipSyncController::Card& card) {
+  return !card.waiting &&
+         (!card.transfer || card.transfer->state == clipsync::Transfer::State::Completed);
+}
+bool ClipReceiving(const ClipSyncController::Card& card) {
+  using State = clipsync::Transfer::State;
+  return card.transfer &&
+         (card.transfer->state == State::Receiving || card.transfer->state == State::Waiting ||
+          card.transfer->state == State::Paused);
+}
+}  // namespace
+
+void GuiApplication::ConnectClipSync() {
+  for (auto* win : {&ui_->main, &ui_->wall}) {
+    const auto& sync = (*win)->global<ui::ClipSync>();
+    sync.set_available(true);
+#if defined(_WIN32) || defined(__APPLE__)
+    sync.set_has_recordings(true);
+#endif
+    const auto change = [this](const std::function<void(ClipSyncOptions&)>& edit) {
+      auto options = clip_sync_.options();
+      edit(options);
+      options.asked = true;
+      if (!clip_sync_.SetOptions(options)) LOG_WARN("The clipboard sync settings were not saved");
+      ui_->clip_revision = UINT64_MAX;
+    };
+    sync.on_enabled_changed([change](bool enabled) {
+      change([enabled](ClipSyncOptions& options) { options.enabled = enabled; });
+    });
+    sync.on_answer_offer([change](bool enabled) {
+      change([enabled](ClipSyncOptions& options) { options.enabled = enabled; });
+    });
+    sync.on_pause([this](bool pause) {
+      if (pause) clip_sync_.Pause(60);
+      else clip_sync_.Resume();
+    });
+    sync.on_options_changed([this, win, change] {
+      const auto& fields = (*win)->global<ui::ClipSync>();
+      change([&](ClipSyncOptions& options) {
+        options.text = fields.get_text();
+        options.images = fields.get_images();
+        options.files = fields.get_files();
+        options.previews = fields.get_previews();
+        options.copy_recordings = fields.get_recordings();
+        if (clip_sync_.OtherNetworksAvailable())
+          options.other_networks = fields.get_other_networks();
+        options.fetch_files = fields.get_fetch() == 0   ? UINT64_MAX
+                              : fields.get_fetch() == 1 ? 256ull << 20
+                                                        : 0;
+      });
+    });
+    const auto service = [this] { return clip_sync_.service(); };
+    sync.on_device_enabled([service](slint::SharedString key, bool enabled) {
+      if (service()) service()->SetDeviceEnabled(std::string(key), enabled);
+    });
+    sync.on_confirm_device([service](slint::SharedString key) {
+      if (service()) service()->ConfirmDevice(std::string(key));
+    });
+    sync.on_unpair([service](slint::SharedString key) {
+      if (service()) service()->Unpair(std::string(key));
+    });
+    sync.on_set_pairing([service](bool open) {
+      if (!service()) return;
+      if (!open) service()->ConfirmPairing(false);
+      service()->SetPairingOpen(open);
+      if (open) service()->Retry();
+    });
+    sync.on_pair_with([service](slint::SharedString instance) {
+      if (service()) service()->PairWith(std::string(instance));
+    });
+    sync.on_answer_digits([service](bool same) {
+      if (service()) service()->ConfirmPairing(same);
+    });
+    sync.on_add_address([this, change](slint::SharedString text) {
+      std::string address;
+      unsigned port = 0;
+      if (!clipsync::ParseEndpoint(std::string(text), address, port)) return false;
+      // Without a port, look at all that the other device may have chosen.
+      const bool any = !std::string_view(text).ends_with(":" + std::to_string(port)) &&
+                       port == clipsync::TlsNetwork::kDefaultPort;
+      change([&](ClipSyncOptions& options) {
+        for (unsigned i = any ? clipsync::TlsNetwork::kPorts : 1; i-- > 0;) {
+          const auto endpoint = clipsync::FormatEndpoint(address, port + i);
+          std::erase(options.addresses, endpoint);
+          options.addresses.push_back(endpoint);
+        }
+        while (options.addresses.size() > 64) options.addresses.erase(options.addresses.begin());
+      });
+      return true;
+    });
+    sync.on_download([service](slint::SharedString item) {
+      if (service()) service()->Fetch(std::string(item));
+    });
+    sync.on_cancel([service](slint::SharedString item) {
+      if (service()) service()->Cancel(std::string(item));
+    });
+    sync.on_open([this](slint::SharedString item) { OpenClipItem(std::string(item)); });
+  }
+  ui_->clip_card = CreateClipCard(
+      [this](const std::string& item) {
+        for (const auto& card : clip_sync_.cards()) {
+          if (card.item.id != item || !clip_sync_.service()) continue;
+          if (ClipReceiving(card)) clip_sync_.service()->Cancel(item);
+          else if (card.waiting) clip_sync_.service()->Fetch(item);
+          else OpenClipItem(item);
+          return;
+        }
+      },
+      [this](const std::string& item) {
+        ui_->clip_card_closed = item;
+        ui_->clip_notice_until = {};
+        ui_->clip_card->Hide();
+      });
+  capture::RecordingReady::Set([this](const std::string& path, bool edited) {
+    slint::invoke_from_event_loop([this, path, edited] {
+      if (ui_ && clip_sync_.options().enabled && clip_sync_.options().copy_recordings)
+        clip_sync_.CopyRecording(path, edited);
+    });
+  });
+}
+
+void GuiApplication::OpenClipItem(const std::string& item) {
+  for (const auto& card : clip_sync_.cards()) {
+    if (card.item.id != item || card.files.empty()) continue;
+    const auto path = PathUtf8(card.files.front());
+#if defined(_WIN32)
+    const std::string url = "file:///" + path;
+#else
+    const std::string url = "file://" + path;
+#endif
+    std::string encoded;
+    for (const unsigned char c : url) {
+      static constexpr char kHex[] = "0123456789ABCDEF";
+      if (std::isalnum(c) || std::strchr("-_.~/:", c)) encoded += static_cast<char>(c == '\\' ? '/' : c);
+      else if (c == '\\') encoded += '/';
+      else (encoded += '%', encoded += kHex[c >> 4], encoded += kHex[c & 15]);
+    }
+    if (!SDL_OpenURL(encoded.c_str())) LOG_WARN("Cannot open a received file: {}", SDL_GetError());
+    return;
+  }
+}
+
+void GuiApplication::SyncClipSyncUi() {
+  using State = clipsync::DeviceStatus::State;
+  using clipsync::Transfer;
+  if (!ui_) return;
+  const auto now = std::chrono::steady_clock::now();
+  const int language = localization_language_index_;
+  const auto tr = [language](const char* text) { return localization::Literal(text, language); };
+  const auto tr1 = [language](const char* text, const std::string& value) {
+    return localization::Format(text, language, {value});
+  };
+  const auto& options = clip_sync_.options();
+
+  const auto title = [&](const clipsync::Item& item) -> std::string {
+    if (item.kind == clipsync::Kind::Text) return item.preview.text;
+    if (item.kind == clipsync::Kind::Image) {
+      std::string text = tr("图片");
+      if (item.preview.width)
+        text += " " + std::to_string(item.preview.width) + "×" + std::to_string(item.preview.height);
+      return text;
+    }
+    if (item.preview.names.size() == 1) return item.preview.names[0];
+    return tr1("{0} 个文件", std::to_string(std::max<size_t>(item.count, item.preview.names.size())));
+  };
+  const auto detail = [&](const ClipSyncController::Card& card) -> std::string {
+    const auto& item = card.item;
+    if (card.transfer && card.transfer->state == Transfer::State::Failed)
+      return tr(card.transfer->error == Transfer::Error::NoSpace
+                    ? "磁盘空间不足"
+                    : "接收失败，对方可能已离线或文件已改动");
+    if (ClipReceiving(card)) {
+      const auto percent = card.transfer->total
+                               ? card.transfer->done * 100 / card.transfer->total : 0;
+      return tr1("正在接收 {0}", std::to_string(percent) + "%") + " · " +
+             SessionChatController::FormatSize(item.size);
+    }
+    std::string text = tr1("来自 {0}", card.device);
+    if (item.preview.duration_ms) {
+      const auto seconds = item.preview.duration_ms / 1000;
+      char length[32];
+      std::snprintf(length, sizeof(length), "%d:%02d", static_cast<int>(seconds / 60),
+                    static_cast<int>(seconds % 60));
+      text += std::string(" · ") + length;
+    }
+    if (item.kind != clipsync::Kind::Text)
+      text += " · " + SessionChatController::FormatSize(item.size);
+    return text;
+  };
+
+  // The card. It follows every transfer, so it is not tied to the revision.
+  for (auto& notice : clip_sync_.TakeNotices()) {
+    ui_->clip_notice = std::move(notice);
+    ui_->clip_notice_until = now + 6s;
+  }
+  if (ui_->clip_card) {
+    ClipCardView view;
+    if (now < ui_->clip_notice_until) {
+      using Kind = ClipSyncController::Notice::Kind;
+      const auto& notice = ui_->clip_notice;
+      view.id = "notice";
+      view.title = tr("跨设备复制粘贴");
+      view.detail = notice.kind == Kind::Joined ? tr1("{0} 已加入跨设备复制粘贴", notice.device)
+          : notice.kind == Kind::KeyChanged ? tr1("{0} 的密钥变了，已停止与它同步", notice.device)
+          : tr1("有 {0} 个项目没有复制：快捷方式或没有读取权限", std::to_string(notice.count));
+    } else if (options.previews && !clip_sync_.cards().empty()) {
+      const auto& card = clip_sync_.cards().front();
+      const bool active = ClipReceiving(card);
+      const auto age = now - card.changed;
+      // Small transfers are over before anybody could read about them.
+      const bool show = card.item.kind != clipsync::Kind::Text &&
+                        card.item.id != ui_->clip_card_closed &&
+                        (active ? age > 300ms : age < (card.waiting ? 10s : 4s));
+      if (show || (ui_->clip_card->Hovered() && card.item.id != ui_->clip_card_closed)) {
+        view.id = card.item.id;
+        view.title = title(card.item);
+        view.detail = detail(card);
+        if (ClipReady(card)) view.detail += std::string(" · ") + tr("可以直接粘贴了");
+        view.thumbnail = card.item.preview.thumbnail;
+        if (active && card.transfer->total)
+          view.progress = static_cast<double>(card.transfer->done) / card.transfer->total;
+        view.button = tr(active ? "取消" : card.waiting ? "下载" : card.files.empty() ? "" : "打开");
+      }
+    }
+    if (view.id.empty()) ui_->clip_card->Hide();
+    else ui_->clip_card->Show(view);
+  }
+
+  // Asked once, as soon as there is another device to share with.
+  if (!options.enabled && !options.asked && public_account_ && public_account_->IsSignedIn() &&
+      ui_->main->window().is_visible() && !ui_->main->global<ui::ClipSync>().get_offer_open()) {
+    size_t others = 0;
+    const auto own = public_account_->LocalDeviceKey();
+    for (const auto& device : public_account_->CloudDevices())
+      if (device.device_key.rfind("saved-", 0) != 0 && device.device_key != own) ++others;
+    if (others) {
+      const auto& sync = ui_->main->global<ui::ClipSync>();
+      sync.set_offer_count(UiText(std::to_string(others)));
+      sync.set_offer_open(true);
+    }
+  }
+
+  const bool other_networks = clip_sync_.OtherNetworksAvailable();  // Depends on the server.
+  const auto revision =
+      (clip_sync_.revision() * 64 + static_cast<uint64_t>(language)) * 2 + other_networks;
+  if (revision == ui_->clip_revision) return;
+  ui_->clip_revision = revision;
+
+  std::vector<ui::ClipSyncDevice> devices;
+  size_t linked = 0;
+  for (const auto& status : clip_sync_.devices()) {
+    ui::ClipSyncDevice row;
+    row.key = UiText(status.device.key);
+    row.name = UiText(status.device.name.empty() ? "YunDesk" : status.device.name);
+    row.enabled = status.device.enabled;
+    row.paired = status.device.relation == clipsync::Relation::Paired;
+    row.confirm = status.state == State::KeyChanged;
+    row.tone = status.state == State::Linked ? 1
+               : status.state == State::KeyChanged || status.state == State::AccountUnreachable ? 2 : 0;
+    linked += status.state == State::Linked;
+    row.status = UiText(tr(status.state == State::Linked
+                               ? status.across_networks ? "已连接（不同网络）" : "已连接"
+                           : status.state == State::Off        ? "已关闭同步"
+                           : status.state == State::KeyChanged ? "密钥已变化，请确认是不是你的设备"
+                           : status.state == State::Background ? "手机在后台，打开 YunDesk 后同步"
+                           : status.state == State::Connecting ? "正在连接…"
+                           : status.state == State::AccountUnreachable ? "连不上账号服务"
+                           : status.state == State::NoDirectPath
+                               ? "不在同一网络，这两个网络之间无法直连"
+                                                               : "未找到，可能不在同一网络"));
+    devices.push_back(std::move(row));
+  }
+  std::vector<ui::ClipSyncNearby> nearby;
+  const auto& pairing = clip_sync_.pairing();
+  for (const auto& candidate : pairing.nearby)
+    nearby.push_back({UiText(candidate.instance), UiText(candidate.name)});
+  std::vector<ui::ClipSyncItem> items;
+  std::map<std::string, slint::Image> pictures;
+  for (const auto& card : clip_sync_.cards()) {
+    ui::ClipSyncItem row;
+    const auto& id = card.item.id;
+    const auto known = ui_->clip_pictures.find(id);
+    pictures[id] = known != ui_->clip_pictures.end() ? known->second
+                                                     : DecodeClipPicture(card.item.preview.thumbnail);
+    row.id = UiText(id);
+    row.title = UiText(title(card.item));
+    row.detail = UiText(detail(card));
+    row.picture = pictures[id];
+    row.download = card.waiting;
+    row.receiving = ClipReceiving(card);
+    row.can_open = ClipReady(card) && !card.files.empty();
+    items.push_back(std::move(row));
+  }
+  ui_->clip_pictures = std::move(pictures);
+
+  const bool unlisted = ui_->clip_unlisted_since != std::chrono::steady_clock::time_point{} &&
+                        now - ui_->clip_unlisted_since > 2min;
+  const std::string status = clip_sync_.Paused() ? tr("已暂停")
+      : linked ? tr1("已连接 {0} 台设备", std::to_string(linked))
+      : clip_sync_.NetworkRefused()
+          ? tr("系统没有允许 YunDesk 使用本地网络，请在系统设置的“隐私与安全性”里打开")
+      : unlisted ? tr("账号服务暂不支持自动识别，请先配对") : tr("没有已连接的设备");
+  using SignIn = clipsync::Carrier::SignIn;
+  const std::string network_note =
+      !other_networks ? std::string{}
+      : clip_sync_.SignInState() == SignIn::Unreachable
+          ? tr("暂时连不上服务器，稍后会自动重试")
+      : clip_sync_.SignInState() == SignIn::Refused
+          ? tr("服务器没有接受剪贴板同步的登录，稍后会自动重试")
+      : clip_sync_.OfficialAllowed() && IsUsingOfficialPublicService()
+          ? tr("设备不在同一个网络时也能同步：能直连就直连，连不上时经官方服务器中转，内容端到端加密。两台设备要先在同一个网络里连上一次。")
+          : std::string{};
+  for (auto* win : {&ui_->main, &ui_->wall}) {
+    const auto& sync = (*win)->global<ui::ClipSync>();
+    sync.set_other_networks_note(UiText(network_note));
+    sync.set_enabled(options.enabled);
+    sync.set_paused(clip_sync_.Paused());
+    sync.set_status(UiText(status));
+    sync.set_text(options.text);
+    sync.set_images(options.images);
+    sync.set_files(options.files);
+    sync.set_previews(options.previews);
+    sync.set_recordings(options.copy_recordings);
+    sync.set_other_networks(options.other_networks && other_networks);
+    sync.set_other_networks_available(other_networks);
+    sync.set_fetch(options.fetch_files == 0 ? 2 : options.fetch_files == UINT64_MAX ? 0 : 1);
+    sync.set_devices(std::make_shared<slint::VectorModel<ui::ClipSyncDevice>>(devices));
+    sync.set_nearby(std::make_shared<slint::VectorModel<ui::ClipSyncNearby>>(nearby));
+    sync.set_items(std::make_shared<slint::VectorModel<ui::ClipSyncItem>>(items));
+    sync.set_pairing(pairing.open);
+    sync.set_digits(UiText(pairing.digits));
+    sync.set_peer(UiText(pairing.peer_name));
+    sync.set_confirmed(pairing.confirmed);
+  }
+}
+
+void GuiApplication::SyncCaptureSettings() {
+#if defined(_WIN32) || defined(__APPLE__)
+  for (auto* win : {&ui_->main, &ui_->wall}) {
+    const auto& settings = (*win)->global<ui::CaptureSettings>();
+    settings.set_enabled(config_center_->IsCaptureToolsEnabled());
+    settings.set_saved_source(
+        static_cast<int>(capture::ParseTranslationSource(config_center_->GetTranslationService().source)));
+  }
+#endif
+}
+
+void GuiApplication::ApplyTranslationService() {
+#if defined(_WIN32) || defined(__APPLE__)
+  if (!ui_ || !ui_->capture_toolkit) return;
+  const auto& saved = config_center_->GetTranslationService();
+  capture::TranslationSettings settings;
+  settings.source = capture::ParseTranslationSource(saved.source);
+  settings.model.url = saved.model_url;
+  settings.model.model = saved.model_name;
+  // The password store is left alone while nobody translates.
+  if (settings.source == capture::TranslationSource::Model && config_center_->IsCaptureToolsEnabled()) {
+    credential_store::Secret key;
+    if (credential_store::Load(credential_store::Purpose::TranslationModel, kTranslationKeyName, key)) {
+      settings.model.key = key.text;
+    }
+  }
+  ui_->capture_toolkit->SetTranslation(settings);
 #endif
 }
 
@@ -2691,7 +3224,6 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
       config_center_->IsEnablePrivacyScreen());
   main->set_privacy_local_unlock_allowed(config_center_->IsPrivacyLocalUnlockAllowed());
 #ifdef __APPLE__
-  main->set_capture_toolkit_available(true);
   main->set_auto_virtual_display_available(true);
   main->set_auto_virtual_display(config_center_->IsAutoVirtualDisplay());
   main->set_immersive_fullscreen_available(true);
@@ -2916,7 +3448,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   main->on_copy_share_code([this, main] {
     const std::string local_id = CompactPeerId(client_id_);
     if (!gallery::Workspace::ValidId(local_id) || !config_center_ || !public_account_) {
-      main->invoke_show_share_code_notice(UiText("当前设备未就绪，请稍后重试"), true);
+      main->invoke_show_share_code_notice(Localized("当前设备未就绪，请稍后重试"), true);
       return false;
     }
     const auto [self_hosted, configured_host, configured_port] =
@@ -2938,7 +3470,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   main->on_copy_latest_share_code([this](slint::SharedString code) {
     const std::string raw(code);
     if (raw.empty()) return false;
-    const std::string text = ShareCodeClipboardText(raw);
+    const std::string text = ShareCodeClipboardText(raw, localization_language_index_);
     if (SDL_SetClipboardText(text.c_str())) return true;
 #ifndef __OHOS__
     if (Clipboard::SetText(text)) return true;
@@ -3372,7 +3904,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     main->set_account_confirm_delete(false);
     if (public_account_ && public_account_->IsSignedIn()) {
       main->set_account_signed_in(true);
-      main->set_account_signed_in_email(UiText(public_account_->SignedInEmail()));
+      main->set_account_signed_in_email(Localized(public_account_->SignedInEmail()));
     } else {
       main->set_account_signed_in(false);
       if (public_account_) {
@@ -3406,7 +3938,9 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     if (!public_account_) return;
     main->set_account_feedback("");
     main->set_account_feedback_error(false);
-    const std::string lang = (localization_language_index_ == 1) ? "en-US" : "zh-Hans";
+    const std::string lang =
+        localization::GetSupportedLanguages()[localization::detail::ClampLanguageIndex(
+            localization_language_index_)].code;
     public_account_->SendCodeAsync(std::string(email), lang);
     SyncMainWindow();
   });
@@ -3459,7 +3993,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   main->on_account_cancel_browser_login([this, main] {
     if (!public_account_) return;
     public_account_->CancelBrowserOAuth();
-    main->set_account_feedback(UiText("已取消浏览器授权登录"));
+    main->set_account_feedback(Localized("已取消浏览器授权登录"));
     main->set_account_feedback_error(false);
     SyncMainWindow();
   });
@@ -3474,11 +4008,11 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       return;
     }
     if (SwitchToOfficialPublicService()) {
-      main->set_account_feedback(UiText("已切换至官方公共服务"));
+      main->set_account_feedback(Localized("已切换至官方公共服务"));
       main->set_account_feedback_error(false);
       SyncMainWindow();
     } else {
-      main->set_account_feedback(UiText("保存服务配置失败，请重试"));
+      main->set_account_feedback(Localized("保存服务配置失败，请重试"));
       main->set_account_feedback_error(true);
     }
   });
@@ -3504,7 +4038,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     main->set_account_custom_host("");
     main->set_account_custom_port("9099");
     main->set_account_self_hosted_locked(true);
-    main->set_account_feedback(UiText("已加密保存并切换至自有服务器（域名与端口已隐藏保护）"));
+    main->set_account_feedback(Localized("已加密保存并切换至自有服务器（域名与端口已隐藏保护）"));
     main->set_account_feedback_error(false);
     SyncMainWindow();
     return true;
@@ -3532,7 +4066,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     if (target_port <= 0 || target_port > 65535) target_port = 9099;
     const std::string code = endpoint_shield::EncryptEndpoint(target_host, target_port, false);
     if (code.empty()) {
-      main->set_account_feedback(UiText("生成加密接入码失败"));
+      main->set_account_feedback(Localized("生成加密接入码失败"));
       main->set_account_feedback_error(true);
       return;
     }
@@ -3540,7 +4074,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
 #ifndef __OHOS__
     if (!copied) copied = Clipboard::SetText(code);
 #endif
-    main->set_account_feedback(UiText(
+    main->set_account_feedback(Localized(
         copied ? "已复制加密接入码（粘贴至其他设备服务器地址框即可免暴露域名连接）"
                : "剪贴板写入失败，请重试"));
     main->set_account_feedback_error(!copied);
@@ -3569,7 +4103,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     main->set_account_custom_host("");
     main->set_account_custom_port("9099");
     main->set_account_self_hosted_locked(true);
-    main->set_account_feedback(UiText("已切换回已加密保存的自有服务器"));
+    main->set_account_feedback(Localized("已切换回已加密保存的自有服务器"));
     main->set_account_feedback_error(false);
     SyncMainWindow();
   });
@@ -3687,11 +4221,9 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
 #endif
     if (ok) {
       main->invoke_show_share_code_notice(
-          UiText(localization::Literal("已复制局域网直连地址：",
-                                       localization_language_index_) +
-                 url +
-                 localization::Literal("（同一 Wi-Fi/局域网或 Tailscale 下浏览器打开，跨外网请用 9 位本机 ID）",
-                                       localization_language_index_)),
+          UiText(localization::Format(
+              "已复制局域网直连地址：{0}（同一 Wi-Fi/局域网或 Tailscale 下浏览器打开，跨外网请用 9 位本机 ID）",
+              localization_language_index_, {url})),
           false);
     } else {
       main->invoke_show_share_code_notice(
@@ -4232,7 +4764,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     props->display_merge_pending_.store(true, std::memory_order_release);
     props->display_merge_wanted_ = merge;
     if (merge) CloseSplitDisplay(view);
-    view.window->invoke_show_ime_toast(UiText(merge ? "正在合为一屏…" : "正在恢复多屏…"));
+    view.window->invoke_show_ime_toast(Localized(merge ? "正在合为一屏…" : "正在恢复多屏…"));
   });
   // The right pane controls its display directly (normalized coordinates).
   stream->on_split_pointer_input([&view](int button, int kind, float x, float y) {
@@ -4597,7 +5129,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     const std::string payload = nlohmann::json{{"type", "yundesk_switch_ime"}}.dump();
     if (MiniRtcSendReliableDataFrame(props->peer_, payload.data(), payload.size(),
                                      props->control_data_label_.c_str()) == 0) {
-      view.window->invoke_show_ime_toast(UiText("正在切换远端输入法…"));
+      view.window->invoke_show_ime_toast(Localized("正在切换远端输入法…"));
     }
   });
   stream->on_toggle_fullscreen([this, &view] {
@@ -4996,6 +5528,9 @@ void GuiApplication::Tick() {
   }
   clipboard_.HandleLocalUpdate(clipboard_update);
   clipboard_.ApplyPendingRemoteText();
+  SyncClipDevices();
+  clip_sync_.Tick(clipboard_update == ClipboardController::LocalUpdate::ExternalChange);
+  SyncClipSyncUi();
   chat_.Poll();
   SyncSessionChatUi();
   SyncRemoteTerminalUi();
@@ -5116,7 +5651,7 @@ void GuiApplication::Tick() {
           const std::string payload = nlohmann::json{{"type", "yundesk_switch_ime"}}.dump();
           if (MiniRtcSendReliableDataFrame(props->peer_, payload.data(), payload.size(),
                                            props->control_data_label_.c_str()) == 0) {
-            target_stream->window->invoke_show_ime_toast(UiText("正在切换远端输入法…"));
+            target_stream->window->invoke_show_ime_toast(Localized("正在切换远端输入法…"));
           }
         }
       }
@@ -5176,7 +5711,7 @@ void GuiApplication::Tick() {
     ui_->main->set_release_welcome_open(true);
     auto sync_voice_shortcut_ui = [this]() {
     const std::string spec = config_center_->GetVoiceShortcutSpec();
-    std::string label = "Option（单按）";
+    std::string label = localization::Literal("Option（单按）", localization_language_index_);
     if (!spec.empty()) {
       const auto p = spec.rfind(':');
       if (p != std::string::npos && p + 1 < spec.size()) {
@@ -5246,21 +5781,7 @@ void GuiApplication::Tick() {
     config_center_->SetVoiceShortcutIndex(0);
     sync_voice_shortcut_ui();
   });
-  for (auto* win : {&ui_->main, &ui_->wall}) {
-    (*win)->on_capture_toolkit_action([this](int mode) {
-      if (!ui_ || !ui_->capture_toolkit) return;
-      if (mode == static_cast<int>(CaptureMode::ScreenRecord)) {
-        ui_->capture_toolkit->ToggleRecording();
-      } else {
-        ui_->capture_toolkit->Trigger(static_cast<CaptureMode>(mode));
-      }
-    });
-    (*win)->on_open_capture_shortcut_settings([this]() {
-      if (ui_ && ui_->capture_toolkit) {
-        ui_->capture_toolkit->ShowShortcutSettings();
-      }
-    });
-  }
+  ConnectCaptureSettings();
   ui_->main->set_release_welcome_pending(false);
     if (config_center_->SetLastPresentedRelease(CROSSDESK_VERSION) != 0) {
       LOG_WARN("Could not persist the displayed release version");
@@ -5408,7 +5929,7 @@ bool GuiApplication::SwitchToSelfHostedServer(const std::string& raw_host,
     effective_port = std::to_string(dec->second);
   } else if (endpoint_shield::LooksLikeEncryptedEndpoint(raw_host)) {
     if (error_out) {
-      *error_out = "加密接入码无效或已损坏，请重新复制";
+      *error_out = localization::Literal("加密接入码无效或已损坏，请重新复制", localization_language_index_);
     }
     return false;
   }
@@ -5434,7 +5955,7 @@ bool GuiApplication::SwitchToSelfHostedServer(const std::string& raw_host,
   const std::string normalized_host = std::string(address.host) + address.target;
   if (normalized_host == kOfficialPublicSignalHost) {
     if (error_out) {
-      *error_out = "官方公共服务请切回左侧「官方公共服务」通过邮箱验证码登录";
+      *error_out = localization::Literal("官方公共服务请切回左侧「官方公共服务」通过邮箱验证码登录", localization_language_index_);
     }
     return false;
   }
@@ -5482,6 +6003,10 @@ bool GuiApplication::SwitchToSelfHostedServer(const std::string& raw_host,
   return true;
 }
 
+slint::SharedString GuiApplication::Localized(const std::string& message) const {
+  return UiText(localization::Translate(message, localization_language_index_));
+}
+
 void GuiApplication::SyncCloudDevicesModel() {
   if (!ui_ || !public_account_) return;
   const std::string local_id = CompactPeerId(client_id_);
@@ -5509,11 +6034,8 @@ void GuiApplication::SyncCloudDevicesModel() {
     item.formatted_id = UiText(FormatRemotePeerIdInput(d.peer_id));
     item.device_name = UiText(d.device_name);
     item.platform = UiText(d.platform);
-    const std::string server_label =
-        (d.signal_host == kOfficialPublicSignalHost)
-            ? std::string("官方公共服务")
-            : std::string("自有服务器部署");
-    item.server_label = UiText(server_label);
+    item.server_label = Localized(d.signal_host == kOfficialPublicSignalHost
+                                      ? "官方公共服务" : "自有服务器部署");
     item.signal_host = UiText(d.signal_host);
     item.signal_port = d.signal_port;
     bool eff_online = d.online;
@@ -5638,6 +6160,42 @@ void GuiApplication::ReportLocalDeviceToCloud(bool force) {
   }
 }
 
+void GuiApplication::SyncClipDevices() {
+  using clipsync::Roster;
+  if (!public_account_) return;
+  clip_sync_.SetAccountName(public_account_->VerifiedEmail(), public_account_->SignedInUid());
+  PublicAccountClient::ClipIdentity identity;
+  if (const auto key = clip_sync_.public_key(); clip_sync_.options().enabled && !key.empty()) {
+    identity.public_key = key;
+    identity.entry_key = Roster::PlaceholderKey(ClipSyncController::Platform(), key);
+    identity.entry_host = Roster::PlaceholderHost(key);
+    identity.device_name = ClipSyncController::ComputerName();
+    identity.meeting = clip_sync_.self_meeting();
+  }
+  public_account_->SetClipIdentity(std::move(identity));
+  uint64_t revision = 0;
+  const auto entries = public_account_->ClipEntries(&revision);
+  if (revision == clip_account_revision_) return;
+  clip_account_revision_ = revision;
+  if (!entries) {
+    if (!public_account_->IsSignedIn()) clip_sync_.SetAccountDevices(std::nullopt);
+    return;
+  }
+  std::vector<Roster::AccountEntry> devices;
+  bool listed = !clip_sync_.options().enabled;
+  for (const auto& entry : *entries) {
+    devices.push_back(
+        {entry.device_key, entry.identity_key, entry.device_name, entry.platform, entry.meeting});
+    listed = listed || Roster::EntryKey(devices.back()) == clip_sync_.public_key();
+  }
+  if (ui_) {
+    if (listed) ui_->clip_unlisted_since = {};
+    else if (ui_->clip_unlisted_since == std::chrono::steady_clock::time_point{})
+      ui_->clip_unlisted_since = std::chrono::steady_clock::now();
+  }
+  clip_sync_.SetAccountDevices(std::move(devices));
+}
+
 void GuiApplication::PollPublicAccount() {
   SyncPublicAccountGate();
   if (!public_account_) return;
@@ -5722,32 +6280,32 @@ void GuiApplication::PollPublicAccount() {
     for (const auto& main : {ui_->main, ui_->wall}) {
       switch (ev.kind) {
         case PublicAccountClient::EventKind::kCodeSent:
-          main->set_account_feedback(UiText(
+          main->set_account_feedback(Localized(
               ev.reason == "PHONE" ? "短信验证码已发送，请注意查收"
                                    : "验证码已发送至邮箱，请查收"));
           main->set_account_feedback_error(false);
           break;
         case PublicAccountClient::EventKind::kVerified:
           main->set_account_code_input("");
-          main->set_account_feedback(UiText("云磁统一账户登录成功，正在同步「我的设备」…"));
+          main->set_account_feedback(Localized("云磁统一账户登录成功，正在同步「我的设备」…"));
           main->set_account_feedback_error(false);
           break;
         case PublicAccountClient::EventKind::kSignedOut:
-          main->set_account_feedback(UiText("已退出统一账户登录"));
+          main->set_account_feedback(Localized("已退出统一账户登录"));
           main->set_account_feedback_error(false);
           break;
         case PublicAccountClient::EventKind::kAccountDeleted:
-          main->set_account_feedback(UiText("已移除 YunDesk 应用授权并退出登录"));
+          main->set_account_feedback(Localized("已移除 YunDesk 应用授权并退出登录"));
           main->set_account_feedback_error(false);
           break;
         case PublicAccountClient::EventKind::kSessionExpired:
-          main->set_account_feedback(UiText("登录状态已失效，请重新登录云磁统一账户"));
+          main->set_account_feedback(Localized("登录状态已失效，请重新登录云磁统一账户"));
           main->set_account_feedback_error(true);
           break;
         case PublicAccountClient::EventKind::kSsoReady:
           break;
         case PublicAccountClient::EventKind::kOAuthPending:
-          main->set_account_feedback(UiText(ev.message));
+          main->set_account_feedback(Localized(ev.message));
           main->set_account_feedback_error(false);
           break;
         case PublicAccountClient::EventKind::kDevicesUpdated:
@@ -5757,7 +6315,7 @@ void GuiApplication::PollPublicAccount() {
           bool copied = false;
           if (!ev.pass_code.empty()) {
             main->set_latest_share_code(UiText(ev.pass_code));
-            const std::string share_text = ShareCodeClipboardText(ev.pass_code);
+            const std::string share_text = ShareCodeClipboardText(ev.pass_code, localization_language_index_);
             copied = SDL_SetClipboardText(share_text.c_str());
 #ifndef __OHOS__
             if (!copied) copied = Clipboard::SetText(share_text);
@@ -5765,12 +6323,14 @@ void GuiApplication::PollPublicAccount() {
           }
           if (copied) {
             main->invoke_show_share_code_notice(
-                UiText("已复制跨服码 " + ev.pass_code + " 和下载链接，直接发给对方即可"), false);
+                UiText(localization::Format("已复制跨服码 {0} 和下载链接，直接发给对方即可",
+                                            localization_language_index_, {ev.pass_code})), false);
           } else if (!ev.pass_code.empty()) {
             main->invoke_show_share_code_notice(
-                UiText("已生成跨服码 " + ev.pass_code + "（剪贴板写入失败，请点击复制）"), true);
+                UiText(localization::Format("已生成跨服码 {0}（剪贴板写入失败，请点击复制）",
+                                            localization_language_index_, {ev.pass_code})), true);
           } else {
-            main->invoke_show_share_code_notice(UiText(ev.message), false);
+            main->invoke_show_share_code_notice(Localized(ev.message), false);
           }
           break;
         }
@@ -5779,10 +6339,10 @@ void GuiApplication::PollPublicAccount() {
           break;
         case PublicAccountClient::EventKind::kPassError:
           main->set_share_code_pending(false);
-          main->invoke_show_share_code_notice(UiText(ev.message), true);
+          main->invoke_show_share_code_notice(Localized(ev.message), true);
           break;
         case PublicAccountClient::EventKind::kError:
-          main->set_account_feedback(UiText(localize_reason(ev.reason, ev.message)));
+          main->set_account_feedback(Localized(localize_reason(ev.reason, ev.message)));
           main->set_account_feedback_error(true);
           break;
         case PublicAccountClient::EventKind::kIdle:
@@ -6386,6 +6946,7 @@ void GuiApplication::UpdateLocalization() {
   if (!ui_ || ui_->localized_language == language) {
     return;
   }
+  localization::CurrentLanguage() = language;
   const auto& locale = localization::GetSupportedLanguages()[language].code;
 #if _WIN32
   ConfigureWindowsSlintFontFallback(locale);
@@ -6407,7 +6968,14 @@ void GuiApplication::UpdateLocalization() {
   for (auto& [_, view] : ui_->streams)
     ui_localization::ApplyStreamWindowStrings(view.window, language);
   for (auto& [_, browser] : ui_->file_browsers)
-    browser->UpdateActionLabels(language);
+    browser->SetLanguage(language);
+  if (ui_->chat_window) ui_localization::ApplyLiterals(*ui_->chat_window, language);
+  if (ui_->terminal_window) ui_localization::ApplyLiterals(*ui_->terminal_window, language);
+  if (config_center_->GetVoiceShortcutSpec().empty())
+    ui_->main->set_voice_shortcut_label(Localized("Option（单按）"));
+  // Rows that carry translated labels.
+  need_to_send_recent_connections_ = true;
+  SyncCloudDevicesModel();
   ui_->localized_language = language;
 }
 
@@ -6579,11 +7147,11 @@ void GuiApplication::SyncMainWindow() {
     main->set_account_using_public_service(using_pub);
     main->set_account_signed_in(signed_in);
     main->set_account_signed_in_email(
-        UiText(signed_in ? public_account_->SignedInEmail() : std::string{}));
+        Localized(signed_in ? public_account_->SignedInEmail() : std::string{}));
     const bool has_sso = !signed_in && public_account_ && public_account_->HasSsoCandidate();
     main->set_account_has_sso_candidate(has_sso);
     main->set_account_sso_label(
-        UiText(has_sso ? public_account_->SsoCandidateLabel() : std::string{}));
+        Localized(has_sso ? public_account_->SsoCandidateLabel() : std::string{}));
     main->set_account_oauth_waiting(
         public_account_ && public_account_->IsOAuthWaiting());
     main->set_account_cooldown_seconds(
@@ -8076,9 +8644,11 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       ime_toast.swap(props->pending_ime_toast_);
       notice.swap(props->pending_host_notice_);
     }
-    if (!notice.empty()) stream->invoke_show_ime_toast(UiText(notice));
+    if (!notice.empty()) stream->invoke_show_ime_toast(Localized(notice));
     if (!ime_toast.empty()) {
-      stream->invoke_show_ime_toast(UiText("远端输入法：" + ime_toast));
+      stream->invoke_show_ime_toast(UiText(localization::Format(
+          "远端输入法：{0}", localization_language_index_,
+          {localization::Translate(ime_toast, localization_language_index_)})));
     }
   }
   stream->set_service_warning(UiText(
@@ -8883,17 +9453,18 @@ void GuiApplication::OpenSessionChat(const std::string& remote) {
   if (!ui_->chat_window) {
     ui_->chat_window = ui::SessionChatWindow::create();
     auto& win = *ui_->chat_window;
+    ui_localization::ApplyLiterals(win, localization_language_index_);
     win->set_items(ui_->chat_model);
     win->on_send_text([this](slint::SharedString text, bool auto_paste) {
       if (ui_->chat_remote_id.empty()) return;
       if (chat_.SendText(ui_->chat_remote_id, std::string(text), auto_paste)) {
-        (*ui_->chat_window)->set_status_hint(UiText(auto_paste ? "已发送并粘贴到对方框" : "已发送"));
+        (*ui_->chat_window)->set_status_hint(Localized(auto_paste ? "已发送并粘贴到对方框" : "已发送"));
       }
     });
     win->on_send_clipboard([this](bool auto_paste) {
       if (ui_->chat_remote_id.empty()) return;
       const bool ok = chat_.SendFromClipboard(ui_->chat_remote_id, auto_paste);
-      (*ui_->chat_window)->set_status_hint(UiText(
+      (*ui_->chat_window)->set_status_hint(Localized(
           ok ? (auto_paste ? "已发送剪贴板并贴进对方框" : "已发送剪贴板内容")
              : "当前剪贴板为空或无可用内容"));
     });
@@ -8909,7 +9480,7 @@ void GuiApplication::OpenSessionChat(const std::string& remote) {
 #endif
       const bool ok = chat_.SendFromClipboard(ui_->chat_remote_id, auto_paste);
       if (ok && ui_->chat_window) {
-        (*ui_->chat_window)->set_status_hint(UiText(
+        (*ui_->chat_window)->set_status_hint(Localized(
             auto_paste ? "已粘贴发送截图/文件并自动贴进对方框" : "已粘贴发送截图/文件"));
       }
       return ok;
@@ -8917,12 +9488,12 @@ void GuiApplication::OpenSessionChat(const std::string& remote) {
     win->on_pick_and_send_file([this](bool auto_paste) {
       if (ui_->chat_remote_id.empty()) return;
       const std::string target_remote = ui_->chat_remote_id;
-      OpenFileDialog("选择要发送的图片 / 视频 / 文件",
+      OpenFileDialog(localization::Literal("选择要发送的图片 / 视频 / 文件", localization_language_index_),
           [this, target_remote, auto_paste](std::string chosen) {
             if (chosen.empty()) return;
             const bool ok = chat_.SendFile(target_remote, chosen, "", auto_paste);
             if (ui_->chat_window) {
-              (*ui_->chat_window)->set_status_hint(UiText(
+              (*ui_->chat_window)->set_status_hint(Localized(
                   ok ? (auto_paste ? "正在传输并准备贴进对方框…" : "已加入发送队列")
                      : "发送失败，请检查连接状态"));
             }
@@ -8932,10 +9503,10 @@ void GuiApplication::OpenSessionChat(const std::string& remote) {
       if (ui_->chat_remote_id.empty()) return;
       if (chat_.IsRecording()) {
         chat_.StopRecording();
-        (*ui_->chat_window)->set_status_hint(UiText("录屏已结束，正在自动发送视频…"));
+        (*ui_->chat_window)->set_status_hint(Localized("录屏已结束，正在自动发送视频…"));
       } else {
         const bool ok = chat_.StartRecording(ui_->chat_remote_id, auto_paste);
-        (*ui_->chat_window)->set_status_hint(UiText(
+        (*ui_->chat_window)->set_status_hint(Localized(
             ok ? "正在录制屏幕（再次点击停止并自动发送）"
                : "无法启动录屏，请检查屏幕录制权限"));
       }
@@ -8943,14 +9514,14 @@ void GuiApplication::OpenSessionChat(const std::string& remote) {
     win->on_copy_item([this](slint::SharedString item_id) {
       if (ui_->chat_remote_id.empty()) return;
       const bool ok = chat_.CopyItemToClipboard(ui_->chat_remote_id, std::string(item_id));
-      (*ui_->chat_window)->set_status_hint(UiText(
+      (*ui_->chat_window)->set_status_hint(Localized(
           ok ? "已复制到剪贴板，可直接 ⌘V / Ctrl+V 粘贴到任意对话框"
              : "复制失败"));
     });
     win->on_paste_item_remote([this](slint::SharedString item_id) {
       if (ui_->chat_remote_id.empty()) return;
       const bool ok = chat_.PasteItemToRemote(ui_->chat_remote_id, std::string(item_id));
-      (*ui_->chat_window)->set_status_hint(UiText(
+      (*ui_->chat_window)->set_status_hint(Localized(
           ok ? "已发送到对方当前输入框" : "发送失败"));
     });
     win->on_open_item([](slint::SharedString path) {
@@ -8964,7 +9535,7 @@ void GuiApplication::OpenSessionChat(const std::string& remote) {
       if (!ui_ || !ui_->chat_window || ui_->chat_remote_id.empty()) return;
       const bool auto_paste = (*ui_->chat_window)->get_auto_paste_remote();
       const bool ok = chat_.SendFile(ui_->chat_remote_id, std::string(path), "", auto_paste);
-      (*ui_->chat_window)->set_status_hint(UiText(
+      (*ui_->chat_window)->set_status_hint(Localized(
           ok ? (auto_paste ? "已拖入，正在传输并贴进对方框…" : "已拖入并开始发送")
              : "发送失败"));
     });
@@ -9024,7 +9595,7 @@ void GuiApplication::SyncSessionChatUi() {
 
 void GuiApplication::ConnectTerminalFromUi(const std::string& input) {
   if (PublicAccountClient::IsCrossServerPassCode(input) && public_account_) {
-    ui_->main->set_connection_input_error(UiText("正在兑换一次性跨服凭证…"));
+    ui_->main->set_connection_input_error(Localized("正在兑换一次性跨服凭证…"));
     public_account_->ResolveCrossServerPassAsync(input, /*for_terminal=*/true);
     return;
   }
@@ -9120,6 +9691,7 @@ void GuiApplication::OpenRemoteTerminal(const std::string& remote, bool headless
   if (!ui_->terminal_window) {
     ui_->terminal_window = ui::RemoteTerminalWindow::create();
     auto& win = *ui_->terminal_window;
+    ui_localization::ApplyLiterals(win, localization_language_index_);
     win->set_lines(ui_->terminal_model);
     win->on_run_command([this](slint::SharedString cmd) {
       if (ui_->terminal_remote_id.empty()) return;
@@ -9247,8 +9819,8 @@ void GuiApplication::SyncRemoteTerminalUi() {
 
   if (win->get_connected() != connected) win->set_connected(connected);
   if (win->get_needs_password() != needs_pwd) win->set_needs_password(needs_pwd);
-  win->set_password_error(UiText(pwd_err));
-  win->set_status_text(UiText(status_txt));
+  win->set_password_error(Localized(pwd_err));
+  win->set_status_text(Localized(status_txt));
 
   const auto snap = terminal_.Snapshot(remote);
   if (win->get_terminal_ready() != snap.ready) win->set_terminal_ready(snap.ready);
@@ -9400,8 +9972,8 @@ void GuiApplication::SyncFileTransferNotifications() {
       all_rate += info.rate_bps;
     }
   }
-  auto format_line_stats = [](uint64_t cur, uint64_t tot, uint64_t bps, bool fail) -> std::string {
-    if (fail) return "传输失败";
+  auto format_line_stats = [this](uint64_t cur, uint64_t tot, uint64_t bps, bool fail) -> std::string {
+    if (fail) return localization::Literal("传输失败", localization_language_index_);
     std::string out;
     if (tot > 0) {
       const int pct = static_cast<int>(std::min<uint64_t>(cur, tot) * 100 / tot);
@@ -9445,7 +10017,7 @@ void GuiApplication::SyncFileTransferNotifications() {
   }
   const bool line_paused = transfers_.IsPaused();
   if (line_paused && line_visible && !line_failed && !line_text.empty()) {
-    line_text = "已暂停 · " + line_text;
+    line_text = localization::Literal("已暂停", localization_language_index_) + " · " + line_text;
   }
   for (auto& [_, view] : ui_->streams) {
     view.window->set_transfer_line_visible(line_visible);
@@ -10108,7 +10680,7 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
     return;
   }
   if (PublicAccountClient::IsCrossServerPassCode(input) && public_account_) {
-    ui_->main->set_connection_input_error(UiText("正在兑换一次性跨服凭证…"));
+    ui_->main->set_connection_input_error(Localized("正在兑换一次性跨服凭证…"));
     public_account_->ResolveCrossServerPassAsync(input, /*for_terminal=*/false);
     return;
   }
@@ -12755,6 +13327,9 @@ void GuiApplication::Cleanup() {
   JoinPortableWindowsServiceInstallThread();
 #endif
   privacy_.Disable();
+  capture::RecordingReady::Set({});
+  ui_->clip_card.reset();
+  clip_sync_.Shutdown();
   clipboard_.Shutdown();
   ReleaseControl();
   keyboard_.ReleaseAllRemotePressedKeys("application_exit");

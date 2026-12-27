@@ -4,9 +4,24 @@
 
 #include "localization.h"
 
+#include <string>
 #include <utility>
 
 namespace crossdesk {
+
+namespace {
+
+// Menus take "&" as the mark of a keyboard shortcut unless it is doubled.
+std::wstring MenuText(const std::string& utf8) {
+  const int size = static_cast<int>(utf8.size());
+  std::wstring wide(static_cast<size_t>(MultiByteToWideChar(CP_UTF8, 0, utf8.data(), size, nullptr, 0)), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, utf8.data(), size, wide.data(), static_cast<int>(wide.size()));
+  std::wstring text;
+  for (const wchar_t c : wide) text.append(c == L'&' ? 2 : 1, c);
+  return text;
+}
+
+}  // namespace
 
 WinTray::WinTray(HWND app_hwnd, HICON icon, const std::wstring& tooltip,
                  int language_index)
@@ -64,6 +79,8 @@ void WinTray::OpenSettings() {
   }
 }
 
+void WinTray::SetCaptureActions(CaptureActions actions) { capture_ = std::move(actions); }
+
 bool WinTray::HandleTrayMessage(MSG* msg) {
   if (!msg || msg->message != WM_TRAY_CALLBACK) return false;
 
@@ -87,6 +104,25 @@ bool WinTray::HandleTrayMessage(MSG* msg) {
         SetMenuInfo(menu, &menu_info);
       }
 
+      const bool recording = capture_.is_recording && capture_.is_recording();
+      if (capture_.trigger && (!capture_.enabled || capture_.enabled())) {
+        std::wstring label = MenuText(localization::Literal(
+            recording ? "停止录制" : "截图 / 录屏 / 翻译", language_index_));
+        const std::string shortcut =
+            capture_.shortcut_label && !recording ? capture_.shortcut_label(0) : std::string();
+        // Shortcuts are plain ASCII; anything else says that there is none.
+        if (!shortcut.empty() && static_cast<unsigned char>(shortcut[0]) < 0x80) {
+          label += L"\t" + std::wstring(shortcut.begin(), shortcut.end());
+        }
+        AppendMenuW(menu, MF_STRING, 1010, label.c_str());
+        if (capture_.auto_translate) {
+          AppendMenuW(menu, MF_STRING | (capture_.auto_translate() ? MF_CHECKED : MF_UNCHECKED), 1011,
+                      MenuText(localization::Literal("选中文字后自动翻译", language_index_)).c_str());
+        }
+        AppendMenuW(menu, MF_STRING, 1012,
+                    MenuText(localization::Literal("截图与翻译设置...", language_index_)).c_str());
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+      }
       AppendMenuW(menu, MF_STRING, 1002,
                   localization::GetShowMainWindowLabel(language_index_));
       AppendMenuW(menu, MF_STRING, 1003,
@@ -117,6 +153,12 @@ bool WinTray::HandleTrayMessage(MSG* msg) {
         ShowApplicationWindow();
       } else if (cmd == 1003) {
         OpenSettings();
+      } else if (cmd == 1010 && capture_.trigger) {
+        capture_.trigger(recording ? 1 : 0);  // 1 is ScreenRecord, which also stops
+      } else if (cmd == 1011 && capture_.set_auto_translate) {
+        capture_.set_auto_translate(!capture_.auto_translate());
+      } else if (cmd == 1012 && capture_.open_settings) {
+        capture_.open_settings();
       }
       break;
     }

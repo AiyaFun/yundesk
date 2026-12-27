@@ -46,7 +46,7 @@ std::string LinuxUpdateDownloadUrl(const nlohmann::json& manifest,
     }
     const std::string filename = package_name + "-linux-" + architecture +
                                  "-v" + latest.version + ".deb";
-    const std::string url = "https://github.com/AiyaFun/yundesk/releases/" + filename;
+    const std::string url = "https://github.com/AiyaFun/yundesk/releases" + filename;
     // Verify the variant in the asset name too, not just the manifest key.
     if (download.at("filename") == filename && download.at("url") == url) {
       return url;

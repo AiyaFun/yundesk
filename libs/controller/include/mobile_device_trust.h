@@ -25,6 +25,10 @@ class DeviceTrustIdentity {
   static bool IsChallenge(std::string_view data) noexcept;
   std::string PairingInfo(const std::string& device_id, const std::string& name) const;
   const std::string& Fingerprint() const;
+  const std::string& PublicKey() const;  // 64 hex digits.
+  // Signs for other uses of this identity. Every use starts its text with a
+  // name of its own, so that no signature can be taken for another one.
+  std::string Sign(std::string_view text) const;  // 128 hex digits.
   // nullopt: ordinary control message; empty: unsupported/malformed challenge.
   std::optional<std::string> ChallengeResponse(std::string_view data,
       const std::string& device_id, const std::string& name) const noexcept;

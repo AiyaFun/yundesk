@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -86,7 +87,9 @@ class PublicAccountClient {
   PublicAccountClient& operator=(const PublicAccountClient&) = delete;
 
   bool IsSignedIn() const;
-  std::string SignedInEmail() const;
+  std::string SignedInEmail() const;  // For display. May be a nickname or a number.
+  // The address that the service has checked, or empty. Rights depend on this one.
+  std::string VerifiedEmail() const;
   std::string SignedInUid() const;
   bool HasSsoCandidate() const;
   std::string SsoCandidateLabel() const;
@@ -105,6 +108,21 @@ class PublicAccountClient {
                          const std::string& mutual_token = {});
   void ReportSavedDevicesAsync(std::vector<CloudDevice> devices);
   void FetchDevicesAsync();
+
+  // The key by which the other devices of the account recognize this one when
+  // they keep their clipboards in sync. A service that does not store unknown
+  // fields gets it in an entry of its own, under `entry_key` and `entry_host`,
+  // which older clients ignore. An empty key takes this device out again.
+  struct ClipIdentity {
+    std::string public_key, entry_key, entry_host, device_name, meeting;
+  };
+  void SetClipIdentity(ClipIdentity identity);
+  struct ClipEntry {
+    std::string device_key, identity_key, device_name, platform, meeting;
+  };
+  // Every entry of the last list, unlike CloudDevices(). Nothing before the
+  // first list has arrived. `revision` changes with every list.
+  std::optional<std::vector<ClipEntry>> ClipEntries(uint64_t* revision = nullptr) const;
   void RemoveDeviceAsync(const std::string& device_key);
   void ReportDeviceOfflineAsync(const std::string& device_key);
   void ReportDeviceOfflineSync(const std::string& device_key);
@@ -140,7 +158,9 @@ class PublicAccountClient {
   std::filesystem::path storage_file_;
   mutable std::mutex mutex_;
   std::string uid_;
-  std::string email_;
+  std::string email_, verified_email_;
+  bool verified_known_ = false;  // Sessions from older versions only have the label.
+  std::chrono::steady_clock::time_point next_verification_{};
   std::string token_;
   std::string refresh_token_;
   std::int64_t expires_at_ = 0;
@@ -149,6 +169,15 @@ class PublicAccountClient {
   std::string sso_candidate_token_;
   std::string sso_candidate_label_;
   std::vector<CloudDevice> cloud_devices_;
+  // Asks for the address once if this session does not have it yet.
+  void LearnVerifiedEmail(const std::string& access_token);
+  void KeepClipEntry(const std::string& access_token, const std::vector<ClipEntry>& entries);
+  ClipIdentity clip_identity_;
+  std::string old_clip_entry_;  // To be removed.
+  std::optional<std::vector<ClipEntry>> clip_entries_;
+  uint64_t clip_revision_ = 0;
+  int clip_missing_ = 0;  // Lists in a row without this device's key.
+  std::chrono::steady_clock::time_point next_clip_entry_{};
 
   std::chrono::steady_clock::time_point cooldown_until_{};
   Event pending_event_{};
@@ -160,6 +189,9 @@ class PublicAccountClient {
   std::atomic<bool> sso_probing_{false};
   std::atomic<bool> devices_inflight_{false};
   std::atomic<bool> devices_dirty_{false};
+  // Set by any thread that wants a new list. PollEvent() starts the request:
+  // only the thread that calls this class may touch the std::thread members.
+  std::atomic<bool> refetch_devices_{false};
   std::atomic<bool> report_inflight_{false};
   std::atomic<bool> pass_inflight_{false};
 

@@ -383,6 +383,8 @@ final class PublicAccountManager: ObservableObject {
         signedInEmail = nil
         expiresAtEpoch = 0
         cloudDevices = []
+        // The account's devices stop syncing at once.
+        Task { @MainActor in ClipSyncController.shared.setAccount(nil) }
         Self.saveKeychainValue(nil, service: Self.keychainService, account: Self.keychainAccount, accessGroup: nil)
         Self.saveKeychainValue(nil, service: Self.keychainService, account: Self.keychainRefreshAccount, accessGroup: nil)
         UserDefaults.standard.removeObject(forKey: Self.emailDefaultsKey)
@@ -744,6 +746,10 @@ final class PublicAccountManager: ObservableObject {
         let curRefresh = refreshToken
         clearLocalSession()
         if let curToken, !curToken.isEmpty {
+            if let identity = clipKeeper.identity {
+                await Self.postDevice("remove", ["device_key": identity.entryKey], bearer: curToken)
+                clipKeeper = ClipEntryKeeper()
+            }
             var req = URLRequest(url: Self.publicNodeURL.appendingPathComponent("/api/auth/logout"))
             req.httpMethod = "POST"
             req.timeoutInterval = 8
@@ -977,12 +983,15 @@ final class PublicAccountManager: ObservableObject {
             lastDevicesError = NSLocalizedString("云端设备同步失败，请稍后重试", comment: "")
             return
         }
+        await takeClipDevices(arr, bearer: activeToken)
         lastDevicesError = ""
         lastDevicesAuthExpired = false
         var dedupOrder: [String] = []
         var dedupMap: [String: CloudDevice] = [:]
         let nowSec = Int64(Date().timeIntervalSince1970)
         for item in arr {
+            // Only there to carry a key, even if the service forgot `can_host`.
+            if ClipEntryKeeper.isPlaceholder(item["device_key"] as? String ?? "") { continue }
             let pid = ((item["peer_id"] as? String) ?? "").filter(\.isNumber)
             guard pid.count == 9 else { continue }
             let canHost = (item["can_host"] as? Bool) ?? true
@@ -1026,6 +1035,68 @@ final class PublicAccountManager: ObservableObject {
             return !(isSaved && !nm.isEmpty && realNames.contains(nm))
         }
     }
+
+    // MARK: Clipboard sync
+
+    // The user's other devices recognize this phone by the key in the account's
+    // list. A phone was never listed before, because it cannot be controlled.
+    @MainActor private var clipKeeper = ClipEntryKeeper()
+
+    // The list without anything that is shown on the home page.
+    @MainActor
+    func refreshClipDevices() async {
+        guard isSignedIn, let bearer = await ensureFreshAccessToken(), !bearer.isEmpty else { return }
+        var req = URLRequest(url: Self.publicNodeURL.appendingPathComponent("/api/auth/devices"))
+        req.timeoutInterval = 10
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        if let label = signedInEmail, !label.isEmpty { req.setValue(label, forHTTPHeaderField: "X-Account-Label") }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let list = json["devices"] as? [[String: Any]] else { return }
+        await takeClipDevices(list, bearer: bearer)
+    }
+
+    @MainActor
+    private func takeClipDevices(_ list: [[String: Any]], bearer: String) async {
+        guard isSignedIn else { return }  // Signed out while the request was running.
+        func text(_ item: [String: Any], _ key: String) -> String { (item[key] as? String) ?? "" }
+        let controller = ClipSyncController.shared
+        controller.setAccount(list.map {
+            ClipAccountEntry(deviceKey: text($0, "device_key"), identityKey: text($0, "identity_key"),
+                             name: text($0, "device_name"), platform: text($0, "platform"))
+        })
+        if controller.options.enabled, let key = ClipSyncBridge.publicKey(creating: true) {
+            clipKeeper.use(.init(publicKey: key, entryKey: ClipSyncBridge.entryKey(forPublicKey: key),
+                                 entryHost: ClipSyncBridge.entryHost(forPublicKey: key),
+                                 name: String(UIDevice.current.name.prefix(64))))
+        } else {
+            clipKeeper.use(nil)
+        }
+        let plan = clipKeeper.plan(for: list.map {
+            .init(deviceKey: text($0, "device_key"), identityKey: text($0, "identity_key"))
+        })
+        if let old = plan.remove { await Self.postDevice("remove", ["device_key": old], bearer: bearer) }
+        if plan.register, let identity = clipKeeper.identity {
+            await Self.postDevice("register", ClipEntryKeeper.registration(of: identity), bearer: bearer)
+        }
+    }
+
+    private static func postDevice(_ action: String, _ body: [String: Any], bearer: String) async {
+        var req = URLRequest(url: publicNodeURL.appendingPathComponent("/api/auth/devices/" + action))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 10
+        req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        let response = try? await URLSession.shared.data(for: req).1
+        // Only the status: the answer may repeat what belongs to the account.
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status / 100 != 2 { NSLog("The account service did not take the clipboard entry: %d", status) }
+    }
+    // The list may change, or have to be looked at again, right after this one.
+    @MainActor var clipListIsDue: Bool { clipKeeper.lookAgain }
 
     private var syncedSavedDeviceKeys: Set<String> = []
 

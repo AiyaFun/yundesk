@@ -28,6 +28,7 @@ auto CreateMainWindow() {
 
 bool VerifyStreamPopups(RenderTestPlatform& platform) {
   auto stream = crossdesk::ui::StreamWindow::create();
+  crossdesk::ui_localization::ApplyStreamWindowStrings(stream, 0);
   auto& screen = *platform.adapter;
   stream->window().set_size(slint::LogicalSize({1280, 720}));
   stream->set_video_settings_enabled(true);
@@ -375,6 +376,7 @@ bool VerifyUpdateRecovery(RenderTestPlatform& platform) {
 
 bool VerifyServerPanel(RenderTestPlatform& platform) {
   auto panel = crossdesk::ui::ServerWindow::create();
+  crossdesk::ui_localization::ApplyServerStrings(panel, 0);
   auto& screen = *platform.adapter;
   panel->set_controllers(std::make_shared<slint::VectorModel<crossdesk::ui::ControllerEntry>>(
       std::vector<crossdesk::ui::ControllerEntry>{{"1", "First"}, {"2", "Second"}}));

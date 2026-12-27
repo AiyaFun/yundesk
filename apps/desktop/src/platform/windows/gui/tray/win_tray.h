@@ -34,6 +34,18 @@ class WinTray {
   void RemoveTrayIcon();
   bool HandleTrayMessage(MSG* msg);
 
+  // Menu items of the screen capture tools. `trigger` gets a CaptureMode.
+  struct CaptureActions {
+    std::function<bool()> enabled;  // nothing is shown while the tools are off
+    std::function<void(int mode)> trigger;
+    std::function<bool()> is_recording;
+    std::function<std::string(int mode)> shortcut_label;
+    std::function<void()> open_settings;
+    std::function<bool()> auto_translate;
+    std::function<void(bool enabled)> set_auto_translate;
+  };
+  void SetCaptureActions(CaptureActions actions);
+
  private:
   bool EnsureTrayIcon();
   void ShowApplicationWindow();
@@ -45,6 +57,7 @@ class WinTray {
   std::function<void()> hide_window_;
   std::function<void()> open_settings_;
   std::function<void()> exit_app_;
+  CaptureActions capture_;
   WinTrayIconHost icon_host_;
 };
 }  // namespace crossdesk

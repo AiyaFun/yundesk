@@ -191,12 +191,85 @@ function setup_targets()
         add_files("apps/desktop/tests/ocr_layout_test.cpp",
             "apps/desktop/src/gui/features/capture/ocr_layout.cpp")
 
+    target("image_text_test")
+        set_kind("binary")
+        set_default(false)
+        add_includedirs("apps/desktop/src/gui")
+        add_files("apps/desktop/tests/image_text_test.cpp",
+            "apps/desktop/src/gui/features/capture/image_text.cpp",
+            "apps/desktop/src/gui/features/capture/ocr_layout.cpp")
+
+    target("overlay_model_test")
+        set_kind("binary")
+        set_default(false)
+        set_languages("c++20")
+        add_packages("nlohmann_json")
+        add_includedirs("apps/desktop/src/gui", "apps/desktop/src/gui/assets/localization")
+        add_files("apps/desktop/tests/overlay_model_test.cpp",
+            "apps/desktop/src/gui/features/capture/hotkey_spec_win.cpp",
+            "apps/desktop/src/gui/features/capture/image_text.cpp",
+            "apps/desktop/src/gui/features/capture/ocr_layout.cpp",
+            "apps/desktop/src/gui/features/capture/overlay_model.cpp",
+            "apps/desktop/src/gui/features/capture/translate_common.cpp")
+
+    target("model_translation_test")
+        set_kind("binary")
+        set_default(false)
+        set_languages("c++20")
+        add_packages("nlohmann_json")
+        add_includedirs("apps/desktop/src/gui", "apps/desktop/src/gui/assets/localization")
+        add_files("apps/desktop/tests/model_translation_test.cpp",
+            "apps/desktop/src/gui/features/capture/model_translation.cpp",
+            "apps/desktop/src/gui/features/capture/translate_common.cpp")
+
     target("selection_rules_test")
         set_kind("binary")
         set_default(false)
         add_includedirs("apps/desktop/src/gui")
         add_files("apps/desktop/tests/selection_rules_test.cpp",
             "apps/desktop/src/gui/features/capture/selection_rules.cpp")
+
+    target("clip_sync_controller_test")
+        set_kind("binary")
+        set_default(false)
+        set_languages("c++20")
+        add_packages("nlohmann_json", "openssl3")
+        add_packages("libsdl3", {links = {}})  -- Headers; the test has a clipboard of its own.
+        add_deps("crossdesk_clipsync")
+        add_includedirs("apps/desktop/src", "apps/desktop/src/gui", "apps/desktop/src/common",
+            "apps/desktop/src/tools", "apps/desktop/src/log", "libs/controller/include")
+        add_files("apps/desktop/tests/clip_sync_controller_test.cpp",
+            "apps/desktop/src/common/private_file.cpp",
+            "apps/desktop/src/tools/clipboard_file_promise.cpp")
+
+    target("public_account_threads_test")
+        set_kind("binary")
+        set_default(false)
+        set_languages("c++20")
+        add_packages("nlohmann_json", "cpp-httplib", "openssl3")
+        add_includedirs("apps/desktop/src/log")
+        add_files("apps/desktop/tests/public_account_threads_test.cpp")
+        if is_plat("linux") then add_syslinks("pthread") end
+
+    target("clip_p2p_peer_test")
+        set_kind("binary")
+        set_default(false)
+        set_languages("c++20")
+        add_packages("nlohmann_json", "openssl3")
+        add_deps("crossdesk_clipsync")
+        -- Headers only; the test takes the place of the library.
+        add_includedirs("deps/submodules/minirtc/src/api")
+        add_files("libs/clipsync/tests/clip_p2p_peer_test.cpp",
+            "libs/clipsync/minirtc/clip_p2p_peer.cpp")
+        if is_plat("linux") then add_syslinks("pthread") end
+
+    target("official_service_test")
+        set_kind("binary")
+        set_default(false)
+        add_packages("nlohmann_json", "openssl3")
+        add_deps("crossdesk_clipsync")
+        add_includedirs("apps/desktop/src/common")
+        add_files("apps/desktop/tests/official_service_test.cpp")
 
     target("input_stability_test")
         set_kind("binary")
@@ -675,6 +748,24 @@ function setup_targets()
     end
 
     if is_os("macosx") then
+        -- Apple offers the translation built into macOS to Swift only.
+        target("system_translation")
+            set_kind("static")
+            add_files("apps/desktop/src/gui/features/capture/system_translation_mac.swift")
+            add_scflags("-parse-as-library", {force = true})
+            -- Newer than the oldest macOS that YunDesk runs on.
+            add_ldflags("-weak_framework", "Translation", {force = true, public = true})
+            add_rpathdirs("/usr/lib/swift", {public = true})
+            on_load(function (target)
+                local sdk = os.iorunv("xcrun", {"--sdk", "macosx", "--show-sdk-path"}):trim()
+                target:add("linkdirs", path.join(sdk, "usr/lib/swift"), {public = true})
+                local swiftc = os.iorunv("xcrun", {"--find", "swiftc"}):trim()
+                target:add("linkdirs", path.join(path.directory(path.directory(swiftc)), "lib/swift/macosx"),
+                    {public = true})
+                target:add("scflags", "-module-cache-path " ..
+                    path.absolute(path.join(target:autogendir(), "modules")), {force = true})
+            end)
+
         target("macos_runtime_daemon")
             set_kind("static")
             add_includedirs("apps/desktop/src", {public = true})
@@ -804,7 +895,7 @@ function setup_targets()
             "single_instance",
             "path_manager", "screen_capturer", "speaker_capturer",
             "device_controller", "thumbnail", "version_checker", "tools",
-            "crossdesk_wire", "crossdesk_file_browser", "privacy", "crossdesk_ui")
+            "crossdesk_wire", "crossdesk_file_browser", "crossdesk_clipsync", "privacy", "crossdesk_ui")
         add_files("apps/desktop/src/gui/render.cpp", "apps/desktop/src/gui/application/gui_application.cpp",
             "apps/desktop/src/gui/rendering/*.cpp",
             "apps/desktop/src/gui/runtime/*.cpp",
@@ -813,7 +904,8 @@ function setup_targets()
             "apps/desktop/src/gui/features/feedback/*.cpp",
             "apps/desktop/src/platform/common/gui/service_status_runtime.cpp",
             "apps/desktop/src/gui/features/devices/*.cpp", "apps/desktop/src/gui/features/input/*.cpp",
-            "apps/desktop/src/gui/features/clipboard/*.cpp", "apps/desktop/src/gui/features/file_transfer/*.cpp",
+            "apps/desktop/src/gui/features/clipboard/*.cpp",
+            "libs/clipsync/minirtc/clip_p2p_peer.cpp", "apps/desktop/src/gui/features/file_transfer/*.cpp",
             "apps/desktop/src/gui/features/chat/session_chat_controller.cpp",
             "apps/desktop/src/gui/features/terminal/remote_terminal_controller.cpp",
             "apps/desktop/src/gui/features/settings/*.cpp", "apps/desktop/src/gui/features/gallery/*.cpp")
@@ -823,7 +915,7 @@ function setup_targets()
             "apps/desktop/src/gui/runtime/peer_event_handler.cpp",
             {defines = version_define})
         add_includedirs("apps/desktop/src", "apps/desktop/src/gui", {public = true})
-        add_includedirs("apps/desktop/src/platform/common/input")
+        add_includedirs("apps/desktop/src/platform/common/input", "libs/clipsync/minirtc")
         if is_os("windows") then
             add_cxxflags("/bigobj")
             add_deps("windows_unattended_config")
@@ -832,8 +924,18 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/service/local_host_channel.cpp")
             add_files("apps/desktop/src/platform/windows/unlock/windows_unlock.cpp")
             add_files("apps/desktop/src/gui/features/chat/video_recorder_win.cpp",
-                "apps/desktop/src/gui/features/capture/capture_toolkit_stub.cpp")
+                "apps/desktop/src/gui/features/capture/hotkey_spec_win.cpp",
+                "apps/desktop/src/gui/features/capture/image_text.cpp",
+                "apps/desktop/src/gui/features/capture/model_translation.cpp",
+                "apps/desktop/src/gui/features/capture/ocr_layout.cpp",
+                "apps/desktop/src/gui/features/capture/overlay_model.cpp",
+                "apps/desktop/src/gui/features/capture/selection_rules.cpp",
+                "apps/desktop/src/gui/features/capture/text_replace.cpp",
+                "apps/desktop/src/gui/features/capture/translate_common.cpp",
+                "apps/desktop/src/platform/windows/capture/*.cpp")
             add_syslinks("Mfplat", "Mfreadwrite", "Mfuuid", {public = true})
+            add_syslinks("Gdiplus", "Winhttp", "Shcore", "Dwmapi", "Propsys", "Winmm",
+                "RuntimeObject", "OleAut32", {public = true})
             add_syslinks("Credui", "Crypt32", {public = true})
             add_syslinks("Wtsapi32", "Shell32", "Ole32")
             add_links("opengl32")
@@ -851,6 +953,8 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/gui/session_end_observer.cpp",
                 "apps/desktop/src/platform/windows/gui/slint_renderer_probe.cpp",
                 "apps/desktop/src/platform/windows/host_power.cpp",
+                "apps/desktop/src/platform/common/gui/clip_card_none.cpp",
+                "apps/desktop/src/platform/common/gui/clip_preview.cpp",
                 "apps/desktop/src/platform/common/gui/opengl_video_renderer.cpp",
                 "apps/desktop/src/platform/common/gui/cuda_driver.cpp",
                 "apps/desktop/src/platform/common/gui/cuda_opengl_interop.cpp",
@@ -869,14 +973,27 @@ function setup_targets()
                 "apps/desktop/src/platform/macos/gui/metal_video_renderer.mm",
                 "apps/desktop/src/platform/macos/gui/video_frame_scheduler.mm",
                 "apps/desktop/src/platform/macos/gui/video_renderer_factory_metal.mm")
-            add_files("apps/desktop/src/platform/macos/gui/window_drag_mac.mm",
+            add_files("apps/desktop/src/platform/macos/clip_preview.mm",
+                "apps/desktop/src/platform/macos/gui/clip_card.mm",
+                "apps/desktop/src/platform/macos/gui/window_drag_mac.mm",
                 "apps/desktop/src/platform/macos/gui/native_cursor_mac.mm",
                 "apps/desktop/src/gui/features/chat/video_recorder_mac.mm",
                 "apps/desktop/src/gui/features/capture/capture_toolkit_mac.mm",
+                "apps/desktop/src/gui/features/capture/image_text.cpp",
+                "apps/desktop/src/gui/features/capture/live_text_view_mac.mm",
+                "apps/desktop/src/gui/features/capture/long_image_window_mac.mm",
+                "apps/desktop/src/gui/features/capture/model_translation.cpp",
                 "apps/desktop/src/gui/features/capture/ocr_layout.cpp",
                 "apps/desktop/src/gui/features/capture/ocr_translate_mac.mm",
+                "apps/desktop/src/gui/features/capture/recognizer_mac.mm",
+                "apps/desktop/src/gui/features/capture/system_translation_mac.mm",
+                "apps/desktop/src/gui/features/capture/text_replace.cpp",
+                "apps/desktop/src/gui/features/capture/translate_common.cpp",
                 "apps/desktop/src/gui/features/capture/selection_rules.cpp",
-                "apps/desktop/src/gui/features/capture/selection_translate_mac.mm")
+                "apps/desktop/src/gui/features/capture/selection_translate_mac.mm",
+                "apps/desktop/src/gui/features/capture/video_editor_mac.mm",
+                "apps/desktop/src/gui/features/capture/video_transcoder_mac.mm")
+            add_deps("system_translation")
             add_mxxflags("-fobjc-arc")
             add_frameworks("Security", "UniformTypeIdentifiers", "Vision", "Carbon", "ScreenCaptureKit", {public = true})
             add_includedirs("apps/desktop/src/platform/macos/gui",
@@ -895,6 +1012,8 @@ function setup_targets()
                 "apps/desktop/src/platform/linux/gui/wayland_activation.cpp",
                 "apps/desktop/src/platform/linux/input/wayland_keyboard_state.cpp",
                 "apps/desktop/src/platform/linux/gui/cuda_graphics.cpp",
+                "apps/desktop/src/platform/common/gui/clip_card_none.cpp",
+                "apps/desktop/src/platform/common/gui/clip_preview.cpp",
                 "apps/desktop/src/platform/common/gui/opengl_video_renderer.cpp",
                 "apps/desktop/src/platform/common/gui/cuda_driver.cpp",
                 "apps/desktop/src/platform/common/gui/cuda_opengl_interop.cpp",

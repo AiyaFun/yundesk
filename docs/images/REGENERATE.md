@@ -142,7 +142,7 @@ source = source.replace('int RunCaptureMode(', r'''int CaptureFileBrowser(const 
   auto files = crossdesk::ui::FileBrowserWindow::create();
   if (!RegisterFontAwesome(files->window())) return 2;
   const bool zh = options.language == 0;
-  files->set_chinese(zh);
+  crossdesk::ui_localization::ApplyLiterals(files, options.language);
   files->set_peer_name("Office PC");
   files->set_local_role(zh ? "控制端" : "Controller");
   files->set_remote_role(zh ? "被控端" : "Host");

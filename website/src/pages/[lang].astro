@@ -1,0 +1,8 @@
+---
+import Home from '../components/Home.astro';
+import { locales } from '../i18n';
+export function getStaticPaths() {
+  return locales.slice(1).map((locale) => ({ params: { lang: locale.path.slice(1, -5) }, props: { locale } }));
+}
+---
+<Home locale={Astro.props.locale} />

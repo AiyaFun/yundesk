@@ -20,6 +20,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #endif
 
 #include "desktop_automation.h"
+#include "features/clipboard/clip_sync_controller.h"
 #include "features/clipboard/clipboard_controller.h"
 #include "features/chat/session_chat_controller.h"
 #include "features/terminal/remote_terminal_controller.h"
@@ -428,6 +429,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   uint32_t last_privacy_revision_ = 0;
   uint64_t last_privacy_status_tick_ = 0;
   ClipboardController clipboard_;
+  ClipSyncController clip_sync_;
   SessionChatController chat_;
   RemoteTerminalController terminal_;
   SessionDeviceManager devices_;
@@ -467,6 +469,8 @@ class GuiRuntime : protected gui_detail::GuiState {
 
  private:
   friend class ClipboardController;
+  friend class ClipSyncController;
+  friend class ClipP2pController;
   friend class SessionChatController;
   friend class RemoteTerminalController;
   friend class SessionDeviceManager;
