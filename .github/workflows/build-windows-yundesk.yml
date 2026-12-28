@@ -99,6 +99,7 @@ jobs:
           key = os.environ['PRIVATE_OTA_PUBKEY']
           edits = {
               'apps/desktop/xmake/options.lua': [('set_default("")', f'set_default("{key}")')],
+              'apps/desktop/src/common/official_service.h': [('kBuiltInSignalHost[] = "";', f'kBuiltInSignalHost[] = "{host}";')],
               'apps/desktop/src/config_center/config_center.h': [('signal_server_host_default_ = "";', f'signal_server_host_default_ = "{host}";')],
               'apps/desktop/src/gui/runtime/runtime_state.h': [('char signal_server_ip_[256] = "";', f'char signal_server_ip_[256] = "{host}";')],
               'apps/desktop/src/version_checker/version_checker.h': [('kUpdateServerHost[] = "";', f'kUpdateServerHost[] = "{host}";')],

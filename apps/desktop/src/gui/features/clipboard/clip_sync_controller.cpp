@@ -192,10 +192,8 @@ void ClipSyncController::Start() {
   }
   try {
     std::error_code ec;
-    std::filesystem::create_directories(roster_file_.parent_path(), ec);
-    private_file::EnsureDirectory(roster_file_.parent_path());
-    std::filesystem::create_directories(inbox_.parent_path(), ec);
-    private_file::EnsureDirectory(inbox_.parent_path());
+    private_file::EnsureDirectory(roster_file_.parent_path(), true);
+    private_file::EnsureDirectory(inbox_.parent_path(), true);
     std::filesystem::create_directories(inbox_, ec);
     ClipService::Options options;
     const auto* identity = owner_.trusted_devices_.get();

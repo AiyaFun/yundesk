@@ -92,9 +92,7 @@ struct ClipP2pController::State {
   std::unique_ptr<clipsync::Carrier> Make(const std::string& host, int port,
                                           const std::string& name, bool relay) {
     if (!login_key) {
-      std::error_code ec;
-      std::filesystem::create_directories(folder, ec);
-      private_file::EnsureDirectory(folder);
+      private_file::EnsureDirectory(folder, true);
       login_key = std::make_shared<const TrustedDevices>(folder / "sign-in", folder / "sign-in-cache");
     }
     if (!worker) worker = std::make_shared<ClipP2pWorker>();
