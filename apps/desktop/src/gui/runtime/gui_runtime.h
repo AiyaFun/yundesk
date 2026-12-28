@@ -252,6 +252,20 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool ApplyHostDisplayOrientation(int display_id, const std::string& mode,
                                    int& resulting_orientation);
   void HandleDisplayResolutionChanges();
+  // Phone-shaped display for mobile controllers (macOS hosts); docs/phone-screen.md.
+  std::shared_ptr<class MacPhoneScreenHost> phone_screen_;  // Guarded by the mutex.
+  mutable std::mutex phone_screen_mutex_;
+  std::shared_ptr<class MacPhoneScreenHost> PhoneScreen() const {
+    std::lock_guard lock(phone_screen_mutex_);
+    return phone_screen_;
+  }
+  void StopPhoneScreen();
+  void StartPhoneScreen();
+  void UpdatePhoneScreen();
+  void HandlePhoneScreenMessage(const std::string& id, const nlohmann::json& message);
+  bool PhoneScreenSupported() const;
+  bool PhoneScreenWanted() const;
+  bool IsPhoneScreenActive() const;
   void RestoreHostDisplayResolutions(bool force = false);
   bool IsMacMobileSingleDisplayActive() const {
     return mac_mobile_single_display_active_.load(std::memory_order_acquire);

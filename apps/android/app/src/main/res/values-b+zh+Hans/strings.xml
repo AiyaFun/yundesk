@@ -556,4 +556,31 @@
     <string name="text_9d3a12193d700eea" formatted="false">"服务器没有接受剪贴板同步的登录，稍后会自动重试"</string>
     <string name="text_6a9b75653690dcf3" formatted="false">"官方服务暂不支持不同网络之间同步。使用自己部署的服务器时可以开启。"</string>
     <string name="text_cce28dd1fcdf0c1e" formatted="false">"已复制到剪贴板"</string>
+    <string name="text_28e55c5c9c2fa2fa" formatted="false">"手机屏"</string>
+    <string name="text_0d04bfeb7d64b71c" formatted="false">"App"</string>
+    <string name="text_f3930d79398dda03" formatted="false">"请在 Mac 的系统设置里给 YunDesk 打开辅助功能权限"</string>
+    <string name="text_2cc94d949820a5d3" formatted="false">"请先关闭隐私屏，再开启手机屏"</string>
+    <string name="text_26537e225b809773" formatted="false">"请先断开其他电脑端的控制，再开启手机屏"</string>
+    <string name="text_1e71b8139860dcab" formatted="false">"无法创建手机屏，请检查 Mac 系统版本后重试"</string>
+    <string name="text_13d714f1e77dfd6e" formatted="false">"请重新开启手机屏"</string>
+    <string name="text_c1530a019103d2b0" formatted="false">"找不到这个 App 或窗口，请刷新后重试"</string>
+    <string name="text_343738afe53f8b32" formatted="false">"操作超时，请检查连接后重试"</string>
+    <string name="text_403a3617e4b8b05e" formatted="false">"不支持此操作，请尝试更新 Mac 上的 YunDesk"</string>
+    <string name="text_ad054b7caed46198" formatted="false">"参数无效，请重新连接后重试"</string>
+    <string name="text_d4844b42cff9905a" formatted="false">"Mac 正忙，请稍后重试"</string>
+    <string name="text_715a0bb92e296be5" formatted="false">"操作失败，请检查 Mac 上的提示后重试"</string>
+    <string name="text_1f0eb99b7ed094be" formatted="false">"运行中"</string>
+    <string name="text_5c55a67935af8f45" formatted="false">"全部"</string>
+    <string name="text_574ec7517de1474c" formatted="false">"正在处理…"</string>
+    <string name="text_99b4543169b8f337" formatted="false">"列表过长，仅显示部分结果"</string>
+    <string name="text_2d7dac20bb0932c0" formatted="false">"搜索 App 或窗口"</string>
+    <string name="text_f9a21b596d67d9c4" formatted="false">"减小字号"</string>
+    <string name="text_8b247b82f012c614" formatted="false">"增大字号"</string>
+    <string name="text_1a1281a5e5c48811" formatted="false">"新窗口"</string>
+    <string name="text_c7c1f963b1793ba1" formatted="false">"已最小化"</string>
+    <string name="text_02517ae9b34fb65b" formatted="false">"强制退出"</string>
+    <string name="text_3c1593d2545f44b0" formatted="false">"{0} 个窗口"</string>
+    <string name="text_7995087e5a3dfe66" formatted="false">"还原窗口"</string>
+    <string name="text_1ae6b0a0f8266382" formatted="false">"关闭窗口"</string>
+    <string name="text_498e1d59b4d787ee" formatted="false">"退出"</string>
 </resources>

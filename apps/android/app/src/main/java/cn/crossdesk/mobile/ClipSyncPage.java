@@ -307,9 +307,17 @@ final class ClipSyncPage {
         ui.divider(card);
         option(card, L10n.tr("图片"), "", "images");
         ui.divider(card);
-        option(card, L10n.tr("视频和文件"), L10n.tr("收到后点“下载”才传输"), "files");
+        option(card, L10n.tr("视频和文件"), L10n.tr("移动流量下收到后点“下载”才传输"), "files");
+        ui.divider(card);
+        option(card, L10n.tr("仅 Wi-Fi 下自动缓存 25 MB 以内文件"),
+                L10n.tr("仅存临时缓存（不进下载目录），方便微信直接发；移动流量下禁止自动缓存"), "auto_fetch_files_wifi");
         ui.divider(card);
         option(card, L10n.tr("收到图片和文件时显示预览"), "", "previews");
+        if (Build.VERSION.SDK_INT >= 29) {
+            ui.divider(card);
+            activity.link(card, L10n.tr("清理相册临时图"), L10n.tr("剪贴板图片 2 分钟内自动清理，也可立即清理"),
+                    () -> sync.clearGalleryPictures(n -> toast(n > 0 ? L10n.format("已清理 {0} 张相册临时图", n) : L10n.tr("相册里没有待清理的临时图"))));
+        }
         activity.footer(box, L10n.tr("相册里的视频和文件：在其他 App 里点“分享”，选择 YunDesk。"));
     }
 

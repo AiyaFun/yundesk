@@ -556,4 +556,31 @@
     <string name="text_9d3a12193d700eea" formatted="false">"The server did not accept the sign-in for clipboard sync. Trying again automatically later"</string>
     <string name="text_6a9b75653690dcf3" formatted="false">"The official service does not support syncing between networks yet. It can be turned on with a server of your own."</string>
     <string name="text_cce28dd1fcdf0c1e" formatted="false">"Copied to clipboard"</string>
+    <string name="text_28e55c5c9c2fa2fa" formatted="false">"Phone screen"</string>
+    <string name="text_0d04bfeb7d64b71c" formatted="false">"Apps"</string>
+    <string name="text_f3930d79398dda03" formatted="false">"Allow YunDesk under Accessibility in System Settings on the Mac"</string>
+    <string name="text_2cc94d949820a5d3" formatted="false">"Turn off the privacy screen first, then turn on the phone screen"</string>
+    <string name="text_26537e225b809773" formatted="false">"Disconnect the other computers controlling this Mac first, then turn on the phone screen"</string>
+    <string name="text_1e71b8139860dcab" formatted="false">"Could not create the phone screen. Check the macOS version on the Mac and try again"</string>
+    <string name="text_13d714f1e77dfd6e" formatted="false">"Turn the phone screen on again"</string>
+    <string name="text_c1530a019103d2b0" formatted="false">"App or window not found. Refresh and try again"</string>
+    <string name="text_343738afe53f8b32" formatted="false">"Timed out. Check the connection and try again"</string>
+    <string name="text_403a3617e4b8b05e" formatted="false">"Not supported. Try updating YunDesk on the Mac"</string>
+    <string name="text_ad054b7caed46198" formatted="false">"Invalid request. Reconnect and try again"</string>
+    <string name="text_d4844b42cff9905a" formatted="false">"The Mac is busy. Try again later"</string>
+    <string name="text_715a0bb92e296be5" formatted="false">"Failed. Check for a message on the Mac and try again"</string>
+    <string name="text_1f0eb99b7ed094be" formatted="false">"Running"</string>
+    <string name="text_5c55a67935af8f45" formatted="false">"All"</string>
+    <string name="text_574ec7517de1474c" formatted="false">"Working…"</string>
+    <string name="text_99b4543169b8f337" formatted="false">"The list is long. Only part of it is shown"</string>
+    <string name="text_2d7dac20bb0932c0" formatted="false">"Search apps or windows"</string>
+    <string name="text_f9a21b596d67d9c4" formatted="false">"Smaller text"</string>
+    <string name="text_8b247b82f012c614" formatted="false">"Larger text"</string>
+    <string name="text_1a1281a5e5c48811" formatted="false">"New window"</string>
+    <string name="text_c7c1f963b1793ba1" formatted="false">"Minimized"</string>
+    <string name="text_02517ae9b34fb65b" formatted="false">"Force quit"</string>
+    <string name="text_3c1593d2545f44b0" formatted="false">"Windows: {0}"</string>
+    <string name="text_7995087e5a3dfe66" formatted="false">"Restore window"</string>
+    <string name="text_1ae6b0a0f8266382" formatted="false">"Close window"</string>
+    <string name="text_498e1d59b4d787ee" formatted="false">"Exit"</string>
 </resources>

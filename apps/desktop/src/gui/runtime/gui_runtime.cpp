@@ -90,6 +90,7 @@ GuiRuntime::~GuiRuntime() {
   windows_rdp_handoff_connected_->store(false, std::memory_order_relaxed);
   if (windows_service_worker_) windows_service_worker_->Reset();
 #endif
+  StopPhoneScreen();
   clip_sync_.Shutdown();
   clipboard_.Shutdown();
   terminal_.Shutdown();

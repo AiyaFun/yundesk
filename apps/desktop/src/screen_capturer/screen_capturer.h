@@ -63,6 +63,9 @@ class ScreenCapturer {
   virtual void SetCaptureFrameRate(int fps) {}
   virtual void RequestImmediateFrame() {}
   virtual void NotifyDisplayTopologyChanged() {}
+  // Shows another native display in the first slot without renegotiating the
+  // video streams. Zero returns the slot to its own display.
+  virtual bool OverrideDisplay(uint32_t) { return false; }
 };
 }  // namespace crossdesk
 #endif

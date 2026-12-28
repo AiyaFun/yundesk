@@ -88,7 +88,9 @@ struct FakeClipboardController {
   uint64_t written = 0;
   bool suppressed = false;
   uint64_t last_write() const { return written; }
+  bool returned = false;
   bool LocalSyncSuppressed() const { return suppressed; }
+  bool BorrowReturned() const { return returned; }
   bool Done() { board->remote = true; written = board->change; return true; }
   bool SetLocalTextWithoutSync(std::string text, bool plain = false) {
     const std::string prefix = "\x01YUNDESK_IMG_PNG:";
@@ -279,11 +281,27 @@ int main(int argc, char** argv) {
   a.clipboard.image = "\x89PNG picture";
   CHECK(Wait(a, b, [&] { return b.clipboard.image == "\x89PNG picture"; }));
 
+  // Chrome empties the clipboard and adds the picture once it is compressed.
+  // Only the first of these counts as a change.
+  a.clipboard.Clear();
+  Wait(a, b, [] { return false; }, 400);
+  CHECK(b.clipboard.image == "\x89PNG picture");
+  a.clipboard.image = "\x89PNG late picture";
+  CHECK(Wait(a, b, [&] { return b.clipboard.image == "\x89PNG late picture"; }));
+  a.clipboard.Clear();
+  Wait(a, b, [] { return false; }, 400);
+  a.clipboard.text = "late text";
+  CHECK(Wait(a, b, [&] { return b.clipboard.text == "late text"; }));
+  const auto once = b.clipboard.change;
+  Wait(a, b, [] { return false; }, 400);
+  CHECK(b.clipboard.change == once);
+
   // A password stays here. So does what a remote control session has written.
+  const auto reads = a.clipboard.reads;
   a.clipboard.Set("password");
   a.clipboard.sensitive = true;
   Wait(a, b, [] { return false; }, 400);
-  CHECK(b.clipboard.text != "password" && a.clipboard.reads == 1);
+  CHECK(b.clipboard.text != "password" && a.clipboard.reads == reads);
   board = &a.clipboard;
   a.runtime.clipboard_.SetLocalTextWithoutSync("from a customer's computer", true);
   Wait(a, b, [] { return false; }, 400);
@@ -300,6 +318,31 @@ int main(int argc, char** argv) {
   CHECK(a.clipboard.text == "as before" && b.clipboard.text == "meanwhile");
   a.runtime.clipboard_.suppressed = false;
   CHECK(Wait(a, b, [&] { return a.clipboard.text == "meanwhile"; }));
+
+  // The selection is read for a translation while the user copies it, twice. The
+  // borrower leaves such a copy where it is, and it goes out like any other.
+  for (const std::string copied : {"first selection", "second selection"}) {
+    a.runtime.clipboard_.suppressed = true;
+    a.runtime.clipboard_.returned = false;
+    Wait(a, b, [] { return false; }, 200);
+    a.clipboard.Set(copied);
+    Wait(a, b, [] { return false; }, 200);
+    CHECK(b.clipboard.text != copied);
+    a.runtime.clipboard_.returned = true;
+    a.runtime.clipboard_.suppressed = false;
+    CHECK(Wait(a, b, [&] { return b.clipboard.text == copied; }, 3000));
+  }
+  // Without such a copy the earlier contents come back, and stay here.
+  a.runtime.clipboard_.suppressed = true;
+  a.runtime.clipboard_.returned = false;
+  Wait(a, b, [] { return false; }, 200);
+  a.clipboard.Set("put back");
+  a.clipboard.restored = true;
+  a.runtime.clipboard_.returned = true;
+  a.runtime.clipboard_.suppressed = false;
+  Wait(a, b, [] { return false; }, 400);
+  CHECK(b.clipboard.text == "second selection");
+  a.runtime.clipboard_.returned = false;
 
   // Files, with the card for them.
   const auto file = a.runtime.path_manager_->root / "报告.pdf";

@@ -41,6 +41,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
         void pointer(float x, float y, int flag, int wheel);
         default void pointerWheelDelta(float x, float y, int flag, int wheelDelta) {}
         default boolean supportsPreciseWheel() { return false; }
+        default boolean horizontalWheelReversed() { return false; }
         void surface(Surface surface);
         void touch(float[] points);
         // dev 分支的查看模式由真实会话提供；测试替身未实现时按可控制处理。
@@ -100,9 +101,13 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
             flingVelX *= decay;
             flingVelY *= decay;
             int unitsPerNotch = 120;
+            if (phoneFling) phoneScroll(-stepX, stepY); // 采样的横向速度以手指左移为正。
             int deltaX = Math.round(stepX * (unitsPerNotch / scrollStepPx));
+            if (session.horizontalWheelReversed()) deltaX = -deltaX;
             int deltaY = Math.round(stepY * (unitsPerNotch / scrollStepPx));
-            if (Math.abs(deltaY) >= Math.abs(deltaX) && deltaY != 0) {
+            if (phoneFling) {
+                // Already sent above.
+            } else if (Math.abs(deltaY) >= Math.abs(deltaX) && deltaY != 0) {
                 session.pointerWheelDelta(flingAnchorX, flingAnchorY, 7, deltaY);
             } else if (deltaX != 0) {
                 session.pointerWheelDelta(flingAnchorX, flingAnchorY, 8, deltaX);
@@ -114,6 +119,87 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
             }
         }
     };
+    // 手机屏：单指直接操作手指下面的内容。
+    private boolean phoneScreen, phoneStroke, phoneFling;
+    private float phoneScrollX, phoneScrollY;
+    private final PhoneTouch phoneTouch;
+    void setPhoneScreen(boolean value) {
+        if (phoneScreen == value) return;
+        // 先放开旧手势按着的键，免得留在远端。
+        releaseMouse();
+        stopScrollFling();
+        phoneScreen = value;
+    }
+    private final class PhoneTarget implements PhoneTouch.Target {
+        @Override public void tap(MotionEvent down) {
+            if (suppressPointerGesture() || !point(down, true)) { lastTapTime = -1; return; }
+            cursor.performClick();
+            lastTapTime = android.os.SystemClock.uptimeMillis();
+            lastTapX = x;
+            lastTapY = y;
+        }
+        @Override public void scrollStarted(float px, float py) {
+            twoFingerTap.cancel();
+            if (suppressPointerGesture()) return;
+            phoneScrollX = phoneScrollY = 0;
+            // Mac 在光标所在处滚动，不看滚轮消息里的坐标，所以先把光标移过去。
+            moveTo(px, py);
+        }
+        @Override public void scrolled(float dx, float dy) {
+            if (suppressPointerGesture()) return;
+            sampleScrollVelocity(dx, dy);
+            phoneScroll(dx, dy);
+        }
+        @Override public boolean held() {
+            if (!mouseStrokeActive || suppressPointerGesture()) return false;
+            twoFingerTap.cancel();
+            lastTapTime = -1;
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            return true;
+        }
+        @Override public void dragStarted(float px, float py) {
+            if (suppressPointerGesture()) return;
+            moveTo(px, py);
+            mouseInput.gestureLeft(true);
+            dragging = true;
+        }
+        @Override public void dragged(float px, float py) { if (dragging) moveTo(px, py); }
+        @Override public void rightClick(float px, float py) {
+            if (suppressPointerGesture()) return;
+            moveTo(px, py);
+            click(3, 4);
+        }
+        private void moveTo(float px, float py) {
+            setHardwarePointerDevice(NO_MOUSE);
+            mouseInput.move(viewport.normalizedX(px), viewport.normalizedY(py));
+        }
+    }
+    /** 内容跟着手指走同样的距离。参数是手指位移，右移、下移为正，和 Mac 的滚动方向一致；单位像素。 */
+    private void phoneScroll(float right, float down) {
+        // Mac 端 120 个精细单位等于 60 个逻辑像素。
+        float units = cursorDesktopHeight > 0 && viewport.height() > 0
+                ? 2f * cursorDesktopHeight / viewport.height() : 120f / scrollStepPx;
+        phoneScrollX += right * units;
+        phoneScrollY += down * units;
+        // Mac 把单位数减半取整，奇数会多滚半个像素。
+        int step = session.supportsPreciseWheel() ? 2 : 120;
+        int dx = (int) (phoneScrollX / step) * step, dy = (int) (phoneScrollY / step) * step;
+        phoneScrollX -= dx;
+        phoneScrollY -= dy;
+        if (step == 120) { mouseInput.wheelAt(x, y, dx / 120, dy / 120, session.wheelBackend()); return; }
+        if (dy != 0) session.pointerWheelDelta(x, y, 7, dy);
+        if (dx != 0) session.pointerWheelDelta(x, y, 8, dx);
+    }
+    private void sampleScrollVelocity(float moveX, float moveY) {
+        long nowNs = System.nanoTime();
+        if (lastScrollSampleNs != 0) {
+            float dt = Math.max(1f / 240f, Math.min(0.1f, (nowNs - lastScrollSampleNs) * 1e-9f));
+            float vx = -moveX / dt, vy = moveY / dt;
+            lastScrollVelX = lastScrollVelX == 0 ? vx : (lastScrollVelX * 0.45f + vx * 0.55f);
+            lastScrollVelY = lastScrollVelY == 0 ? vy : (lastScrollVelY * 0.45f + vy * 0.55f);
+        }
+        lastScrollSampleNs = nowNs;
+    }
     private void stopScrollFling() {
         if (flingActive) {
             flingActive = false;
@@ -141,6 +227,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
             flingAnchorY = useBar ? virtualY : y;
             flingLastFrameNs = System.nanoTime();
             flingActive = true;
+            phoneFling = phoneTouch.scrolling();
             removeCallbacks(flingRunnable);
             postOnAnimation(flingRunnable);
         }
@@ -359,6 +446,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
         clearHardwarePress();
         wheelX = wheelY = 0;
         cancelContacts();
+        phoneTouch.cancel();
         mouseInput.releaseAll();
         if (multiFinger || nativePinch) { viewport.finishGesture(); applyViewport(); }
         nativePinch = false;
@@ -379,6 +467,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
             @Override public void pointer(float x, float y, int flag, int wheel) { session.pointer(x, y, flag, wheel); }
             @Override public void pointerWheelDelta(float x, float y, int flag, int wheelDelta) { session.pointerWheelDelta(x, y, flag, wheelDelta); }
             @Override public boolean supportsPreciseWheel() { return session.supportsPreciseWheel(); }
+            @Override public boolean horizontalWheelReversed() { return session.horizontalWheelReversed(); }
             @Override public void surface(Surface surface) { session.surface(surface); }
             @Override public void touch(float[] points) { session.touch(points, false); }
             @Override public boolean isViewOnly() { return session.isViewOnly(); }
@@ -406,6 +495,8 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
         twoFingerTap = new TwoFingerTap(10 * density);
         mouseInput = new RemoteMouseInput(this::sendMouse);
         mouseInput.relativeMotion = this::moveRelative;
+        phoneTouch = new PhoneTouch(new Handler(Looper.getMainLooper()),
+                ViewConfiguration.get(context).getScaledTouchSlop(), 4 * density, new PhoneTarget());
         setBackgroundColor(Color.BLACK);
         video = new TextureView(context); video.setSurfaceTextureListener(this);
         addView(video, new LayoutParams(1, 1, android.view.Gravity.CENTER));
@@ -646,7 +737,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
         mouseInput.move(nextX, nextY);
     }
     private boolean usesRelativeMotion(MotionEvent event) {
-        return relative && !isMouse(event);
+        return relative && !isMouse(event) && (!phoneScreen || mouseInput.hasVirtualButton());
     }
     private boolean point(MotionEvent e) {
         return point(e, false);
@@ -1003,6 +1094,10 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
             touchRevision = mouseInput.revision();
             suppressPointerGesture = mouseInput.hasVirtualButton();
             twoFingerTap.begin(e.getPointerId(0), e.getX(), e.getY(), e.getEventTime());
+            phoneStroke = phoneScreen && !session.isViewOnly() && !pictureInPicture && !gameMode &&
+                    !suppressPointerGesture && e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
+                    viewport.contains(e.getX(), e.getY());
+            if (phoneStroke) phoneTouch.begin(e);
         } else if (!mouseStrokeActive) {
             // A focus or mode change can release input before Android finishes the stroke.
             return true;
@@ -1011,7 +1106,10 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
         if (pictureInPicture || gameMode || session.isViewOnly() || suppressPointerGesture()) twoFingerTap.cancel();
         updateTwoFingerTap(e);
         if (action == MotionEvent.ACTION_POINTER_DOWN && !multiFinger) {
-            if (lastTapTime >= 0 && !relative && virtualMouse == null && !session.isViewOnly()) {
+            if (phoneStroke) {
+                phoneTouch.cancel();
+                stopScrollFling(); // 单指的速度不能算到双指头上。
+            } else if (lastTapTime >= 0 && !relative && virtualMouse == null && !session.isViewOnly()) {
                 // A second finger turns the possible tap into a scroll. Restore its actual start.
                 float rawX = viewport.normalizedX(lastX), rawY = viewport.normalizedY(lastY);
                 if (rawX != x || rawY != y) mouseInput.move(rawX, rawY);
@@ -1026,6 +1124,9 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
         if (multiFinger && e.getPointerCount() >= 2 && (action == MotionEvent.ACTION_MOVE ||
                 action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP)) {
             if (!suppressPointerGesture()) updateMultiFingerGesture(e, false);
+        } else if (!multiFinger && phoneStroke) {
+            // 不逐个处理攒下的历史点：位移一样，但同一时刻算多次会把松手速度算大。
+            if (action == MotionEvent.ACTION_MOVE) phoneTouch.move(e.getX(), e.getY());
         } else if (!multiFinger && !session.isViewOnly()) {
             // 查看模式只允许本地缩放平移，单指点击不转发到远端（保持 dev 分支语义）。
             gestures.onTouchEvent(e);
@@ -1036,11 +1137,13 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
                 mouseInput.gestureLeft(false);
                 selectDragMode = false;
             }
-            if (action == MotionEvent.ACTION_UP && multiFinger) {
+            if (action == MotionEvent.ACTION_UP && (multiFinger || phoneTouch.scrolling())) {
                 startScrollFlingIfEligible();
             } else {
                 stopScrollFling();
             }
+            if (action == MotionEvent.ACTION_UP && phoneStroke && !multiFinger) phoneTouch.end();
+            else phoneTouch.cancel();
             dragging = mouseStrokeActive = multiFinger = viewportPanActive = false;
             scroll.reset();
             viewport.finishGesture(); applyViewport();
@@ -1173,15 +1276,9 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
                 float targetX = useBar ? virtualX : x;
                 float targetY = useBar ? virtualY : y;
                 if (session.supportsPreciseWheel()) {
-                    long nowNs = System.nanoTime();
-                    if (lastScrollSampleNs != 0) {
-                        float dt = Math.max(1f / 240f, Math.min(0.1f, (nowNs - lastScrollSampleNs) * 1e-9f));
-                        float vx = -moveX / dt, vy = moveY / dt;
-                        lastScrollVelX = lastScrollVelX == 0 ? vx : (lastScrollVelX * 0.45f + vx * 0.55f);
-                        lastScrollVelY = lastScrollVelY == 0 ? vy : (lastScrollVelY * 0.45f + vy * 0.55f);
-                    }
-                    lastScrollSampleNs = nowNs;
+                    sampleScrollVelocity(moveX, moveY);
                     int dxUnits = scroll.takeHorizontalPrecise();
+                    if (session.horizontalWheelReversed()) dxUnits = -dxUnits;
                     int dyUnits = scroll.takeVerticalPrecise();
                     if (dxUnits != 0 || dyUnits != 0) {
                         this.x = targetX;
@@ -1191,6 +1288,7 @@ final class RemoteVideoView extends FrameLayout implements TextureView.SurfaceTe
                     }
                 } else {
                     int dx = scroll.takeHorizontal();
+                    if (session.horizontalWheelReversed()) dx = -dx;
                     int dy = scroll.takeVertical();
                     // Local panning remaps the visible pointer in both mouse modes.
                     mouseInput.wheelAt(targetX, targetY, dx, dy, session.wheelBackend());

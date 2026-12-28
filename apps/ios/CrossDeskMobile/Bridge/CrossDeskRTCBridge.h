@@ -99,7 +99,8 @@ typedef struct {
      supportsTextInput:(BOOL)supportsTextInput
  supportsRelativeMouse:(BOOL)supportsRelativeMouse
    supportsNativeTouch:(BOOL)supportsNativeTouch
-     supportsNativePen:(BOOL)supportsNativePen;
+     supportsNativePen:(BOOL)supportsNativePen
+    phoneScreenVersion:(NSInteger)phoneScreenVersion;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     didReceiveVideoSettingsQuality:(NSInteger)quality
                         frameRate:(NSInteger)frameRate
@@ -242,8 +243,11 @@ typedef struct {
     NS_SWIFT_NAME(sendPointer(x:y:action:));
 - (void)sendScrollX:(float)x y:(float)y deltaX:(NSInteger)deltaX
               deltaY:(NSInteger)deltaY;
+/// The deltas are the movement of the fingers. Contents follow it on every host.
 - (void)sendPreciseScrollX:(float)x y:(float)y pointDeltaX:(CGFloat)pointDeltaX
                pointDeltaY:(CGFloat)pointDeltaY;
+/// One axis at a time, in precise wheel units (120 per notch) with the host's own signs.
+- (void)sendWheelUnitsX:(float)x y:(float)y deltaX:(NSInteger)deltaX deltaY:(NSInteger)deltaY;
 - (void)sendWindowsKeyCode:(NSUInteger)keyCode isDown:(BOOL)isDown;
 - (void)sendKeyChord:(NSUInteger)keyCode modifiers:(NSArray<NSNumber *> *)modifiers;
 - (void)sendText:(NSString *)text;

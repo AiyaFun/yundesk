@@ -141,6 +141,8 @@ public:
   std::vector<DisplayInfo> display_info_list() const;
   // The same snapshot in the wire's host information form.
   std::vector<HostDisplay> host_display_list() const;
+  // Shows a native display in the first slot; zero returns it to its own one.
+  bool OverrideDisplay(uint32_t native_id);
   bool SyncDisplayInfo();
 
 private:

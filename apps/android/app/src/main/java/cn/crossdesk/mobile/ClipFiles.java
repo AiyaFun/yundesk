@@ -135,7 +135,7 @@ final class ClipFiles {
     /** Publishes a single received image to MediaStore (Pictures/YunDesk) so Feishu, QQ, WeChat and IMEs can paste it. See ClipPictures. */
     @android.annotation.TargetApi(29)
     static Uri publishImage(Context context, File file) {
-        if (file == null || !file.isFile()) return null;
+        if (file == null || !file.isFile() || file.length() <= 0) return null;
         String mime = UpdateApkProvider.mimeForName(file.getName());
         if (mime == null || !mime.startsWith("image/") || mime.contains("*")) mime = "image/png";
         ContentResolver resolver = context.getContentResolver();
@@ -149,7 +149,8 @@ final class ClipFiles {
         try {
             uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
             if (uri == null) return null;
-            try (InputStream input = new FileInputStream(file); OutputStream output = resolver.openOutputStream(uri)) {
+            try (InputStream input = new FileInputStream(file);
+                 OutputStream output = resolver.openOutputStream(uri, "w")) {
                 if (output == null) throw new IOException("No output stream for MediaStore image");
                 copy(input, output);
                 output.flush();

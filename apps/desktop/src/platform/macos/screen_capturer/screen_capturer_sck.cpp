@@ -111,6 +111,10 @@ void ScreenCapturerSck::NotifyDisplayTopologyChanged() {
   }
 }
 
+bool ScreenCapturerSck::OverrideDisplay(uint32_t native_id) {
+  return screen_capturer_sck_impl_ && screen_capturer_sck_impl_->OverrideDisplay(native_id);
+}
+
 void ScreenCapturerSck::OnFrame() {}
 
 void ScreenCapturerSck::CleanUp() {}

@@ -93,6 +93,8 @@ struct RemoteSessionView: View {
     @State private var showingBootControlSheet = false
     @State private var bootPasswordDraft = ""
     @FocusState private var bootPasswordFocused: Bool
+    @State private var showingPhoneApps = false
+    @ScaledMetric(relativeTo: .body) private var phoneButtonHeight: CGFloat = 44
     @State private var quickDockCollapsed = false
     @State private var quickDockPosition = CGPoint(x: 0.5, y: 1)
     @State private var quickDockSize = CGSize.zero
@@ -169,8 +171,9 @@ struct RemoteSessionView: View {
                         captureKeyboard: !keyboardInputVisible || keyboardMode != .system,
                         sendKey: session.sendKeyState,
                         videoSize: session.displayGeometrySize,
+                        phoneScreen: session.phone.screen.on,
                         viewOnly: session.viewOnly,
-                        nativeTouch: session.nativeTouchEnabled && !gameActive && scenePhase == .active,
+                        nativeTouch: !session.phone.screen.on && session.nativeTouchEnabled && !gameActive && scenePhase == .active,
                         nativePen: session.supportsNativePen,
                         sendTouch: { session.bridge.sendTouch(contacts: $0, display: session.selectedDisplay) },
                         fixedPicture: session.preferences.fixedPicture,
@@ -233,6 +236,9 @@ struct RemoteSessionView: View {
                             session.bridge.sendPreciseScrollX(x, y: y,
                                                               pointDeltaX: dxPt,
                                                               pointDeltaY: dyPt)
+                        },
+                        phoneScroll: { x, y, dx, dy in
+                            session.bridge.sendWheelUnitsX(x, y: y, deltaX: dx, deltaY: dy)
                         }
                     )
                     .frame(width: proxy.size.width, height: proxy.size.height)
@@ -246,7 +252,13 @@ struct RemoteSessionView: View {
                     guard !disconnectConfirmationVisible, !session.privacyScreen.unlockNotice else { return false }
                     return session.sendDroppedFiles(providers)
                 }
-                .onAppear { surfaceFrame = proxy.frame(in: .global) }
+                .onAppear {
+                    surfaceFrame = proxy.frame(in: .global)
+                    session.phone.measure(proxy.size)
+                }
+                .onValueChange(of: proxy.size) { session.phone.measure($0) }
+                // 断开会清掉尺寸，重连后画面区没变也要再报一次。
+                .onValueChange(of: session.phone.screen.available) { if $0 { session.phone.measure(proxy.size) } }
                 .onValueChange(of: proxy.frame(in: .global)) { surfaceFrame = $0 }
             }
             // Remote pointer coordinates are measured from the left edge of the video.
@@ -463,6 +475,12 @@ struct RemoteSessionView: View {
                 chatPickingFile = false
                 session.fileImportFailed()
             }
+        }
+        .onValueChange(of: session.phone.screen.available && session.phone.screen.on) {
+            if !$0 { showingPhoneApps = false }
+        }
+        .sheet(isPresented: $showingPhoneApps) {
+            PhoneAppsView(model: session.phone.panel)
         }
         .sheet(isPresented: $showingSessionChat) {
             sessionChatSheet
@@ -1154,7 +1172,7 @@ struct RemoteSessionView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             quickDockActions
                         }
-                        .frame(height: 28)
+                        .frame(height: session.phone.screen.on && !session.viewOnly ? max(44, phoneButtonHeight) : 28)
                     }
                     quickDockButton("▾", active: false) { quickDockCollapsed = true }
                 }
@@ -1209,8 +1227,19 @@ struct RemoteSessionView: View {
                     session.editSessionPreferences { $0.orientationMode = $0.orientationMode.next }
                 }
             }
-            quickDockButton(session.remoteMacPortrait ? NSLocalizedString("横屏", comment: "") : NSLocalizedString("竖屏", comment: ""), active: session.remoteMacPortrait) {
-                session.toggleRemoteMacPortrait()
+            if session.phone.screen.on {
+                if session.phone.screen.available {
+                    Button { showingPhoneApps = true } label: {
+                        Text(NSLocalizedString("App", comment: ""))
+                            .font(.body.weight(.semibold))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                    }.buttonStyle(.plain)
+                }
+            } else {
+                quickDockButton(session.remoteMacPortrait ? NSLocalizedString("横屏", comment: "") : NSLocalizedString("竖屏", comment: ""), active: session.remoteMacPortrait) {
+                    session.toggleRemoteMacPortrait()
+                }
             }
             quickDockButton(NSLocalizedString("更多", comment: ""), active: statusMenuVisible) {
                 statusMenuVisible.toggle()
@@ -2177,6 +2206,15 @@ private struct FloatingSessionMenu: View {
                                       endpointsExpanded: $endpointsExpanded)
         } else {
             VStack(spacing: 9) {
+                if session.phone.screen.available {
+                    Toggle(NSLocalizedString("手机屏", comment: ""), isOn: Binding(
+                        get: { session.phone.screen.enabled },
+                        set: { if $0 != session.phone.screen.enabled { session.phone.toggle() } }
+                    )).frame(minHeight: 44)
+                    if !session.phone.screen.failure.isEmpty {
+                        Text(phoneError(session.phone.screen.failure)).font(.footnote).foregroundStyle(.red)
+                    }
+                }
                 LazyVGrid(columns: columns, spacing: 7) {
                     if session.isConnected {
                         FloatingControlButton(title: NSLocalizedString("仅观看", comment: ""), icon: Image("MonitorEye"),
@@ -2189,7 +2227,7 @@ private struct FloatingSessionMenu: View {
                     if !session.viewOnly && !gameActive {
                         FloatingControlButton(title: NSLocalizedString("键盘", comment: ""), symbol: "keyboard",
                                               action: showKeyboard)
-                        if session.supportsNativeTouch {
+                        if session.supportsNativeTouch && !session.phone.screen.on {
                             FloatingControlButton(title: NSLocalizedString("原生触控", comment: ""),
                                                   symbol: "hand.point.up.left", selected: session.nativeTouchEnabled) {
                                 releaseMouse()
@@ -2495,7 +2533,7 @@ private struct FloatingVideoSettings: View {
 
     var body: some View {
         let display = session.displayResolutions.display(session.selectedDisplay)
-        let canChooseResolution = !session.viewOnly && session.isConnected && !session.displayResolutions.pending
+        let canChooseResolution = !session.phone.screen.on && !session.viewOnly && session.isConnected && !session.displayResolutions.pending
             && !session.privacyScreen.unlockNotice && display?.modes.isEmpty == false
 
         VStack(alignment: .leading, spacing: 12) {

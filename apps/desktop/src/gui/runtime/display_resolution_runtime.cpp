@@ -58,6 +58,8 @@ bool IsMobileControllerPlatform(HostPlatform platform) {
 } // namespace
 
 std::vector<DisplayResolutionInfo> GuiRuntime::QueryHostDisplayResolutions() {
+  // The phone display follows the device; its sizes are not a user setting.
+  if (IsPhoneScreenActive()) return {};
 #ifdef _WIN32
   std::unique_lock lock(native_display_resolution_mutex, std::defer_lock);
   if (display_mirror_transition_in_flight_.load(std::memory_order_acquire)) {
@@ -237,6 +239,7 @@ bool GuiRuntime::ApplyHostDisplayOrientation(int display_id,
                                              const std::string &mode,
                                              int &resulting_orientation) {
   resulting_orientation = 0;
+  if (IsPhoneScreenActive()) return false;
 #ifdef __APPLE__
   const auto displays = devices_.display_info_list();
   if (displays.empty()) return false;
@@ -445,6 +448,8 @@ void GuiRuntime::RestoreHostDisplayResolutions(bool force) {
 
 void GuiRuntime::HandleDisplayResolutionChanges() {
   RestoreHostDisplayResolutions();
+  StartPhoneScreen();
+  UpdatePhoneScreen();
 #if defined(__APPLE__) || defined(_WIN32)
   {
     if (display_mirror_post_sync_pending_.exchange(false,
@@ -486,7 +491,7 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
           }
         }
         want_mobile_mirror =
-            !stopping_ && display_merge_choice_.Wanted(
+            !stopping_ && !PhoneScreenWanted() && display_merge_choice_.Wanted(
                               has_mobile_controller, has_non_mobile_controller);
       }
 #ifdef __APPLE__
@@ -854,7 +859,7 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
   auto current = QueryHostDisplayResolutions();
   const bool current_merged =
       IsMacMobileSingleDisplayActive() || IsWindowsMobileSingleDisplayActive();
-  const size_t current_display_count = current_merged
+  const size_t current_display_count = current_merged || IsPhoneScreenActive()
                                            ? std::min<size_t>(1, devices_.host_display_list().size())
                                            : devices_.host_display_list().size();
   if (current == last_display_resolutions_ &&

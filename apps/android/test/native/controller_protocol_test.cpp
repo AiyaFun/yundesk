@@ -36,4 +36,22 @@ int main() {
   stats.rtt_ms = -1; stats.srtp_active = false;
   json = android_controller::NetworkReport(stats, MiniRtcTraversalUnknown);
   assert(json.at("mode") == 2 && json.at("srtp") == false && json.at("rtt") == -1);
+
+  using Json = nlohmann::json;
+  using android_controller::CopyPhoneScreenVersion;
+  std::string forwarded = R"({"type":3,"host_info":{"platform":"macos"}})";
+  assert(CopyPhoneScreenVersion(Json::parse(R"({"host_info":{}})"), forwarded));
+  assert(!Json::parse(forwarded)["host_info"].contains("phone_screen_version"));
+  assert(CopyPhoneScreenVersion(Json::parse(R"({"host_info":{"phone_screen_version":1}})"), forwarded));
+  assert(Json::parse(forwarded)["host_info"]["phone_screen_version"] == 1);
+  assert(Json::parse(forwarded)["host_info"]["platform"] == "macos");
+  for (const char* bad : {"-1", "1.5", "true", "null", "\"1\"", "4294967296"})
+    assert(!CopyPhoneScreenVersion(Json::parse(std::string(R"({"host_info":{"phone_screen_version":)") + bad + "}}"), forwarded));
+  assert(android_controller::IsPhoneReply(Json{{"type", "yundesk_apps_status"}}));
+  assert(android_controller::IsPhoneReply(Json{{"type", "yundesk_phone_screen_status"}}));
+  // An app's name must not decide what a message is.
+  assert(!android_controller::IsPhoneReply(Json{{"type", 3}, {"name", "yundesk_apps_status"}}));
+  assert(!android_controller::IsPhoneReply(Json::array()) && !android_controller::IsPhoneReply(Json{}));
+  assert(android_controller::IsPhoneRequest(R"({"type":"yundesk_apps"})"));
+  assert(!android_controller::IsPhoneRequest(R"({"type":"yundesk_auto_unlock"})") && !android_controller::IsPhoneRequest("{"));
 }

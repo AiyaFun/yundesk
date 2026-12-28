@@ -126,6 +126,7 @@ struct RemoteTouchInputView: UIViewRepresentable {
     let captureKeyboard: Bool
     let sendKey: (UInt, Bool) -> Void
     let videoSize: CGSize
+    let phoneScreen: Bool
     let viewOnly: Bool
     let nativeTouch: Bool
     let nativePen: Bool
@@ -144,6 +145,7 @@ struct RemoteTouchInputView: UIViewRepresentable {
     let rightClick: (Float, Float) -> Void
     let scroll: (Float, Float, Int, Int) -> Void
     var preciseScroll: ((Float, Float, CGFloat, CGFloat) -> Void)? = nil
+    let phoneScroll: (Float, Float, Int, Int) -> Void
 
     func makeUIView(context: Context) -> RemoteTouchSurface {
         RemoteTouchSurface()
@@ -161,6 +163,7 @@ struct RemoteTouchInputView: UIViewRepresentable {
         view.keyboard.send = sendKey
         view.configureHardwareInput(enabled: hardwareInputEnabled, captureKeyboard: captureKeyboard)
         view.videoSize = videoSize
+        view.phoneScreen = phoneScreen
         view.viewOnly = viewOnly
         view.nativeTouch = nativeTouch
         view.nativePen = nativePen
@@ -176,6 +179,7 @@ struct RemoteTouchInputView: UIViewRepresentable {
         view.onRightClick = rightClick
         view.onScroll = scroll
         view.onPreciseScroll = preciseScroll
+        view.onPhoneScroll = phoneScroll
         view.synchronizeRemoteCursor(remoteCursorPosition,
                                      revision: remoteCursorPositionRevision)
     }
@@ -301,6 +305,25 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
     private var pointerGestures: [UIGestureRecognizer] = []
     private var directFingerTap = false
     private var lastTap: (point: (Float, Float), time: TimeInterval, revision: UInt64)?
+    private var phoneAnchor: CGPoint?
+    private var phoneDrag: (Float, Float)?
+    private var phoneScroll = PhoneScroll()
+    private var phoneScrollPoint: (Float, Float)?
+    var phoneScreen = false {
+        willSet {
+            guard newValue != phoneScreen else { return }
+            // 先让旧模式收到取消事件，避免切换时遗留按下的左键。
+            for gesture in pointerGestures where gesture is UILongPressGestureRecognizer || gesture is UIPanGestureRecognizer {
+                gesture.isEnabled = false
+                gesture.isEnabled = !viewOnly
+            }
+            stopWheelMomentum()
+            phoneDrag = nil
+            phoneAnchor = nil
+            phoneScrollPoint = nil
+            lastTap = nil
+        }
+    }
     var viewOnly = false {
         didSet {
             guard oldValue != viewOnly else { return }
@@ -569,11 +592,13 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
     var onRightClick: ((Float, Float) -> Void)?
     var onScroll: ((Float, Float, Int, Int) -> Void)?
     var onPreciseScroll: ((Float, Float, CGFloat, CGFloat) -> Void)?
+    var onPhoneScroll: ((Float, Float, Int, Int) -> Void)?
     var onViewportChanged: ((CGFloat, CGSize) -> Void)?
     private var wheelMomentumLink: CADisplayLink?
     private var wheelMomentumLastTimestamp: CFTimeInterval = 0
     private var wheelMomentumVelocity: CGPoint = .zero
     private var wheelMomentumAnchor: (Float, Float) = (0.5, 0.5)
+    private var wheelMomentumIsPhone = false
 
     private var fallbackCursorPoint: (Float, Float) = (0.5, 0.5)
     private var relativeCursorPoint: (Float, Float) {
@@ -748,6 +773,11 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldReceive touch: UITouch) -> Bool {
         if touch.type == .pencil || pencilTouch != nil { return false }
+        if phoneScreen, touch.type == .direct,
+           (gestureRecognizer as? UIPanGestureRecognizer)?.maximumNumberOfTouches == 1 {
+            stopWheelMomentum()
+            phoneAnchor = touch.location(in: self)
+        }
         if let tap = gestureRecognizer as? UITapGestureRecognizer, tap.numberOfTouchesRequired == 1 {
             directFingerTap = touch.type == .direct
             if !directFingerTap || touch.tapCount < 2 { lastTap = nil }
@@ -809,6 +839,10 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func handleDrag(_ recognizer: UIPanGestureRecognizer) {
+        if phoneScreen && mouseInput?.hasVirtualButton != true {
+            handlePhoneScroll(recognizer)
+            return
+        }
         // Both SwiftUI and the input surface receive host position feedback.
         // Keep them on the same local position for the duration of a drag.
         mouseInput?.trackingPointerMotion = recognizer.state == .began || recognizer.state == .changed
@@ -826,6 +860,10 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func handleHeldDrag(_ recognizer: UILongPressGestureRecognizer) {
+        if phoneScreen {
+            handlePhoneHold(recognizer)
+            return
+        }
         guard allowsPointerGesture(recognizer) else {
             // A virtual button took ownership while the surface gesture was in flight.
             heldDragPoint = nil
@@ -858,6 +896,68 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
             heldDragPoint = nil
         default:
             break
+        }
+    }
+
+    private func handlePhoneScroll(_ gesture: UIPanGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            stopWheelMomentum()
+            phoneScrollPoint = phoneAnchor.flatMap { normalized($0) }
+            guard let point = phoneScrollPoint else { return }
+            phoneScroll.begin(gesture.translation(in: self))
+            // 识别手势用掉的那段位移不算，内容不会先跳一下。
+            gesture.setTranslation(.zero, in: self)
+            // Mac 在光标所在处滚动，不看滚轮消息里的坐标，所以先把光标移过去。
+            onMove?(point.0, point.1)
+        case .changed:
+            guard let point = phoneScrollPoint else { return }
+            let translation = gesture.translation(in: self)
+            gesture.setTranslation(.zero, in: self)
+            sendPhoneScroll(translation, at: point)
+        case .ended:
+            if let point = phoneScrollPoint {
+                startWheelMomentum(velocity: phoneScroll.locked(gesture.velocity(in: self)), anchor: point, phone: true)
+            }
+            phoneScrollPoint = nil
+        case .cancelled, .failed:
+            phoneScrollPoint = nil
+            stopWheelMomentum()
+        default: break
+        }
+    }
+
+    private func sendPhoneScroll(_ movement: CGPoint, at point: (Float, Float)) {
+        guard let rect = renderRect(), rect.height > 0 else { return }
+        let delta = phoneScroll.move(movement, scale: videoSize.height / rect.height)
+        if delta.x != 0 || delta.y != 0 { onPhoneScroll?(point.0, point.1, delta.x, delta.y) }
+    }
+
+    private func handlePhoneHold(_ gesture: UILongPressGestureRecognizer) {
+        let location = gesture.location(in: self)
+        switch gesture.state {
+        case .began:
+            phoneAnchor = location
+        case .changed:
+            guard let start = phoneAnchor, let origin = normalized(start),
+                  let point = normalized(location, clampingToVideo: true) else { return }
+            if phoneDrag == nil {
+                guard hypot(location.x - start.x, location.y - start.y) >= 4 else { return }
+                onMove?(origin.0, origin.1)
+                onLeftDown?(origin.0, origin.1)
+            }
+            phoneDrag = point
+            onMove?(point.0, point.1)
+        case .ended, .cancelled, .failed:
+            if let point = phoneDrag {
+                onLeftUp?(point.0, point.1)
+            } else if gesture.state == .ended, let start = phoneAnchor, let point = normalized(start) {
+                onMove?(point.0, point.1)
+                onRightClick?(point.0, point.1)
+            }
+            phoneDrag = nil
+            phoneAnchor = nil
+        default: break
         }
     }
 
@@ -956,13 +1056,14 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         wheelMomentumVelocity = .zero
     }
 
-    private func startWheelMomentum(velocity: CGPoint, anchor: (Float, Float)) {
+    private func startWheelMomentum(velocity: CGPoint, anchor: (Float, Float), phone: Bool = false) {
         stopWheelMomentum()
         let speed = hypot(velocity.x, velocity.y)
         guard speed >= 180, !viewOnly, mouseInput?.hasVirtualButton != true else { return }
         let maxSpeed: CGFloat = 4200
         let scale = speed > maxSpeed ? (maxSpeed / speed) : 1
-        wheelMomentumVelocity = CGPoint(x: -velocity.x * scale, y: -velocity.y * scale)
+        wheelMomentumVelocity = CGPoint(x: velocity.x * scale, y: velocity.y * scale)
+        wheelMomentumIsPhone = phone
         wheelMomentumAnchor = anchor
         let link = CADisplayLink(target: self, selector: #selector(stepWheelMomentum(_:)))
         if #available(iOS 15.0, *) {
@@ -988,7 +1089,9 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         let decay = CGFloat(exp(-4.2 * dt))
         wheelMomentumVelocity.x *= decay
         wheelMomentumVelocity.y *= decay
-        if let onPreciseScroll {
+        if wheelMomentumIsPhone {
+            sendPhoneScroll(CGPoint(x: dx, y: dy), at: wheelMomentumAnchor)
+        } else if let onPreciseScroll {
             onPreciseScroll(wheelMomentumAnchor.0, wheelMomentumAnchor.1, dx, dy)
         }
         if hypot(wheelMomentumVelocity.x, wheelMomentumVelocity.y) < 35 {
@@ -1006,6 +1109,10 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
             stopWheelMomentum()
             return
         }
+        scroll(recognizer)
+    }
+
+    private func scroll(_ recognizer: UIPanGestureRecognizer) {
         switch recognizer.state {
         case .began:
             stopWheelMomentum()
@@ -1015,12 +1122,12 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
             let translation = recognizer.translation(in: self)
             if let onPreciseScroll {
                 if translation != .zero {
-                    onPreciseScroll(point.0, point.1, -translation.x, -translation.y)
+                    onPreciseScroll(point.0, point.1, translation.x, translation.y)
                     recognizer.setTranslation(.zero, in: self)
                 }
             } else {
                 let deltaX = Int(-translation.x / 12)
-                let deltaY = Int(-translation.y / 12)
+                let deltaY = Int(translation.y / 12)
                 if deltaX != 0 || deltaY != 0 {
                     if abs(deltaY) >= abs(deltaX) {
                         onScroll?(point.0, point.1, 0, deltaY)
@@ -1028,7 +1135,7 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
                         onScroll?(point.0, point.1, deltaX, 0)
                     }
                     let remX = translation.x + CGFloat(deltaX) * 12
-                    let remY = translation.y + CGFloat(deltaY) * 12
+                    let remY = translation.y - CGFloat(deltaY) * 12
                     recognizer.setTranslation(CGPoint(x: remX, y: remY), in: self)
                 }
             }
@@ -1124,7 +1231,7 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
 
     private func pointerPoint(for location: CGPoint, clampingToVideo: Bool = false, directTap: Bool = false) -> (Float, Float)? {
         if mouseInput?.showsHardwareCursor == true { mouseInput?.showsHardwareCursor = false }
-        if controlMode == .relative {
+        if controlMode == .relative && !(phoneScreen && directTap) {
             guard canStartRelativePointerGesture(at: location) else { return nil }
             if virtualMousePan != nil, let point = mouseInput?.virtualPointer {
                 return (Float(point.x), Float(point.y))

@@ -10,6 +10,7 @@
 
 #include "screen_capturer_sck.h"
 #include "../virtual_display/headless_display.h"
+#include "../virtual_display/phone_display.h"
 
 #include <AppKit/AppKit.h>
 #include <ApplicationServices/ApplicationServices.h>
@@ -199,6 +200,7 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
   bool RefreshIdleDisplays(const std::function<bool(size_t)>& accept) override;
   void RequestImmediateFrame() override;
   void NotifyDisplayTopologyChanged() override { ScreenParametersChanged(); }
+  bool OverrideDisplay(uint32_t native_id) override;
 
  private:
   std::vector<DisplayInfo> display_info_list_;
@@ -299,6 +301,9 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
   // support full-desktop capture, and will fall back to the first display.
   CGDirectDisplayID current_display_ = 0;
   bool capturing_privacy_display_ = false;
+  // The first slot's own display while OverrideDisplay shows another one.
+  CGDirectDisplayID overridden_display_ = kCGNullDirectDisplay;
+  bool override_active_ = false;
   int initial_monitor_index_ = 0;
   int current_monitor_index_ = 0;
   std::string current_stream_id_;
@@ -414,7 +419,9 @@ static bool GetOnlineCaptureDisplays(std::vector<CGDirectDisplayID>& displays) {
   displays.resize(count);
   displays.erase(std::remove_if(displays.begin(), displays.end(),
                                 [](CGDirectDisplayID id) {
-                                  return CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay;
+                                  // A phone display is shown through OverrideDisplay.
+                                  return CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay ||
+                                         MacPhoneDisplay::Is(id);
                                 }),
                  displays.end());
   return true;
@@ -462,7 +469,7 @@ int ScreenCapturerSckImpl::Init(const int fps, cb_desktop_data cb) {
   std::vector<CGDirectDisplayID> display_ids;
   if (completed && !capture_error) {
     for (SCDisplay *display in content.displays)
-      display_ids.push_back(display.displayID);
+      if (!MacPhoneDisplay::Is(display.displayID)) display_ids.push_back(display.displayID);
   }
 
   if (display_ids.empty()) {
@@ -490,6 +497,8 @@ int ScreenCapturerSckImpl::Init(const int fps, cb_desktop_data cb) {
 void ScreenCapturerSckImpl::SetCaptureDisplays(const std::vector<CGDirectDisplayID>& display_ids) {
   display_info_list_.clear();
   display_id_map_.clear();
+  overridden_display_ = kCGNullDirectDisplay;
+  override_active_ = false;
   if (display_ids.empty()) {
     // Reserve Display1 even when WindowServer exposes no physical display.
     // The first successful refresh binds this slot to its real ID and bounds.
@@ -597,6 +606,51 @@ int ScreenCapturerSckImpl::SwitchTo(int monitor_index) {
     StartOrReconfigureCapturer();
   }
   return 0;
+}
+
+bool ScreenCapturerSckImpl::OverrideDisplay(uint32_t native_id) {
+  {
+    std::lock_guard lock(lock_);
+    if (display_info_list_.empty() || (!native_id && !override_active_)) return false;
+    CGDirectDisplayID target = native_id;
+    if (native_id) {
+      if (CGDisplayIsOnline(native_id) != 1) return false;
+      if (!override_active_) overridden_display_ = display_id_map_[0];
+      override_active_ = true;
+    } else {
+      target = overridden_display_;
+      if (!target || CGDisplayIsOnline(target) != 1) {
+        // The monitor was unplugged, or macOS replaced its placeholder output.
+        std::vector<CGDirectDisplayID> online;
+        target = GetOnlineCaptureDisplays(online) && !online.empty()
+                     ? online.front() : kCGNullDirectDisplay;
+      }
+      overridden_display_ = kCGNullDirectDisplay;
+      override_active_ = false;
+    }
+    display_id_map_[0] = target;
+    current_monitor_index_ = 0;
+    current_display_ = target;
+    current_stream_id_ = MakeDisplayStreamId(0);
+    // Publish the bounds now: input must not map to the previous display while
+    // ScreenCaptureKit reconfigures.
+    auto& info = display_info_list_[0];
+    const CGRect bounds = target ? CGDisplayBounds(target) : CGRectZero;
+    info.handle = (void *)(uintptr_t)target;
+    info.is_primary = target && CGDisplayIsMain(target);
+    info.left = static_cast<int>(bounds.origin.x);
+    info.top = static_cast<int>(bounds.origin.y);
+    info.right = static_cast<int>(bounds.origin.x + bounds.size.width);
+    info.bottom = static_cast<int>(bounds.origin.y + bounds.size.height);
+    info.width = info.right - info.left;
+    info.height = info.bottom - info.top;
+    if (const auto name = GetDisplayName(target); !name.empty()) info.name = name;
+    idle_image_ = nil;
+    cached_content_ = nil;
+    display_switch_restarted_ = true;
+  }
+  StartOrReconfigureCapturer();
+  return true;
 }
 
 int ScreenCapturerSckImpl::ResetToInitialMonitor() {

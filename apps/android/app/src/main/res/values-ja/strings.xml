@@ -556,4 +556,31 @@
     <string name="text_9d3a12193d700eea" formatted="false">"サーバーがクリップボード同期のログインを受け付けませんでした。後で自動的に再試行します"</string>
     <string name="text_6a9b75653690dcf3" formatted="false">"公式サービスは、異なるネットワーク間の同期にまだ対応していません。自分で用意したサーバーを使う場合は有効にできます。"</string>
     <string name="text_cce28dd1fcdf0c1e" formatted="false">"クリップボードにコピーされました"</string>
+    <string name="text_28e55c5c9c2fa2fa" formatted="false">"スマホ画面"</string>
+    <string name="text_0d04bfeb7d64b71c" formatted="false">"アプリ"</string>
+    <string name="text_f3930d79398dda03" formatted="false">"Mac のシステム設定で YunDesk に「アクセシビリティ」を許可してください"</string>
+    <string name="text_2cc94d949820a5d3" formatted="false">"先にプライバシー画面をオフにしてから、スマホ画面をオンにしてください"</string>
+    <string name="text_26537e225b809773" formatted="false">"この Mac を操作中のほかのパソコンを切断してから、スマホ画面をオンにしてください"</string>
+    <string name="text_1e71b8139860dcab" formatted="false">"スマホ画面を作成できませんでした。Mac の macOS バージョンを確認して、もう一度お試しください"</string>
+    <string name="text_13d714f1e77dfd6e" formatted="false">"スマホ画面をもう一度オンにしてください"</string>
+    <string name="text_c1530a019103d2b0" formatted="false">"アプリまたはウィンドウが見つかりません。更新してもう一度お試しください"</string>
+    <string name="text_343738afe53f8b32" formatted="false">"タイムアウトしました。接続を確認して、もう一度お試しください"</string>
+    <string name="text_403a3617e4b8b05e" formatted="false">"この操作には対応していません。Mac の YunDesk を更新してみてください"</string>
+    <string name="text_ad054b7caed46198" formatted="false">"無効なリクエストです。再接続してもう一度お試しください"</string>
+    <string name="text_d4844b42cff9905a" formatted="false">"Mac がビジー状態です。しばらくしてからお試しください"</string>
+    <string name="text_715a0bb92e296be5" formatted="false">"操作に失敗しました。Mac に表示されたメッセージを確認して、もう一度お試しください"</string>
+    <string name="text_1f0eb99b7ed094be" formatted="false">"実行中"</string>
+    <string name="text_5c55a67935af8f45" formatted="false">"すべて"</string>
+    <string name="text_574ec7517de1474c" formatted="false">"処理中…"</string>
+    <string name="text_99b4543169b8f337" formatted="false">"リストが長いため、一部のみ表示しています"</string>
+    <string name="text_2d7dac20bb0932c0" formatted="false">"アプリやウィンドウを検索"</string>
+    <string name="text_f9a21b596d67d9c4" formatted="false">"文字を小さく"</string>
+    <string name="text_8b247b82f012c614" formatted="false">"文字を大きく"</string>
+    <string name="text_1a1281a5e5c48811" formatted="false">"新規ウィンドウ"</string>
+    <string name="text_c7c1f963b1793ba1" formatted="false">"最小化中"</string>
+    <string name="text_02517ae9b34fb65b" formatted="false">"強制終了"</string>
+    <string name="text_3c1593d2545f44b0" formatted="false">"ウィンドウ {0} 個"</string>
+    <string name="text_7995087e5a3dfe66" formatted="false">"ウィンドウを元に戻す"</string>
+    <string name="text_1ae6b0a0f8266382" formatted="false">"ウィンドウを閉じる"</string>
+    <string name="text_498e1d59b4d787ee" formatted="false">"終了"</string>
 </resources>

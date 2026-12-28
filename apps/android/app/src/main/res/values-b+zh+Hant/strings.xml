@@ -556,4 +556,31 @@
     <string name="text_9d3a12193d700eea" formatted="false">"伺服器沒有接受剪貼簿同步的登入，稍後會自動重試"</string>
     <string name="text_6a9b75653690dcf3" formatted="false">"官方服務暫不支援不同網路之間同步。使用自己部署的伺服器時可以開啟。"</string>
     <string name="text_cce28dd1fcdf0c1e" formatted="false">"已複製到剪貼簿"</string>
+    <string name="text_28e55c5c9c2fa2fa" formatted="false">"手機螢幕"</string>
+    <string name="text_0d04bfeb7d64b71c" formatted="false">"App"</string>
+    <string name="text_f3930d79398dda03" formatted="false">"請在 Mac 的系統設定裡為 YunDesk 開啟輔助使用權限"</string>
+    <string name="text_2cc94d949820a5d3" formatted="false">"請先關閉隱私螢幕，再開啟手機螢幕"</string>
+    <string name="text_26537e225b809773" formatted="false">"請先中斷其他電腦的控制，再開啟手機螢幕"</string>
+    <string name="text_1e71b8139860dcab" formatted="false">"無法建立手機螢幕，請檢查 Mac 系統版本後重試"</string>
+    <string name="text_13d714f1e77dfd6e" formatted="false">"請重新開啟手機螢幕"</string>
+    <string name="text_c1530a019103d2b0" formatted="false">"找不到這個 App 或視窗，請重新整理後重試"</string>
+    <string name="text_343738afe53f8b32" formatted="false">"操作逾時，請檢查連線後重試"</string>
+    <string name="text_403a3617e4b8b05e" formatted="false">"不支援此操作，請嘗試更新 Mac 上的 YunDesk"</string>
+    <string name="text_ad054b7caed46198" formatted="false">"參數無效，請重新連線後重試"</string>
+    <string name="text_d4844b42cff9905a" formatted="false">"Mac 忙碌中，請稍後重試"</string>
+    <string name="text_715a0bb92e296be5" formatted="false">"操作失敗，請檢查 Mac 上的提示後重試"</string>
+    <string name="text_1f0eb99b7ed094be" formatted="false">"執行中"</string>
+    <string name="text_5c55a67935af8f45" formatted="false">"全部"</string>
+    <string name="text_574ec7517de1474c" formatted="false">"正在處理…"</string>
+    <string name="text_99b4543169b8f337" formatted="false">"列表過長，僅顯示部分結果"</string>
+    <string name="text_2d7dac20bb0932c0" formatted="false">"搜尋 App 或視窗"</string>
+    <string name="text_f9a21b596d67d9c4" formatted="false">"縮小字級"</string>
+    <string name="text_8b247b82f012c614" formatted="false">"放大字級"</string>
+    <string name="text_1a1281a5e5c48811" formatted="false">"新增視窗"</string>
+    <string name="text_c7c1f963b1793ba1" formatted="false">"已最小化"</string>
+    <string name="text_02517ae9b34fb65b" formatted="false">"強制結束"</string>
+    <string name="text_3c1593d2545f44b0" formatted="false">"{0} 個視窗"</string>
+    <string name="text_7995087e5a3dfe66" formatted="false">"還原視窗"</string>
+    <string name="text_1ae6b0a0f8266382" formatted="false">"關閉視窗"</string>
+    <string name="text_498e1d59b4d787ee" formatted="false">"退出"</string>
 </resources>

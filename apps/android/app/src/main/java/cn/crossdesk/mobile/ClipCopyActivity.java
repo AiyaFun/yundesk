@@ -30,17 +30,30 @@ public final class ClipCopyActivity extends Activity {
         super.onCreate(state);
         if (state != null) { finish(); return; }
         if (!byItself()) return;
-        // The user is typing in another app. If this never gets the focus it must not stay in the way.
-        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                | android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
-        main.postDelayed(this::finish, 2000);
+        // Allow real input focus even when an IME is open in a chat app, while letting touches pass through.
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        main.postDelayed(this::finish, 1500);
     }
     private boolean byItself() { return getIntent() != null && getIntent().getBooleanExtra(BY_ITSELF, false); }
+    @Override protected void onResume() {
+        super.onResume();
+        if (byItself() && !begun && !isFinishing()) {
+            main.postDelayed(() -> {
+                if (!begun && !isFinishing()) {
+                    begun = true;
+                    copy(itemId(), 1);
+                }
+            }, 80);
+        }
+    }
+    private String itemId() {
+        return getIntent() == null || getIntent().getData() == null ? "" : getIntent().getData().getSchemeSpecificPart();
+    }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (!focused || begun || isFinishing()) return;
         begun = true;
-        copy(getIntent() == null || getIntent().getData() == null ? "" : getIntent().getData().getSchemeSpecificPart(), 1);
+        copy(itemId(), 1);
     }
     private void copy(String item, int attempt) {
         ClipSync sync = ClipSync.get(this);

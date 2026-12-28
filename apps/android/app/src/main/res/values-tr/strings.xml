@@ -556,4 +556,31 @@
     <string name="text_9d3a12193d700eea" formatted="false">"Sunucu, pano eşitlemesi için oturum açmayı kabul etmedi. Daha sonra otomatik olarak yeniden denenecek"</string>
     <string name="text_6a9b75653690dcf3" formatted="false">"Resmî hizmet, ağlar arasında eşitlemeyi henüz desteklemiyor. Kendi sunucunuzu kullanırken açabilirsiniz."</string>
     <string name="text_cce28dd1fcdf0c1e" formatted="false">"Panoya kopyalandı"</string>
+    <string name="text_28e55c5c9c2fa2fa" formatted="false">"Telefon ekranı"</string>
+    <string name="text_0d04bfeb7d64b71c" formatted="false">"Uygulamalar"</string>
+    <string name="text_f3930d79398dda03" formatted="false">"Mac\'in Sistem Ayarları\'nda YunDesk için Erişilebilirlik iznini açın"</string>
+    <string name="text_2cc94d949820a5d3" formatted="false">"Önce gizlilik ekranını kapatın, ardından telefon ekranını açın"</string>
+    <string name="text_26537e225b809773" formatted="false">"Önce bu Mac\'i kontrol eden diğer bilgisayarların bağlantısını kesin, ardından telefon ekranını açın"</string>
+    <string name="text_1e71b8139860dcab" formatted="false">"Telefon ekranı oluşturulamadı. Mac\'in macOS sürümünü kontrol edip yeniden deneyin"</string>
+    <string name="text_13d714f1e77dfd6e" formatted="false">"Telefon ekranını yeniden açın"</string>
+    <string name="text_c1530a019103d2b0" formatted="false">"Uygulama veya pencere bulunamadı. Yenileyip tekrar deneyin"</string>
+    <string name="text_343738afe53f8b32" formatted="false">"Zaman aşımı. Bağlantıyı kontrol edip tekrar deneyin"</string>
+    <string name="text_403a3617e4b8b05e" formatted="false">"Desteklenmiyor. Mac\'teki YunDesk\'i güncellemeyi deneyin"</string>
+    <string name="text_ad054b7caed46198" formatted="false">"Geçersiz istek. Yeniden bağlanıp tekrar deneyin"</string>
+    <string name="text_d4844b42cff9905a" formatted="false">"Mac meşgul. Daha sonra tekrar deneyin"</string>
+    <string name="text_715a0bb92e296be5" formatted="false">"Başarısız oldu. Mac\'teki iletileri kontrol edip tekrar deneyin"</string>
+    <string name="text_1f0eb99b7ed094be" formatted="false">"Çalışan"</string>
+    <string name="text_5c55a67935af8f45" formatted="false">"Tümü"</string>
+    <string name="text_574ec7517de1474c" formatted="false">"İşleniyor…"</string>
+    <string name="text_99b4543169b8f337" formatted="false">"Liste uzun. Yalnızca bir kısmı gösteriliyor"</string>
+    <string name="text_2d7dac20bb0932c0" formatted="false">"Uygulama veya pencere ara"</string>
+    <string name="text_f9a21b596d67d9c4" formatted="false">"Yazıyı küçült"</string>
+    <string name="text_8b247b82f012c614" formatted="false">"Yazıyı büyüt"</string>
+    <string name="text_1a1281a5e5c48811" formatted="false">"Yeni pencere"</string>
+    <string name="text_c7c1f963b1793ba1" formatted="false">"Küçültüldü"</string>
+    <string name="text_02517ae9b34fb65b" formatted="false">"Zorla çık"</string>
+    <string name="text_3c1593d2545f44b0" formatted="false">"Pencere: {0}"</string>
+    <string name="text_7995087e5a3dfe66" formatted="false">"Pencereyi önceki boyutuna getir"</string>
+    <string name="text_1ae6b0a0f8266382" formatted="false">"Pencereyi kapat"</string>
+    <string name="text_498e1d59b4d787ee" formatted="false">"Çık"</string>
 </resources>

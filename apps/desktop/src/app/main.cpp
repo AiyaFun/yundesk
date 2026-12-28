@@ -56,6 +56,7 @@
 #include "gui/features/capture/recognizer_mac.h"
 #include "platform/macos/runtime_daemon.h"
 #include "platform/macos/privacy/privacy_display_off.h"
+#include "platform/macos/virtual_display/phone_display.h"
 #endif
 
 #ifdef _WIN32
@@ -392,6 +393,8 @@ int main(int argc, char* argv[]) {
   }
 #endif
 #ifdef __APPLE__
+  if (argc > 1 && std::strcmp(argv[1], crossdesk::kMacPhoneDisplayModeArgument) == 0)
+    return crossdesk::RunMacPhoneDisplayMode(argc, argv);
   if (argc == 2 && std::strcmp(argv[1], "--mac-privacy-display-guard") == 0) {
     crossdesk::PathManager paths("CrossDesk");
     crossdesk::InitLogger(paths.GetLogPath().string(), "crossdesk-display-guard");

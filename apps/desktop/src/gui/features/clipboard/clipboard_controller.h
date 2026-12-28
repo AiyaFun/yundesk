@@ -70,6 +70,8 @@ public:
   bool SendLocalCopyTo(const std::string& remote_id);
   void SuppressLocalSyncFor(std::chrono::milliseconds duration);
   bool LocalSyncSuppressed() const;
+  // The last pause was a borrow, and EndBorrow() has ended it.
+  bool BorrowReturned() const { return borrow_returned_.load(std::memory_order_acquire); }
   // The clipboard's change count after the last write of this controller.
   uint64_t last_write() const { return last_write_; }
   // UI thread. Another feature needs the clipboard for a moment and puts the
@@ -139,6 +141,7 @@ private:
   // started before a pause, including a pause followed immediately by resume.
   std::atomic<uint64_t> sync_generation_{0};
   std::atomic<int64_t> suppress_local_sync_until_ms_{0};
+  std::atomic<bool> borrow_returned_{false};
   struct Borrow {
     int64_t suppressed_until_ms = 0;
     bool sampled = false;
@@ -165,6 +168,9 @@ private:
   // copy, and the viewers which have received it.
   bool holds_local_copy_ = false;
   std::set<std::string> delivered_to_;
+  // A change that had no contents yet, and until when they may still come.
+  uint64_t late_change_ = 0;
+  std::chrono::steady_clock::time_point late_until_{};
   uint64_t failed_read_change_ = 0;
   int failed_reads_ = 0;
   struct PendingTextRetry {

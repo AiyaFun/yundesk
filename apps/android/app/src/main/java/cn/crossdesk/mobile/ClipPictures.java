@@ -20,10 +20,10 @@ import java.util.function.LongSupplier;
  * What is there is remembered on disk, because YunDesk may be ended meanwhile.
  */
 final class ClipPictures {
-    /** As long as Android itself keeps something on the clipboard. */
-    static final long CLIPBOARD_MS = 3600_000L;
+    /** Kept briefly so IMEs (e.g. WeChat IME) can send the picture, then removed from the gallery. */
+    static final long CLIPBOARD_MS = 2 * 60_000L;
     /** After something else was copied. The app in which it was pasted may still be sending it. */
-    static final long REPLACED_MS = 10 * 60_000L;
+    static final long REPLACED_MS = 30_000L;
 
     static LongSupplier clock = System::currentTimeMillis; // Tests turn it.
 
@@ -66,6 +66,35 @@ final class ClipPictures {
         } catch (IOException | RuntimeException gone) {
             return false; // The user has deleted it.
         }
+    }
+    /** Immediately deletes all tracked and leftover Pictures/YunDesk images owned by this app. */
+    void clearNow(java.util.function.IntConsumer done) {
+        files.execute(() -> {
+            int removed = deleteAllNow();
+            if (done != null) main.post(() -> done.accept(removed));
+        });
+    }
+    private synchronized int deleteAllNow() {
+        int removed = 0;
+        SharedPreferences.Editor edit = until.edit();
+        for (String address : new HashSet<>(until.getAll().keySet())) {
+            try {
+                if (resolver.delete(Uri.parse(address), null, null) > 0) ++removed;
+            } catch (RuntimeException ignored) { }
+            edit.remove(address);
+        }
+        edit.apply();
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            try {
+                int extra = resolver.delete(
+                        android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        android.provider.MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?",
+                        new String[]{android.os.Environment.DIRECTORY_PICTURES + "/YunDesk%"});
+                if (extra > 0) removed += extra;
+            } catch (RuntimeException ignored) { }
+        }
+        plan();
+        return removed;
     }
     private void clean() { files.execute(this::deleteOld); }
     private synchronized void deleteOld() {

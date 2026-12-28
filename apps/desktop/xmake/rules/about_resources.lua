@@ -64,7 +64,7 @@ rule("crossdesk.about_resources")
         end
         if target:is_plat("macosx") then
             table.insert(components, {
-                id = "snug", name = "Snug (virtual display)", version = "2.8.0",
+                id = "snug", name = "Snug (virtual display, window placement)", version = "2.8.0",
                 license = "MIT", sourceURL = "https://github.com/zephyr4123/snug/tree/v2.8.0",
                 documents = {{title = "MIT", text = read("apps/desktop/resources/macos/Snug-LICENSE.txt")}}
             })

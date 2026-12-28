@@ -577,6 +577,8 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   std::atomic<uint64_t> _presenceGeneration;
   std::atomic<uint64_t> _networkingGeneration;
   std::atomic<bool> _supportsPreciseWheel;
+  // What makes contents move right and down on this host: 1 or -1.
+  std::atomic<int> _wheelRight, _wheelDown;
   std::mutex _scrollRemainderMutex;
   double _scrollRemainderX;
   double _scrollRemainderY;
@@ -1121,6 +1123,8 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   if (self.viewOnly) return;
   if (!std::isfinite(pointDeltaX) || !std::isfinite(pointDeltaY)) return;
   if (pointDeltaX == 0 && pointDeltaY == 0) return;
+  if (_wheelRight.load(std::memory_order_acquire) < 0) pointDeltaX = -pointDeltaX;
+  if (_wheelDown.load(std::memory_order_acquire) < 0) pointDeltaY = -pointDeltaY;
   const bool precise = _supportsPreciseWheel.load(std::memory_order_acquire);
   int send_vertical_wheel = 0, send_vertical_delta = 0;
   int send_horizontal_wheel = 0, send_horizontal_delta = 0;
@@ -1166,6 +1170,19 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
         MouseJSON(x, y, send_horizontal_wheel, 8, send_horizontal_delta);
     [self sendMessage:message reliable:YES stream:kMouseStream];
   }
+}
+
+- (void)sendWheelUnitsX:(float)x
+                      y:(float)y
+                 deltaX:(NSInteger)deltaX
+                 deltaY:(NSInteger)deltaY {
+  if (self.viewOnly || (deltaX == 0 && deltaY == 0)) return;
+  const bool vertical = deltaY != 0;
+  const int units = static_cast<int>(
+      std::clamp<NSInteger>(vertical ? deltaY : deltaX, -3600, 3600));
+  [self sendMessage:MouseJSON(x, y, 0, vertical ? 7 : 8, units)
+           reliable:YES
+             stream:kMouseStream];
 }
 
 - (void)sendWindowsKeyCode:(NSUInteger)keyCode isDown:(BOOL)isDown {
@@ -1292,7 +1309,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
 - (void)sendControlJSON:(NSDictionary<NSString *, id> *)object {
   if (![object isKindOfClass:NSDictionary.class]) return;
   NSData *payload = [NSJSONSerialization dataWithJSONObject:object options:0 error:nullptr];
-  if (payload.length == 0 || payload.length > 4096) return;
+  if (payload.length == 0 || payload.length > ([@"yundesk_apps" isEqual:object[@"type"]] ? 48 * 1024 : 4096)) return;
   const std::string bytes(static_cast<const char *>(payload.bytes), payload.length);
   [self sendMessage:bytes reliable:YES stream:kControlStream];
 }
@@ -1734,6 +1751,8 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   _state->GameEvent(crossdesk::mobile_controller::GameControl::reset);
   _state->game_pointer = {};
   _supportsPreciseWheel.store(false, std::memory_order_release);
+  _wheelRight.store(-1, std::memory_order_release);
+  _wheelDown.store(1, std::memory_order_release);
   {
     std::lock_guard<std::mutex> lock(_scrollRemainderMutex);
     _scrollRemainderX = 0;
@@ -2350,6 +2369,24 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
       return;
     }
     const std::string bytes(data, size);
+    // App 名称或窗口标题也可能含有其他控制消息的类型名，先按顶层 type 分流。
+    if (size <= 48 * 1024 && (bytes.find("yundesk_apps_status") != std::string::npos ||
+                              bytes.find("yundesk_phone_screen_status") != std::string::npos)) {
+      NSData *payload = [NSData dataWithBytes:data length:size];
+      id decoded = [NSJSONSerialization JSONObjectWithData:payload options:0 error:nullptr];
+      if (![decoded isKindOfClass:NSDictionary.class]) return;
+      NSDictionary *reply = decoded;
+      if ([@"yundesk_apps_status" isEqual:reply[@"type"]] ||
+          [@"yundesk_phone_screen_status" isEqual:reply[@"type"]]) {
+        DispatchMain(^{
+          if (![self isControllerGenerationActive:generation]) return;
+          id<CrossDeskRTCBridgeDelegate> delegate = self.delegate;
+          if ([delegate respondsToSelector:@selector(rtcBridge:didReceiveControlJSON:)])
+            [delegate rtcBridge:self didReceiveControlJSON:reply];
+        });
+        return;
+      }
+    }
     RemoteAction action{};
     if (!action.from_json(bytes)) {
       if (size > 4096) return;
@@ -2498,6 +2535,21 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
       return;
     }
     if (action.type != ControlType::host_infomation) return;
+    NSInteger phoneVersion = 0;
+    if (bytes.find("phone_screen_version") != std::string::npos) {
+      NSData *payload = [NSData dataWithBytes:data length:size];
+      id root = [NSJSONSerialization JSONObjectWithData:payload options:0 error:nullptr];
+      id info = [root isKindOfClass:NSDictionary.class] ? root[@"host_info"] : nil;
+      NSNumber *version = [info isKindOfClass:NSDictionary.class] ? info[@"phone_screen_version"] : nil;
+      if (version && (![version isKindOfClass:NSNumber.class] ||
+                      CFGetTypeID((__bridge CFTypeRef)version) != CFNumberGetTypeID() ||
+                      CFNumberIsFloatType((__bridge CFNumberRef)version) ||
+                      version.doubleValue < 0 || version.doubleValue > UINT32_MAX)) {
+        crossdesk::FreeRemoteAction(action);
+        return;
+      }
+      phoneVersion = version.integerValue;
+    }
     const BOOL supports_video_settings = action.i.supports_video_settings;
     const BOOL supports_high_frame_rate = action.i.supports_high_frame_rate;
     const BOOL supports_text_input = action.i.supports_text_input;
@@ -2507,6 +2559,13 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     const BOOL supports_precise_wheel = action.i.supports_precise_wheel;
     const auto host_platform = action.i.platform;
     _supportsPreciseWheel.store(supports_precise_wheel, std::memory_order_release);
+    // macOS and X11 scroll left for a positive value, Windows and Wayland right.
+    // Only the Wayland portal scrolls down for a positive vertical value.
+    const bool wayland = action.i.uses_wayland_pointer;
+    const bool left = action.i.platform == crossdesk::HostPlatform::MacOS ||
+                      (action.i.platform == crossdesk::HostPlatform::Linux && !wayland);
+    _wheelRight.store(left ? 1 : -1, std::memory_order_release);
+    _wheelDown.store(wayland ? -1 : 1, std::memory_order_release);
     dispatch_async(_rtcQueue, ^{
       if (![self isControllerGenerationActive:generation]) return;
       self->_state->game_pointer.relative = supports_relative_mouse;
@@ -2544,7 +2603,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
       id<CrossDeskRTCBridgeDelegate> delegate = self.delegate;
       if ([delegate respondsToSelector:
               @selector(rtcBridge:didReceiveHostName:appVersion:platform:displayNames:
-                                  displaySizes:supportsVideoSettings:supportsHighFrameRate:supportsTextInput:supportsRelativeMouse:supportsNativeTouch:supportsNativePen:)]) {
+                                  displaySizes:supportsVideoSettings:supportsHighFrameRate:supportsTextInput:supportsRelativeMouse:supportsNativeTouch:supportsNativePen:phoneScreenVersion:)]) {
         [delegate rtcBridge:self
             didReceiveHostName:host_name ?: @""
                     appVersion:app_version ?: @""
@@ -2555,7 +2614,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
          supportsHighFrameRate:supports_high_frame_rate
              supportsTextInput:supports_text_input
          supportsRelativeMouse:supports_relative_mouse supportsNativeTouch:supports_touch
-             supportsNativePen:supports_pen];
+             supportsNativePen:supports_pen phoneScreenVersion:phoneVersion];
       }
     });
     return;

@@ -32,6 +32,7 @@ namespace {
 using namespace clipsync;
 constexpr int kMaxReads = 10, kMaxWrites = 20;
 constexpr size_t kMaxCards = 5;
+constexpr auto kLateContents = std::chrono::seconds(10);
 
 int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -177,6 +178,7 @@ Settings ClipSyncController::ServiceSettings() const {
   settings.send[0] = settings.receive[0] = options_.text;
   settings.send[1] = settings.receive[1] = options_.images;
   settings.send[2] = settings.receive[2] = options_.files;
+  settings.fetch_images = std::numeric_limits<uint64_t>::max();
   settings.fetch_files = options_.fetch_files;
   settings.inbox = inbox_;
   return settings;
@@ -427,10 +429,19 @@ void ClipSyncController::Sample(bool external_change) {
     borrowed_ = true;
     return;
   }
-  if (std::exchange(borrowed_, false)) {
+  // A borrower that has returned the clipboard marks what it puts back. Anything
+  // else there was copied by the user in the meantime.
+  if (std::exchange(borrowed_, false) && !owner_.clipboard_.BorrowReturned()) {
     if (change != last_change_) Skipped("another feature used the clipboard", change);
     last_change_ = change;
     return;
+  }
+  if (change && change == last_change_ && change == late_change_ &&
+      std::chrono::steady_clock::now() < late_until_ &&
+      (Clipboard::HasImage() || SDL_HasClipboardText())) {
+    // The rest of a copy that was looked at too early.
+    late_until_ = {};
+    last_change_ = 0;
   }
   if (change ? change == last_change_ : !external_change) return;
   const auto finish = [&] {
@@ -529,6 +540,12 @@ void ClipSyncController::Sample(bool external_change) {
   if (!SDL_HasClipboardText()) {
     if (Clipboard::HasImage() && ++failed_reads_ <= kMaxReads) return;
     Skipped("it is neither text nor a picture nor files, or cannot be read", change);
+    // On macOS an application empties the clipboard, which counts as the change,
+    // and adds the contents later. Chrome compresses a picture in between.
+    if (change && late_change_ != change) {
+      late_change_ = change;
+      late_until_ = std::chrono::steady_clock::now() + kLateContents;
+    }
     service_->CopiedPrivately();  // Something that cannot be passed on.
     return finish();
   }

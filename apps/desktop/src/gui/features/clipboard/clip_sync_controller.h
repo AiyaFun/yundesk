@@ -167,6 +167,9 @@ class ClipSyncController : private clipsync::ClipObserver {
 
   uint64_t last_change_ = 0;
   int failed_reads_ = 0;
+  // A change that had no contents yet, and until when they may still come.
+  uint64_t late_change_ = 0;
+  std::chrono::steady_clock::time_point late_until_{};
   uint64_t copies_ = 0;  // Made on this computer since the start.
   bool borrowed_ = false;
   std::chrono::steady_clock::time_point next_sample_{}, next_look_{};

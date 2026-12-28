@@ -40,7 +40,7 @@ int main(int argc, char** argv) {
       {"731407761", true},
       {"0x7f.0.0.1", true},
       {"0177.0.0.1", true},
-      {"127.0.25745", true},
+      {"127.25745", true},
       {"300.1.1.1", true},
       // Servers of our users.
       {"example.com", false},

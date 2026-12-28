@@ -571,8 +571,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var displays: [String] = [NSLocalizedString("显示器 1", comment: "")]
     @Published private(set) var displaySizes: [CGSize] = []
     @Published var selectedDisplay = 0
+    lazy var phone = PhoneSession(self)
     @Published var viewOnly = false {
-        didSet { bridge.viewOnly = viewOnly }
+        didSet {
+            bridge.viewOnly = viewOnly
+            if phone.screen.version > 0 { phone.configure(device: resolutionPreferenceKey) }
+        }
     }
     @Published var audioEnabled = true
     struct SessionChatEntry: Identifiable {
@@ -1256,6 +1260,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func resetRemoteHostInfo() {
+        phone.reset()
         remoteFramePortrait = nil
         setRemoteMacPortrait(false)
         remoteServiceAvailable = false
@@ -1635,6 +1640,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func toggleRemoteMacPortrait() {
         guard hasNetworkConsent, isConnected, !viewOnly else { return }
+        guard !phone.screen.on else { return }
         bridge.toggleRemoteDisplayOrientation(selectedDisplay)
     }
 
@@ -1663,7 +1669,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func selectDisplay(_ index: Int) {
-        guard displays.indices.contains(index) else { return }
+        guard (!phone.screen.on || index == 0), displays.indices.contains(index) else { return }
         if selectedDisplay != index {
             selectedDisplay = index
             remoteFramePortrait = nil
@@ -1722,7 +1728,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func updateDisplayResolution(_ resolution: RemoteDisplayResolution, displayID: Int, displayKey: String) {
-        guard hasNetworkConsent, isConnected, !viewOnly, selectedDisplay == displayID,
+        guard hasNetworkConsent, isConnected, !viewOnly, !phone.screen.on, selectedDisplay == displayID,
               let display = displayResolutions.display(displayID), display.display_key == displayKey else { return }
         if !displayResolutions.pending, display.current == resolution, display.modes.contains(resolution) {
             RemoteDisplayResolutionStore.remember(display.preference, key: resolutionPreferenceKey)
@@ -2432,6 +2438,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveControlJSON json: [String: Any]) {
         guard hasNetworkConsent, isConnected else { return }
         guard let type = json["type"] as? String else { return }
+        if type == "yundesk_phone_screen_status" || type == "yundesk_apps_status" {
+            phone.receive(json)
+            return
+        }
         if type == "yundesk_text_focus" {
             let focused = (json["focused"] as? Bool) ?? ((json["focused"] as? NSNumber)?.boolValue ?? false)
             if focused && !viewOnly {
@@ -2658,7 +2668,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
               remoteID.isEmpty || remoteID == activeRemoteID else {
             return
         }
+        if isConnected && state.rawValue != 1 { phone.reset() }
         isConnected = state.rawValue == 1
+        if isConnected && phone.screen.version > 0 { phone.configure(device: resolutionPreferenceKey) }
         if !isConnected {
             cancelVideoRecovery()
         }
@@ -2851,7 +2863,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
                    displaySizes remoteDisplaySizes: [NSValue],
                    supportsVideoSettings: Bool, supportsHighFrameRate: Bool,
                    supportsTextInput: Bool, supportsRelativeMouse: Bool, supportsNativeTouch: Bool,
-                   supportsNativePen: Bool) {
+                   supportsNativePen: Bool, phoneScreenVersion: Int) {
+        if phoneScreenVersion > 0 || phone.screen.version > 0 {
+            phone.configure(version: phoneScreenVersion, device: resolutionPreferenceKey)
+        }
         self.supportsNativePen = supportsNativePen
         self.supportsNativeTouch = supportsNativeTouch
         self.supportsRelativeMouse = supportsRelativeMouse

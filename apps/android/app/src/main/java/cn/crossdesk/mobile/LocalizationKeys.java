@@ -562,6 +562,33 @@ final class LocalizationKeys {
         IDS.put("服务器没有接受剪贴板同步的登录，稍后会自动重试", R.string.text_9d3a12193d700eea);
         IDS.put("官方服务暂不支持不同网络之间同步。使用自己部署的服务器时可以开启。", R.string.text_6a9b75653690dcf3);
         IDS.put("已复制到剪贴板", R.string.text_cce28dd1fcdf0c1e);
+        IDS.put("手机屏", R.string.text_28e55c5c9c2fa2fa);
+        IDS.put("App", R.string.text_0d04bfeb7d64b71c);
+        IDS.put("请在 Mac 的系统设置里给 YunDesk 打开辅助功能权限", R.string.text_f3930d79398dda03);
+        IDS.put("请先关闭隐私屏，再开启手机屏", R.string.text_2cc94d949820a5d3);
+        IDS.put("请先断开其他电脑端的控制，再开启手机屏", R.string.text_26537e225b809773);
+        IDS.put("无法创建手机屏，请检查 Mac 系统版本后重试", R.string.text_1e71b8139860dcab);
+        IDS.put("请重新开启手机屏", R.string.text_13d714f1e77dfd6e);
+        IDS.put("找不到这个 App 或窗口，请刷新后重试", R.string.text_c1530a019103d2b0);
+        IDS.put("操作超时，请检查连接后重试", R.string.text_343738afe53f8b32);
+        IDS.put("不支持此操作，请尝试更新 Mac 上的 YunDesk", R.string.text_403a3617e4b8b05e);
+        IDS.put("参数无效，请重新连接后重试", R.string.text_ad054b7caed46198);
+        IDS.put("Mac 正忙，请稍后重试", R.string.text_d4844b42cff9905a);
+        IDS.put("操作失败，请检查 Mac 上的提示后重试", R.string.text_715a0bb92e296be5);
+        IDS.put("运行中", R.string.text_1f0eb99b7ed094be);
+        IDS.put("全部", R.string.text_5c55a67935af8f45);
+        IDS.put("正在处理…", R.string.text_574ec7517de1474c);
+        IDS.put("列表过长，仅显示部分结果", R.string.text_99b4543169b8f337);
+        IDS.put("搜索 App 或窗口", R.string.text_2d7dac20bb0932c0);
+        IDS.put("减小字号", R.string.text_f9a21b596d67d9c4);
+        IDS.put("增大字号", R.string.text_8b247b82f012c614);
+        IDS.put("新窗口", R.string.text_1a1281a5e5c48811);
+        IDS.put("已最小化", R.string.text_c7c1f963b1793ba1);
+        IDS.put("强制退出", R.string.text_02517ae9b34fb65b);
+        IDS.put("{0} 个窗口", R.string.text_3c1593d2545f44b0);
+        IDS.put("还原窗口", R.string.text_7995087e5a3dfe66);
+        IDS.put("关闭窗口", R.string.text_1ae6b0a0f8266382);
+        IDS.put("退出", R.string.text_498e1d59b4d787ee);
     }
     private LocalizationKeys() {}
 }

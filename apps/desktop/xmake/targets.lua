@@ -435,7 +435,33 @@ function setup_targets()
             add_files("apps/desktop/tests/macos_accessibility_thread_test.slint",
                 "apps/desktop/tests/macos_accessibility_thread_test.mm")
             add_frameworks("AppKit", "ApplicationServices")
+
+        for _, name in ipairs({"macos_phone_screen_host_test", "macos_phone_workspace_test"}) do
+            target(name)
+                set_kind("binary")
+                set_languages("c++20")
+                -- The bundled fmt rejects its own format strings as consteval in C++20.
+                add_defines("FMT_CONSTEVAL=")
+                set_default(false)
+                add_deps("rd_log")
+                add_packages("nlohmann_json")
+                add_mxxflags("-fobjc-arc")
+                add_includedirs("apps/desktop/src", "apps/desktop/src/common",
+                    "apps/desktop/src/platform/macos/gui/runtime")
+                add_files("apps/desktop/tests/" .. name .. ".mm")
+                if name == "macos_phone_screen_host_test" then
+                    add_files("apps/desktop/src/platform/macos/gui/runtime/phone_screen_host.mm")
+                end
+                add_frameworks("AppKit", "ApplicationServices")
+        end
     end
+
+    target("phone_screen_fit_test")
+        set_kind("binary")
+        set_languages("c++17")
+        set_default(false)
+        add_includedirs("apps/desktop/src/common")
+        add_files("apps/desktop/tests/phone_screen_fit_test.cpp")
 
     if is_os("linux") then
         target("linux_x11_capture_recovery_test")

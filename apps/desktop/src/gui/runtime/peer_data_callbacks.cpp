@@ -401,6 +401,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
        json_str.find("\"yundesk_display_orientation") != std::string::npos ||
        json_str.find("\"yundesk_display_mouse") != std::string::npos ||
        json_str.find("\"yundesk_display_merge") != std::string::npos ||
+       json_str.find("\"yundesk_phone_screen") != std::string::npos ||
+       json_str.find("\"yundesk_apps") != std::string::npos ||
        json_str.find("\"yundesk_auto_unlock") != std::string::npos ||
        json_str.find("\"yundesk_lock_state") != std::string::npos ||
        json_str.find("\"yundesk_switch_ime") != std::string::npos ||
@@ -864,6 +866,13 @@ void PeerEventHandler::OnReceiveDataBuffer(
       const std::string mode = preview_json.value("mode", std::string("toggle"));
       runtime->QueueDisplayOrientationChange(remote_id, handler, display_id, mode);
     }
+    return;
+  }
+  if (preview_json.is_object() &&
+      (preview_json.value("type", nlohmann::json{}) == "yundesk_phone_screen" ||
+       preview_json.value("type", nlohmann::json{}) == "yundesk_apps")) {
+    if (source_id == runtime->control_data_label_ && runtime->IsAuthorizedController(remote_id))
+      runtime->HandlePhoneScreenMessage(remote_id, preview_json);
     return;
   }
   if (preview_json.is_object() &&
@@ -1745,7 +1754,7 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
   } else if (remote_action.type == ControlType::keyboard_state) {
     return keyboard_.ApplyRemoteState(remote_id, remote_action);
   } else if (remote_action.type == ControlType::display_id) {
-    if (IsMacMobileSingleDisplayActive() && remote_action.d != 0) {
+    if ((IsMacMobileSingleDisplayActive() || IsPhoneScreenActive()) && remote_action.d != 0) {
       return InputOutcome::applied;
     }
     const int ret = devices_.SwitchDisplay(remote_action.d);

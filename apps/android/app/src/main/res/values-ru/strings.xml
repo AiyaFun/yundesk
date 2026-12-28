@@ -556,4 +556,31 @@
     <string name="text_9d3a12193d700eea" formatted="false">"Сервер не принял вход для синхронизации буфера обмена. Повторная попытка будет выполнена автоматически"</string>
     <string name="text_6a9b75653690dcf3" formatted="false">"Официальный сервис пока не поддерживает синхронизацию между сетями. Её можно включить при использовании собственного сервера."</string>
     <string name="text_cce28dd1fcdf0c1e" formatted="false">"Скопировано в буфер обмена"</string>
+    <string name="text_28e55c5c9c2fa2fa" formatted="false">"Экран телефона"</string>
+    <string name="text_0d04bfeb7d64b71c" formatted="false">"Приложения"</string>
+    <string name="text_f3930d79398dda03" formatted="false">"Разрешите YunDesk «Универсальный доступ» в Системных настройках Mac"</string>
+    <string name="text_2cc94d949820a5d3" formatted="false">"Сначала выключите экран конфиденциальности, затем включите экран телефона"</string>
+    <string name="text_26537e225b809773" formatted="false">"Сначала отключите другие компьютеры, управляющие этим Mac, затем включите экран телефона"</string>
+    <string name="text_1e71b8139860dcab" formatted="false">"Не удалось создать экран телефона. Проверьте версию macOS и повторите попытку"</string>
+    <string name="text_13d714f1e77dfd6e" formatted="false">"Включите экран телефона ещё раз"</string>
+    <string name="text_c1530a019103d2b0" formatted="false">"Приложение или окно не найдено. Обновите список и повторите попытку"</string>
+    <string name="text_343738afe53f8b32" formatted="false">"Время ожидания истекло. Проверьте соединение и повторите попытку"</string>
+    <string name="text_403a3617e4b8b05e" formatted="false">"Не поддерживается. Попробуйте обновить YunDesk на Mac"</string>
+    <string name="text_ad054b7caed46198" formatted="false">"Недопустимый запрос. Подключитесь заново и повторите попытку"</string>
+    <string name="text_d4844b42cff9905a" formatted="false">"Mac занят. Повторите попытку позже"</string>
+    <string name="text_715a0bb92e296be5" formatted="false">"Не удалось. Проверьте сообщения на Mac и повторите попытку"</string>
+    <string name="text_1f0eb99b7ed094be" formatted="false">"Запущенные"</string>
+    <string name="text_5c55a67935af8f45" formatted="false">"Все"</string>
+    <string name="text_574ec7517de1474c" formatted="false">"Выполняется…"</string>
+    <string name="text_99b4543169b8f337" formatted="false">"Список слишком длинный, показана только часть"</string>
+    <string name="text_2d7dac20bb0932c0" formatted="false">"Поиск приложений и окон"</string>
+    <string name="text_f9a21b596d67d9c4" formatted="false">"Уменьшить текст"</string>
+    <string name="text_8b247b82f012c614" formatted="false">"Увеличить текст"</string>
+    <string name="text_1a1281a5e5c48811" formatted="false">"Новое окно"</string>
+    <string name="text_c7c1f963b1793ba1" formatted="false">"Свёрнуто"</string>
+    <string name="text_02517ae9b34fb65b" formatted="false">"Завершить принудительно"</string>
+    <string name="text_3c1593d2545f44b0" formatted="false">"Окон: {0}"</string>
+    <string name="text_7995087e5a3dfe66" formatted="false">"Восстановить окно"</string>
+    <string name="text_1ae6b0a0f8266382" formatted="false">"Закрыть окно"</string>
+    <string name="text_498e1d59b4d787ee" formatted="false">"Выход"</string>
 </resources>

@@ -556,4 +556,31 @@
     <string name="text_9d3a12193d700eea" formatted="false">"Der Server hat die Anmeldung für die Zwischenablage-Synchronisierung nicht akzeptiert. Ein neuer Versuch erfolgt später automatisch"</string>
     <string name="text_6a9b75653690dcf3" formatted="false">"Der offizielle Dienst unterstützt den Abgleich zwischen Netzwerken noch nicht. Mit einem eigenen Server lässt er sich einschalten."</string>
     <string name="text_cce28dd1fcdf0c1e" formatted="false">"In die Zwischenablage kopiert"</string>
+    <string name="text_28e55c5c9c2fa2fa" formatted="false">"Handy-Bildschirm"</string>
+    <string name="text_0d04bfeb7d64b71c" formatted="false">"Apps"</string>
+    <string name="text_f3930d79398dda03" formatted="false">"Erlaube YunDesk in den Systemeinstellungen des Mac die „Bedienungshilfen“"</string>
+    <string name="text_2cc94d949820a5d3" formatted="false">"Schalte zuerst den Sichtschutz aus und dann den Handy-Bildschirm ein"</string>
+    <string name="text_26537e225b809773" formatted="false">"Trenne zuerst andere Computer, die diesen Mac steuern, und schalte dann den Handy-Bildschirm ein"</string>
+    <string name="text_1e71b8139860dcab" formatted="false">"Der Handy-Bildschirm konnte nicht erstellt werden. Prüfe die macOS-Version und versuche es erneut"</string>
+    <string name="text_13d714f1e77dfd6e" formatted="false">"Schalte den Handy-Bildschirm erneut ein"</string>
+    <string name="text_c1530a019103d2b0" formatted="false">"App oder Fenster nicht gefunden. Aktualisiere die Liste und versuche es erneut"</string>
+    <string name="text_343738afe53f8b32" formatted="false">"Zeitüberschreitung. Prüfe die Verbindung und versuche es erneut"</string>
+    <string name="text_403a3617e4b8b05e" formatted="false">"Nicht unterstützt. Aktualisiere YunDesk auf dem Mac"</string>
+    <string name="text_ad054b7caed46198" formatted="false">"Ungültige Anfrage. Verbinde dich erneut und versuche es noch einmal"</string>
+    <string name="text_d4844b42cff9905a" formatted="false">"Der Mac ist beschäftigt. Versuche es später erneut"</string>
+    <string name="text_715a0bb92e296be5" formatted="false">"Fehlgeschlagen. Prüfe die Hinweise auf dem Mac und versuche es erneut"</string>
+    <string name="text_1f0eb99b7ed094be" formatted="false">"Aktiv"</string>
+    <string name="text_5c55a67935af8f45" formatted="false">"Alle"</string>
+    <string name="text_574ec7517de1474c" formatted="false">"Wird ausgeführt…"</string>
+    <string name="text_99b4543169b8f337" formatted="false">"Die Liste ist lang. Es wird nur ein Teil angezeigt"</string>
+    <string name="text_2d7dac20bb0932c0" formatted="false">"Apps oder Fenster suchen"</string>
+    <string name="text_f9a21b596d67d9c4" formatted="false">"Text verkleinern"</string>
+    <string name="text_8b247b82f012c614" formatted="false">"Text vergrößern"</string>
+    <string name="text_1a1281a5e5c48811" formatted="false">"Neues Fenster"</string>
+    <string name="text_c7c1f963b1793ba1" formatted="false">"Minimiert"</string>
+    <string name="text_02517ae9b34fb65b" formatted="false">"Sofort beenden"</string>
+    <string name="text_3c1593d2545f44b0" formatted="false">"Fenster: {0}"</string>
+    <string name="text_7995087e5a3dfe66" formatted="false">"Fenster wiederherstellen"</string>
+    <string name="text_1ae6b0a0f8266382" formatted="false">"Fenster schließen"</string>
+    <string name="text_498e1d59b4d787ee" formatted="false">"Beenden"</string>
 </resources>

@@ -682,6 +682,10 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
       ctx->owner->Event(4, data, size);
       return;
     }
+    if (android_controller::IsPhoneReply(fb)) {
+      if (size <= android_controller::kMaxPhoneMessageBytes) ctx->owner->Event(4, data, size);
+      return;
+    }
     if (fb.is_object() && fb.value("type", json{}) == "yundesk_auto_unlock_skip") {
       std::lock_guard lock(ctx->owner->unlock_mutex);
       if (!ctx->owner->pending_unlock_secret.empty()) {
@@ -744,8 +748,10 @@ void Data(const char* data, size_t size, const char* remote_id, size_t remote_id
         ctx->owner->cursor.platform = action.i.platform;
         ctx->owner->PublishCursor();
       }
-      const auto message = action.to_json();
-      ctx->owner->Event(4, message.data(), message.size());
+      auto message = action.to_json();
+      if (action.type != ControlType::host_infomation ||
+          android_controller::CopyPhoneScreenVersion(fb, message))
+        ctx->owner->Event(4, message.data(), message.size());
       FreeRemoteAction(action);
     }
   }
@@ -1569,6 +1575,25 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nTerminalSend)(
   if (!s || !s->controller || s->stopping || !payload_jstr) return false;
   const std::string payload = String(env, payload_jstr);
   if (payload.empty() || payload.size() > 32768) return false;
+  return MiniRtcSendReliableDataFrame(s->controller, payload.data(), payload.size(), kControlStream) == 0;
+}
+extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nPhoneMessage)(
+    JNIEnv* env, jclass, jlong handle, jbyteArray data) {
+  auto* s = From(handle);
+  if (!s || !s->controller || s->stopping || !data) return false;
+  const auto size = env->GetArrayLength(data);
+  if (size <= 0 || static_cast<size_t>(size) > android_controller::kMaxPhoneMessageBytes) return false;
+  std::string bytes(size, '\0');
+  env->GetByteArrayRegion(data, 0, size, reinterpret_cast<jbyte*>(bytes.data()));
+  if (env->ExceptionCheck() || !android_controller::IsPhoneRequest(bytes)) return false;
+  return MiniRtcSendReliableDataFrame(s->controller, bytes.data(), bytes.size(), kControlStream) == 0;
+}
+extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nDisplayMerge)(
+    JNIEnv*, jclass, jlong handle, jboolean merged) {
+  auto* s = From(handle);
+  if (!s || !s->controller || s->stopping) return false;
+  const std::string payload =
+      json{{"type", "yundesk_display_merge"}, {"merged", static_cast<bool>(merged)}}.dump();
   return MiniRtcSendReliableDataFrame(s->controller, payload.data(), payload.size(), kControlStream) == 0;
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nPauseMediaForHeadless)(

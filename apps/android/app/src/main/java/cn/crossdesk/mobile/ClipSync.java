@@ -35,8 +35,8 @@ import java.util.function.IntFunction;
  */
 final class ClipSync implements ClipEngine.Listener, ClipReader.Sink {
     static final long HOUR = 3600_000L;
-    // Pictures up to 64 MB and files/videos up to 25 MB come at once; larger ones wait for tap.
-    private static final long MEMORY = 64L << 20, AUTO_FETCH_FILES = 25L << 20, RESERVE = 512L << 20;
+    // Pictures up to 64 MB auto-fetch for IME quick-send; files/videos up to 25 MB auto-cache only on Wi-Fi when enabled.
+    private static final long MEMORY = 64L << 20, AUTO_FETCH_FILES_WIFI = 25L << 20, RESERVE = 512L << 20;
     private static final long PING_LIT = 15_000, PING_DARK = 60_000;
     // The account's list. Often enough to notice a new device, rarely enough for the battery.
     private static final long LIST_MS = 5 * 60_000, LIST_SOON_MS = 25_000;
@@ -315,10 +315,22 @@ final class ClipSync implements ClipEngine.Listener, ClipReader.Sink {
         return new JSONObject().put("name", deviceName()).put("version", version == null ? "" : version)
                 .put("ids", ownId.isEmpty() ? new JSONArray() : new JSONArray().put(ownId));
     }
+    private boolean onWifi() {
+        android.net.ConnectivityManager cm = context.getSystemService(android.net.ConnectivityManager.class);
+        if (cm == null) return false;
+        android.net.Network active = cm.getActiveNetwork();
+        android.net.NetworkCapabilities caps = active == null ? null : cm.getNetworkCapabilities(active);
+        return caps != null && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+                && (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));
+    }
+    private long autoFetchFilesLimit() {
+        return option("files") && option("auto_fetch_files_wifi") && onWifi() ? AUTO_FETCH_FILES_WIFI : 0L;
+    }
     private JSONObject engineSettings() {
         try {
             return new JSONObject().put("text", option("text")).put("images", option("images")).put("files", option("files"))
-                    .put("fetch_images", MEMORY).put("fetch_files", AUTO_FETCH_FILES).put("memory", MEMORY).put("reserve", RESERVE)
+                    .put("fetch_images", Long.MAX_VALUE).put("fetch_files", autoFetchFilesLimit()).put("memory", MEMORY).put("reserve", RESERVE)
                     .put("ping", screenOn ? PING_LIT : PING_DARK).put("inbox", ClipFiles.inbox(context).getPath());
         } catch (JSONException impossible) {
             throw new IllegalStateException(impossible);
@@ -470,6 +482,7 @@ final class ClipSync implements ClipEngine.Listener, ClipReader.Sink {
     }
     void networkChanged() {
         if (engine == null) return;
+        engine.configure(engineSettings());
         engine.networkChanged();
         admittedAt = 0; // The phone has another address now.
         stayAdmitted();
@@ -729,6 +742,14 @@ final class ClipSync implements ClipEngine.Listener, ClipReader.Sink {
         cards.add(0, card);
         while (cards.size() > CARDS) cards.remove(cards.size() - 1);
         awakeFor(5000);
+        // Single image files copied in Finder/Explorer arrive as kind="files"; auto-fetch them
+        // unrestricted like screenshots so WeChat IME can send them, while keeping non-image files restricted.
+        if (card.state == Card.State.OFFERED && card.count == 1 && card.names.size() == 1
+                && card.size > 0 && option("images")
+                && UpdateApkProvider.mimeForName(card.names.get(0)).startsWith("image/")) {
+            fetch(card.id);
+            return;
+        }
         notices.show(card);
     }
     Card card(String id) {
@@ -952,6 +973,7 @@ final class ClipSync implements ClipEngine.Listener, ClipReader.Sink {
         return Intent.createChooser(send, null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
     }
     /** Android 10 and later. Reports how many files were saved. */
+    void clearGalleryPictures(java.util.function.IntConsumer done) { pictures.clearNow(done); }
     void save(String id, java.util.function.IntConsumer done) {
         Card card = card(id);
         if (card == null || !card.available()) return;

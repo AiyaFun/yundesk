@@ -808,6 +808,7 @@ std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
     const std::vector<DisplayResolutionPreference>& preferences) {
   auto host_displays = devices_.host_display_list();
 #ifdef __APPLE__
+  if (IsPhoneScreenActive() && host_displays.size() > 1) host_displays.resize(1);
   if (IsMacMobileSingleDisplayActive() && host_displays.size() > 1) {
     host_displays.resize(1);
     const CGRect main_bounds = CGDisplayBounds(CGMainDisplayID());
@@ -871,6 +872,8 @@ std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
   // Older desktop builds advertise native directory RPC, but their Web
   // control router cannot carry it. Negotiate the Web route independently.
   information["host_info"]["supports_web_file_browser"] = UserSessionFeaturesAvailable();
+  if (!advertise_trust && PhoneScreenSupported())
+    information["host_info"]["phone_screen_version"] = 1;
   if (advertise_trust) information["device_trust_version"] = 1;
   return information.dump();
 }

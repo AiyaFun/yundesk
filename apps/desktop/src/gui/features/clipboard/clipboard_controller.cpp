@@ -60,6 +60,7 @@ bool SameText(std::string_view a, std::string_view b) {
 
 constexpr int kMaxRemoteWriteFailures = 20;
 constexpr int kMaxClipboardReadFailures = 10;
+constexpr auto kLateContents = std::chrono::seconds(10);
 constexpr auto kDuplicateCopyWindow = std::chrono::milliseconds(400);
 
 } // namespace
@@ -621,6 +622,7 @@ bool ClipboardController::LocalSyncSuppressed() const {
 void ClipboardController::SuppressLocalSyncFor(std::chrono::milliseconds duration) {
   const auto until = std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::steady_clock::now().time_since_epoch()).count() + duration.count();
+  borrow_returned_.store(false, std::memory_order_release);
   suppress_local_sync_until_ms_.store(until, std::memory_order_release);
 }
 
@@ -644,7 +646,8 @@ void ClipboardController::EndBorrow(uint64_t handled_change) {
   borrow_.reset();
   // Somebody else may have asked for a longer pause in the meantime.
   int64_t until = borrow.suppressed_until_ms;
-  suppress_local_sync_until_ms_.compare_exchange_strong(until, 0, std::memory_order_acq_rel);
+  if (suppress_local_sync_until_ms_.compare_exchange_strong(until, 0, std::memory_order_acq_rel))
+    borrow_returned_.store(true, std::memory_order_release);
   if (!borrow.sampled) {
     sampled_change_.reset();
   } else if (sampled_change_) {
@@ -689,6 +692,14 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   // Fast lightweight sequence-number check (80 ms) so local copy -> remote paste feels instant.
   const auto poll_interval = change ? std::chrono::milliseconds(80) : std::chrono::seconds(2);
   next_poll_ = now + poll_interval;
+#ifndef __OHOS__
+  if (change && sampled_change_ == change && late_change_ == change && now < late_until_ &&
+      (Clipboard::HasImage() || SDL_HasClipboardText())) {
+    // The rest of a copy that was looked at too early.
+    late_until_ = {};
+    sampled_change_ = 0;
+  }
+#endif
   if (change && sampled_change_ == change) {
     if (local_files_) SendLocalFiles(false);
     else SendDeferredLocalText();
@@ -885,6 +896,12 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   if (!SDL_HasClipboardText()) {
     oversized_text_bytes_ = 0;
     sampled_change_ = change;
+    // On macOS an application empties the clipboard, which counts as the change,
+    // and adds the contents later. Chrome compresses a picture in between.
+    if (!baseline && change && late_change_ != change) {
+      late_change_ = change;
+      late_until_ = now + kLateContents;
+    }
     if (!last_text_.empty()) ++clipboard_revision_;
     last_text_.clear();
     deferred_local_session_.reset();

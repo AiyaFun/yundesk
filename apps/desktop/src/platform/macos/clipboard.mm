@@ -112,6 +112,27 @@ static bool IsImagePlaceholderText(NSString* str) {
   return false;
 }
 
+// Safari and Firefox put the address of a copied picture ahead of the picture.
+// A document that contains an address has neither a URL nor a lone <img> beside it.
+static bool IsPictureAddress(NSPasteboard* pasteboard, NSString* text) {
+  NSString* address = [text stringByTrimmingCharactersInSet:
+      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+  if ([address rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length)
+    return false;
+  NSString* scheme = [address componentsSeparatedByString:@":"].firstObject.lowercaseString;
+  if (![@[ @"http", @"https", @"blob", @"file" ] containsObject:scheme]) return false;
+  if ([pasteboard availableTypeFromArray:@[ @"public.url" ]]) return true;
+  NSString* html = [pasteboard stringForType:NSPasteboardTypeHTML];
+  if (!html) return false;
+  static NSRegularExpression* const lone_picture = [NSRegularExpression
+      regularExpressionWithPattern:@"^\\s*(<(!--|/?html|/?head|/?body|meta)[^>]*>\\s*)*<img\\b[^>]*>"
+                                   @"\\s*(<(!--|/?html|/?head|/?body)[^>]*>\\s*)*$"
+                           options:NSRegularExpressionCaseInsensitive
+                             error:nil];
+  return [lone_picture firstMatchInString:html options:0
+                                    range:NSMakeRange(0, html.length)] != nil;
+}
+
 static bool PrefersImage(NSPasteboard* pasteboard) {
   NSArray* types = [pasteboard types];
   NSString* img_type = [pasteboard availableTypeFromArray:@[
@@ -123,7 +144,8 @@ static bool PrefersImage(NSPasteboard* pasteboard) {
   const NSUInteger text_idx = [types indexOfObject:NSPasteboardTypeString];
   const NSUInteger img_idx = [types indexOfObject:img_type];
   if (text_idx != NSNotFound && img_idx != NSNotFound && text_idx < img_idx) {
-    return IsImagePlaceholderText([pasteboard stringForType:NSPasteboardTypeString]);
+    NSString* text = [pasteboard stringForType:NSPasteboardTypeString];
+    return IsImagePlaceholderText(text) || IsPictureAddress(pasteboard, text);
   }
   return true;
 }

@@ -1680,6 +1680,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         session.savedCredential = lastSessionSaved;
         video.replaceSession(session);
         controls.replaceSession(session);
+        syncPhoneScreen(false);
         session.start();
         if (!connectedRemote.contains(":") && (signalState == 1 || isCrossServerSession())) {
             session.connectAs(effectiveControllerIdentity());
@@ -1870,6 +1871,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         controls.requestApplyInsets();
         video.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
             if(!pictureInPictureUi&&!isInPictureInPictureMode())updatePictureInPicture();
+            measurePhoneScreen();
         });
         if (ready) {
             pictureInPicture.connected();
@@ -1879,13 +1881,31 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             controls.onFirstFrame(video);
         }
         syncKeyboardCapture();
+        syncPhoneScreen(false);
+    }
+    @Override public void phoneChanged(boolean turnedOn) { syncPhoneScreen(turnedOn); }
+    /** The state belongs to the connection. Bring the views, which can be newer or older, in line with it. */
+    private void syncPhoneScreen(boolean turnedOn) {
+        if (session == null || video == null || controls == null) return;
+        boolean on = session.phone.on();
+        video.setPhoneScreen(on);
+        controls.phoneChanged();
+        if (on && (turnedOn || selectedDisplay != 0)) switchRemoteDisplay(0);
+        measurePhoneScreen();
+    }
+    private void measurePhoneScreen() {
+        if (session == null || video == null || video.getWidth() == 0 || pictureInPictureUi || isInPictureInPictureMode()) return;
+        // Before Android 11 the keyboard shrinks the picture. That is not a new screen size.
+        if (android.os.Build.VERSION.SDK_INT < 30 && controls != null && controls.keyboardShown()) return;
+        float density = getResources().getDisplayMetrics().density;
+        session.phone.measure(video.getWidth() / density, video.getHeight() / density);
     }
     private boolean remoteMacPortrait;
     private Boolean remoteFramePortrait;
     private int videoDisplayId = -1;
 
     private void toggleRemoteMacPortrait() {
-        if (!ready || session == null || session.isViewOnly()) return;
+        if (!ready || session == null || session.isViewOnly() || session.phone.on()) return;
         session.toggleRemoteDisplayOrientation(selectedDisplay);
     }
 
@@ -3107,7 +3127,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
 
     private void switchRemoteDisplay(int displayId) {
-        if (session == null) return;
+        if (session == null || (session.phone.on() && displayId != 0)) return;
         if (displayId != selectedDisplay) {
             if (video != null) video.resetViewport();
             selectedDisplay = displayId;
@@ -5239,7 +5259,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private void cancelDisplayResolutionTimeout(){if(displayResolutionTimeout!=null)mainHandler.removeCallbacks(displayResolutionTimeout);displayResolutionTimeout=null;}
     private void updateDisplayResolution(RemoteDisplayResolutions.Mode mode){
-        if(!ready||session==null||!hasNetworkConsent())return;
+        if(!ready||session==null||!hasNetworkConsent()||session.phone.on())return;
         RemoteDisplayResolutions.Display display=displayResolutions.display(selectedDisplay);
         if(!displayResolutions.pending&&display!=null&&display.supports(mode)&&display.current.same(mode)){
             session.rememberDisplayResolution(display);return;
@@ -5736,6 +5756,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(value){releaseKeys();hideKeyboard();pageHost.finish();if(disconnectDialog!=null)disconnectDialog.dismiss();if(remoteUpdateDialog!=null)remoteUpdateDialog.dismiss();}
         if(controls!=null)controls.setPictureInPicture(value);
         if(video!=null)video.setPictureInPicture(value);
+        // Leaving can lay out the full-size picture before this flag changes back.
+        if(!value&&video!=null)video.post(this::measurePhoneScreen);
         if(safeArea!=null)safeArea.requestApplyInsets();
     }
     @Override protected void onUserLeaveHint(){
@@ -5797,7 +5819,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             }
         }
         restoreBackgroundSession();appUpdates.setEnabled(preferences.getBoolean("networkConsent",false));if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);ensureSignaling();showConnectionMessage();}
-    @Override protected void onStop(){dismissPrivacyUnlockDialog();if(controls!=null)controls.closeKeyboard();foreground=false;appUpdates.setEnabled(false);if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
+    @Override protected void onStop(){dismissPrivacyUnlockDialog();if(controls!=null){controls.closeKeyboard();controls.closePhoneApps();}foreground=false;appUpdates.setEnabled(false);if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
         markSignalingBackgrounded();
         if(connectionDialog!=null)connectionDialog.dismiss();
         if(activeShareDialog!=null){try{activeShareDialog.dismiss();}catch(Exception ignored){}activeShareDialog=null;}

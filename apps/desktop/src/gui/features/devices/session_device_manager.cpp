@@ -1158,6 +1158,15 @@ int SessionDeviceManager::SwitchDisplay(int display_id) {
   return ret;
 }
 
+bool SessionDeviceManager::OverrideDisplay(uint32_t native_id) {
+  if (!screen_capturer_) return false;
+  {
+    std::lock_guard lock(mouse_controller_mutex_);
+    if (!touch_.Cancel(mouse_controller_)) return false;
+  }
+  return screen_capturer_->OverrideDisplay(native_id);
+}
+
 InputOutcome SessionDeviceManager::ResetToInitialDisplay() {
   if (!screen_capturer_) {
     return InputOutcome::ignored;

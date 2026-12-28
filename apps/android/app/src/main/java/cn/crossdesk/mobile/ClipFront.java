@@ -33,7 +33,11 @@ final class ClipFront {
 
     /** Runs `next` with the focus until it returns true. If it has not after about a second, `otherwise` runs. */
     void run(BooleanSupplier next, Runnable otherwise) {
-        if (!allowed(context) || context.getSystemService(KeyguardManager.class).isKeyguardLocked()) return;
+        if (context.getSystemService(KeyguardManager.class).isKeyguardLocked()) return;
+        if (!allowed(context)) {
+            if (otherwise != null) otherwise.run();
+            return;
+        }
         close();
         task = next;
         this.otherwise = otherwise;
@@ -44,9 +48,9 @@ final class ClipFront {
             }
         };
         WindowManager.LayoutParams how = new WindowManager.LayoutParams(1, 1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                // Touches go to the app below, and so does the keyboard as far as the system lets it.
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                        | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM, PixelFormat.TRANSPARENT);
+                // Touches pass through, while allowing real input focus even when an IME is open.
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSPARENT);
         how.gravity = Gravity.TOP | Gravity.START;
         how.setTitle("YunDesk clipboard");
         try { windows.addView(view, how); }
@@ -56,6 +60,7 @@ final class ClipFront {
             return;
         }
         window = view;
+        main.postDelayed(attempt, 150);
         main.postDelayed(expired, LONGEST_MS);
     }
     private void attempt() {

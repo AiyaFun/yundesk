@@ -48,6 +48,7 @@ final class NativeSession implements AutoCloseable {
         default void remoteFiles(JSONObject message) { }
         default void remoteTerminal(JSONObject message) { }
         default void controlFeedback(String message) { }
+        default void phoneChanged(boolean turnedOn) { }
         default void privacyChanged() { }
         default void displayResolutionFailed(long requestId) { }
         default void signaling(int state, String deviceId) { }
@@ -99,18 +100,26 @@ final class NativeSession implements AutoCloseable {
     private boolean signalReady, joining, started;
     private volatile boolean connected, supportsTextInput, supportsRelativeMouse, supportsNativeTouch, supportsNativePen, supportsPreciseWheel;
     private volatile RemoteMouseInput.WheelBackend wheelBackend = RemoteMouseInput.WheelBackend.DEFAULT;
+    private volatile boolean macHost;
+    /** macOS 的横向滚动以内容右移为正，和 Windows 相反。 */
+    boolean horizontalWheelReversed() { return macHost; }
     RemoteMouseInput.WheelBackend wheelBackend() { return wheelBackend; }
     // Checked on submission so releases queued before switching retain their RTC order.
     private volatile boolean viewOnly;
     boolean isViewOnly() { return viewOnly; }
     void setViewOnly(boolean value) {
         viewOnly = value;
+        phone.configure(connected, value);
         if (!value) main.post(this::pumpUploadQueue);
     }
     int cursorShape; // Main-thread state survives Activity recreation.
     RemoteCursorBitmap cursorBitmap;
     private int touchDisplay;
     final RemotePrivacyScreen privacyScreen = new RemotePrivacyScreen();
+    // Main-thread state, like privacyScreen: a new connection always starts without a phone screen.
+    final PhoneSession phone;
+    private final android.content.SharedPreferences displayMergePrefs;
+    private final String displayMergeKey;
     private int signalState;
     private volatile long signalGeneration;
     private boolean presenceRequested;
@@ -155,6 +164,24 @@ final class NativeSession implements AutoCloseable {
         secrets = new SecretStore(this.context);
         resolutionStore = new RemoteResolutionStore(this.context);
         documents = new SessionDocuments(this.context);
+        String devicePrefKey = new JSONArray().put(scope).put(remote).toString();
+        displayMergePrefs = this.context.getSharedPreferences("display_merge", Context.MODE_PRIVATE);
+        displayMergeKey = devicePrefKey;
+        phone = new PhoneSession(main, this.context.getSharedPreferences("phone_screen", Context.MODE_PRIVATE),
+                devicePrefKey, this::sendPhoneMessage);
+        phone.changed = turnedOn -> { if (!closed) this.listener.phoneChanged(turnedOn); };
+    }
+    boolean displayMergeEnabled() { return displayMergePrefs.getBoolean(displayMergeKey, true); }
+    void setDisplayMerge(boolean merged) {
+        displayMergePrefs.edit().putBoolean(displayMergeKey, merged).apply();
+        if (connected && !closed && !viewOnly) sendDisplayMerge(merged);
+    }
+    private void sendDisplayMerge(boolean merged) {
+        execute(() -> { if (connected && handle != 0) nDisplayMerge(handle, merged); });
+    }
+    private void sendPhoneMessage(JSONObject message) {
+        byte[] bytes = message.toString().getBytes(StandardCharsets.UTF_8);
+        execute(() -> { if (connected && handle != 0) nPhoneMessage(handle, bytes); });
     }
     void start() {
         if (started || closed) return;
@@ -427,7 +454,7 @@ final class NativeSession implements AutoCloseable {
                             if (closed) player.close();
                             else audio = player;
                         });
-                        ui(() -> { listener.connected(); if(!closed){statisticsTick.run();fileTick.run();} });
+                        ui(() -> { listener.connected(); if(!closed){phone.configure(true, viewOnly);if(!viewOnly && !displayMergeEnabled()) sendDisplayMerge(false);statisticsTick.run();fileTick.run();} });
                     } else if (status == 0 || status == 2) ui(() -> listener.status(L10n.tr("正在建立安全连接…")));
                     else if (status == 6) ui(() -> { listener.passwordRejected(); close(); });
                     else {
@@ -450,6 +477,10 @@ final class NativeSession implements AutoCloseable {
                         networkStatistics.receiveRemoteEncoder(event.getJSONObject("video_codec").getString("encoder"));
                         return;
                     }
+                    if (PhoneSession.handles(event)) {
+                        ui(() -> phone.receive(event));
+                        return;
+                    }
                     JSONObject info=event.optJSONObject("host_info");
                     if(info!=null){
                         supportsTextInput=info.optBoolean("supports_text_input",false);
@@ -457,6 +488,7 @@ final class NativeSession implements AutoCloseable {
                         supportsNativeTouch = info.optBoolean("supports_native_touch", false);
                         supportsRelativeMouse = info.optBoolean("supports_relative_mouse", false);
                         supportsPreciseWheel = info.optBoolean("supports_precise_wheel", false);
+                        macHost = "macos".equals(info.optString("platform"));
                         if ("linux".equals(info.optString("platform"))) {
                             // Linux hosts predating the backend hint use the X11 wheel convention here.
                             wheelBackend = info.optBoolean("uses_wayland_pointer")
@@ -475,6 +507,8 @@ final class NativeSession implements AutoCloseable {
                             listener.privacyChanged();
                         }
                         listener.data(event);
+                        if(info!=null&&!closed)
+                            phone.configure((int)Math.min(Integer.MAX_VALUE,info.optLong("phone_screen_version",0)),connected,viewOnly);
                     });
                 }
                 else if (type == 5) {
@@ -863,6 +897,7 @@ final class NativeSession implements AutoCloseable {
     @Override public void close() {
         if (closed) return;
         closed = true;
+        phone.close();
         cancelKeyframeWatchdog();
         main.removeCallbacks(timeout);main.removeCallbacks(statisticsTick);main.removeCallbacks(fileTick);
         uploadQueue.clear();
@@ -915,6 +950,8 @@ final class NativeSession implements AutoCloseable {
     private static native boolean nFileBrowserList(long handle,int reqId,String path);
     private static native boolean nFileBrowserDownload(long handle,int reqId,String path);
     private static native boolean nTerminalSend(long handle,String payload);
+    private static native boolean nPhoneMessage(long handle,byte[] json);
+    private static native boolean nDisplayMerge(long handle,boolean merged);
     private static native boolean nPauseMediaForHeadless(long handle);
     private static native void nSurface(long handle, Surface surface);
     private static native void nRequestKeyFrame(long handle);

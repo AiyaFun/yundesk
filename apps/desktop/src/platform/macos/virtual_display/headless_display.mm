@@ -7,38 +7,16 @@
 #include "display_info.h"
 #include "display_resolution_mac.h"
 #include "rd_log.h"
+#include "virtual_display_api.h"
 
 #include <algorithm>
 #include <vector>
 
-// Look up the classes at runtime so a macOS change cannot prevent app launch.
-@interface CDVirtualDisplayDescriptor : NSObject
-@property(copy) NSString* name;
-@property CGSize sizeInMillimeters;
-@property uint32_t maxPixelsWide, maxPixelsHigh, vendorID, productID, serialNum;
-@end
-
-@interface CDVirtualDisplayMode : NSObject
-- (instancetype)initWithWidth:(NSUInteger)width height:(NSUInteger)height
-                  refreshRate:(double)rate;
-@end
-
-@interface CDVirtualDisplaySettings : NSObject
-@property BOOL hiDPI;
-@property(copy) NSArray* modes;
-@end
-
-@interface CDVirtualDisplay : NSObject
-- (instancetype)initWithDescriptor:(CDVirtualDisplayDescriptor*)descriptor;
-- (BOOL)applySettings:(CDVirtualDisplaySettings*)settings;
-@property(readonly) CGDirectDisplayID displayID;
-@end
-
 namespace crossdesk {
 namespace {
 
-constexpr uint32_t kVendor = 0x4352;
-constexpr uint32_t kProduct = 1;
+constexpr uint32_t kVendor = kMacVirtualDisplayVendor;
+constexpr uint32_t kProduct = kMacVirtualDisplayProduct;
 constexpr uint32_t kHeadlessSerial = 1;
 constexpr uint32_t kPrivacySerial = 2;
 constexpr uint32_t kMaxDisplayDimension = 3840;

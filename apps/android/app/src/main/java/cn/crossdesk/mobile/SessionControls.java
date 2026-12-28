@@ -508,10 +508,17 @@ final class SessionControls extends FrameLayout {
             row2.addView(quickDockGap());
             addGridPill(row2, L10n.tr("切屏"), false, actions::display, false);
             row2.addView(quickDockGap());
-            addGridPill(row2, L10n.tr(actions.remotePortrait() ? "横屏" : "竖屏"), actions.remotePortrait(), () -> {
-                actions.toggleRemotePortrait();
-                installQuickDock();
-            }, false);
+            if (phoneUsable) {
+                TextView apps = addGridPill(row2, L10n.tr("App"), false, this::openPhoneApps, false);
+                // The pill looks like its neighbours, but takes touches over the full 48 dp.
+                apps.setBackground(new android.graphics.drawable.InsetDrawable(apps.getBackground(), 0, ui.dp(9), 0, ui.dp(9)));
+                apps.getLayoutParams().height = ui.dp(48);
+            } else {
+                addGridPill(row2, L10n.tr(actions.remotePortrait() ? "横屏" : "竖屏"), actions.remotePortrait(), () -> {
+                    actions.toggleRemotePortrait();
+                    installQuickDock();
+                }, false);
+            }
             row2.addView(quickDockGap());
             if (orientationAvailable) {
                 String orientation = RemoteOrientation.label(actions.orientationMode());
@@ -641,6 +648,71 @@ final class SessionControls extends FrameLayout {
         if(menu!=null&&menuPage.equals("controls"))openMenu("controls");
     }
     private NativeSession gameSession;
+    // What the controls currently show. Compared in phoneChanged(), which runs far more often than these change.
+    private boolean phoneAvailable, phoneEnabled, phoneOn, phoneUsable;
+    private String phoneFailure = "";
+    private RemoteAppsPanel phoneApps;
+    void phoneChanged() {
+        if (gameSession == null) return;
+        PhoneSession phone = gameSession.phone;
+        boolean dock = phoneUsable != phone.usable(), touch = phoneOn != phone.on();
+        boolean menuRow = phoneAvailable != phone.available() || phoneEnabled != phone.enabled()
+                || !phoneFailure.equals(phone.failure());
+        phoneAvailable = phone.available();
+        phoneEnabled = phone.enabled();
+        phoneOn = phone.on();
+        phoneUsable = phone.usable();
+        phoneFailure = phone.failure();
+        if (!phoneUsable) closePhoneApps();
+        if (dock) installQuickDock();
+        if (touch) {
+            refreshTouchCapability();
+            renderResolutions();
+        } else if (menuRow && menu != null && menuPage.equals("controls")) openMenu("controls");
+    }
+    private void openPhoneApps() {
+        closePhoneApps();
+        closeMenu();
+        closeKeyboard();
+        cancelMouseInput();
+        phoneApps = new RemoteAppsPanel(ui, gameSession.phone.apps);
+        phoneApps.show(getContext());
+    }
+    void closePhoneApps() {
+        if (phoneApps != null) phoneApps.dismiss();
+        phoneApps = null;
+    }
+    boolean keyboardShown() { return keyboard.isOpen(); }
+    private void addPhoneScreenSwitch(LinearLayout body) {
+        Switch toggle = new Switch(getContext());
+        toggle.setText(L10n.tr("手机屏"));
+        toggle.setTextColor(INK);
+        toggle.setChecked(phoneEnabled);
+        toggle.setMinHeight(ui.dp(48));
+        toggle.setOnCheckedChangeListener((button, checked) -> {
+            if (checked != gameSession.phone.enabled()) gameSession.phone.toggle();
+        });
+        body.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
+        if (!phoneFailure.isEmpty()) {
+            TextView failure = ui.text(PhoneMessages.error(phoneFailure), 12, false);
+            failure.setTextColor(RED);
+            failure.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+            body.addView(failure);
+        }
+        ui.gap(body, 6);
+    }
+    private void addDisplayMergeSwitch(LinearLayout body) {
+        Switch toggle = new Switch(getContext());
+        toggle.setText(L10n.tr("合并多屏"));
+        toggle.setTextColor(INK);
+        toggle.setChecked(gameSession.displayMergeEnabled());
+        toggle.setMinHeight(ui.dp(48));
+        toggle.setOnCheckedChangeListener((button, checked) -> {
+            if (gameSession != null) gameSession.setDisplayMerge(checked);
+        });
+        body.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
+        ui.gap(body, 6);
+    }
     private RemoteVideoView gameVideo;
     private GamePadView gamePad;
     private boolean gameActive;
@@ -726,7 +798,7 @@ final class SessionControls extends FrameLayout {
     }
     void refreshTouchCapability() {
         if (gameVideo == null) return;
-        gameVideo.setNativeTouch(!gameSession.isViewOnly() && !gameActive && inputDefaults.getBoolean("nativeTouch", false));
+        gameVideo.setNativeTouch(!gameSession.isViewOnly() && !gameActive && !gameSession.phone.on() && inputDefaults.getBoolean("nativeTouch", false));
         positionMouse();
         if (menu != null && menuPage.equals("controls")) openMenu("controls");
     }
@@ -767,7 +839,7 @@ final class SessionControls extends FrameLayout {
     void cancelMouseInput(){if(gameVideo!=null)gameVideo.releaseMouse();if(mouseBar!=null)mouseBar.cancelInput(); if(gameActive)gamePad.release();}
     void setPictureInPicture(boolean value){
         pictureInPicture=value;
-        if(value){cancelMouseInput();closeMenu();closeKeyboard();}
+        if(value){cancelMouseInput();closeMenu();closeKeyboard();closePhoneApps();}
         setVisibility(value?GONE:VISIBLE);positionMouse();updateOrbIdleTimer();
     }
     private void toggleMouse(){cancelMouseInput();closeMenu();actions.virtualMouse();}
@@ -931,6 +1003,8 @@ final class SessionControls extends FrameLayout {
             scroll.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_INSET);body.setPadding(0,0,ui.dp(6),0);
         }
         if(page.equals("controls")){
+            if (phoneAvailable) addPhoneScreenSwitch(body);
+            if (gameSession != null && !gameSession.isViewOnly()) addDisplayMergeSwitch(body);
             if (!gameActive && (gameSession == null || !gameSession.isViewOnly())) {
                 int primaryMod = "macos".equals(hostPlatform) ? 91 : 17;
                 LinearLayout quickRow = ui.row();
@@ -987,7 +1061,8 @@ final class SessionControls extends FrameLayout {
                 if (index == 13 && gameSession == null) continue;
                 if (gameSession != null && gameSession.isViewOnly() &&
                         index != 3 && index != 7 && index != 13) continue;
-                if (index == 12 && (gameActive || gameSession == null || !gameSession.supportsNativeTouch())) continue;
+                if (index == 15 && phoneOn) continue;
+                if (index == 12 && (gameActive || phoneOn || gameSession == null || !gameSession.supportsNativeTouch())) continue;
                 if (index == 8 && !secureAttentionVisible) continue;
                 visibleControls.add(index);
             }
@@ -1094,7 +1169,7 @@ final class SessionControls extends FrameLayout {
     private void renderResolutions(){
         if(resolutionButton==null)return;
         RemoteDisplayResolutions.Display display=resolutions.display(resolutionDisplay);
-        boolean enabled=(gameSession == null || !gameSession.isViewOnly()) && display!=null&&!display.modes.isEmpty()&&!resolutions.pending;
+        boolean enabled=!phoneOn && (gameSession == null || !gameSession.isViewOnly()) && display!=null&&!display.modes.isEmpty()&&!resolutions.pending;
         resolutionButton.setText(display==null?L10n.tr("设备不支持"):display.current.label()+" ▾");
         resolutionButton.setEnabled(enabled);resolutionButton.setAlpha(enabled?1f:.45f);
         String feedback=resolutions.feedback();resolutionFeedback.setText(feedback);resolutionFeedback.setVisibility(feedback.isEmpty()?GONE:VISIBLE);
@@ -1378,7 +1453,7 @@ final class SessionControls extends FrameLayout {
         else updateOrbIdleTimer();
     }
     @Override protected void onAttachedToWindow(){super.onAttachedToWindow();if(android.os.Build.VERSION.SDK_INT<30)getViewTreeObserver().addOnGlobalLayoutListener(legacyKeyboardLayout);updateOrbIdleTimer();}
-    @Override protected void onDetachedFromWindow(){removeCallbacks(hideIdleOrb);removeCallbacks(hideCopyButton);getViewTreeObserver().removeOnGlobalLayoutListener(legacyKeyboardLayout);cancelMouseInput();super.onDetachedFromWindow();}
+    @Override protected void onDetachedFromWindow(){closePhoneApps();removeCallbacks(hideIdleOrb);removeCallbacks(hideCopyButton);getViewTreeObserver().removeOnGlobalLayoutListener(legacyKeyboardLayout);cancelMouseInput();super.onDetachedFromWindow();}
     @Override protected void onSizeChanged(int width,int height,int oldWidth,int oldHeight){
         super.onSizeChanged(width,height,oldWidth,oldHeight);
         if(oldHeight>0&&height>0&&(width!=oldWidth||height!=oldHeight)){
