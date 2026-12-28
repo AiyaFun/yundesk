@@ -402,7 +402,7 @@ void ClipSyncController::Tick(bool external_change) {
 void ClipSyncController::WatchSurroundings() {
   std::string network;
   try {
-    for (const auto& interface : lan::LocalIpInterfaces()) network += interface.address + ' ';
+    for (const auto& iface : lan::LocalIpInterfaces()) network += iface.address + ' ';
   } catch (const std::exception&) {
     return;
   }
