@@ -295,10 +295,25 @@ inline std::string NormalizeMutualEmail(std::string_view email) {
   return out;
 }
 
+inline std::string MaskMutualEmail(std::string_view norm_email, size_t prefix_len) {
+  const auto at = norm_email.find('@');
+  if (at == std::string_view::npos || at == 0 || norm_email.find('*') != std::string_view::npos) {
+    return {};
+  }
+  const size_t keep = std::min(prefix_len, at);
+  return std::string(norm_email.substr(0, keep)) + "***" + std::string(norm_email.substr(at));
+}
+
+inline std::string CanonicalMutualKey(std::string_view email) {
+  const std::string norm = NormalizeMutualEmail(email);
+  const std::string masked = MaskMutualEmail(norm, 2);
+  return masked.empty() ? norm : masked;
+}
+
 inline std::string SealMutualPass(std::string_view email,
                                   std::string_view peer_id,
                                   std::string_view password) {
-  const std::string norm_email = NormalizeMutualEmail(email);
+  const std::string norm_email = CanonicalMutualKey(email);
   std::string digits;
   for (char c : peer_id) {
     if (c >= '0' && c <= '9') digits.push_back(c);
@@ -340,25 +355,9 @@ inline std::string SealMutualPass(std::string_view email,
   return std::string(kMutualPrefix) + detail::Base64UrlEncode(packet.data(), packet.size());
 }
 
-inline std::string UnsealMutualPass(std::string_view email,
-                                    std::string_view peer_id,
-                                    std::string_view token) {
-  if (token.size() <= kMutualPrefix.size() + 16 ||
-      token.substr(0, kMutualPrefix.size()) != kMutualPrefix) {
-    return {};
-  }
-  const std::string norm_email = NormalizeMutualEmail(email);
-  std::string digits;
-  for (char c : peer_id) {
-    if (c >= '0' && c <= '9') digits.push_back(c);
-  }
-  if (norm_email.empty() || digits.size() != 9) return {};
-
-  std::vector<uint8_t> packet;
-  if (!detail::Base64UrlDecode(token.substr(kMutualPrefix.size()), packet) ||
-      packet.size() <= 8 + 12 || packet.size() > 8 + 12 + 32) {
-    return {};
-  }
+inline std::string UnsealMutualPassWithKey(const std::string& norm_email,
+                                           const std::string& digits,
+                                           const std::vector<uint8_t>& packet) {
   const size_t cipher_len = packet.size() - 8 - 12;
   const uint8_t* nonce = packet.data();
   const uint8_t* cipher = packet.data() + 8;
@@ -386,6 +385,43 @@ inline std::string UnsealMutualPass(std::string_view email,
     if (ch < 0x20 || ch >= 0x7F) return {};
   }
   return out;
+}
+
+inline std::string UnsealMutualPass(std::string_view email,
+                                    std::string_view peer_id,
+                                    std::string_view token) {
+  if (token.size() <= kMutualPrefix.size() + 16 ||
+      token.substr(0, kMutualPrefix.size()) != kMutualPrefix) {
+    return {};
+  }
+  const std::string norm_email = NormalizeMutualEmail(email);
+  std::string digits;
+  for (char c : peer_id) {
+    if (c >= '0' && c <= '9') digits.push_back(c);
+  }
+  if (norm_email.empty() || digits.size() != 9) return {};
+
+  std::vector<uint8_t> packet;
+  if (!detail::Base64UrlDecode(token.substr(kMutualPrefix.size()), packet) ||
+      packet.size() <= 8 + 12 || packet.size() > 8 + 12 + 32) {
+    return {};
+  }
+
+  if (auto plain = UnsealMutualPassWithKey(norm_email, digits, packet); !plain.empty()) {
+    return plain;
+  }
+  // Peers signed in via OAuth/SSO may only receive a masked display email (e.g.
+  // "ab***@domain") from /v1/me, while email-code logins hold the full address.
+  // Try the masked forms so cross-device mutual auth works regardless of sign-in method.
+  for (size_t prefix : {size_t{2}, size_t{1}}) {
+    const std::string masked = MaskMutualEmail(norm_email, prefix);
+    if (!masked.empty() && masked != norm_email) {
+      if (auto plain = UnsealMutualPassWithKey(masked, digits, packet); !plain.empty()) {
+        return plain;
+      }
+    }
+  }
+  return {};
 }
 
 }  // namespace crossdesk::endpoint_shield

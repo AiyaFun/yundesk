@@ -164,8 +164,21 @@ public final class ServerEndpointShield {
         return sb.toString();
     }
 
+    private static String maskMutualEmail(String normEmail, int prefixLen) {
+        int at = normEmail.indexOf('@');
+        if (at <= 0 || normEmail.indexOf('*') >= 0) return "";
+        int keep = Math.min(prefixLen, at);
+        return normEmail.substring(0, keep) + "***" + normEmail.substring(at);
+    }
+
+    private static String canonicalMutualKey(String email) {
+        String norm = normalizeMutualEmail(email);
+        String masked = maskMutualEmail(norm, 2);
+        return masked.isEmpty() ? norm : masked;
+    }
+
     public static String sealMutualPass(String email, String peerId, String password) {
-        String normEmail = normalizeMutualEmail(email);
+        String normEmail = canonicalMutualKey(email);
         String digits = peerId == null ? "" : peerId.replaceAll("[^0-9]", "");
         if (normEmail.isEmpty() || digits.length() != 9 || password == null
                 || password.isEmpty() || password.length() > 32) {
@@ -195,6 +208,26 @@ public final class ServerEndpointShield {
         }
     }
 
+    private static String unsealMutualPassWithKey(String normEmail, String digits,
+                                                  byte[] nonce, byte[] cipher, byte[] tag) throws Exception {
+        byte[] kEnc = sha256(("YunDesk-Mutual-Pass-Enc-v1::" + normEmail + "::" + digits)
+                .getBytes(StandardCharsets.UTF_8));
+        byte[] kMac = sha256(("YunDesk-Mutual-Pass-Mac-v1::" + normEmail + "::" + digits)
+                .getBytes(StandardCharsets.UTF_8));
+        byte[] expectedFull = hmacSha256(kMac, MUTUAL_AAD, nonce, cipher);
+        int diff = 0;
+        for (int i = 0; i < TAG_LEN; i++) diff |= (tag[i] ^ expectedFull[i]);
+        if (diff != 0) return "";
+
+        byte[] plain = streamXor(kEnc, nonce, cipher);
+        String out = new String(plain, StandardCharsets.UTF_8);
+        for (int i = 0; i < out.length(); i++) {
+            char ch = out.charAt(i);
+            if (ch < 0x20 || ch >= 0x7F) return "";
+        }
+        return out;
+    }
+
     public static String unsealMutualPass(String email, String peerId, String token) {
         if (token == null || !token.startsWith(MUTUAL_PREFIX) || token.length() <= MUTUAL_PREFIX.length() + 16) {
             return "";
@@ -216,22 +249,16 @@ public final class ServerEndpointShield {
             System.arraycopy(packet, NONCE_LEN, cipher, 0, cipherLen);
             System.arraycopy(packet, NONCE_LEN + cipherLen, tag, 0, TAG_LEN);
 
-            byte[] kEnc = sha256(("YunDesk-Mutual-Pass-Enc-v1::" + normEmail + "::" + digits)
-                    .getBytes(StandardCharsets.UTF_8));
-            byte[] kMac = sha256(("YunDesk-Mutual-Pass-Mac-v1::" + normEmail + "::" + digits)
-                    .getBytes(StandardCharsets.UTF_8));
-            byte[] expectedFull = hmacSha256(kMac, MUTUAL_AAD, nonce, cipher);
-            int diff = 0;
-            for (int i = 0; i < TAG_LEN; i++) diff |= (tag[i] ^ expectedFull[i]);
-            if (diff != 0) return "";
-
-            byte[] plain = streamXor(kEnc, nonce, cipher);
-            String out = new String(plain, StandardCharsets.UTF_8);
-            for (int i = 0; i < out.length(); i++) {
-                char ch = out.charAt(i);
-                if (ch < 0x20 || ch >= 0x7F) return "";
+            String direct = unsealMutualPassWithKey(normEmail, digits, nonce, cipher, tag);
+            if (!direct.isEmpty()) return direct;
+            for (int prefix : new int[]{2, 1}) {
+                String masked = maskMutualEmail(normEmail, prefix);
+                if (!masked.isEmpty() && !masked.equals(normEmail)) {
+                    String fallback = unsealMutualPassWithKey(masked, digits, nonce, cipher, tag);
+                    if (!fallback.isEmpty()) return fallback;
+                }
             }
-            return out;
+            return "";
         } catch (Exception e) {
             return "";
         }

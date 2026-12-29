@@ -26,7 +26,25 @@ const auto destroy_touch = reinterpret_cast<decltype(&DestroySyntheticPointerDev
 }  // namespace
 
 bool PlatformMouseController::SupportsNativeTouch() const {
-  return create_touch && inject_touch && destroy_touch && IsCurrentSessionUserDesktopActive();
+  if (!create_touch || !inject_touch || !destroy_touch || !IsCurrentSessionUserDesktopActive()) {
+    return false;
+  }
+  const int cached = native_touch_probe_.load(std::memory_order_acquire);
+  if (cached != 0) return cached > 0;
+  // CreateSyntheticPointerDevice requires UIAccess or elevated privileges on
+  // many Windows builds. Probe once so unelevated desktop hosts do not
+  // advertise native touch and silently drop mobile taps.
+  HSYNTHETICPOINTERDEVICE probe =
+      create_touch(PT_TOUCH, kMaxTouchContacts, POINTER_FEEDBACK_DEFAULT);
+  if (!probe) {
+    LOG_INFO("Windows native touch unavailable (CreateSyntheticPointerDevice err={}); falling back to mouse input",
+             GetLastError());
+    native_touch_probe_.store(-1, std::memory_order_release);
+    return false;
+  }
+  destroy_touch(probe);
+  native_touch_probe_.store(1, std::memory_order_release);
+  return true;
 }
 
 bool PlatformMouseController::InjectTouch(const std::vector<TouchContact>& frame,
@@ -43,11 +61,18 @@ bool PlatformMouseController::InjectTouch(const std::vector<TouchContact>& frame
     device = nullptr;
     return cancel_all;
   }
-  if (!device) device = create_touch(type, pen ? 1 : kMaxTouchContacts, POINTER_FEEDBACK_DEFAULT);
-  if (!device) return false;
+  if (!device) {
+    device = create_touch(type, pen ? 1 : kMaxTouchContacts, POINTER_FEEDBACK_DEFAULT);
+    if (!device) {
+      LOG_WARN("CreateSyntheticPointerDevice failed, type={}, err={}", static_cast<int>(type),
+               GetLastError());
+      if (!pen) native_touch_probe_.store(-1, std::memory_order_release);
+      return false;
+    }
+  }
   ScopedWindowsPhysicalCoordinates dpi;
-  const int left = display.left - GetSystemMetrics(SM_XVIRTUALSCREEN);
-  const int top = display.top - GetSystemMetrics(SM_YVIRTUALSCREEN);
+  const int left = display.left;
+  const int top = display.top;
   POINTER_TYPE_INFO pointers[kMaxTouchContacts]{};
   for (size_t i = 0; i < frame.size(); ++i) {
     const auto& p = frame[i];
