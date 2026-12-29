@@ -458,11 +458,17 @@ component PasswordInput inherits FlatSurface {
 
     init => { root.previous-text = root.text; }
 
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { editor.focus(); }
+    }
+
     editor := TextInput {
-        x: 12px; y: 1px; width: parent.width - 24px; height: parent.height - 2px;
+        x: 12px; y: 1px; width: max(0px, parent.width - 24px); height: max(0px, parent.height - 2px);
         text <=> root.text;
         input-type: InputType.text;
         single-line: true;
+        enabled: true;
         color: #202124;
         font-size: root.text-size;
         vertical-alignment: center;
@@ -4787,15 +4793,29 @@ export component MainWindow inherits Window {
     }
 
     // Reset password modal.
-    if root.reset-password-open: Rectangle {
-        background: #00000042;
+    if root.reset-password-open: FocusScope {
+        width: parent.width;
+        height: parent.height;
         z: 40;
-        TouchArea { clicked => { focus-sink.focus(); } }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.new-password-input = "";
+                root.reset-password-invalid = false;
+                root.reset-password-open = false;
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle {
+            background: #00000042;
+            TouchArea { clicked => { focus-sink.focus(); } }
+        }
         DialogSurface {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             width: root.compact-language ? 260px : 320px;
             height: reset-content.preferred-height;
+            TouchArea {}
             reset-content := VerticalLayout {
                 padding: 24px;
                 spacing: 16px;
@@ -4804,11 +4824,20 @@ export component MainWindow inherits Window {
                     font-size: 13px; font-weight: 500; wrap: word-wrap;
                     min-height: 22px; vertical-alignment: center;
                 }
-                PasswordInput {
-                    width: parent.width - 48px; height: 38px; text-size: 16px;
+                reset-password-editor := PasswordInput {
+                    horizontal-stretch: 1; height: 38px; text-size: 16px;
                     text <=> root.new-password-input;
                     max-length: 6;
                     error: root.reset-password-invalid;
+                    accepted => {
+                        if (root.lan-mode ? !root.lan-password-pending : !root.password-change-pending) {
+                            if (root.reset-password(root.new-password-input)) {
+                                root.new-password-input = "";
+                                root.reset-password-invalid = false;
+                                root.reset-password-open = false;
+                            } else { root.reset-password-invalid = true; }
+                        }
+                    }
                 }
                 if root.reset-password-invalid: Text {
                     text: UiStrings.invalid-password; color: #b42318; font-size: 12px; wrap: word-wrap;
@@ -5250,6 +5279,7 @@ export component MainWindow inherits Window {
             drop-shadow-blur: 28px;
             drop-shadow-offset-y: 10px;
             drop-shadow-color: #0f172a2e;
+            TouchArea {}
 
             conn-logo-orb := Rectangle {
                 x: (parent.width - 136px) / 2;
