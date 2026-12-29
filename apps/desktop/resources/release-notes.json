@@ -1,5 +1,6 @@
 {
   "zh-CN": [
+    "修复移动端连接 Windows 后触控点击无响应的问题（Windows 普通权限下自动探测原生触控可用性，不可用时无缝回退鼠标点击，并修正多屏触控坐标偏移）；修复同账号跨设备免密连接在 OAuth/SSO 脱敏邮箱与邮箱验证码登录端之间无法解密的问题；修复 Windows 剪贴板目录 ACL 权限校验失败与私有构建内置信令地址漏注问题。（v4.1.2）",
     "跨设备复制粘贴全面优化（macOS / Windows / Android）：文字与图片（含截图及访达/资源管理器单张图片）全网络不设限自动直达剪贴板；非图片文件与视频受限保护，安卓端新增「仅 Wi-Fi 下自动缓存 25 MB 以内文件」开关（移动流量下绝不自动下载），修复 ColorOS/输入法弹出时后台写剪贴板拿不到焦点的问题，并缩短相册临时图至 2 分钟自动清理；安卓端同步新增手机竖屏虚拟显示、Mac 应用面板与「合并多屏」自由开关。（v4.1.0）",
     "安卓端新增「仅 Wi-Fi 下自动缓存 25 MB 以内文件」开关：连接 Wi-Fi 时自动缓存到 App 临时目录方便微信直接发文件（不进系统下载目录），切换移动流量后自动禁止缓存。（v4.0.12）",
     "安卓端非图片文件与视频改回不自动下载到本地（按需点通知「下载」后再发）；文字与图片（含截图及访达单张图片）继续自动写入剪贴板直达对话框/微信输入法。（v4.0.11）",
@@ -93,6 +94,7 @@
     "修复 Windows 中文目录无法安装/升级与静默 OTA 直接升级失败：NSIS 切换原生 Unicode 并补充防火墙直连放行、静默弹窗保护与占用进程/DLL 无缝覆盖；移除桌面端冗余消息页面。"
   ],
   "en-US": [
+    "Fixed mobile taps on Windows hosts going unhandled when running without UIAccess/admin (probe CreateSyntheticPointerDevice before advertising native touch and fall back to mouse input; fix multi-monitor touch coordinates); fixed cross-device same-account passwordless auth between masked OAuth/SSO emails and full email logins; fixed Windows clip-sync directory ACL repair and private build signal host injection. (v4.1.2)",
     "Cross-device clipboard sync overhaul (macOS / Windows / Android): text and images (including screenshots and single image files) sync unrestricted straight to the clipboard; non-image files and videos stay capped with an Android 'Auto-cache files up to 25 MB on Wi-Fi only' toggle (blocked on cellular), fixed IME/ColorOS background clipboard focus, 2-minute gallery auto-cleanup, plus mobile phone-screen virtual display, Mac apps panel, and a 'Merge Displays' toggle on Android. (v4.1.0)",
     "Added a 'Auto-cache files up to 25 MB on Wi-Fi only' toggle on Android: caches files to private temp storage on Wi-Fi for direct WeChat sending (never into public Downloads) and automatically disables auto-caching on mobile data. (v4.0.12)",
     "Disabled automatic local downloading for non-image files and videos on Android (on-demand tap to download); text and single images (including screenshots and Finder images) still sync straight to the clipboard for instant paste / WeChat IME send. (v4.0.11)",
