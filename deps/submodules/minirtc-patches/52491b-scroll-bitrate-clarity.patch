@@ -1,0 +1,103 @@
+diff --git a/src/qos/aimd_rate_control.cc b/src/qos/aimd_rate_control.cc
+index 019da83..b438f4e 100644
+--- a/src/qos/aimd_rate_control.cc
++++ b/src/qos/aimd_rate_control.cc
+@@ -29,11 +29,12 @@ namespace {
+ 
+ constexpr TimeDelta kDefaultRtt = TimeDelta::Millis(200);
+ constexpr double kDefaultBackoffFactor = 0.85;
+-// Enough to encode a changed desktop legibly on the first frame.
+-constexpr DataRate kIdleDecreaseFloor = DataRate::KilobitsPerSec(1500);
+-// Overuse which outlasts a delay spike means that even light content does not
+-// fit the link. Holding the rate any longer would let the queue grow.
+-constexpr TimeDelta kDelaySpikeDuration = TimeDelta::Millis(300);
++// Enough to encode a scrolled/changed 2K desktop sharply on the first frames.
++constexpr DataRate kIdleDecreaseFloor = DataRate::KilobitsPerSec(3000);
++// Overuse which outlasts a scroll/delay spike means that even light content
++// does not fit the link. 600 ms covers a typical scroll gesture without
++// letting queues grow on sustained congestion.
++constexpr TimeDelta kDelaySpikeDuration = TimeDelta::Millis(600);
+ 
+ constexpr char kBweBackOffFactorExperiment[] = "WebRTC-BweBackOffFactor";
+ 
+@@ -287,12 +288,10 @@ void AimdRateControl::ChangeBitrate(const RateControlInput& input,
+       }
+       if (send_side_ && bitrate_is_initialized_ && delay_spike &&
+           (in_alr_ || sparse_desktop_throughput)) {
+-        // Overuse lasts for several feedbacks even in a short delay spike, and
+-        // each one lands here again within milliseconds. Bound every step, or
+-        // the second one would collapse the target to what an idle desktop
+-        // happened to send, and the next screen change is encoded as mush.
++        // Bound transient scroll/delay-spike backoff to at most 22% so sudden
++        // scrolling does not slash bitrate in half and blur text.
+         // Persistent overuse still falls back to the measured throughput.
+-        decreased_bitrate = std::max(decreased_bitrate, current_bitrate_ * 0.55);
++        decreased_bitrate = std::max(decreased_bitrate, current_bitrate_ * 0.78);
+         if (in_alr_) {
+           // While application-limited this rate is not being sent, so holding
+           // it adds no queue. Once the screen moves, ALR ends and the measured
+diff --git a/src/transport/video_bitrate_stabilizer.h b/src/transport/video_bitrate_stabilizer.h
+index ecb3a95..716058c 100644
+--- a/src/transport/video_bitrate_stabilizer.h
++++ b/src/transport/video_bitrate_stabilizer.h
+@@ -10,18 +10,19 @@ namespace minirtc {
+ // pass at once so the pacer queue cannot grow; increases are paced.
+ class VideoBitrateStabilizer {
+  public:
+-  static constexpr int64_t kIncreaseIntervalMs = 1000;
++  static constexpr int64_t kIncreaseIntervalMs = 500;
+ 
+   int Update(int target_bps, int64_t now_ms) {
+     if (target_bps <= 0 || current_bps_ <= 0) return Set(target_bps, now_ms);
+     const int64_t target = target_bps, current = current_bps_;
+     if (target < current) {
+-      // Tolerate up to 4% below the published rate.
+-      return target * 100 < current * 96 ? Set(target_bps, now_ms) : current_bps_;
++      // Tolerate up to 12% transient dips (e.g. scroll bursts) without
++      // immediately lowering the hardware encoder bitrate.
++      return target * 100 < current * 88 ? Set(target_bps, now_ms) : current_bps_;
+     }
+-    const bool large = target * 100 >= current * 115;
++    const bool large = target * 100 >= current * 110;
+     const bool due = now_ms - changed_ms_ >= kIncreaseIntervalMs &&
+-                     target * 100 >= current * 103;
++                     target * 100 >= current * 102;
+     return large || due ? Set(target_bps, now_ms) : current_bps_;
+   }
+ 
+diff --git a/src/transport/video_encoder_rate_control.h b/src/transport/video_encoder_rate_control.h
+index 658521b..0d9d14d 100644
+--- a/src/transport/video_encoder_rate_control.h
++++ b/src/transport/video_encoder_rate_control.h
+@@ -27,9 +27,11 @@ class VideoEncoderRateControl {
+     cwnd_drop_interval_ = 0;
+     const int min_bitrate = std::max(0, min_bitrate_bps);
+     if (cwnd_reduce_ratio > 0.01 && target_bitrate_bps_ > min_bitrate) {
++      const double capped_ratio = screen_content
++                                      ? std::clamp(cwnd_reduce_ratio, 0.0, 0.25)
++                                      : std::clamp(cwnd_reduce_ratio, 0.0, 1.0);
+       const int reduction =
+-          std::min(static_cast<int>(target_bitrate_bps_ *
+-                                    std::clamp(cwnd_reduce_ratio, 0.0, 1.0)),
++          std::min(static_cast<int>(target_bitrate_bps_ * capped_ratio),
+                    target_bitrate_bps_ - min_bitrate);
+       if (reduction > 0) {
+         // Match WebRTC's separate pushback stage: at most every second frame,
+@@ -39,14 +41,12 @@ class VideoEncoderRateControl {
+       }
+     }
+     bitrate_adjuster_.SetFrameCadence(encoder_frame_rate_, cwnd_drop_interval_);
+-    // For ScreenContent, cap transient overshoot correction to 1.22x instead of
+-    // 2.0x: short scroll bursts (<500 ms) keep 100% target bitrate for crisp
+-    // text, while sustained multi-second overshoot is gently trimmed (~18% max)
+-    // so hardware VBR bursts never bloat the Pacer queue or stall frames.
++    // For ScreenContent, cap transient overshoot correction to 1.10x so
++    // scroll bursts preserve high bitrate for sharp text without bloating queues.
+     const double raw_utilization =
+         now_ms >= 0 ? bitrate_adjuster_.Utilization(now_ms) : 1.0;
+     encoder_utilization_ =
+-        screen_content ? std::clamp(raw_utilization, 1.0, 1.22) : raw_utilization;
++        screen_content ? std::clamp(raw_utilization, 1.0, 1.10) : raw_utilization;
+     // The nominal minimum only limits CWND pushback. It is not a codec
+     // floor: measured overshoot still needs correction below that bitrate.
+     encoder_target_bps_ =
