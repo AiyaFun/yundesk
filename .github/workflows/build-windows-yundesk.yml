@@ -70,6 +70,8 @@ jobs:
           git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-stable-video-bitrate.patch
           git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-idle-bitrate-floor.patch
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-anti-blur-screen-clarity.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
