@@ -818,6 +818,7 @@ export component StreamWindow inherits Window {
         triggered => { root.fullscreen-transitioning = false; }
     }
     in property <bool> stats-visible: false;
+    in-out property <bool> mini-hud-visible: true;
     in property <[NetworkStatsRow]> stats-rows;
     in property <string> stats-fps: "0";
     in property <string> stats-decode-fps: "—";
@@ -3649,6 +3650,45 @@ export component StreamWindow inherits Window {
                 root.pointer-shift = event.modifiers.shift;
                 root.scroll-input(event.delta-x, event.delta-y, 0px, 0px);
                 accept
+            }
+        }
+
+        if root.mini-hud-visible && !root.stats-visible && root.stats-connection-mode != "" && !root.modal-visible: Rectangle {
+            x: parent.width - self.width - 14px;
+            y: parent.height - self.height - 14px;
+            width: hud-row.preferred-width + 18px;
+            height: 24px;
+            border-radius: 12px;
+            background: #0f172acc;
+            border-width: 1px;
+            border-color: #ffffff26;
+            z: 18;
+            hud-row := HorizontalLayout {
+                padding-left: 9px;
+                padding-right: 9px;
+                spacing: 6px;
+                alignment: center;
+                Rectangle {
+                    y: 8px;
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: #22c55e;
+                }
+                Text {
+                    text: root.stats-connection-mode
+                        + (root.stats-connection-latency != "" && root.stats-connection-latency != "—" ? (" · " + root.stats-connection-latency) : "")
+                        + (root.stats-fps != "" && root.stats-fps != "0" ? (" · " + root.stats-fps + " fps") : "")
+                        + (root.stats-resolution != "" ? (" · " + root.stats-resolution) : "");
+                    color: #f8fafc;
+                    font-size: 11px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.toggle-stats(); }
             }
         }
 

@@ -542,6 +542,24 @@ final class SessionControls extends FrameLayout {
             quickDock.addView(rowGap, new LinearLayout.LayoutParams(1, ui.dp(5)));
             quickDock.addView(row2, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, -2));
 
+            if (gameSession == null || !gameSession.isViewOnly()) {
+                LinearLayout row3 = ui.row();
+                addGridPill(row3, L10n.tr("全选"), false, () -> actions.shortcut('A'), false);
+                row3.addView(quickDockGap());
+                addGridPill(row3, L10n.tr("撤销"), false, () -> actions.shortcut('Z'), false);
+                row3.addView(quickDockGap());
+                addGridPill(row3, L10n.tr("退格"), false, () -> actions.key(8), false);
+                row3.addView(quickDockGap());
+                addGridPill(row3, L10n.tr("删除"), false, () -> actions.key(46), false);
+                row3.addView(quickDockGap());
+                addGridPill(row3, L10n.tr("回车"), false, () -> actions.key(13), false);
+                row3.addView(quickDockGap());
+                addGridPill(row3, "Esc", false, () -> actions.key(27), false);
+                View rowGap2 = new View(getContext());
+                quickDock.addView(rowGap2, new LinearLayout.LayoutParams(1, ui.dp(5)));
+                quickDock.addView(row3, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, -2));
+            }
+
             if (mouseBar != null && mouseVisible && (gameSession == null || !gameSession.isViewOnly())) {
                 View sep = new View(getContext());
                 sep.setBackgroundColor(0x180F172A);
