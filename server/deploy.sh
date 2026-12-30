@@ -51,15 +51,41 @@ fi
 source .env
 
 echo "==> [4/5] 放行系统防火墙端口..."
+SIGNAL_PORT="${YUNDESK_SIGNAL_PORT:-9099}"
+TURN_PORT="${COTURN_PORT:-3478}"
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
-  ufw allow "${YUNDESK_SIGNAL_PORT:-9099}/tcp" || true
-  ufw allow "${COTURN_PORT:-3478}/tcp" || true
-  ufw allow "${COTURN_PORT:-3478}/udp" || true
+  if [ -n "${ALLOWED_CIDRS:-}" ]; then
+    echo "启用接入白名单 ALLOWED_CIDRS=${ALLOWED_CIDRS}..."
+    IFS=',' read -ra CIDRS <<< "${ALLOWED_CIDRS}"
+    for cidr in "${CIDRS[@]}"; do
+      cidr="$(echo "${cidr}" | xargs)"
+      [ -z "${cidr}" ] && continue
+      ufw allow from "${cidr}" to any port "${SIGNAL_PORT}" proto tcp || true
+      ufw allow from "${cidr}" to any port "${TURN_PORT}" proto tcp || true
+      ufw allow from "${cidr}" to any port "${TURN_PORT}" proto udp || true
+    done
+  else
+    ufw allow "${SIGNAL_PORT}/tcp" || true
+    ufw allow "${TURN_PORT}/tcp" || true
+    ufw allow "${TURN_PORT}/udp" || true
+  fi
   ufw allow "${MIN_PORT:-50000}:${MAX_PORT:-60000}/udp" || true
 elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-  firewall-cmd --permanent --add-port="${YUNDESK_SIGNAL_PORT:-9099}/tcp" || true
-  firewall-cmd --permanent --add-port="${COTURN_PORT:-3478}/tcp" || true
-  firewall-cmd --permanent --add-port="${COTURN_PORT:-3478}/udp" || true
+  if [ -n "${ALLOWED_CIDRS:-}" ]; then
+    echo "启用接入白名单 ALLOWED_CIDRS=${ALLOWED_CIDRS}..."
+    IFS=',' read -ra CIDRS <<< "${ALLOWED_CIDRS}"
+    for cidr in "${CIDRS[@]}"; do
+      cidr="$(echo "${cidr}" | xargs)"
+      [ -z "${cidr}" ] && continue
+      firewall-cmd --permanent --add-rich-rule="rule family='ipv4' source address='${cidr}' port port='${SIGNAL_PORT}' protocol='tcp' accept" || true
+      firewall-cmd --permanent --add-rich-rule="rule family='ipv4' source address='${cidr}' port port='${TURN_PORT}' protocol='tcp' accept" || true
+      firewall-cmd --permanent --add-rich-rule="rule family='ipv4' source address='${cidr}' port port='${TURN_PORT}' protocol='udp' accept" || true
+    done
+  else
+    firewall-cmd --permanent --add-port="${SIGNAL_PORT}/tcp" || true
+    firewall-cmd --permanent --add-port="${TURN_PORT}/tcp" || true
+    firewall-cmd --permanent --add-port="${TURN_PORT}/udp" || true
+  fi
   firewall-cmd --permanent --add-port="${MIN_PORT:-50000}-${MAX_PORT:-60000}/udp" || true
   firewall-cmd --reload || true
 fi

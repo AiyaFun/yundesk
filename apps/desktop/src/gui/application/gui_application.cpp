@@ -5169,6 +5169,17 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     view.session->net_traffic_stats_button_pressed_ =
         !view.session->net_traffic_stats_button_pressed_;
   });
+  auto annotation_model = std::make_shared<slint::VectorModel<ui::AnnotationMark>>();
+  stream->set_annotation_marks(annotation_model);
+  stream->on_annotation_add_point([annotation_model](float x, float y, int color_index) {
+    if (annotation_model->row_count() >= 400) {
+      annotation_model->erase(0);
+    }
+    annotation_model->push_back(ui::AnnotationMark{x, y, color_index});
+  });
+  stream->on_annotation_clear([annotation_model] {
+    annotation_model->set_vector({});
+  });
   stream->on_send_android_nav([this, &view](slint::SharedString action) {
     if (!view.session || !view.session->peer_) return;
     const std::string payload = nlohmann::json{
@@ -6454,6 +6465,15 @@ void GuiApplication::PollPublicAccount() {
 }
 
 void GuiApplication::PollUpdateCheck() {
+  static bool auto_connect_dispatched = false;
+  if (!auto_connect_dispatched && signal_connected_ && !public_account_login_required_.load()) {
+    auto_connect_dispatched = true;
+    if (const char* env_id = std::getenv("YUNDESK_AUTO_CONNECT_ID"); env_id && *env_id) {
+      const std::string target_id(env_id);
+      LOG_INFO("Auto-connecting to CLI shortcut target {}", target_id);
+      ConnectFromUi(target_id);
+    }
+  }
 #if CROSSDESK_HAS_UPDATER
   if (updater_) {
     // The event loop is running and initialization has completed.

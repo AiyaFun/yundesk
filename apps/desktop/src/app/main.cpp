@@ -378,6 +378,29 @@ static int RunApplication(int argc, char* argv[], bool login_launch) {
 }
 
 int main(int argc, char* argv[]) {
+  // Support `--connect <9-digit-id>` / `--connect=<9-digit-id>` for desktop shortcut direct launch.
+  for (int i = 1; i < argc; ++i) {
+    if (!argv[i]) continue;
+    std::string_view arg(argv[i]);
+    std::string target;
+    if (arg == "--connect" && i + 1 < argc && argv[i + 1]) {
+      target = argv[++i];
+    } else if (arg.rfind("--connect=", 0) == 0) {
+      target = std::string(arg.substr(10));
+    }
+    if (!target.empty()) {
+      std::string digits;
+      for (char c : target)
+        if (c >= '0' && c <= '9') digits.push_back(c);
+      if (digits.size() == 9) {
+#ifdef _WIN32
+        _putenv_s("YUNDESK_AUTO_CONNECT_ID", digits.c_str());
+#else
+        setenv("YUNDESK_AUTO_CONNECT_ID", digits.c_str(), 1);
+#endif
+      }
+    }
+  }
 #ifdef __APPLE__
   int recognizer_exit = 0;
   if (crossdesk::capture::RunAsRecognizer(argc, argv, &recognizer_exit)) return recognizer_exit;

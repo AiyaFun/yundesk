@@ -30,6 +30,12 @@ export struct NetworkStatsRow {
     loss-rate: string,
 }
 
+export struct AnnotationMark {
+    x: float,
+    y: float,
+    color-index: int,
+}
+
 export global StreamStrings {
     in-out property <string> window-minimize: "Minimize";
     in-out property <string> window-maximize: "Maximize";
@@ -819,6 +825,11 @@ export component StreamWindow inherits Window {
     }
     in property <bool> stats-visible: false;
     in-out property <bool> mini-hud-visible: true;
+    in-out property <bool> annotation-active: false;
+    in-out property <int> annotation-color: 0;
+    in property <[AnnotationMark]> annotation-marks;
+    callback annotation-add-point(float, float, int);
+    callback annotation-clear();
     in property <[NetworkStatsRow]> stats-rows;
     in property <string> stats-fps: "0";
     in property <string> stats-decode-fps: "—";
@@ -3653,42 +3664,139 @@ export component StreamWindow inherits Window {
             }
         }
 
-        if root.mini-hud-visible && !root.stats-visible && root.stats-connection-mode != "" && !root.modal-visible: Rectangle {
-            x: parent.width - self.width - 14px;
-            y: parent.height - self.height - 14px;
-            width: hud-row.preferred-width + 18px;
-            height: 24px;
-            border-radius: 12px;
-            background: #0f172acc;
-            border-width: 1px;
-            border-color: #ffffff26;
-            z: 18;
-            hud-row := HorizontalLayout {
-                padding-left: 9px;
-                padding-right: 9px;
-                spacing: 6px;
-                alignment: center;
-                Rectangle {
-                    y: 8px;
-                    width: 6px;
-                    height: 6px;
-                    border-radius: 3px;
-                    background: #22c55e;
+        // Remote annotation marks overlay (works in both control and view-only mode).
+        if root.annotation-marks.length > 0: Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: transparent;
+            z: 16;
+            for mark in root.annotation-marks: Rectangle {
+                x: mark.x * parent.width - 4px;
+                y: mark.y * parent.height - 4px;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: mark.color-index == 1 ? #facc15 : #ef4444;
+                drop-shadow-blur: 3px;
+                drop-shadow-color: #00000066;
+            }
+        }
+        if root.annotation-active && !root.modal-visible: TouchArea {
+            width: parent.width;
+            height: parent.height;
+            z: 17;
+            mouse-cursor: MouseCursor.crosshair;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down || (self.pressed && event.kind == PointerEventKind.move)) &&
+                   self.width > 0px && self.height > 0px {
+                    root.annotation-add-point(
+                        clamp(self.mouse-x / self.width, 0.0, 1.0),
+                        clamp(self.mouse-y / self.height, 0.0, 1.0),
+                        root.annotation-color);
                 }
+            }
+        }
+
+        if root.mini-hud-visible && !root.stats-visible && root.stats-connection-mode != "" && !root.modal-visible: HorizontalLayout {
+            x: parent.width - self.preferred-width - 14px;
+            y: parent.height - 38px;
+            height: 24px;
+            spacing: 6px;
+            z: 18;
+            if root.annotation-active: Rectangle {
+                width: anno-bar.preferred-width + 12px;
+                height: 24px;
+                border-radius: 12px;
+                background: #0f172add;
+                border-width: 1px;
+                border-color: #ffffff30;
+                anno-bar := HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 6px;
+                    alignment: center;
+                    Rectangle {
+                        y: 5px; width: 14px; height: 14px; border-radius: 7px;
+                        background: #ef4444;
+                        border-width: root.annotation-color == 0 ? 2px : 0px;
+                        border-color: #ffffff;
+                        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.annotation-color = 0; } }
+                    }
+                    Rectangle {
+                        y: 5px; width: 14px; height: 14px; border-radius: 7px;
+                        background: #facc15;
+                        border-width: root.annotation-color == 1 ? 2px : 0px;
+                        border-color: #ffffff;
+                        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.annotation-color = 1; } }
+                    }
+                    Rectangle {
+                        width: 34px; height: 20px; y: 2px; border-radius: 6px;
+                        background: #ffffff20;
+                        Text { text: "清空"; color: #f8fafc; font-size: 10.5px; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.annotation-clear(); } }
+                    }
+                    Rectangle {
+                        width: 34px; height: 20px; y: 2px; border-radius: 6px;
+                        background: #ef4444cc;
+                        Text { text: "退出"; color: #ffffff; font-size: 10.5px; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.annotation-active = false; } }
+                    }
+                }
+            }
+            if !root.annotation-active: Rectangle {
+                width: 44px;
+                height: 24px;
+                border-radius: 12px;
+                background: #0f172acc;
+                border-width: 1px;
+                border-color: #ffffff26;
                 Text {
-                    text: root.stats-connection-mode
-                        + (root.stats-connection-latency != "" && root.stats-connection-latency != "—" ? (" · " + root.stats-connection-latency) : "")
-                        + (root.stats-fps != "" && root.stats-fps != "0" ? (" · " + root.stats-fps + " fps") : "")
-                        + (root.stats-resolution != "" ? (" · " + root.stats-resolution) : "");
+                    text: "批注";
                     color: #f8fafc;
                     font-size: 11px;
                     font-weight: 500;
+                    horizontal-alignment: center;
                     vertical-alignment: center;
                 }
+                TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.annotation-active = true; }
+                }
             }
-            TouchArea {
-                mouse-cursor: MouseCursor.pointer;
-                clicked => { root.toggle-stats(); }
+            Rectangle {
+                width: hud-row.preferred-width + 18px;
+                height: 24px;
+                border-radius: 12px;
+                background: #0f172acc;
+                border-width: 1px;
+                border-color: #ffffff26;
+                hud-row := HorizontalLayout {
+                    padding-left: 9px;
+                    padding-right: 9px;
+                    spacing: 6px;
+                    alignment: center;
+                    Rectangle {
+                        y: 8px;
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: #22c55e;
+                    }
+                    Text {
+                        text: root.stats-connection-mode
+                            + (root.stats-connection-latency != "" && root.stats-connection-latency != "—" ? (" · " + root.stats-connection-latency) : "")
+                            + (root.stats-fps != "" && root.stats-fps != "0" ? (" · " + root.stats-fps + " fps") : "")
+                            + (root.stats-resolution != "" ? (" · " + root.stats-resolution) : "");
+                        color: #f8fafc;
+                        font-size: 11px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                }
+                TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.toggle-stats(); }
+                }
             }
         }
 
