@@ -10,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "clipboard_file_promise.h"
@@ -29,6 +30,8 @@ struct ClipSyncOptions {
   bool copy_recordings = true;  // A finished recording goes to the clipboard.
   // Files up to this size are fetched before they are pasted.
   uint64_t fetch_files = 256ull << 20;
+  // Optional user-chosen folder where downloaded clipboard files are saved.
+  std::string save_dir;
   std::vector<std::string> addresses;
   // Also between devices that are not on the same network.
   bool other_networks = false;
@@ -188,7 +191,12 @@ class ClipSyncController : private clipsync::ClipObserver {
   std::string offer_item_;
   std::chrono::steady_clock::time_point offer_until_{};  // Once it is replaced.
 
+  std::vector<std::filesystem::path> PersistReceivedFiles(
+      const std::string& item_id,
+      const std::vector<std::filesystem::path>& source_files);
+
   std::deque<Pending> pending_;
+  std::unordered_map<std::string, std::vector<std::filesystem::path>> saved_files_;
   std::vector<clipsync::DeviceStatus> devices_;
   clipsync::PairingStatus pairing_;
   bool network_blocked_ = false;

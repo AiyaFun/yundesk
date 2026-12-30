@@ -1654,6 +1654,7 @@ struct GuiApplication::SlintUi {
 #if _WIN32
   struct ReceiveFolderDialog {
     bool gallery;
+    bool for_clip_sync = false;
     std::stop_source stop;
     std::future<std::string> result;
   };
@@ -2873,6 +2874,57 @@ void GuiApplication::ConnectClipSync() {
       if (service()) service()->Cancel(std::string(item));
     });
     sync.on_open([this](slint::SharedString item) { OpenClipItem(std::string(item)); });
+    sync.on_reset_save_dir([change] {
+      change([](ClipSyncOptions& options) { options.save_dir.clear(); });
+    });
+    sync.on_browse_save_dir([this, win, change] {
+      const std::string title =
+          localization_language_index_ == 0 ? "选择跨设备复制文件默认保存目录"
+                                            : "Choose default save folder for clipboard files";
+      const std::string initial = clip_sync_.options().save_dir;
+#if _WIN32
+      if (exit_ || ui_->file_dialog_open) return;
+      const HWND owner = (*win)->window().win32_hwnd();
+      if (!owner) return;
+      try {
+        std::stop_source stop;
+        std::packaged_task<std::string()> select(
+            [owner, title, initial, token = stop.get_token()] {
+              return ChooseWindowsFolder(owner, title, initial, token);
+            });
+        auto result = select.get_future();
+        std::thread(std::move(select)).detach();
+        ui_->receive_folder_dialog.emplace((*win)->get_gallery_mode(), true,
+                                           std::move(stop), std::move(result));
+        ui_->file_dialog_open = true;
+      } catch (const std::system_error& error) {
+        LOG_WARN("Failed to start the Windows clipboard save folder picker: {}", error.what());
+      }
+#elif defined(__APPLE__)
+      if (exit_ || ui_->file_dialog_open) return;
+      std::weak_ptr<void> lifetime = ui_->file_dialog_lifetime;
+      ui_->file_dialog_open = true;
+      OpenNativeFolderDialog(
+          title, initial, [this, lifetime, change](std::string folder) {
+            if (lifetime.expired()) return;
+            ui_->file_dialog_open = false;
+            if (!exit_ && !folder.empty()) {
+              change([folder = std::move(folder)](ClipSyncOptions& options) {
+                options.save_dir = folder;
+              });
+            }
+          });
+#else
+      const char* folder = tinyfd_selectFolderDialog(
+          title.c_str(), initial.empty() ? nullptr : initial.c_str());
+      if (folder && *folder) {
+        std::string chosen(folder);
+        change([chosen = std::move(chosen)](ClipSyncOptions& options) {
+          options.save_dir = chosen;
+        });
+      }
+#endif
+    });
   }
   ui_->clip_card = CreateClipCard(
       [this](const std::string& item) {
@@ -3102,6 +3154,12 @@ void GuiApplication::SyncClipSyncUi() {
     sync.set_other_networks(options.other_networks && other_networks);
     sync.set_other_networks_available(other_networks);
     sync.set_fetch(options.fetch_files == 0 ? 2 : options.fetch_files == UINT64_MAX ? 0 : 1);
+    const bool zh = localization_language_index_ == 0;
+    sync.set_save_dir(UiText(options.save_dir));
+    sync.set_save_dir_label(UiText(zh ? "默认保存目录" : "Default save folder"));
+    sync.set_save_dir_placeholder(UiText(zh ? "默认（应用缓存目录）" : "Default (app cache)"));
+    sync.set_save_dir_browse(UiText(zh ? "选择…" : "Browse…"));
+    sync.set_save_dir_reset(UiText(zh ? "恢复默认" : "Reset"));
     sync.set_devices(std::make_shared<slint::VectorModel<ui::ClipSyncDevice>>(devices));
     sync.set_nearby(std::make_shared<slint::VectorModel<ui::ClipSyncNearby>>(nearby));
     sync.set_items(std::make_shared<slint::VectorModel<ui::ClipSyncItem>>(items));
@@ -3754,7 +3812,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
           });
       auto result = select.get_future();
       std::thread(std::move(select)).detach();
-      ui_->receive_folder_dialog.emplace(gallery_window, std::move(stop),
+      ui_->receive_folder_dialog.emplace(gallery_window, false, std::move(stop),
                                          std::move(result));
       main->set_receive_folder_pending(true);
       ui_->file_dialog_open = true;
@@ -11395,7 +11453,16 @@ void GuiApplication::PollReceiveFolderDialog() {
   auto& window = ui_->Window(picker->gallery);
   try {
     const auto path = picker->result.get();
-    if ((window->get_settings_open() || window->get_sidebar_tab() == 4) && !path.empty()) {
+    if (picker->for_clip_sync) {
+      if (!path.empty()) {
+        auto options = clip_sync_.options();
+        options.save_dir = path;
+        if (!clip_sync_.SetOptions(options)) {
+          LOG_WARN("The clipboard sync settings were not saved");
+        }
+        ui_->clip_revision = UINT64_MAX;
+      }
+    } else if ((window->get_settings_open() || window->get_sidebar_tab() == 4) && !path.empty()) {
       window->set_file_save_path(UiText(path));
       if (!window->get_settings_open() && window->get_sidebar_tab() == 4) {
         SaveSettingsFromUi(picker->gallery);

@@ -74,6 +74,7 @@ ClipSyncOptions ClipSyncOptions::Parse(const std::string& json) {
     options.previews = root.value("previews", options.previews);
     options.copy_recordings = root.value("copy_recordings", options.copy_recordings);
     options.fetch_files = root.value("fetch_files", options.fetch_files);
+    options.save_dir = root.value("save_dir", options.save_dir);
     options.addresses = root.value("addresses", options.addresses);
     options.other_networks = root.value("other_networks", options.other_networks);
     options.official_sign_in = root.value("official_sign_in", options.official_sign_in);
@@ -92,6 +93,7 @@ std::string ClipSyncOptions::Dump() const {
                         {"previews", previews},
                         {"copy_recordings", copy_recordings},
                         {"fetch_files", fetch_files},
+                        {"save_dir", save_dir},
                         {"addresses", addresses},
                         {"other_networks", other_networks},
                         {"official_sign_in", official_sign_in}}
@@ -256,6 +258,7 @@ void ClipSyncController::Stop() {
     events_.clear();
   }
   pending_.clear();
+  saved_files_.clear();
   devices_.clear();
   cards_.clear();
   notices_.clear();
@@ -665,16 +668,66 @@ void ClipSyncController::OfferFiles(const Item& item, const std::vector<FileEntr
 #endif
 }
 
+std::vector<std::filesystem::path> ClipSyncController::PersistReceivedFiles(
+    const std::string& item_id,
+    const std::vector<std::filesystem::path>& source_files) {
+  if (options_.save_dir.empty() || source_files.empty()) return source_files;
+  if (auto it = saved_files_.find(item_id); it != saved_files_.end()) return it->second;
+
+  const std::filesystem::path target_dir = PathFromUtf8(options_.save_dir);
+  std::error_code ec;
+  std::filesystem::create_directories(target_dir, ec);
+  if (ec || !std::filesystem::is_directory(target_dir, ec)) {
+    LOG_WARN("ClipSync save_dir unavailable ({}): {}", options_.save_dir, ec.message());
+    return source_files;
+  }
+
+  std::vector<std::filesystem::path> persisted;
+  persisted.reserve(source_files.size());
+  for (const auto& src : source_files) {
+    const auto name = src.filename();
+    if (name.empty()) {
+      persisted.push_back(src);
+      continue;
+    }
+    std::filesystem::path dst = target_dir / name;
+    if (std::filesystem::exists(dst, ec)) {
+      const auto stem = name.stem().u8string();
+      const auto ext = name.extension().u8string();
+      for (int i = 1; i <= 999; ++i) {
+        const auto suffix = " (" + std::to_string(i) + ")";
+        std::string candidate(stem.begin(), stem.end());
+        candidate += suffix;
+        candidate.append(ext.begin(), ext.end());
+        dst = target_dir / PathFromUtf8(candidate);
+        if (!std::filesystem::exists(dst, ec)) break;
+      }
+    }
+    ec.clear();
+    std::filesystem::copy(src, dst, std::filesystem::copy_options::recursive, ec);
+    if (ec) {
+      LOG_WARN("ClipSync failed to save received file to {}: {}", PathUtf8(dst), ec.message());
+      persisted.push_back(src);
+    } else {
+      persisted.push_back(dst);
+    }
+  }
+  if (saved_files_.size() >= kMaxCards) saved_files_.clear();
+  saved_files_[item_id] = persisted;
+  return persisted;
+}
+
 bool ClipSyncController::Write(const Item& item, const Contents& contents) {
 #if !defined(__OHOS__)
   own_files_.clear();
   if (!contents.files.empty()) {
+    const auto effective_files = PersistReceivedFiles(item.id, contents.files);
     std::vector<std::string> paths;
-    for (const auto& file : contents.files) paths.push_back(PathUtf8(file));
+    for (const auto& file : effective_files) paths.push_back(PathUtf8(file));
     for (auto& card : cards_)
-      if (card.item.id == item.id) card.files = contents.files;
+      if (card.item.id == item.id) card.files = effective_files;
     // A picture can be pasted into a document as well as into a folder.
-    if (paths.size() == 1 && IsPicture(contents.files[0]) &&
+    if (paths.size() == 1 && IsPicture(effective_files[0]) &&
         owner_.clipboard_.SetLocalImageFileWithoutSync(paths[0])) {
       own_files_ = paths;
       return true;
@@ -753,14 +806,19 @@ void ClipSyncController::TransferChanged(const Transfer& transfer) {
       if (!card.transfer || card.transfer->state != transfer.state)
         card.changed = std::chrono::steady_clock::now();
       card.transfer = transfer;
-      if (!transfer.files.empty()) card.files = transfer.files;
+      if (!transfer.files.empty()) {
+        card.files = transfer.state == Transfer::State::Completed
+                         ? PersistReceivedFiles(transfer.item, transfer.files)
+                         : transfer.files;
+      }
       card.waiting = transfer.state == Transfer::State::Failed ||
                      transfer.state == Transfer::State::Cancelled;
     }
     if (!offer_ || transfer.item != offer_item_) return;
     if (transfer.state == Transfer::State::Completed) {
+      const auto effective_files = PersistReceivedFiles(transfer.item, transfer.files);
       auto files = std::make_shared<ClipboardFilePromise::Files>();
-      for (const auto& file : transfer.files) files->paths.push_back(PathUtf8(file));
+      for (const auto& file : effective_files) files->paths.push_back(PathUtf8(file));
       offer_->Resolve(std::move(files));
     } else if (transfer.state == Transfer::State::Failed ||
                transfer.state == Transfer::State::Cancelled) {
