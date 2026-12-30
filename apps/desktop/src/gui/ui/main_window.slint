@@ -447,7 +447,8 @@ component PasswordInput inherits FlatSurface {
     private property <string> previous-text;
     callback accepted;
 
-    width: 70px;
+    min-width: 70px;
+    preferred-width: 164px;
     height: 23px;
     background: editor.has-focus ? ControlStyle.input-focused : ControlStyle.input-surface;
     outline-color: root.error ? UiSurface.error : editor.has-focus ? UiSurface.focus : UiSurface.edge;
