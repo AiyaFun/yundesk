@@ -9,6 +9,7 @@
 #include "application/gui_application.h"
 #include "application/login_launch_policy.h"
 #include "common/server_endpoint_shield.h"
+#include "features/lan/qr_code.h"
 #include "network/lan/lan_transport.h"
 #include "public_account_client.h"
 #ifdef __APPLE__
@@ -5537,6 +5538,26 @@ void GuiApplication::Tick() {
       last_pushed_url = cached_web_url;
       ui_->main->set_web_direct_url(UiText(cached_web_url));
       ui_->wall->set_web_direct_url(UiText(cached_web_url));
+      slint::Image qr_img;
+      if (!cached_web_url.empty()) {
+        const auto qr = lan::EncodeQrCode(cached_web_url);
+        if (!qr.empty()) {
+          constexpr int kBorder = 4;
+          const int dim = qr.size + kBorder * 2;
+          slint::SharedPixelBuffer<slint::Rgb8Pixel> buf(
+              static_cast<uint32_t>(dim), static_cast<uint32_t>(dim));
+          auto* px = buf.begin();
+          for (int y = 0; y < dim; ++y) {
+            for (int x = 0; x < dim; ++x) {
+              const uint8_t v =
+                  qr.at(x - kBorder, y - kBorder) ? 15 : 255;
+              px[y * dim + x] = slint::Rgb8Pixel{v, v, v};
+            }
+          }
+          qr_img = slint::Image(buf);
+        }
+      }
+      ui_->main->set_web_direct_qr_image(qr_img);
     }
   }
   const auto lan_message = lan_error_.rfind("ConnectionFailed", 0) == 0

@@ -1,0 +1,201 @@
+diff --git a/src/qos/nack_requester.cc b/src/qos/nack_requester.cc
+index 6785608..24ac61a 100644
+--- a/src/qos/nack_requester.cc
++++ b/src/qos/nack_requester.cc
+@@ -17,12 +17,14 @@
+ 
+ namespace minirtc {
+ namespace {
+-constexpr int kMaxPacketAge = 10'000;
++constexpr int kMaxPacketAge = 1000;
+ constexpr int kMaxNackPackets = 1000;
+ constexpr TimeDelta kDefaultRtt = TimeDelta::Millis(100);
+ // Number of times a packet can be nacked before giving up. Nack is sent at most
+-// every RTT.
+-constexpr int kMaxNackRetries = 100;
++// every RTT. Tightened for interactive desktop streaming so stale packets do
++// not starve live frames.
++constexpr int kMaxNackRetries = 12;
++constexpr TimeDelta kMaxNackAge = TimeDelta::Millis(800);
+ constexpr int kMaxReorderedPackets = 128;
+ constexpr int kNumReorderingBuckets = 10;
+ constexpr TimeDelta kFailedSendRetryDelay = TimeDelta::Millis(20);
+@@ -233,6 +235,10 @@ std::vector<uint16_t> NackRequester::GetNackBatch(NackFilterOptions options) {
+   std::vector<uint16_t> nack_batch;
+   auto it = nack_list_.begin();
+   while (it != nack_list_.end()) {
++    if (now - it->second.created_at_time > kMaxNackAge) {
++      it = nack_list_.erase(it);
++      continue;
++    }
+     if (it->second.send_pending) {
+       ++it;
+       continue;
+diff --git a/src/transport/ice_transport_controller.cpp b/src/transport/ice_transport_controller.cpp
+index 3805a14..9aa9b0d 100644
+--- a/src/transport/ice_transport_controller.cpp
++++ b/src/transport/ice_transport_controller.cpp
+@@ -4072,6 +4072,30 @@ void IceTransportController::PostUpdates(webrtc::NetworkControlUpdate update) {
+             context->freeze_resolution = false;
+           }
+ 
++          if (!static_content_candidate && is_screen_content) {
++            context->had_motion_since_static_refinement = true;
++          }
++          // Static-frame sharp refinement: once motion/scrolling settles back
++          // into a static screen, trigger a throttled IDR refinement frame so
++          // text snaps 100% crisp instead of lingering on soft scroll P-frames.
++          constexpr int64_t kStaticRefinementMinIntervalMs = 3000;
++          if (!was_frozen && context->freeze_resolution && is_screen_content &&
++              !static_content_network_critical &&
++              context->had_motion_since_static_refinement &&
++              (context->last_static_refinement_ms == 0 ||
++               now_ms - context->last_static_refinement_ms >=
++                   kStaticRefinementMinIntervalMs)) {
++            context->last_static_refinement_ms = now_ms;
++            context->had_motion_since_static_refinement = false;
++            {
++              std::lock_guard<std::mutex> keyframe_lock(
++                  force_i_frame_streams_mutex_);
++              force_i_frame_streams_.insert(channel_name);
++            }
++            LOG_INFO("Request static-frame sharp refinement IDR: channel={}",
++                     channel_name);
++          }
++
+           int target_width = -1;
+           int target_height = -1;
+           if (resolution_adapter_->GetResolution(
+@@ -4087,7 +4111,7 @@ void IceTransportController::PostUpdates(webrtc::NetworkControlUpdate update) {
+             continue;
+           }
+ 
+-          if (context->freeze_resolution && allow_spatial_downgrade) {
++          if (context->freeze_resolution && maintain_frame_rate) {
+             // Low traffic must not lower a static desktop's recovery ceiling.
+             // A sustained higher estimate can still raise it below, including
+             // estimates learned from probing while application-limited.
+diff --git a/src/transport/ice_transport_controller.h b/src/transport/ice_transport_controller.h
+index fa9c81d..105e148 100644
+--- a/src/transport/ice_transport_controller.h
++++ b/src/transport/ice_transport_controller.h
+@@ -312,6 +312,8 @@ class IceTransportController
+     bool static_content_candidate = false;
+     bool static_content_candidate_initialized = false;
+     int64_t static_content_candidate_since_ms = 0;
++    int64_t last_static_refinement_ms = 0;
++    bool had_motion_since_static_refinement = false;
+     int64_t source_resolution_initialized_ms = 0;
+     std::optional<int> pending_mapped_width;
+     std::optional<int> pending_mapped_height;
+diff --git a/src/transport/paced_sender/paced_sender.cpp b/src/transport/paced_sender/paced_sender.cpp
+index 070dbde..ab7a8d6 100644
+--- a/src/transport/paced_sender/paced_sender.cpp
++++ b/src/transport/paced_sender/paced_sender.cpp
+@@ -11,7 +11,6 @@ namespace {
+ 
+ webrtc::PacingController::Configuration LowLatencyPacingConfiguration(
+     bool bounded_video_queue) {
+-  (void)bounded_video_queue;
+   auto configuration =
+       webrtc::PacingController::DefaultConfiguration();
+   // A fresh key frame supersedes queued desktop deltas. Flushing those older
+@@ -21,6 +20,8 @@ webrtc::PacingController::Configuration LowLatencyPacingConfiguration(
+   // Smoothly drain transient keyframe or motion spikes within queue_time_limit
+   // instead of allowing multi-second bufferbloat stalls.
+   configuration.drain_large_queues = true;
++  configuration.queue_time_limit =
++      webrtc::TimeDelta::Millis(bounded_video_queue ? 250 : 500);
+   configuration.max_packets_per_burst = 64;
+   return configuration;
+ }
+diff --git a/src/ws/ws_client_tls.cpp b/src/ws/ws_client_tls.cpp
+index ab224a6..7029343 100644
+--- a/src/ws/ws_client_tls.cpp
++++ b/src/ws/ws_client_tls.cpp
+@@ -3,9 +3,14 @@
+ // Platform-specific TLS certificate support for WsClient.
+ 
+ #include <openssl/err.h>
++#include <openssl/evp.h>
+ #include <openssl/x509.h>
+ #include <openssl/x509v3.h>
+ 
++#include <cctype>
++#include <cstdlib>
++#include <string>
++
+ #ifdef _WIN32
+ #include <wincrypt.h>
+ #include <windows.h>
+@@ -502,8 +507,70 @@ void WsClient::LoadTlsSystemRootCertificates(SSL_CTX* ssl_ctx) {
+ #endif
+ }
+ 
++bool VerifyPinnedCertificateFingerprint(X509_STORE_CTX* store_ctx) {
++  if (!store_ctx) {
++    return false;
++  }
++  const char* env_pins = std::getenv("YUNDESK_SERVER_CERT_SHA256");
++  if (!env_pins || !*env_pins) {
++    return false;
++  }
++  X509* leaf = X509_STORE_CTX_get0_cert(store_ctx);
++  if (!leaf) {
++    return false;
++  }
++  unsigned char digest[EVP_MAX_MD_SIZE] = {};
++  unsigned int digest_len = 0;
++  if (X509_digest(leaf, EVP_sha256(), digest, &digest_len) != 1 ||
++      digest_len != 32) {
++    ERR_clear_error();
++    return false;
++  }
++  static constexpr char kHex[] = "0123456789abcdef";
++  std::string leaf_hex;
++  leaf_hex.reserve(64);
++  for (unsigned int i = 0; i < digest_len; ++i) {
++    leaf_hex.push_back(kHex[(digest[i] >> 4) & 0x0f]);
++    leaf_hex.push_back(kHex[digest[i] & 0x0f]);
++  }
++
++  std::string raw(env_pins);
++  size_t pos = 0;
++  while (pos <= raw.size()) {
++    size_t comma = raw.find(',', pos);
++    std::string token = (comma == std::string::npos)
++                            ? raw.substr(pos)
++                            : raw.substr(pos, comma - pos);
++    std::string normalized;
++    normalized.reserve(64);
++    for (unsigned char ch : token) {
++      if (std::isxdigit(ch)) {
++        normalized.push_back(static_cast<char>(std::tolower(ch)));
++      }
++    }
++    if (normalized.size() == 64) {
++      unsigned char diff = 0;
++      for (size_t i = 0; i < 64; ++i) {
++        diff |= static_cast<unsigned char>(normalized[i] ^ leaf_hex[i]);
++      }
++      if (diff == 0) {
++        LOG_INFO("TLS certificate matched pinned YUNDESK_SERVER_CERT_SHA256");
++        return true;
++      }
++    }
++    if (comma == std::string::npos) {
++      break;
++    }
++    pos = comma + 1;
++  }
++  return false;
++}
++
+ bool WsClient::VerifyTlsWithSystemTrust(X509_STORE_CTX* store_ctx,
+                                        const std::string& uri) {
++  if (VerifyPinnedCertificateFingerprint(store_ctx)) {
++    return true;
++  }
+ #ifdef __APPLE__
+ #if TARGET_OS_IPHONE
+   return VerifyWithAppleSystemTrust(store_ctx, AppleTlsHostname(uri));

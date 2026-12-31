@@ -76,6 +76,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-scroll-bitrate-clarity.patch
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C deps/submodules/minirtc apply --ignore-whitespace ../minirtc-patches/52491b-airhand-clarity-pinning.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake

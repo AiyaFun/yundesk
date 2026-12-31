@@ -1271,6 +1271,8 @@ export component MainWindow inherits Window {
     callback remove-cloud-device(string);
     callback wake-remote-device(string);
     in-out property <string> web-direct-url: "";
+    in-out property <image> web-direct-qr-image;
+    in-out property <bool> web-direct-qr-open: false;
     callback toggle-ip-direct-now(bool);
     callback copy-web-direct-url();
     in-out property <bool> share-code-pending: false;
@@ -2611,6 +2613,13 @@ export component MainWindow inherits Window {
                     tooltip: GalleryStrings.fill(323, root.web-direct-url);
                     tooltip-above: true;
                     clicked => { root.copy-web-direct-url(); }
+                }
+                if root.ip-direct-enabled && root.web-direct-url != "": WorkbenchButton {
+                    width: max(56px, self.fit-width); height: 32px;
+                    soft: true; text: "扫码"; text-size: 12px;
+                    tooltip: "手机扫码直连局域网桌面";
+                    tooltip-above: true;
+                    clicked => { root.web-direct-qr-open = true; }
                 }
                 if root.latest-share-code != "": WorkbenchButton {
                     width: max(64px, self.fit-width); height: 32px;
@@ -4101,10 +4110,16 @@ export component MainWindow inherits Window {
                             }
                         }
                         if root.ip-direct-enabled-draft: SettingsRow {
-                            label-reserve: copy-url-button.width + 28px;
+                            label-reserve: copy-url-button.width + qr-url-button.width + 36px;
                             label: GalleryStrings.texts[390] + " · "
                                 + (root.web-direct-url != "" ? root.web-direct-url : GalleryStrings.texts[391]);
                             divider: true;
+                            qr-url-button := SettingsButton {
+                                x: copy-url-button.x - self.width - 8px; y: 5px; width: 64px; height: 28px;
+                                text: "二维码";
+                                enabled: root.web-direct-url != "";
+                                clicked => { root.web-direct-qr-open = true; }
+                            }
                             copy-url-button := SettingsButton {
                                 x: parent.width - self.width - 14px; y: 5px; width: max(102px, self.label-width); height: 28px;
                                 text: GalleryStrings.texts[392];
@@ -4857,6 +4872,91 @@ export component MainWindow inherits Window {
                         }
                     }
                     SecondaryButton { text: UiStrings.cancel; height: 34px; horizontal-stretch: 1; clicked => { root.new-password-input = ""; root.reset-password-invalid = false; root.reset-password-open = false; } }
+                }
+            }
+        }
+    }
+
+    // LAN scan-to-connect QR modal.
+    if root.web-direct-qr-open: FocusScope {
+        width: parent.width;
+        height: parent.height;
+        z: 40;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.web-direct-qr-open = false;
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle {
+            background: #00000042;
+            TouchArea { clicked => { root.web-direct-qr-open = false; } }
+        }
+        DialogSurface {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 300px;
+            height: lan-qr-content.preferred-height;
+            TouchArea {}
+            lan-qr-content := VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+                alignment: center;
+                Text {
+                    text: "局域网扫码直连";
+                    color: WorkbenchStyle.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                Rectangle {
+                    width: 196px;
+                    height: 196px;
+                    border-radius: 10px;
+                    background: #ffffff;
+                    border-width: 1px;
+                    border-color: #e2e8f0;
+                    Image {
+                        x: 8px;
+                        y: 8px;
+                        width: 180px;
+                        height: 180px;
+                        source: root.web-direct-qr-image;
+                        image-fit: contain;
+                        image-rendering: pixelated;
+                    }
+                }
+                Text {
+                    text: root.web-direct-url;
+                    color: #2563eb;
+                    font-size: 12px;
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "同一 Wi-Fi 下用手机相机扫码即可免安装打开浏览器控屏";
+                    color: WorkbenchStyle.muted;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    height: 32px;
+                    PrimaryButton {
+                        text: GalleryStrings.texts[392];
+                        height: 32px;
+                        horizontal-stretch: 1;
+                        clicked => { root.copy-web-direct-url(); }
+                    }
+                    SecondaryButton {
+                        text: "关闭";
+                        height: 32px;
+                        horizontal-stretch: 1;
+                        clicked => { root.web-direct-qr-open = false; }
+                    }
                 }
             }
         }

@@ -106,6 +106,13 @@ done
 docker compose ps
 
 ROOT_CRT="${YUNDESK_DATA_DIR:-/opt/yundesk-server/data}/certs/api.crossdesk.cn_root.crt"
+SERVER_CRT="${YUNDESK_DATA_DIR:-/opt/yundesk-server/data}/certs/api.crossdesk.cn.crt"
+CERT_SHA256=""
+if [ -f "${SERVER_CRT}" ] && command -v openssl >/dev/null 2>&1; then
+  CERT_SHA256="$(openssl x509 -in "${SERVER_CRT}" -noout -fingerprint -sha256 2>/dev/null | sed 's/^[^=]*=//' || true)"
+elif [ -f "${ROOT_CRT}" ] && command -v openssl >/dev/null 2>&1; then
+  CERT_SHA256="$(openssl x509 -in "${ROOT_CRT}" -noout -fingerprint -sha256 2>/dev/null | sed 's/^[^=]*=//' || true)"
+fi
 echo ""
 echo "============================================================"
 echo " ✅ YunDesk 自建服务端部署完成！"
@@ -115,10 +122,19 @@ echo " 信令端口   : ${YUNDESK_SIGNAL_PORT:-9099} (TCP)"
 echo " 中继端口   : ${COTURN_PORT:-3478} (TCP/UDP)"
 echo " 媒体端口段 : ${MIN_PORT:-50000}-${MAX_PORT:-60000} (UDP)"
 echo " 根证书路径 : ${ROOT_CRT}"
+if [ -n "${CERT_SHA256}" ]; then
+echo " 证书指纹   : ${CERT_SHA256}"
+fi
 echo "------------------------------------------------------------"
 echo " 【重要】请务必完成以下两步："
 echo " 1. 在云厂商控制台「安全组」放行：TCP ${YUNDESK_SIGNAL_PORT:-9099}、TCP/UDP ${COTURN_PORT:-3478}、UDP ${MIN_PORT:-50000}-${MAX_PORT:-60000}"
-echo " 2. 下载根证书并在每台客户端导入信任（或替换为绑定域名的 Let's Encrypt 证书）："
+echo "    （若希望单端口 443 反代部署，可参考 server/caddy-single-port.example）"
+echo " 2. 客户端信任服务端证书（二选一）："
+if [ -n "${CERT_SHA256}" ]; then
+echo "    方式 A（免装根证书，推荐）：客户端启动前设置环境变量指纹固定"
+echo "      YUNDESK_SERVER_CERT_SHA256=${CERT_SHA256}"
+fi
+echo "    方式 B（导入系统根证书，或替换为绑定域名的 Let's Encrypt 证书）："
 echo "    scp root@${EXTERNAL_IP}:${ROOT_CRT} ./yundesk_root.crt"
 echo "    - macOS   : sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ./yundesk_root.crt"
 echo "    - Windows : certutil -addstore \"Root\" .\\yundesk_root.crt   (管理员 PowerShell)"

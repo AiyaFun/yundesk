@@ -1,0 +1,29 @@
+# YunDesk 单端口（443）反向代理配置示例（Caddy 2）
+#
+# 适用场景：
+# - 已有域名（例如 desk.example.com），希望仅对外暴露标准 443 端口（HTTPS/WSS）
+# - 由 Caddy 自动申请并续期 Let's Encrypt 证书，客户端零证书配置即可直连
+#
+# 使用步骤：
+# 1. 将域名 A 记录解析到本机公网 IP，确保 80/443 端口可达
+# 2. 按 server/deploy.sh 启动 YunDesk 服务端（信令监听本机 9099）
+# 3. 将本文件复制为 /etc/caddy/Caddyfile 并替换下方域名，然后执行：
+#      sudo systemctl reload caddy
+# 4. 在 YunDesk 客户端「账号与服务器 -> 自有服务器」中填写：
+#      主机：desk.example.com   信令端口：443
+#    （中继 TURN 端口 3478 及媒体端口段仍按需放行，以便跨 NAT 穿透）
+
+desk.example.com {
+    encode zstd gzip
+
+    # 反代 YunDesk HTTPS/WSS 信令服务（后端为自签名 HTTPS，故跳过后端校验）
+    reverse_proxy https://127.0.0.1:9099 {
+        transport http {
+            tls_insecure_skip_verify
+        }
+        header_up Host {upstream_hostport}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+}
