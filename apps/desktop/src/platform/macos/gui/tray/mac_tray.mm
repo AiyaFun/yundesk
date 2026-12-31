@@ -101,8 +101,11 @@ struct MacTrayImpl {
     const NSApplicationActivationPolicy policy = has_window
         ? NSApplicationActivationPolicyRegular
         : NSApplicationActivationPolicyAccessory;
-    if ([NSApp activationPolicy] != policy) {
-      [NSApp setActivationPolicy:policy];
+    if (!policy_synced || has_window != had_dock_window) {
+      if ([NSApp activationPolicy] != policy) {
+        [NSApp setActivationPolicy:policy];
+      }
+      policy_synced = true;
     }
     if (has_window && !had_dock_window) {
       NSDockTile *tile = [NSApp dockTile];
@@ -131,6 +134,7 @@ struct MacTrayImpl {
   void ShowWindow() {
     // Restore normal application behavior before showing or focusing a window.
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    policy_synced = false;
     if (show_window) {
       show_window();
     } else if (app_window) {
@@ -394,6 +398,7 @@ struct MacTrayImpl {
   NSStatusItem *status_item = nil;
   CrossDeskMacTrayTarget *target = nil;
   bool had_dock_window = false;
+  bool policy_synced = false;
   MacTray::ReopenRequest reopen_request = MacTray::ReopenRequest::None;
   bool reopen_handler_ready = false;
 };

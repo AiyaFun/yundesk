@@ -304,6 +304,26 @@ std::optional<bool> SystemCursorIsTextBeam() {
          SameCursorShape(cursor, NSCursor.IBeamCursorForVerticalLayout);
 }
 
+dispatch_queue_t CursorSamplingQueue() {
+  static dispatch_queue_t queue = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
+        DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
+    queue = dispatch_queue_create("cn.iyunci.yundesk.cursor-sample", attr);
+  });
+  return queue;
+}
+
+bool ReadCurrentCursorLocation(CGPoint* out) {
+  if (!out) return false;
+  CGEventRef event = CGEventCreate(nullptr);
+  if (!event) return false;
+  *out = CGEventGetLocation(event);
+  CFRelease(event);
+  return true;
+}
+
 struct CursorStateProvider::Impl {
   using Clock = std::chrono::steady_clock;
   struct Snapshot {
@@ -314,11 +334,17 @@ struct CursorStateProvider::Impl {
     Clock::time_point requested_at{};
   };
 
-  void Capture(Snapshot& snapshot, bool needs_bitmap);
+  void Capture(Snapshot& snapshot, bool needs_bitmap, bool query_shape);
 
   std::mutex mutex;
   Snapshot latest;
   bool in_flight = false;
+  bool has_polled_location = false;
+  CGPoint last_polled_location{0, 0};
+  Clock::time_point last_shape_query_at{};
+  bool has_shape = false;
+  bool cached_visible = false;
+  RemoteCursorShape cached_shape = RemoteCursorShape::default_cursor;
   CursorFingerprint cached_fingerprint;
   std::shared_ptr<const CapturedCursorImage> cached_bitmap;
   bool has_fingerprint = false;
@@ -328,52 +354,68 @@ struct CursorStateProvider::Impl {
 CursorStateProvider::CursorStateProvider() : impl_(std::make_shared<Impl>()) {}
 CursorStateProvider::~CursorStateProvider() = default;
 
-void CursorStateProvider::Impl::Capture(Snapshot& snapshot, bool needs_bitmap) {
+void CursorStateProvider::Impl::Capture(Snapshot& snapshot, bool needs_bitmap,
+                                        bool query_shape) {
   const auto& displays = snapshot.displays;
   auto* state = &snapshot.state;
   const int preferred_display = snapshot.preferred_display;
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-  NSCursor* cursor = NSCursor.currentSystemCursor;
-  const bool privacy_hidden = IsMacPrivacyCursorHidden();
-  const bool visible = CGCursorIsVisible() || privacy_hidden;
-  if (!cursor && privacy_hidden) cursor = NSCursor.arrowCursor;
-#pragma clang diagnostic pop
-
   state->seq = 0;
-  state->visible = visible && cursor != nil;
-  CursorFingerprint fingerprint;
-  const bool has_fingerprint = state->visible && FingerprintCursor(cursor, &fingerprint);
-  state->shape = !state->visible ? RemoteCursorShape::none
-                 : has_fingerprint ? ShapeFromMacCursor(fingerprint)
-                                   : RemoteCursorShape::default_cursor;
   ResetCursorPosition(state);
-  CGEventRef event = CGEventCreate(nullptr);
-  if (event) {
-    const CGPoint location = CGEventGetLocation(event);
+  CGPoint location{};
+  const bool have_location = ReadCurrentCursorLocation(&location);
+  if (have_location) {
     NormalizeCursorPosition(location.x, location.y, displays,
                             preferred_display, state);
-    if (state->position_valid && state->visible &&
-        state->shape == RemoteCursorShape::default_cursor &&
-        state->display_id >= 0 &&
-        state->display_id < static_cast<int>(displays.size())) {
-      const double display_height =
-          std::max(displays[state->display_id].height, 1);
-      state->visual_offset_y = static_cast<float>(
-          kDefaultArrowVisualTipYOffset / display_height);
-    }
-    CFRelease(event);
   }
-  if (needs_bitmap && has_fingerprint) {
-    const double backing_scale = MacCursorBackingScale(displays, state->display_id);
-    if (!this->has_fingerprint || !SameCursor(fingerprint, cached_fingerprint) ||
-        backing_scale != scale) {
-      cached_fingerprint = fingerprint;
-      this->has_fingerprint = true;
-      scale = backing_scale;
-      cached_bitmap = ReadMacCursorImage(cursor, backing_scale);
+
+  if (query_shape || !has_shape) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    NSCursor* cursor = NSCursor.currentSystemCursor;
+    const bool privacy_hidden = IsMacPrivacyCursorHidden();
+    const bool visible = CGCursorIsVisible() || privacy_hidden;
+    if (!cursor && privacy_hidden) cursor = NSCursor.arrowCursor;
+#pragma clang diagnostic pop
+
+    cached_visible = visible && cursor != nil;
+    CursorFingerprint fingerprint;
+    const bool got_fingerprint =
+        cached_visible && FingerprintCursor(cursor, &fingerprint);
+    cached_shape = !cached_visible ? RemoteCursorShape::none
+                   : got_fingerprint ? ShapeFromMacCursor(fingerprint)
+                                     : RemoteCursorShape::default_cursor;
+    has_shape = true;
+    last_shape_query_at = snapshot.requested_at;
+
+    if (needs_bitmap && got_fingerprint) {
+      const double backing_scale =
+          MacCursorBackingScale(displays, state->display_id);
+      if (!this->has_fingerprint ||
+          !SameCursor(fingerprint, cached_fingerprint) ||
+          backing_scale != scale) {
+        cached_fingerprint = fingerprint;
+        this->has_fingerprint = true;
+        scale = backing_scale;
+        cached_bitmap = ReadMacCursorImage(cursor, backing_scale);
+      }
+    } else if (!cached_visible) {
+      cached_bitmap.reset();
     }
+  }
+
+  state->visible = cached_visible;
+  state->shape = cached_shape;
+  if (state->position_valid && state->visible &&
+      state->shape == RemoteCursorShape::default_cursor &&
+      state->display_id >= 0 &&
+      state->display_id < static_cast<int>(displays.size())) {
+    const double display_height =
+        std::max(displays[state->display_id].height, 1);
+    state->visual_offset_y = static_cast<float>(
+        kDefaultArrowVisualTipYOffset / display_height);
+  }
+  if (needs_bitmap && state->visible) {
     snapshot.bitmap = cached_bitmap;
   }
 }
@@ -385,23 +427,40 @@ bool CursorStateProvider::Sample(const std::vector<DisplayInfo>& displays,
   if (!state) return false;
 
   const auto now = Impl::Clock::now();
+  CGPoint current_location{};
+  const bool have_location = ReadCurrentCursorLocation(&current_location);
   const auto impl = impl_;
   std::lock_guard lock(impl->mutex);
   const auto& latest = impl->latest;
   const bool same_display = latest.displays == displays &&
                             latest.preferred_display == preferred_display;
+  const bool moved =
+      !have_location || !impl->has_polled_location ||
+      current_location.x != impl->last_polled_location.x ||
+      current_location.y != impl->last_polled_location.y;
+  const auto min_interval =
+      moved ? std::chrono::milliseconds(33) : std::chrono::milliseconds(200);
+  const auto shape_interval =
+      moved ? std::chrono::milliseconds(66) : std::chrono::milliseconds(200);
   const auto age = now - latest.requested_at;
-  const bool fresh = same_display && age < std::chrono::milliseconds(500);
-  if (!impl->in_flight && (!same_display || age >= std::chrono::milliseconds(16))) {
+  const bool fresh = same_display && age < std::chrono::milliseconds(1000);
+  if (!impl->in_flight && (!same_display || age >= min_interval)) {
     impl->in_flight = true;
+    if (have_location) {
+      impl->last_polled_location = current_location;
+      impl->has_polled_location = true;
+    }
     const auto next = Impl::Snapshot{displays, preferred_display, {}, {}, now};
     const bool needs_bitmap = bitmap != nullptr;
-    // The WindowServer can delay a synchronous cursor query. Keep at most one
-    // outstanding read, and let the UI use a recent sample while it runs.
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+    const bool query_shape =
+        !same_display || !impl->has_shape ||
+        (now - impl->last_shape_query_at) >= shape_interval;
+    // Serialize cursor queries onto one dedicated queue so multiple sessions
+    // never fan out into concurrent high-QoS WindowServer IPC threads.
+    dispatch_async(CursorSamplingQueue(), ^{
       @autoreleasepool {
         auto captured = next;
-        impl->Capture(captured, needs_bitmap);
+        impl->Capture(captured, needs_bitmap, query_shape);
         std::lock_guard publish(impl->mutex);
         impl->latest = std::move(captured);
         impl->in_flight = false;

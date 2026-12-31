@@ -14,8 +14,10 @@
 #include <fstream>
 #include <functional>
 #include <initializer_list>
+#include <memory>
 #include <random>
 #include <sstream>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -495,6 +497,61 @@ void PrepareHttpsClient(httplib::Client& cli, int timeout_sec = 15) {
 #endif
 }
 
+// Reuse httplib::Client instances per origin so OpenSSL parses the system CA
+// certificate store only once per pooled client (via SSLClient::initialize_cert_)
+// instead of re-parsing /etc/ssl/cert.pem on every background device poll.
+class PooledHttpsClient {
+ public:
+  PooledHttpsClient(const std::string& origin, int timeout_sec = 15)
+      : origin_(origin) {
+    {
+      std::lock_guard<std::mutex> lock(PoolMutex());
+      auto& bucket = Pool()[origin_];
+      if (!bucket.empty()) {
+        client_ = std::move(bucket.back());
+        bucket.pop_back();
+      }
+    }
+    if (!client_) {
+      client_ = std::make_unique<httplib::Client>(origin_);
+      PrepareHttpsClient(*client_, timeout_sec);
+    } else {
+      client_->set_read_timeout(timeout_sec);
+    }
+  }
+
+  ~PooledHttpsClient() {
+    if (!client_) return;
+    std::lock_guard<std::mutex> lock(PoolMutex());
+    auto& bucket = Pool()[origin_];
+    if (bucket.size() < 4) {
+      bucket.push_back(std::move(client_));
+    }
+  }
+
+  PooledHttpsClient(const PooledHttpsClient&) = delete;
+  PooledHttpsClient& operator=(const PooledHttpsClient&) = delete;
+
+  httplib::Client& operator*() { return *client_; }
+  httplib::Client* operator->() { return client_.get(); }
+
+ private:
+  static std::mutex& PoolMutex() {
+    static auto* m = new std::mutex();
+    return *m;
+  }
+  static std::unordered_map<std::string,
+                            std::vector<std::unique_ptr<httplib::Client>>>&
+  Pool() {
+    static auto* p = new std::unordered_map<
+        std::string, std::vector<std::unique_ptr<httplib::Client>>>();
+    return *p;
+  }
+
+  std::string origin_;
+  std::unique_ptr<httplib::Client> client_;
+};
+
 std::int64_t NowEpochSec() {
   return static_cast<std::int64_t>(std::time(nullptr));
 }
@@ -503,8 +560,8 @@ void AuthorizePublicNodeIp(const std::string& access_token,
                            const std::string& account_label,
                            const std::string& device_name) {
   if (access_token.empty()) return;
-  httplib::Client pub_cli(kOfficialPublicHttpsOrigin);
-  PrepareHttpsClient(pub_cli, 10);
+  PooledHttpsClient pub_cli_guard(kOfficialPublicHttpsOrigin, 10);
+  auto& pub_cli = *pub_cli_guard;
   httplib::Headers hb_headers = {
       {"Authorization", "Bearer " + access_token},
       {"X-Account-Label", account_label},
@@ -535,8 +592,8 @@ PublicAccountClient::~PublicAccountClient() {
     }
     if (!tok.empty() && !dev_key.empty()) {
       try {
-        httplib::Client cli(kOfficialPublicHttpsOrigin);
-        PrepareHttpsClient(cli, 2);
+        PooledHttpsClient cli_guard(kOfficialPublicHttpsOrigin, 2);
+        auto& cli = *cli_guard;
         httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
         const nlohmann::json body{{"device_key", dev_key}};
         (void)cli.Post("/api/auth/devices/offline", headers, body.dump(),
@@ -826,8 +883,8 @@ void PublicAccountClient::ReportDeviceAsync(const std::string& peer_id,
     if (!stopping_.load()) {
       std::string tok;
       if (RefreshAccessToken(&tok) && !tok.empty()) {
-        httplib::Client cli(kOfficialPublicHttpsOrigin);
-        PrepareHttpsClient(cli, 10);
+        PooledHttpsClient cli_guard(kOfficialPublicHttpsOrigin, 10);
+        auto& cli = *cli_guard;
         httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
         nlohmann::json body{
             {"device_key", dev_id},
@@ -887,8 +944,8 @@ void PublicAccountClient::ReportSavedDevicesAsync(std::vector<CloudDevice> devic
     if (!stopping_.load()) {
       std::string tok;
       if (RefreshAccessToken(&tok) && !tok.empty()) {
-        httplib::Client cli(kOfficialPublicHttpsOrigin);
-        PrepareHttpsClient(cli, 10);
+        PooledHttpsClient cli_guard(kOfficialPublicHttpsOrigin, 10);
+        auto& cli = *cli_guard;
         httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
         for (const auto& d : to_send) {
           if (stopping_.load()) break;
@@ -927,8 +984,8 @@ void PublicAccountClient::FetchDevicesAsync() {
       devices_inflight_.store(false);
       return;
     }
-    httplib::Client cli(kOfficialPublicHttpsOrigin);
-    PrepareHttpsClient(cli, 10);
+    PooledHttpsClient cli_guard(kOfficialPublicHttpsOrigin, 10);
+    auto& cli = *cli_guard;
     httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
     const auto res = cli.Get("/api/auth/devices", headers);
     if (res && res->status == 200) {
@@ -1115,8 +1172,8 @@ void PublicAccountClient::LearnVerifiedEmail(const std::string& access_token) {
     next_verification_ = now + std::chrono::minutes(10);
     uid = uid_;
   }
-  httplib::Client cli(kIyunciAccountIssuer);
-  PrepareHttpsClient(cli, 10);
+  PooledHttpsClient cli_guard(kIyunciAccountIssuer, 10);
+  auto& cli = *cli_guard;
   const auto res = cli.Get("/v1/me", httplib::Headers{{"Authorization", "Bearer " + access_token}});
   if (!res || res->status != 200) return;
   const auto answer = nlohmann::json::parse(res->body, nullptr, false);
@@ -1155,8 +1212,8 @@ void PublicAccountClient::KeepClipEntry(const std::string& access_token,
       remove.clear();
   }
   if (identity.public_key.empty() && remove.empty()) return;
-  httplib::Client cli(kOfficialPublicHttpsOrigin);
-  PrepareHttpsClient(cli, 10);
+  PooledHttpsClient cli_guard(kOfficialPublicHttpsOrigin, 10);
+  auto& cli = *cli_guard;
   const httplib::Headers headers = {{"Authorization", "Bearer " + access_token}};
   if (!remove.empty())
     (void)cli.Post("/api/auth/devices/remove", headers,
@@ -1204,8 +1261,8 @@ void PublicAccountClient::ReportDeviceOfflineAsync(const std::string& device_key
     std::string tok;
     if (RefreshAccessToken(&tok) && !tok.empty() && !stopping_.load()) {
       try {
-        httplib::Client cli(kOfficialPublicHttpsOrigin);
-        PrepareHttpsClient(cli, 5);
+        PooledHttpsClient cli_guard(kOfficialPublicHttpsOrigin, 5);
+        auto& cli = *cli_guard;
         httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
         const nlohmann::json body{{"device_key", device_key}};
         (void)cli.Post("/api/auth/devices/offline", headers, body.dump(),
@@ -1227,8 +1284,8 @@ void PublicAccountClient::ReportDeviceOfflineSync(const std::string& device_key)
     if (!RefreshAccessToken(&tok) || tok.empty()) return;
   }
   try {
-    httplib::Client cli(kOfficialPublicHttpsOrigin);
-    PrepareHttpsClient(cli, 2);
+    PooledHttpsClient cli_guard(kOfficialPublicHttpsOrigin, 2);
+    auto& cli = *cli_guard;
     httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
     const nlohmann::json body{{"device_key", device_key}};
     (void)cli.Post("/api/auth/devices/offline", headers, body.dump(),
@@ -1245,8 +1302,8 @@ void PublicAccountClient::RemoveDeviceAsync(const std::string& device_key) {
   devices_worker_ = std::thread([this, device_key]() {
     std::string tok;
     if (RefreshAccessToken(&tok) && !tok.empty()) {
-      httplib::Client cli(kOfficialPublicHttpsOrigin);
-      PrepareHttpsClient(cli, 10);
+      PooledHttpsClient cli_guard(kOfficialPublicHttpsOrigin, 10);
+      auto& cli = *cli_guard;
       httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
       const nlohmann::json body{{"device_key", device_key}};
       (void)cli.Post("/api/auth/devices/remove", headers, body.dump(),
@@ -1335,8 +1392,8 @@ void PublicAccountClient::CreateCrossServerPassAsync(
   if (pass_worker_.joinable()) pass_worker_.join();
 
   pass_worker_ = std::thread([this, peer_id, signal_host, signal_port, ttl_sec]() {
-    httplib::Client cli(kOfficialPublicHttpsOrigin);
-    PrepareHttpsClient(cli, 10);
+    PooledHttpsClient cli_guard(kOfficialPublicHttpsOrigin, 10);
+    auto& cli = *cli_guard;
     const nlohmann::json body{
         {"peer_id", peer_id},
         {"signal_host", signal_host},
@@ -1381,8 +1438,8 @@ void PublicAccountClient::ResolveCrossServerPassAsync(const std::string& code,
   if (pass_worker_.joinable()) pass_worker_.join();
 
   pass_worker_ = std::thread([this, code, for_terminal]() {
-    httplib::Client cli(kOfficialPublicHttpsOrigin);
-    PrepareHttpsClient(cli, 10);
+    PooledHttpsClient cli_guard(kOfficialPublicHttpsOrigin, 10);
+    auto& cli = *cli_guard;
     const nlohmann::json body{{"code", code}};
     const auto res = cli.Post("/api/auth/pass/resolve", body.dump(), "application/json");
     Event ev{};
@@ -1461,8 +1518,8 @@ bool PublicAccountClient::RefreshAccessToken(std::string* out_access_token) {
     return true;
   }
 
-  httplib::Client cli(kIyunciAccountIssuer);
-  PrepareHttpsClient(cli, 12);
+  PooledHttpsClient cli_guard(kIyunciAccountIssuer, 12);
+  auto& cli = *cli_guard;
   const nlohmann::json body{{"refresh_token", rt}};
   const auto res = cli.Post("/v1/auth/refresh", body.dump(), "application/json");
   if (!res) {
@@ -1515,8 +1572,8 @@ void PublicAccountClient::ProbeLocalSsoAsync() {
       return;
     }
 
-    httplib::Client cli(kIyunciAccountIssuer);
-    PrepareHttpsClient(cli, 8);
+    PooledHttpsClient cli_guard(kIyunciAccountIssuer, 8);
+    auto& cli = *cli_guard;
     for (const auto& cand : candidates) {
       if (stopping_.load()) break;
       const std::string path = "/v1/auth/sso/peek?token=" + UrlEncode(cand);
@@ -1565,8 +1622,8 @@ void PublicAccountClient::LoginWithLocalSsoAsync(const std::string& device_name)
   }
 
   StartWorker([this, sso_tok, sso_lbl, dev_id, device_name]() {
-    httplib::Client cli(kIyunciAccountIssuer);
-    PrepareHttpsClient(cli, 15);
+    PooledHttpsClient cli_guard(kIyunciAccountIssuer, 15);
+    auto& cli = *cli_guard;
     const std::string dev_name =
         device_name.empty() ? "YunDesk Desktop" : device_name;
     const nlohmann::json body{
@@ -1777,8 +1834,8 @@ void PublicAccountClient::StartBrowserOAuthAsync(
       return;
     }
 
-    httplib::Client cli(kIyunciAccountIssuer);
-    PrepareHttpsClient(cli, 15);
+    PooledHttpsClient cli_guard(kIyunciAccountIssuer, 15);
+    auto& cli = *cli_guard;
     const nlohmann::json tok_req{
         {"grant_type", "authorization_code"},
         {"code", final_code},
@@ -1861,8 +1918,8 @@ void PublicAccountClient::SendCodeAsync(const std::string& raw_input,
   if (CooldownSeconds() > 0) return;
 
   StartWorker([this, classified, lang_code]() {
-    httplib::Client cli(kIyunciAccountIssuer);
-    PrepareHttpsClient(cli, 15);
+    PooledHttpsClient cli_guard(kIyunciAccountIssuer, 15);
+    auto& cli = *cli_guard;
     httplib::Headers headers = {{"X-Lang", LangHeaderFor(lang_code)}};
     const bool is_phone =
         (classified.kind == ClassifiedAccount::Kind::kPhone);
@@ -1922,8 +1979,8 @@ void PublicAccountClient::VerifyCodeAsync(const std::string& raw_input,
   }
 
   StartWorker([this, classified, code, dev_id, device_name]() {
-    httplib::Client cli(kIyunciAccountIssuer);
-    PrepareHttpsClient(cli, 15);
+    PooledHttpsClient cli_guard(kIyunciAccountIssuer, 15);
+    auto& cli = *cli_guard;
     const std::string dev_name =
         device_name.empty() ? "YunDesk Desktop" : device_name;
     const bool is_phone =
@@ -2011,8 +2068,8 @@ void PublicAccountClient::HeartbeatAsync() {
       std::lock_guard<std::mutex> lock(mutex_);
       label = email_;
     }
-    httplib::Client cli(kOfficialPublicHttpsOrigin);
-    PrepareHttpsClient(cli, 10);
+    PooledHttpsClient cli_guard(kOfficialPublicHttpsOrigin, 10);
+    auto& cli = *cli_guard;
     httplib::Headers headers = {
         {"Authorization", "Bearer " + tok},
         {"X-Account-Label", label},
@@ -2060,14 +2117,14 @@ void PublicAccountClient::SignOutAsync() {
       ClearSessionLocked();
     }
     if (!tok.empty()) {
-      httplib::Client pub_cli(kOfficialPublicHttpsOrigin);
-      PrepareHttpsClient(pub_cli, 8);
+      PooledHttpsClient pub_cli_guard(kOfficialPublicHttpsOrigin, 8);
+      auto& pub_cli = *pub_cli_guard;
       httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
       (void)pub_cli.Post("/api/auth/logout", headers, "{}", "application/json");
     }
     if (!tok.empty() && !rt.empty()) {
-      httplib::Client ac_cli(kIyunciAccountIssuer);
-      PrepareHttpsClient(ac_cli, 8);
+      PooledHttpsClient ac_cli_guard(kIyunciAccountIssuer, 8);
+      auto& ac_cli = *ac_cli_guard;
       httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
       const nlohmann::json body{{"refresh_token", rt}};
       (void)ac_cli.Post("/v1/auth/logout", headers, body.dump(),
@@ -2089,8 +2146,8 @@ void PublicAccountClient::DeleteAccountAsync() {
       has_refresh = !refresh_token_.empty();
     }
     if (!tok.empty() && (has_refresh || tok.rfind("eyJ", 0) == 0)) {
-      httplib::Client ac_cli(kIyunciAccountIssuer);
-      PrepareHttpsClient(ac_cli, 12);
+      PooledHttpsClient ac_cli_guard(kIyunciAccountIssuer, 12);
+      auto& ac_cli = *ac_cli_guard;
       httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
       const auto ac_res =
           ac_cli.Delete("/v1/me/apps/yundesk", headers, "{}", "application/json");
@@ -2103,8 +2160,8 @@ void PublicAccountClient::DeleteAccountAsync() {
       }
     }
     if (!tok.empty()) {
-      httplib::Client pub_cli(kOfficialPublicHttpsOrigin);
-      PrepareHttpsClient(pub_cli, 10);
+      PooledHttpsClient pub_cli_guard(kOfficialPublicHttpsOrigin, 10);
+      auto& pub_cli = *pub_cli_guard;
       httplib::Headers headers = {{"Authorization", "Bearer " + tok}};
       (void)pub_cli.Post("/api/auth/delete-account", headers, "{}",
                          "application/json");

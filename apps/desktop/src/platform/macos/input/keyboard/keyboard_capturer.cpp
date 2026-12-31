@@ -972,23 +972,49 @@ bool IsMacTextInputFocused() {
 
 namespace {
 std::atomic<bool> g_mac_kernel_sleeping{false};
+std::atomic<int64_t> g_mac_clamshell_cache_ms{0};
+std::atomic<bool> g_mac_clamshell_cached_value{false};
+std::atomic<bool> g_mac_is_desktop_no_lid{false};
 std::mutex g_mac_power_cb_mutex;
 std::function<void(bool)> g_mac_power_cb;
 io_connect_t g_mac_root_power_port = IO_OBJECT_NULL;
 std::atomic<bool> g_mac_power_observer_started{false};
 
-bool IsMacClamshellSleepState() {
+int64_t MacPowerSteadyMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+bool IsMacClamshellSleepState(bool bypass_cache = false) {
+  if (!bypass_cache && g_mac_is_desktop_no_lid.load(std::memory_order_relaxed)) {
+    return false;
+  }
+  const int64_t now_ms = MacPowerSteadyMs();
+  const int64_t cached_at = g_mac_clamshell_cache_ms.load(std::memory_order_acquire);
+  if (!bypass_cache && cached_at != 0 && now_ms - cached_at < 1000) {
+    return g_mac_clamshell_cached_value.load(std::memory_order_acquire);
+  }
   io_service_t root = IOServiceGetMatchingService(
       kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"));
   if (root == IO_OBJECT_NULL) return false;
+  bool has_clamshell_prop = false;
   bool clamshell_closed = false;
   bool causes_sleep = false;
   if (CFTypeRef cs = IORegistryEntryCreateCFProperty(
           root, CFSTR("AppleClamshellState"), kCFAllocatorDefault, 0)) {
+    has_clamshell_prop = true;
     if (CFGetTypeID(cs) == CFBooleanGetTypeID()) {
       clamshell_closed = CFBooleanGetValue(static_cast<CFBooleanRef>(cs));
     }
     CFRelease(cs);
+  }
+  if (!has_clamshell_prop) {
+    IOObjectRelease(root);
+    g_mac_is_desktop_no_lid.store(true, std::memory_order_relaxed);
+    g_mac_clamshell_cached_value.store(false, std::memory_order_release);
+    g_mac_clamshell_cache_ms.store(now_ms, std::memory_order_release);
+    return false;
   }
   if (CFTypeRef cc = IORegistryEntryCreateCFProperty(
           root, CFSTR("AppleClamshellCausesSleep"), kCFAllocatorDefault, 0)) {
@@ -998,7 +1024,10 @@ bool IsMacClamshellSleepState() {
     CFRelease(cc);
   }
   IOObjectRelease(root);
-  return clamshell_closed && causes_sleep;
+  const bool result = clamshell_closed && causes_sleep;
+  g_mac_clamshell_cached_value.store(result, std::memory_order_release);
+  g_mac_clamshell_cache_ms.store(now_ms, std::memory_order_release);
+  return result;
 }
 
 void MacSystemPowerCallback(void*, io_service_t, natural_t message_type,
@@ -1010,6 +1039,7 @@ void MacSystemPowerCallback(void*, io_service_t, natural_t message_type,
       break;
     case kIOMessageSystemWillSleep: {
       g_mac_kernel_sleeping.store(true, std::memory_order_release);
+      g_mac_clamshell_cache_ms.store(0, std::memory_order_release);
       std::function<void(bool)> cb;
       {
         std::lock_guard<std::mutex> lock(g_mac_power_cb_mutex);
@@ -1023,8 +1053,9 @@ void MacSystemPowerCallback(void*, io_service_t, natural_t message_type,
       break;
     }
     case kIOMessageSystemHasPoweredOn: {
+      g_mac_clamshell_cache_ms.store(0, std::memory_order_release);
       // Ignore DarkWake / Power Nap when MacBook lid is still closed or display is asleep!
-      if (IsMacClamshellSleepState() || CGDisplayIsAsleep(CGMainDisplayID())) {
+      if (IsMacClamshellSleepState(true) || CGDisplayIsAsleep(CGMainDisplayID())) {
         break;
       }
       g_mac_kernel_sleeping.store(false, std::memory_order_release);

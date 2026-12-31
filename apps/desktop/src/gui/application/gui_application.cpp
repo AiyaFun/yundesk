@@ -6172,6 +6172,14 @@ void GuiApplication::SyncCloudDevicesModel() {
 void GuiApplication::ReportLocalDeviceToCloud(bool force) {
   if (!public_account_ || !public_account_->IsSignedIn() || !config_center_) return;
   if (!account_allow_mutual_control_) return;
+  const auto now = std::chrono::steady_clock::now();
+  // Avoid running power/clamshell queries or signal-setting lookups at 60Hz.
+  static auto next_power_probe_at = std::chrono::steady_clock::time_point{};
+  if (!force && !last_reported_device_sig_.empty() &&
+      now < next_device_report_at_ && now < next_power_probe_at) {
+    return;
+  }
+  next_power_probe_at = now + std::chrono::seconds(2);
 #if defined(__APPLE__)
   if (IsMacSleepingOrClamshellClosed()) {
     if (!last_reported_device_sig_.empty()) {
@@ -6201,7 +6209,6 @@ void GuiApplication::ReportLocalDeviceToCloud(bool force) {
     port = (host == kOfficialPublicSignalHost) ? 443 : 9099;
   }
   const std::string sig = local_id + "@" + host + ":" + std::to_string(port);
-  const auto now = std::chrono::steady_clock::now();
   if (!force && sig == last_reported_device_sig_ && now < next_device_report_at_) {
     return;
   }

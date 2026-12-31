@@ -144,12 +144,21 @@ class MacClipCard : public ClipCard {
     }
   }
   void Hide() override {
-    [panel_ orderOut:nil];
+    if (!panel_) {
+      id_.clear();
+      return;
+    }
+    if (!panel_.visible && !view_.hovered && id_.empty()) {
+      return;
+    }
+    if (panel_.visible) {
+      [panel_ orderOut:nil];
+    }
     view_.hovered = NO;
     view_.closeButton.hidden = YES;
     id_.clear();
   }
-  bool Hovered() const override { return panel_.visible && view_.hovered; }
+  bool Hovered() const override { return panel_ && panel_.visible && view_.hovered; }
 
  private:
   void Create() {
