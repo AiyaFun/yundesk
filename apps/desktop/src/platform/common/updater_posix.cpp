@@ -46,7 +46,7 @@ bool OwnedJobDirectory(const fs::path& job) {
 fs::path PrivateDirectory() {
   // Ignore TMPDIR in privileged processes. mkdtemp creates a private 0700
   // directory; installation only consumes a verified copy inside this directory.
-  std::string pattern = "/tmp/crossdesk-update-XXXXXX";
+  std::string pattern = "/tmp/yundesk-update-XXXXXX";
   if (!mkdtemp(pattern.data())) throw std::runtime_error("Cannot create private update directory");
   return fs::path(pattern);
 }
