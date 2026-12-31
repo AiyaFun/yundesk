@@ -5320,13 +5320,23 @@ void GuiApplication::UpdateTickInterval() {
   const auto visible = [](const auto& window) {
     return window->window().is_visible() && !window->window().is_minimized();
   };
-  const bool active = exit_ || visible(ui_->main) || visible(ui_->wall) ||
-      !ui_->streams.empty() || !ui_->file_browsers.empty() ||
+  const bool rendering_video =
+      exit_ || !ui_->streams.empty() || visible(ui_->wall)
+#if defined(__APPLE__)
+      || ui_->mac_main_activation_attempts > 0
+#endif
+      ;
+  const bool hosting_session = HasActiveSession();
+  const bool ui_active = visible(ui_->main) || !ui_->file_browsers.empty() ||
       !ui_->batch_operations.empty() || show_connection_status_window_ ||
       !session_cleanup_tasks_.empty() || !controller_cleanup_tasks_.empty() ||
-      connection_peer_cleanup_.valid() || HasActiveSession();
-  // Tray actions, instance activation and incoming LAN requests are polled here.
-  const auto interval = active ? 16ms : 250ms;
+      connection_peer_cleanup_.valid();
+  // Reserve 60Hz ticks strictly for active remote video rendering; host-only
+  // sessions use 30Hz (matching throttled cursor capture) and static UI 12.5Hz.
+  const auto interval = rendering_video ? 16ms
+      : hosting_session ? 33ms
+      : ui_active ? 80ms
+      : 250ms;
   if (ui_->timer.interval() != interval)
     ui_->timer.start(slint::TimerMode::Repeated, interval, [this] { Tick(); });
 }
