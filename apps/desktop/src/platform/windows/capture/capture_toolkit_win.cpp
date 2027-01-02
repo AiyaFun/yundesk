@@ -244,12 +244,15 @@ struct CaptureToolkit::Impl {
   std::shared_ptr<bool> alive = std::make_shared<bool>(true);
   bool started = false;
   bool enabled = false;
+  bool hotkeys_paused = false;
+  bool recording_shortcut = false;
 
   static constexpr wchar_t kClass[] = L"YunDesk.CaptureHotkeys";
 
   static LRESULT CALLBACK Procedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     auto* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (message == WM_HOTKEY && self) {
+      if (!self->enabled || self->hotkeys_paused || self->recording_shortcut) return 0;
       const auto mode = static_cast<CaptureMode>(wparam);
       // A second press of the shortcut ends a recording.
       if (mode == CaptureMode::Screenshot && capture::IsRecording()) StopRecording();
@@ -274,7 +277,7 @@ struct CaptureToolkit::Impl {
   std::vector<std::string> RegisterHotkeys() {
     UnregisterHotkeys();
     std::vector<std::string> failed;
-    if (!enabled) return failed;
+    if (!enabled || hotkeys_paused || recording_shortcut) return failed;
     for (const ShortcutRow& row : kRows) {
       const std::string& spec = SpecOf(hotkeys, row.mode);
       if (spec.empty()) continue;
@@ -323,6 +326,7 @@ struct CaptureToolkit::Impl {
     StopRecording();
     // Closing the settings may register the shortcuts again, so unregister last.
     if (const auto open = settings.lock()) open->Close();
+    recording_shortcut = false;
     UnregisterHotkeys();
   }
 
@@ -392,7 +396,8 @@ struct CaptureToolkit::Impl {
             },
             [this, token](bool recording) {
               if (token.expired()) return;
-              if (recording) UnregisterHotkeys();
+              recording_shortcut = recording;
+              if (recording_shortcut) UnregisterHotkeys();
               else RegisterHotkeys();
             })) {
       settings = created;
@@ -440,6 +445,14 @@ void CaptureToolkit::SetEnabled(bool enabled) {
 }
 
 bool CaptureToolkit::IsEnabled() const { return impl_->enabled; }
+
+void CaptureToolkit::SetHotkeysPaused(bool paused) {
+  if (!impl_ || impl_->hotkeys_paused == paused) return;
+  impl_->hotkeys_paused = paused;
+  if (!impl_->started || !impl_->enabled) return;
+  if (paused) impl_->UnregisterHotkeys();
+  else impl_->RegisterHotkeys();
+}
 
 void CaptureToolkit::SetTranslation(const TranslationSettings& settings) { SetTranslationSettings(settings); }
 

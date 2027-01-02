@@ -160,6 +160,7 @@ private:
   void RequestVideoPresent();
   void UpdateVideoFrameScheduler();
   void SyncStreamKeyboardFocus();
+  void SyncCaptureToolkitHotkeys();
   bool RequestWindowFullscreen(StreamView& view);
   bool WindowFullscreenKeyDown();
   void SetStreamKeyboardFocus(StreamView& view, bool focused);

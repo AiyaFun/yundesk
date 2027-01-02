@@ -44,6 +44,30 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
                              CGEventTimestamp time);
   void ForwardKey(CGKeyCode native, KeyboardKey key, bool down, CGEventTimestamp time);
   bool HasCapturedKey(CGKeyCode key) const { return presses_.count(key) != 0; }
+  bool HasPendingSoloOption() const { return pending_solo_option_.has_value(); }
+  bool IsPendingSoloOption(CGKeyCode key) const {
+    return pending_solo_option_.has_value() && pending_solo_option_->key_code == key;
+  }
+  void BeginPendingSoloOption(CGKeyCode key, CGEventTimestamp time) {
+    pending_solo_option_ = PendingSoloOption{key, time};
+  }
+  bool TakePendingSoloOption() {
+    if (!pending_solo_option_.has_value()) return false;
+    pending_solo_option_.reset();
+    return true;
+  }
+  void MarkLocalPassedOption(CGKeyCode key) {
+    local_passed_option_mask_ |=
+        (key == kVK_RightOption) ? NX_DEVICERALTKEYMASK : NX_DEVICELALTKEYMASK;
+  }
+  bool TakeLocalPassedOption(CGKeyCode key) {
+    const CGEventFlags mask =
+        (key == kVK_RightOption) ? NX_DEVICERALTKEYMASK : NX_DEVICELALTKEYMASK;
+    if ((local_passed_option_mask_ & mask) == 0) return false;
+    local_passed_option_mask_ &= ~mask;
+    return true;
+  }
+  void FlushPendingSoloOption();
   void ObserveKeyRelease(CGKeyCode native, CGEventTimestamp time);
   void ReleaseCapturedKeys(CGEventFlags flags);
   void ObserveModifierFlags(CGEventFlags flags, CGEventTimestamp time,
@@ -69,6 +93,12 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   int64_t suppress_ime_notify_until_ms_ = 0;
   int64_t last_remote_ime_switch_ms_ = 0;
   bool observing_ime_changes_ = false;
+  struct PendingSoloOption {
+    CGKeyCode key_code = 0;
+    CGEventTimestamp time = 0;
+  };
+  std::optional<PendingSoloOption> pending_solo_option_;
+  CGEventFlags local_passed_option_mask_ = 0;
   std::optional<bool> pending_caps_lock_;
   int64_t pending_caps_lock_until_ms_ = 0;
 

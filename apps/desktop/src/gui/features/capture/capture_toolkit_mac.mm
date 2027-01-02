@@ -3429,6 +3429,8 @@ struct CaptureToolkit::Impl {
   // overlay; two of them would leave one covering the screen for good.
   uint64_t capture_request = 0;
   bool enabled = false;
+  bool hotkeys_paused = false;
+  bool recording_shortcut = false;
   // Expires with this object. Everything here runs on the main thread, so blocks
   // that check it first never touch a destroyed toolkit.
   std::shared_ptr<bool> alive = std::make_shared<bool>(true);
@@ -3449,7 +3451,10 @@ struct CaptureToolkit::Impl {
     std::weak_ptr<bool> token = self->alive;
     const auto mode = static_cast<CaptureMode>(hk_id.id);
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (token.expired()) return;
+      if (token.expired() || !self->enabled || self->hotkeys_paused ||
+          self->recording_shortcut) {
+        return;
+      }
       if (mode == CaptureMode::TranslateSelection) {
         self->TranslateSelection();
       } else if (self->video_recorder && [self->video_recorder isRecording]) {
@@ -3468,7 +3473,7 @@ struct CaptureToolkit::Impl {
   std::vector<std::string> RegisterHotkeys() {
     UnregisterHotkeys();
     std::vector<std::string> failed;
-    if (!enabled) return failed;
+    if (!enabled || hotkeys_paused || recording_shortcut) return failed;
     EventTypeSpec spec{};
     spec.eventClass = kEventClassKeyboard;
     spec.eventKind = kEventHotKeyPressed;
@@ -3521,6 +3526,7 @@ struct CaptureToolkit::Impl {
     DismissSelectionOverlay();
     // Closing the settings panel may register the shortcut again, so unregister last.
     [settings_window close];
+    recording_shortcut = false;
     UnregisterHotkeys();
     if (video_recorder && [video_recorder isRecording]) [video_recorder stopRecording];
     if (scroll_session && [scroll_session isActive]) [scroll_session cancel];
@@ -3562,7 +3568,8 @@ struct CaptureToolkit::Impl {
           settings_window = nil;
         };
         win.onRecordingChanged = ^(BOOL recording) {
-          if (recording) {
+          recording_shortcut = (recording != NO);
+          if (recording_shortcut) {
             UnregisterHotkeys();
           } else {
             RegisterHotkeys();
@@ -3772,6 +3779,17 @@ void CaptureToolkit::SetEnabled(bool enabled) {
 }
 
 bool CaptureToolkit::IsEnabled() const { return impl_ && impl_->enabled; }
+
+void CaptureToolkit::SetHotkeysPaused(bool paused) {
+  if (!impl_ || impl_->hotkeys_paused == paused) return;
+  impl_->hotkeys_paused = paused;
+  if (!impl_->enabled) return;
+  if (paused) {
+    impl_->UnregisterHotkeys();
+  } else {
+    impl_->RegisterHotkeys();
+  }
+}
 
 void CaptureToolkit::SetTranslation(const capture::TranslationSettings& settings) {
   capture::SetTranslationSettings(settings);

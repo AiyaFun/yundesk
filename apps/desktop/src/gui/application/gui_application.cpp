@@ -5764,6 +5764,7 @@ void GuiApplication::Tick() {
 #endif
   auto* focused_stream = focus_on_stream_window_ ? FindStreamView(controlled_remote_id_) : nullptr;
   if (focused_stream) UpdateStreamKeyboardCapture(*focused_stream);
+  SyncCaptureToolkitHotkeys();
   if (devices_.TakeFullscreenToggle() && focused_stream && ui_->gallery_control_id.empty())
     focused_stream->window->invoke_toggle_fullscreen();
   if (const int display_action = devices_.TakeDisplayShortcut();
@@ -7721,6 +7722,7 @@ void GuiApplication::SyncXWaylandWindowActivation() {
 #ifdef __APPLE__
 void GuiApplication::ShowVoicePanel(StreamView& view, bool auto_close_on_commit) {
   start_keyboard_capturer_ = false;
+  SyncCaptureToolkitHotkeys();
   devices_.StopKeyboardCapturer();
   keyboard_.ForceReleasePressedKeys();
 
@@ -7876,7 +7878,21 @@ bool GuiApplication::UpdateStreamKeyboardCapture(StreamView& view) {
     devices_.StopKeyboardCapturer();
     keyboard_.ForceReleasePressedKeys();
   }
+  SyncCaptureToolkitHotkeys();
   return capture;
+}
+
+void GuiApplication::SyncCaptureToolkitHotkeys() {
+  if (!ui_ || !ui_->capture_toolkit) return;
+  const bool stream_control =
+      focus_on_stream_window_ && start_keyboard_capturer_ &&
+      ui_->gallery_control_id.empty();
+  const bool gallery_control =
+      !ui_->gallery_control_id.empty() && !ui_->gallery_transition.Active();
+  const bool pause =
+      !exit_ && !privacy_.Snapshot().input_blocked &&
+      (stream_control || gallery_control);
+  ui_->capture_toolkit->SetHotkeysPaused(pause);
 }
 
 bool GuiApplication::AcceptStreamInput(StreamView& view) {
@@ -11109,6 +11125,7 @@ bool GuiApplication::TryStartGalleryControl(const std::string& value, bool group
   keyboard_.SetWaylandSurface(ui_->wall->window().wayland_surface());
 #endif
   ui_->wall->set_gallery_controlling(true);
+  SyncCaptureToolkitHotkeys();
   return true;
 }
 
@@ -11742,6 +11759,7 @@ void GuiApplication::ReleaseControl(bool preserve_local_ui) {
   }
   controlled_remote_id_.clear();
   start_keyboard_capturer_ = false;
+  SyncCaptureToolkitHotkeys();
   ui_->releasing_input = false;
 }
 

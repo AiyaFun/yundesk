@@ -91,6 +91,11 @@ class CaptureToolkit {
   void SetEnabled(bool enabled);
   bool IsEnabled() const;
 
+  // Temporarily unregisters global shortcuts while a remote control session owns
+  // keyboard focus so shortcut chords reach the remote host instead of opening
+  // local screenshot or selection-translation tools.
+  void SetHotkeysPaused(bool paused);
+
   // Who translates. The key of a model is only kept in memory here.
   void SetTranslation(const capture::TranslationSettings& settings);
   // Translates a word with settings that are not in use yet. `message` is the

@@ -22,6 +22,8 @@ void CaptureToolkit::SetEnabled(bool) {}
 
 bool CaptureToolkit::IsEnabled() const { return false; }
 
+void CaptureToolkit::SetHotkeysPaused(bool) {}
+
 void CaptureToolkit::SetTranslation(const capture::TranslationSettings&) {}
 
 void CaptureToolkit::TestTranslation(const capture::TranslationSettings&,

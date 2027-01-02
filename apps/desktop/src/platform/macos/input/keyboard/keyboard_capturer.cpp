@@ -205,7 +205,12 @@ static bool TryForwardUnicodeText(CGEventRef event, CGKeyCode key_code,
                                   CGEventFlags flags,
                                   bool is_key_down, bool was_captured,
                                   PlatformKeyboardCapturer* capturer) {
-  if (flags & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl)) return false;
+  // Never hijack modifier chords (Cmd/Ctrl/Option + key) into text_input.
+  // On macOS, Option+A produces 'å' (U+00E5 >= 0x80) and similar symbols for
+  // other letters; routing those through text_input swallows the chord and on
+  // a macOS host triggers clipboard Cmd+V injection instead of Option+key.
+  if (flags & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl |
+               kCGEventFlagMaskAlternate)) return false;
   UniChar chars[64]{};
   UniCharCount count = 0;
   CGEventKeyboardGetUnicodeString(event, 64, &count, chars);
@@ -241,6 +246,17 @@ bool PlatformKeyboardCapturer::ConsumeLocalFullscreenKey(CGKeyCode key_code,
                                                         bool is_down) {
   return fullscreen_shortcut_.Handle(key_code, event, is_down,
       [this] { return RequestLocalFullscreen(g_user_ptr); });
+}
+
+void PlatformKeyboardCapturer::FlushPendingSoloOption() {
+  if (!pending_solo_option_.has_value()) return;
+  const auto pending = *pending_solo_option_;
+  pending_solo_option_.reset();
+  const CGEventFlags side_mask = (pending.key_code == kVK_RightOption)
+      ? NX_DEVICERALTKEYMASK : NX_DEVICELALTKEYMASK;
+  const int vk = (pending.key_code == kVK_RightOption) ? 0xA5 : 0xA4;
+  captured_modifier_sides_ |= side_mask;
+  ForwardKey(pending.key_code, {vk}, true, pending.time);
 }
 
 void PlatformKeyboardCapturer::ForwardKey(CGKeyCode native, KeyboardKey key,
@@ -508,6 +524,13 @@ CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,
     return event;
   }
   if (type != kCGEventKeyDown && type != kCGEventKeyUp && type != kCGEventFlagsChanged) {
+    if (keyboard_capturer->HasPendingSoloOption()) {
+      if (flags & kCGEventFlagMaskAlternate) {
+        keyboard_capturer->FlushPendingSoloOption();
+      } else {
+        keyboard_capturer->TakePendingSoloOption();
+      }
+    }
     keyboard_capturer->ObserveModifierFlags(flags, time);
     return event;
   }
@@ -520,6 +543,13 @@ CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,
 
   if (type == kCGEventKeyDown || type == kCGEventKeyUp) {
     const bool is_key_down = (type == kCGEventKeyDown);
+    if (is_key_down && keyboard_capturer->HasPendingSoloOption()) {
+      if (flags & kCGEventFlagMaskAlternate) {
+        keyboard_capturer->FlushPendingSoloOption();
+      } else {
+        keyboard_capturer->TakePendingSoloOption();
+      }
+    }
     if (keyboard_capturer->ConsumeLocalFullscreenKey(key_code, event, is_key_down)) {
       return nullptr;
     }
@@ -549,11 +579,33 @@ CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,
     if (key_code == kVK_Option || key_code == kVK_RightOption) {
       constexpr CGEventFlags kOtherMods =
           kCGEventFlagMaskControl | kCGEventFlagMaskCommand | kCGEventFlagMaskShift;
-      if ((flags & kOtherMods) == 0 && g_voice_shortcut_index.load(std::memory_order_relaxed) == 0) {
-        if (flags & kCGEventFlagMaskAlternate) {
-          keyboard_capturer->RequestDisplayShortcut(-10, g_user_ptr);
+      if (g_voice_shortcut_index.load(std::memory_order_relaxed) == 0) {
+        const bool option_down = (flags & kCGEventFlagMaskAlternate) != 0;
+        const bool any_option_captured =
+            keyboard_capturer->HasCapturedKey(kVK_Option) ||
+            keyboard_capturer->HasCapturedKey(kVK_RightOption);
+        if (option_down && (flags & kOtherMods) == 0 && !any_option_captured) {
+          if (!keyboard_capturer->HasPendingSoloOption()) {
+            keyboard_capturer->BeginPendingSoloOption(key_code, time);
+            keyboard_capturer->MarkLocalPassedOption(key_code);
+            return event;
+          }
+          if (keyboard_capturer->IsPendingSoloOption(key_code)) {
+            return event;
+          }
         }
-        return event;
+        if (!option_down && keyboard_capturer->TakePendingSoloOption()) {
+          keyboard_capturer->TakeLocalPassedOption(key_code);
+          keyboard_capturer->RequestDisplayShortcut(-10, g_user_ptr);
+          return event;
+        }
+      }
+    }
+    if (keyboard_capturer->HasPendingSoloOption()) {
+      if (flags & kCGEventFlagMaskAlternate) {
+        keyboard_capturer->FlushPendingSoloOption();
+      } else {
+        keyboard_capturer->TakePendingSoloOption();
       }
     }
 
@@ -574,6 +626,11 @@ CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,
     }
 
     keyboard_capturer->ForwardModifierChange(key_code, flags, time);
+    if ((key_code == kVK_Option || key_code == kVK_RightOption) &&
+        (flags & kCGEventFlagMaskAlternate) == 0 &&
+        keyboard_capturer->TakeLocalPassedOption(key_code)) {
+      return event;
+    }
     if (!was_captured && !keyboard_capturer->HasCapturedKey(key_code)) return event;
   }
 
@@ -581,6 +638,8 @@ CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,
 }
 
 void PlatformKeyboardCapturer::ReleaseCapturedKeys(CGEventFlags flags) {
+  pending_solo_option_.reset();
+  local_passed_option_mask_ = 0;
   while (!presses_.empty()) {
     const auto key = presses_.begin()->second.key;
     g_on_key_action(key.key_code, false, key.scan_code, key.extended, g_user_ptr);
@@ -1448,6 +1507,8 @@ int PlatformKeyboardCapturer::Hook(OnKeyAction on_key_action, void* user_ptr) {
 
 int PlatformKeyboardCapturer::Unhook() {
   RestoreLocalInputSource();
+  pending_solo_option_.reset();
+  local_passed_option_mask_ = 0;
   presses_.clear();
   if (release_source_) {
     CFRunLoopRemoveSource(CFRunLoopGetCurrent(), release_source_, kCFRunLoopCommonModes);

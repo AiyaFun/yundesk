@@ -189,6 +189,112 @@ bool TestHostCapsLockInjection() {
   return ok;
 }
 
+bool ExpectKeyWithUnicode(const char* name,
+                          crossdesk::PlatformKeyboardCapturer& capturer,
+                          KeyEvents& forwarded, CGKeyCode key, bool down,
+                          CGEventFlags flags, UniChar unicode_char,
+                          const KeyEvents& expected,
+                          bool expect_local = false) {
+  forwarded.clear();
+  CGEventRef event = CGEventCreateKeyboardEvent(nullptr, key, down);
+  if (!event) {
+    std::cerr << name << ": failed to create key event\n";
+    return false;
+  }
+  CGEventSetFlags(event, flags);
+  if (unicode_char != 0) {
+    CGEventKeyboardSetUnicodeString(event, 1, &unicode_char);
+  }
+  const auto result =
+      crossdesk::eventCallback(nullptr, CGEventGetType(event), event, &capturer);
+  const bool disposition_matches = result == (expect_local ? event : nullptr);
+  CFRelease(event);
+  if (!disposition_matches) {
+    std::cerr << name << ": unexpected event disposition\n";
+    return false;
+  }
+  if (forwarded == expected) return true;
+  std::cerr << name << ": expected " << expected.size() << " key events, got";
+  for (const auto& [code, is_down] : forwarded) {
+    std::cerr << " 0x" << std::hex << code << (is_down ? " down" : " up");
+  }
+  std::cerr << '\n';
+  return false;
+}
+
+bool TestOptionAChordAndSoloTap() {
+  KeyEvents forwarded;
+  std::vector<int> display_shortcuts;
+  std::vector<std::string> emitted_text;
+  crossdesk::PlatformKeyboardCapturer capturer;
+  crossdesk::g_on_key_action = RecordKey;
+  crossdesk::g_user_ptr = &forwarded;
+  static std::vector<int>* s_shortcuts = nullptr;
+  static std::vector<std::string>* s_texts = nullptr;
+  s_shortcuts = &display_shortcuts;
+  s_texts = &emitted_text;
+  capturer.SetDisplayShortcutCallback([](int action, void*) {
+    if (s_shortcuts) s_shortcuts->push_back(action);
+  });
+  capturer.SetTextInputCallback([](const char* utf8, void*) {
+    if (s_texts && utf8) s_texts->emplace_back(utf8);
+  });
+
+  crossdesk::SetMacVoiceShortcutIndex(0);
+  bool ok = true;
+
+  // 1. Left Option + A (produces 'å' U+00E5 on macOS) must forward Option+A
+  //    as raw keys, never emit text_input("å") (which triggers Cmd+V on macOS
+  //    hosts), and never open the voice panel.
+  const CGEventFlags left_opt = kCGEventFlagMaskAlternate | NX_DEVICELALTKEYMASK;
+  ok &= ExpectFlagsChanged("Left Option down (pending solo)", capturer, forwarded,
+                           kVK_Option, left_opt, {}, true);
+  ok &= Expect(display_shortcuts.empty(),
+               "Left Option down must not immediately open voice panel");
+  ok &= ExpectKeyWithUnicode("Option+A down ('å')", capturer, forwarded,
+                             kVK_ANSI_A, true, left_opt, 0x00E5,
+                             {{0xA4, true}, {0x41, true}});
+  ok &= Expect(emitted_text.empty(),
+               "Option+A must not be converted to text_input('å')");
+  ok &= ExpectKeyWithUnicode("Option+A up ('å')", capturer, forwarded,
+                             kVK_ANSI_A, false, left_opt, 0x00E5,
+                             {{0x41, false}});
+  ok &= ExpectFlagsChanged("Left Option up after chord", capturer, forwarded,
+                           kVK_Option, 0, {{0xA4, false}}, true);
+  ok &= Expect(display_shortcuts.empty(),
+               "Option+A chord must not open voice panel on Option release");
+
+  // 2. Lone Left Option tap (down -> up with no other key) must trigger voice
+  //    panel (-10) without sending stray Alt tap to remote.
+  ok &= ExpectFlagsChanged("Lone Option down", capturer, forwarded,
+                           kVK_Option, left_opt, {}, true);
+  ok &= ExpectFlagsChanged("Lone Option up", capturer, forwarded,
+                           kVK_Option, 0, {}, true);
+  ok &= Expect(display_shortcuts == std::vector<int>{-10},
+               "Lone Option tap must trigger voice panel (-10) on release");
+
+  // 3. With non-Option voice shortcut, Option+A still forwards raw keys and
+  //    never emits text_input('å').
+  display_shortcuts.clear();
+  emitted_text.clear();
+  crossdesk::SetMacVoiceShortcutIndex(1);
+  ok &= ExpectFlagsChanged("Option down (non-Option voice hotkey)", capturer,
+                           forwarded, kVK_Option, left_opt, {{0xA4, true}});
+  ok &= ExpectKeyWithUnicode("Option+A down (non-Option voice hotkey)", capturer,
+                             forwarded, kVK_ANSI_A, true, left_opt, 0x00E5,
+                             {{0x41, true}});
+  ok &= ExpectKeyWithUnicode("Option+A up (non-Option voice hotkey)", capturer,
+                             forwarded, kVK_ANSI_A, false, left_opt, 0x00E5,
+                             {{0x41, false}});
+  ok &= ExpectFlagsChanged("Option up (non-Option voice hotkey)", capturer,
+                           forwarded, kVK_Option, 0, {{0xA4, false}});
+  ok &= Expect(emitted_text.empty() && display_shortcuts.empty(),
+               "Option+A must not emit text_input or shortcuts");
+
+  crossdesk::SetMacVoiceShortcutIndex(0);
+  return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -226,6 +332,7 @@ int main() {
   ok &= ExpectFlagsChanged("Shift up", capturer, forwarded, kVK_Shift, 0,
                            {{0xA0, false}});
   ok &= TestHostCapsLockInjection();
+  ok &= TestOptionAChordAndSoloTap();
   if (ok) std::cout << "macOS keyboard capture: PASS\n";
   return ok ? 0 : 1;
 }
