@@ -1,10 +1,78 @@
+#include <ApplicationServices/ApplicationServices.h>
 #include <Carbon/Carbon.h>
+#include <IOKit/IOKitLib.h>
+#include <IOKit/hidsystem/IOHIDLib.h>
+#include <IOKit/hidsystem/IOHIDParameter.h>
 
 #include <iostream>
 #include <utility>
 #include <vector>
 
-// Exercise the system event callback directly with unposted CoreGraphics events.
+namespace mock_mac {
+
+CGEventFlags cg_flags = 0;
+bool hid_caps_locked = false;
+int hid_set_calls = 0;
+bool last_hid_set_value = false;
+
+struct PostedEvent {
+  CGEventType type;
+  CGKeyCode key_code;
+  CGEventFlags flags;
+};
+std::vector<PostedEvent> posted_events;
+
+io_service_t MatchingService(mach_port_t, CFDictionaryRef matching) {
+  if (matching) CFRelease(matching);
+  return 1;
+}
+kern_return_t ServiceOpen(io_service_t, task_port_t, uint32_t,
+                          io_connect_t* connect) {
+  if (connect) *connect = 2;
+  return KERN_SUCCESS;
+}
+kern_return_t ServiceClose(io_connect_t) { return KERN_SUCCESS; }
+kern_return_t ObjectRelease(io_object_t) { return KERN_SUCCESS; }
+kern_return_t GetModifierLock(io_connect_t, int, bool* state) {
+  if (state) *state = hid_caps_locked;
+  return KERN_SUCCESS;
+}
+kern_return_t SetModifierLock(io_connect_t, int, bool state) {
+  ++hid_set_calls;
+  last_hid_set_value = state;
+  hid_caps_locked = state;
+  return KERN_SUCCESS;
+}
+CGEventFlags SourceFlags(CGEventSourceStateID) { return cg_flags; }
+void PostEvent(CGEventTapLocation, CGEventRef event) {
+  if (!event) return;
+  posted_events.push_back({
+      CGEventGetType(event),
+      static_cast<CGKeyCode>(
+          CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode)),
+      CGEventGetFlags(event),
+  });
+}
+
+void Reset() {
+  cg_flags = 0;
+  hid_caps_locked = false;
+  hid_set_calls = 0;
+  last_hid_set_value = false;
+  posted_events.clear();
+}
+
+}  // namespace mock_mac
+
+// Exercise the system event callback and host injection without live HID side effects.
+#define IOServiceGetMatchingService mock_mac::MatchingService
+#define IOServiceOpen mock_mac::ServiceOpen
+#define IOServiceClose mock_mac::ServiceClose
+#define IOObjectRelease mock_mac::ObjectRelease
+#define IOHIDGetModifierLockState mock_mac::GetModifierLock
+#define IOHIDSetModifierLockState mock_mac::SetModifierLock
+#define CGEventSourceFlagsState mock_mac::SourceFlags
+#define CGEventPost mock_mac::PostEvent
 #define _RD_LOG_H_
 #define LOG_INFO(...) ((void)0)
 #define LOG_WARN(...) ((void)0)
@@ -17,6 +85,11 @@ using KeyEvents = std::vector<std::pair<int, bool>>;
 
 void RecordKey(int key, bool down, uint32_t, bool, void* data) {
   static_cast<KeyEvents*>(data)->emplace_back(key, down);
+}
+
+bool Expect(bool condition, const char* message) {
+  if (!condition) std::cerr << message << '\n';
+  return condition;
 }
 
 bool ExpectFlagsChanged(const char* name,
@@ -52,6 +125,70 @@ bool ExpectFlagsChanged(const char* name,
   return false;
 }
 
+bool TestHostCapsLockInjection() {
+  mock_mac::Reset();
+  crossdesk::PlatformKeyboardCapturer host;
+  bool ok = true;
+
+  // Toggle ON: key-down sets HID + posts AlphaShift, immediate key-up must not
+  // post a stale FlagsChanged with AlphaShift=0 before WindowServer updates.
+  ok &= Expect(host.SendKeyboardCommand(0x14, true) == 0,
+               "Caps Lock down injection must succeed");
+  ok &= Expect(mock_mac::hid_set_calls == 1 && mock_mac::last_hid_set_value,
+               "Caps Lock down must enable HID Caps Lock");
+  ok &= Expect(mock_mac::posted_events.size() == 1 &&
+                   mock_mac::posted_events[0].key_code == kVK_CapsLock &&
+                   (mock_mac::posted_events[0].flags &
+                    kCGEventFlagMaskAlphaShift) != 0,
+               "Caps Lock down must post AlphaShift flag");
+
+  ok &= Expect(host.SendKeyboardCommand(0x14, false) == 0,
+               "Caps Lock up injection must succeed");
+  ok &= Expect(mock_mac::posted_events.size() == 1,
+               "Caps Lock up must not post a clobbering FlagsChanged event");
+
+  // Immediate letter 'A' before CGEventSourceFlagsState catches up must still
+  // carry AlphaShift from the pending toggle state.
+  ok &= Expect(host.SendKeyboardCommand(0x41, true) == 0,
+               "Letter A down must succeed");
+  ok &= Expect(mock_mac::posted_events.size() == 2 &&
+                   mock_mac::posted_events[1].key_code == kVK_ANSI_A &&
+                   (mock_mac::posted_events[1].flags &
+                    kCGEventFlagMaskAlphaShift) != 0,
+               "Letter A immediately after Caps Lock ON must carry AlphaShift");
+
+  // Rapid second press before CGEventSourceFlagsState catches up must toggle OFF.
+  ok &= Expect(host.SendKeyboardCommand(0x14, true) == 0,
+               "Second Caps Lock down must succeed");
+  ok &= Expect(mock_mac::hid_set_calls == 2 && !mock_mac::last_hid_set_value,
+               "Second Caps Lock down must disable HID Caps Lock");
+  ok &= Expect(mock_mac::posted_events.size() == 3 &&
+                   mock_mac::posted_events[2].key_code == kVK_CapsLock &&
+                   (mock_mac::posted_events[2].flags &
+                    kCGEventFlagMaskAlphaShift) == 0,
+               "Second Caps Lock down must clear AlphaShift");
+
+  // Immediate letter 'A' after toggling OFF (even if CG state lagged behind as ON)
+  // must not carry AlphaShift.
+  mock_mac::cg_flags = kCGEventFlagMaskAlphaShift;
+  ok &= Expect(host.SendKeyboardCommand(0x41, true) == 0,
+               "Letter A after Caps Lock OFF must succeed");
+  ok &= Expect(mock_mac::posted_events.size() == 4 &&
+                   (mock_mac::posted_events[3].flags &
+                    kCGEventFlagMaskAlphaShift) == 0,
+               "Letter A immediately after Caps Lock OFF must omit AlphaShift");
+
+  // Once OS state catches up or grace window expires, live CG state governs.
+  bool using_pending = false;
+  ok &= Expect(!host.ResolveInjectedCapsLockState(false, 0, &using_pending) &&
+                   !using_pending,
+               "Pending Caps Lock must clear once CG state matches");
+  ok &= Expect(host.ResolveInjectedCapsLockState(true, 0, &using_pending) &&
+                   !using_pending,
+               "After pending clears, live CG AlphaShift=true must be used");
+  return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -59,6 +196,10 @@ int main() {
   crossdesk::PlatformKeyboardCapturer capturer;
   crossdesk::g_on_key_action = RecordKey;
   crossdesk::g_user_ptr = &forwarded;
+  capturer.SetDisplayShortcutCallback([](int, void*) {
+    std::cerr << "Plain Caps Lock must not trigger display/IME shortcut\n";
+    std::exit(1);
+  });
 
   const KeyEvents caps_lock_press{{0x14, true}, {0x14, false}};
   bool ok = true;
@@ -66,10 +207,17 @@ int main() {
                            kCGEventFlagMaskSecondaryFn, {}, true);
   ok &= ExpectFlagsChanged("Fn up", capturer, forwarded, kVK_Function, 0, {},
                            true);
+  // Plain Caps Lock toggle (no other modifiers) must forward VK_CAPITAL,
+  // not hijack Caps Lock into a remote IME switch.
   ok &= ExpectFlagsChanged("Caps Lock on", capturer, forwarded, kVK_CapsLock,
                            kCGEventFlagMaskAlphaShift, caps_lock_press);
   ok &= ExpectFlagsChanged("Repeated Caps Lock state", capturer, forwarded,
                            kVK_CapsLock, kCGEventFlagMaskAlphaShift, {});
+  ok &= ExpectFlagsChanged("Caps Lock off", capturer, forwarded, kVK_CapsLock,
+                           0, caps_lock_press);
+  ok &= ExpectFlagsChanged("Caps Lock on again", capturer, forwarded,
+                           kVK_CapsLock, kCGEventFlagMaskAlphaShift,
+                           caps_lock_press);
   ok &= ExpectFlagsChanged("Shift down", capturer, forwarded, kVK_Shift,
                            kCGEventFlagMaskAlphaShift | kCGEventFlagMaskShift,
                            {{0xA0, true}});
@@ -77,6 +225,7 @@ int main() {
                            kVK_CapsLock, kCGEventFlagMaskShift, caps_lock_press);
   ok &= ExpectFlagsChanged("Shift up", capturer, forwarded, kVK_Shift, 0,
                            {{0xA0, false}});
+  ok &= TestHostCapsLockInjection();
   if (ok) std::cout << "macOS keyboard capture: PASS\n";
   return ok ? 0 : 1;
 }

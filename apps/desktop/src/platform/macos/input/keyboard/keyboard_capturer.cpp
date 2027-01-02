@@ -562,19 +562,13 @@ CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,
           (flags & kCGEventFlagMaskAlphaShift) != 0;
       if (caps_lock_state != keyboard_capturer->caps_lock_flag_) {
         keyboard_capturer->caps_lock_flag_ = caps_lock_state;
-        // On Mac keyboards, tapping Caps Lock (中/英 key) without modifiers is the
-        // primary Chinese/English input-method switch shortcut. Route it directly
-        // to switch the remote host's input method!
-        constexpr CGEventFlags kNonCapsMods =
-            kCGEventFlagMaskControl | kCGEventFlagMaskAlternate |
-            kCGEventFlagMaskCommand | kCGEventFlagMaskShift;
-        if ((flags & kNonCapsMods) == 0) {
-          keyboard_capturer->TriggerRemoteImeSwitch();
-        } else {
-          const int vk_code = CGKeyCodeToVkCode.at(kVK_CapsLock);
-          g_on_key_action(vk_code, true, 0, false, g_user_ptr);
-          g_on_key_action(vk_code, false, 0, false, g_user_ptr);
-        }
+        // A change in AlphaShift means macOS toggled Caps Lock itself (either a
+        // normal Caps Lock press or a long-press when "Use Caps Lock to switch
+        // to/from ABC" is enabled; short-press IME switches fire
+        // OnLocalInputSourceChanged without toggling AlphaShift).
+        const int vk_code = CGKeyCodeToVkCode.at(kVK_CapsLock);
+        g_on_key_action(vk_code, true, 0, false, g_user_ptr);
+        g_on_key_action(vk_code, false, 0, false, g_user_ptr);
       }
       return nullptr;
     }
@@ -1532,7 +1526,8 @@ static bool NextMacCapsLockState(bool cg_event_locked, bool hid_locked) {
   return !(cg_event_locked || hid_locked);
 }
 
-static bool ToggleMacCapsLockState(bool& caps_locked) {
+static bool ToggleMacCapsLockState(bool& caps_locked,
+                                   bool use_known_state = false) {
   io_service_t service = IOServiceGetMatchingService(
       kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass));
   if (!service) {
@@ -1548,11 +1543,29 @@ static bool ToggleMacCapsLockState(bool& caps_locked) {
   bool locked = false;
   kr = IOHIDGetModifierLockState(connect, kIOHIDCapsLockState, &locked);
   if (kr == KERN_SUCCESS) {
-    caps_locked = NextMacCapsLockState(caps_locked, locked);
+    caps_locked = use_known_state
+        ? !caps_locked
+        : NextMacCapsLockState(caps_locked, locked);
     kr = IOHIDSetModifierLockState(connect, kIOHIDCapsLockState, caps_locked);
   }
   IOServiceClose(connect);
   return kr == KERN_SUCCESS;
+}
+
+bool PlatformKeyboardCapturer::ResolveInjectedCapsLockState(
+    bool cg_event_locked, int64_t now_ms, bool* using_pending) {
+  if (using_pending) *using_pending = false;
+  if (pending_caps_lock_.has_value()) {
+    if (cg_event_locked == *pending_caps_lock_ ||
+        now_ms >= pending_caps_lock_until_ms_) {
+      pending_caps_lock_.reset();
+      pending_caps_lock_until_ms_ = 0;
+    } else {
+      if (using_pending) *using_pending = true;
+      return *pending_caps_lock_;
+    }
+  }
+  return cg_event_locked;
 }
 
 struct SavedFlavor {
@@ -1728,6 +1741,13 @@ int PlatformKeyboardCapturer::SendKeyboardCommand(int key_code, bool is_down,
         ? static_cast<CGKeyCode>(kVK_ANSI_KeypadEnter)
         : static_cast<CGKeyCode>(key_it->second);
 
+    if (cg_key_code == kVK_CapsLock && !is_down) {
+      // Caps Lock was already toggled on key-down via IOHIDSetModifierLockState
+      // and a single FlagsChanged event. Posting a release FlagsChanged right
+      // afterward can read stale CGEventSourceFlagsState and revert AlphaShift.
+      return 0;
+    }
+
     CGEventSourceRef source =
         CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
     if (!source) {
@@ -1741,14 +1761,22 @@ int PlatformKeyboardCapturer::SendKeyboardCommand(int key_code, bool is_down,
       return -1;
     }
 
-    bool caps_locked =
+    const int64_t now_ms = SteadyNowMs();
+    const bool cg_caps_locked =
         (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) &
          kCGEventFlagMaskAlphaShift) != 0;
-    if (cg_key_code == kVK_CapsLock && is_down &&
-        !ToggleMacCapsLockState(caps_locked)) {
-      CFRelease(event);
-      LOG_ERROR("ToggleMacCapsLockState failed");
-      return -1;
+    bool using_pending_caps = false;
+    bool caps_locked = ResolveInjectedCapsLockState(cg_caps_locked, now_ms,
+                                                    &using_pending_caps);
+    if (cg_key_code == kVK_CapsLock && is_down) {
+      if (!ToggleMacCapsLockState(caps_locked, using_pending_caps)) {
+        CFRelease(event);
+        LOG_ERROR("ToggleMacCapsLockState failed");
+        return -1;
+      }
+      constexpr int64_t kPendingCapsLockGraceMs = 150;
+      pending_caps_lock_ = caps_locked;
+      pending_caps_lock_until_ms_ = now_ms + kPendingCapsLockGraceMs;
     }
 
     CGEventFlags flags =

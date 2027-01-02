@@ -2133,6 +2133,33 @@ void GuiApplication::InitializeUi() {
       }, [this](const MSG& release) { devices_.ObserveWindowKeyRelease(release); })) {
     LOG_WARN("Could not install the window keyboard message hook");
   }
+#elif defined(__APPLE__)
+  SetMacWindowCapsLockHandler([this]() {
+    if (!ui_ || exit_ || privacy_.Snapshot().input_blocked) return false;
+    const bool deskhub_control =
+        !ui_->gallery_control_id.empty() && !ui_->gallery_transition.Active() &&
+        IsGalleryWindowActive();
+    bool stream_window_fallback = false;
+    if (!deskhub_control && ui_->gallery_control_id.empty() &&
+        focus_on_stream_window_ && keyboard_capturer_is_started_ &&
+        keyboard_capturer_uses_window_events_) {
+      if (auto* view = FindStreamView(controlled_remote_id_);
+          view && !view->window->get_local_input_active() &&
+          view->window->invoke_keyboard_pointer_inside()) {
+        stream_window_fallback = true;
+      }
+    }
+    if (!deskhub_control && !stream_window_fallback) return false;
+    auto props = FindRemoteSession(controlled_remote_id_);
+    if (!props || !props->peer_ || !props->control_mouse_ ||
+        props->connection_status_.load() !=
+            MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      return false;
+    }
+    keyboard_.SendKeyCommand(0x14, true);
+    keyboard_.SendKeyCommand(0x14, false);
+    return true;
+  });
 #endif
   const auto last_presented = config_center_->GetLastPresentedRelease();
   auto sync_voice_shortcut_ui = [this]() {
@@ -13430,6 +13457,7 @@ void GuiApplication::Cleanup() {
   CancelReceiveFolderDialog();
 #endif
 #if defined(__APPLE__)
+  SetMacWindowCapsLockHandler({});
   CancelNativeFileDialog();
 #endif
   SaveGalleryWindowState();

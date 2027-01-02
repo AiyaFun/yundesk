@@ -60,6 +60,7 @@ public final class AndroidRemoteAccessibilityService extends AccessibilityServic
 
     // Physical keyboard modifier tracking for Desktop -> Android typing
     private boolean shiftDown = false;
+    private boolean capsLockOn = false;
     private boolean ctrlOrMetaDown = false;
 
     private final Runnable longPressHoldStarter = () -> {
@@ -483,6 +484,10 @@ public final class AndroidRemoteAccessibilityService extends AccessibilityServic
             shiftDown = down;
             return;
         }
+        if (keyVal == 0x14) {
+            if (down) capsLockOn = !capsLockOn;
+            return;
+        }
         if (keyVal == 0x11 || keyVal == 0x12 || keyVal == 0x5B || keyVal == 0x5C ||
                 keyVal == 0xA2 || keyVal == 0xA3 || keyVal == 0xA4 || keyVal == 0xA5) {
             ctrlOrMetaDown = down;
@@ -502,15 +507,15 @@ public final class AndroidRemoteAccessibilityService extends AccessibilityServic
             return;
         }
         if (ctrlOrMetaDown) return;
-        String ch = mapVkToPrintable(keyVal, shiftDown);
+        String ch = mapVkToPrintable(keyVal, shiftDown, capsLockOn);
         if (ch != null && !ch.isEmpty()) {
             main.post(() -> injectText(ch));
         }
     }
 
-    private static String mapVkToPrintable(int vk, boolean shift) {
+    private static String mapVkToPrintable(int vk, boolean shift, boolean capsLock) {
         if (vk >= 'A' && vk <= 'Z') {
-            char c = (char) (shift ? vk : (vk + 32));
+            char c = (char) ((shift ^ capsLock) ? vk : (vk + 32));
             return String.valueOf(c);
         }
         if (vk >= '0' && vk <= '9') {

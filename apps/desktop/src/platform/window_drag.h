@@ -63,6 +63,10 @@ float StreamWindowVideoTransitionInset(void* view, float content_width, float co
 // key window.
 bool IsStreamWindowActive(void* slint_view);
 bool IsMacStreamKeyboardTarget(void* slint_view);
+// Installs an AppKit local FlagsChanged monitor for Caps Lock so DeskHub and
+// Slint window-event fallback sessions receive Caps Lock toggles that Winit
+// omits. Pass an empty callback to remove the monitor.
+void SetMacWindowCapsLockHandler(std::function<bool()> handler);
 // Zero until the window first becomes key. Newer activations have larger values.
 std::uint64_t StreamWindowActivationOrder(void* slint_view);
 bool MacFileDropPosition(void* slint_view, float& x, float& y);

@@ -856,6 +856,66 @@ bool IsMacStreamKeyboardTarget(void* slint_view) {
       [NSWindow windowNumberAtPoint:mouse belowWindowWithWindowNumber:0] == window.windowNumber;
 }
 
+namespace {
+id mac_caps_lock_monitor = nil;
+id mac_caps_lock_active_observer = nil;
+std::function<bool()> mac_caps_lock_handler;
+bool mac_caps_lock_observed = false;
+}  // namespace
+
+void SetMacWindowCapsLockHandler(std::function<bool()> handler) {
+  @autoreleasepool {
+    if (mac_caps_lock_monitor) {
+      [NSEvent removeMonitor:mac_caps_lock_monitor];
+      mac_caps_lock_monitor = nil;
+    }
+    if (mac_caps_lock_active_observer) {
+      [NSNotificationCenter.defaultCenter removeObserver:mac_caps_lock_active_observer];
+      mac_caps_lock_active_observer = nil;
+    }
+    mac_caps_lock_handler = std::move(handler);
+    if (!mac_caps_lock_handler) return;
+
+    mac_caps_lock_observed =
+        (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) &
+         kCGEventFlagMaskAlphaShift) != 0;
+    mac_caps_lock_active_observer = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSApplicationDidBecomeActiveNotification
+                    object:NSApp
+                     queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification*) {
+                  mac_caps_lock_observed =
+                      (CGEventSourceFlagsState(
+                           kCGEventSourceStateCombinedSessionState) &
+                       kCGEventFlagMaskAlphaShift) != 0;
+                }];
+    mac_caps_lock_monitor = [NSEvent
+        addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged
+                                     handler:^NSEvent*(NSEvent* event) {
+                                       if (!event || !NSApp.isActive) return event;
+                                       CGEventRef cgEvent = event.CGEvent;
+                                       if (cgEvent &&
+                                           CGEventGetIntegerValueField(
+                                               cgEvent, kCGEventSourceUserData) ==
+                                               crossdesk::kCrossDeskInjectedEvent) {
+                                         return event;
+                                       }
+                                       const bool caps_on =
+                                           (event.modifierFlags &
+                                            NSEventModifierFlagCapsLock) != 0;
+                                       const bool changed =
+                                           (caps_on != mac_caps_lock_observed);
+                                       mac_caps_lock_observed = caps_on;
+                                       if (event.keyCode == 0x39 /* kVK_CapsLock */ &&
+                                           changed && mac_caps_lock_handler &&
+                                           mac_caps_lock_handler()) {
+                                         return nil;
+                                       }
+                                       return event;
+                                     }];
+  }
+}
+
 std::uint64_t StreamWindowActivationOrder(void* opaque_view) {
   NSView* view = (__bridge NSView*)opaque_view;
   auto* delegate = (CrossDeskStreamTransitionDelegate*)

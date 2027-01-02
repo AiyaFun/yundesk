@@ -10,6 +10,7 @@
 #include <ApplicationServices/ApplicationServices.h>
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -49,6 +50,8 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
                             int changing_key = -1);
   void OnLocalInputSourceChanged();
   void TriggerRemoteImeSwitch();
+  bool ResolveInjectedCapsLockState(bool cg_event_locked, int64_t now_ms,
+                                    bool* using_pending = nullptr);
 
  private:
   void LockLocalInputSourceToAscii();
@@ -66,6 +69,8 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   int64_t suppress_ime_notify_until_ms_ = 0;
   int64_t last_remote_ime_switch_ms_ = 0;
   bool observing_ime_changes_ = false;
+  std::optional<bool> pending_caps_lock_;
+  int64_t pending_caps_lock_until_ms_ = 0;
 
  public:
   bool caps_lock_flag_ = false;
